@@ -1,0 +1,56 @@
+#!/bin/bash
+# Construit dist/multirust.apk. Sans Gradle : les outils du SDK suffisent.
+#   ANDROID_HOME, JAVA_HOME : voir README. ABI=x86_64 pour l'émulateur d'Android.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ABI=${ABI:-arm64-v8a}
+case $ABI in arm64-v8a) RUST=aarch64-linux-android ;; x86_64) RUST=x86_64-linux-android ;; *) echo "ABI inconnue" >&2; exit 2 ;; esac
+API=28
+NDK=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)/toolchains/llvm/prebuilt/linux-x86_64
+TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+JAR=$ANDROID_HOME/platforms/android-35/android.jar
+TARGET=${CARGO_TARGET_DIR:-target}
+OUT=$TARGET/apk-$ABI
+export PATH=$JAVA_HOME/bin:$PATH
+U=${RUST//-/_}
+export CC_$U=$NDK/bin/$RUST$API-clang CXX_$U=$NDK/bin/$RUST$API-clang++ AR_$U=$NDK/bin/llvm-ar
+export CARGO_TARGET_${U^^}_LINKER=$NDK/bin/$RUST$API-clang
+cargo build --release --target "$RUST" -p multirust-android
+
+rm -rf "$OUT"; mkdir -p "$OUT/lib/$ABI" "$OUT/assets" "$OUT/classes" "$OUT/gen"
+"$NDK/bin/llvm-strip" -o "$OUT/lib/$ABI/libmultirust.so" "$TARGET/$RUST/release/libmultirust.so"
+cp "$NDK/sysroot/usr/lib/$RUST/libc++_shared.so" "$OUT/lib/$ABI/"
+if [ -d dist/shaders ]; then
+    python3 - dist/shaders "$OUT/assets/shaders.zip" <<'PY'
+import os, sys, zipfile
+src, out = sys.argv[1:]
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    for d, _, files in os.walk(src):
+        for f in sorted(files):
+            p = os.path.join(d, f)
+            z.write(p, os.path.relpath(p, src))
+PY
+fi
+"$TOOLS/aapt2" compile --dir android/res -o "$OUT/res.zip"
+"$TOOLS/aapt2" link -I "$JAR" --manifest android/AndroidManifest.xml -A "$OUT/assets" -0 zip -o "$OUT/base.apk" "$OUT/res.zip"
+find android/java -name '*.java' > "$OUT/sources"
+javac -nowarn --release 17 -classpath "$JAR" -d "$OUT/classes" @"$OUT/sources"
+"$TOOLS/d8" --release --min-api $API --lib "$JAR" --output "$OUT" $(find "$OUT/classes" -name '*.class')
+(cd "$OUT" && python3 - <<'PY'
+import os, zipfile
+with zipfile.ZipFile("base.apk", "a") as z:
+    z.write("classes.dex", compress_type=zipfile.ZIP_DEFLATED)
+    # Non compressées : Android les charge directement depuis l'APK.
+    for d, _, files in os.walk("lib"):
+        for f in files:
+            z.write(os.path.join(d, f), compress_type=zipfile.ZIP_STORED)
+PY
+)
+"$TOOLS/zipalign" -f -P 16 4 "$OUT/base.apk" "$OUT/aligned.apk"
+# Clé de développement, gardée hors du projet : la même est nécessaire pour mettre à jour l'application.
+KEY=${MULTIRUST_KEY:-$HOME/android/debug.keystore}
+[ -f "$KEY" ] || keytool -genkeypair -keystore "$KEY" -storepass android -alias debug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=MultiRust debug"
+mkdir -p dist
+"$TOOLS/apksigner" sign --ks "$KEY" --ks-pass pass:android --out dist/multirust.apk "$OUT/aligned.apk"
+rm -f dist/multirust.apk.idsig
+ls -la dist/multirust.apk

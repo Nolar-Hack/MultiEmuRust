@@ -1,0 +1,266 @@
+//! Un jeu en cours : cœur, sauvegardes, états, rembobinage.
+
+use crate::config::{Config, Dirs, write_atomic};
+use crate::launch::Launch;
+use crate::picture::Picture;
+use emu_core::{Core, Frame, Input, Media, Settings, System};
+use std::collections::VecDeque;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+pub use systems::all as systems;
+
+fn system_for(ext: &str) -> Option<&'static System> {
+    systems().find(|s| s.info.extensions.contains(&ext))
+}
+
+fn extension(p: &Path) -> String {
+    p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+const MAX_ROM: u64 = 64 << 20;
+
+/// Lit le jeu, au besoin dans une archive zip, et reconnaît sa console.
+/// Le nom rendu est celui du jeu dans l'archive.
+fn open_rom(path: &Path, forced: Option<&str>) -> Result<(&'static System, Vec<u8>, String), String> {
+    let forced = match forced {
+        Some(id) => Some(systems().find(|s| s.info.id == id).ok_or(format!("console inconnue : {id}"))?),
+        None => None,
+    };
+    let err = |e: &dyn std::fmt::Display| format!("{} : {e}", path.display());
+    let read = |r: &mut dyn Read| {
+        let mut v = vec![];
+        r.take(MAX_ROM + 1).read_to_end(&mut v).map_err(|e| err(&e))?;
+        if v.len() as u64 > MAX_ROM { Err(err(&"fichier trop gros pour une cartouche")) } else { Ok(v) }
+    };
+    let mut file = std::fs::File::open(path).map_err(|e| err(&e))?;
+    if matches!(extension(path).as_str(), "7z" | "rar") {
+        return Err(err(&"seules les archives zip sont prises en charge"));
+    }
+    if extension(path) != "zip" {
+        let sys = forced.or_else(|| system_for(&extension(path)))
+            .ok_or_else(|| err(&"console non reconnue, précisez --system"))?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into();
+        return Ok((sys, read(&mut file)?, name));
+    }
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| err(&e))?;
+    let names: Vec<String> = zip.file_names().filter_map(|n| Some(n.ok()?.to_string())).collect();
+    let (name, sys) = names.iter()
+        .find_map(|n| {
+            let s = system_for(&extension(Path::new(n)))?;
+            Some((n, forced.unwrap_or(s)))
+        })
+        .ok_or_else(|| err(&"aucun jeu reconnu dans l'archive"))?;
+    let mut f = zip.by_name(name).map_err(|e| err(&e))?;
+    Ok((sys, read(&mut f)?, name.clone()))
+}
+
+fn find_firmware(sys: &System, dirs: &[PathBuf]) -> std::collections::BTreeMap<&'static str, Vec<u8>> {
+    let files: Vec<PathBuf> = dirs.iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flat_map(|d| d.flatten().map(|e| e.path()))
+        .collect();
+    let find = |f: &emu_core::Firmware| {
+        f.names.iter().find_map(|n| {
+            let p = files.iter().find(|p| p.file_name().is_some_and(|x| x.eq_ignore_ascii_case(n)))?;
+            std::fs::read(p).ok().filter(|b| b.len() == f.size)
+        })
+    };
+    sys.info.firmware.iter().filter_map(|f| Some((f.id, find(f)?))).collect()
+}
+
+pub struct Game {
+    pub system: &'static System,
+    pub name: String,
+    pub core: Box<dyn Core>,
+    /// Image prête à afficher, et le son produit.
+    pub frame: Frame,
+    /// Image telle que la console la produit.
+    pub raw: Frame,
+    /// Images calculées d'avance, jetées une fois montrées.
+    ahead: Frame,
+    pub picture: Picture,
+    pub slot: u32,
+    screenshot_dir: PathBuf,
+    save_dirty: bool,
+    save_path: PathBuf,
+    state_dir: PathBuf,
+    rewind: VecDeque<Vec<u8>>,
+    rewind_bytes: usize,
+    /// Images émulées depuis l'ouverture.
+    pub tick: u32,
+}
+
+impl Drop for Game {
+    /// Dernier recours, si l'application s'arrête sur une erreur.
+    fn drop(&mut self) {
+        let _ = self.flush_save();
+    }
+}
+
+impl Game {
+    pub fn open(launch: &Launch, dirs: &Dirs, cfg: &mut Config) -> Result<Self, String> {
+        let path = launch.rom.as_deref().ok_or("aucun jeu à ouvrir")?;
+        let (system, rom, file_name) = open_rom(path, launch.system.as_deref())?;
+        let id = system.info.id;
+        let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "jeu".into());
+        cfg.open_game(id, &name, system.info.settings)?;
+        cfg.forced.clear();
+        cfg.use_profile(launch.profile.as_deref())?;
+        launch.set.iter().try_for_each(|t| cfg.force(t))?;
+        let s = cfg.effective();
+        let mut bios = vec![dirs.sub("bios")];
+        if !s.text("emu.bios_dir").is_empty() {
+            bios.insert(0, s.text("emu.bios_dir").into());
+        }
+        let firmware = find_firmware(system, &bios);
+        if let Some(f) = system.info.firmware.iter().find(|f| f.required && !firmware.contains_key(f.id)) {
+            return Err(format!("bios nécessaire introuvable : {}", f.names.join(" ou ")));
+        }
+        let mut core = (system.load)(Media { rom, name: file_name, firmware }, &s)?;
+        let place = |key: &str, name: &str| match s.text(key) { "" => dirs.sub(name), p => p.into() };
+        let save_path = place("dir.saves", "saves").join(id).join(format!("{name}.srm"));
+        match std::fs::read(&save_path) {
+            Ok(d) => core.load_save_ram(&d),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            // Continuer écraserait plus tard une sauvegarde existante mais illisible.
+            Err(e) => return Err(format!("sauvegarde illisible, {} : {e}", save_path.display())),
+        }
+        Ok(Self {
+            system, core, frame: Frame::default(), raw: Frame::default(), ahead: Frame::default(),
+            picture: Picture::new(&s), slot: 0, save_path, save_dirty: false,
+            state_dir: place("dir.states", "states").join(id), screenshot_dir: place("dir.screenshots", "screenshots"), name,
+            rewind: VecDeque::new(), rewind_bytes: 0, tick: 0,
+        })
+    }
+
+    pub fn run(&mut self, input: &Input, set: &Settings, record: bool) {
+        if record && self.tick % set.int("emu.rewind_step").max(1) as u32 == 0 {
+            let s = self.core.save_state();
+            self.rewind_bytes += s.len();
+            self.rewind.push_back(s);
+            while self.rewind_bytes > (set.int("emu.rewind_mb") as usize) << 20 {
+                self.rewind_bytes -= self.rewind.pop_front().map_or(0, |s| s.len());
+            }
+        }
+        self.tick = self.tick.wrapping_add(1);
+        self.core.run_frame(input, &mut self.raw);
+        std::mem::swap(&mut self.frame.audio, &mut self.raw.audio);
+        let n = set.int("emu.run_ahead");
+        if n > 0 {
+            // On montre l'image que ces commandes produiront dans `n` images, puis on revient.
+            self.save_dirty |= self.core.take_save_dirty();
+            let state = self.core.save_state();
+            (0..n).for_each(|_| self.core.run_frame(input, &mut self.ahead));
+            // Cet état vient d'être écrit par ce même cœur : il se recharge toujours.
+            let ok = self.core.load_state(&state).is_ok();
+            self.core.take_save_dirty();
+            if ok {
+                self.picture.apply(&self.ahead, &mut self.frame);
+                return;
+            }
+        }
+        self.show();
+    }
+
+    fn show(&mut self) {
+        self.picture.apply(&self.raw, &mut self.frame);
+    }
+
+    /// Reprend les réglages d'image, y compris pour l'image en cours.
+    pub fn restyle(&mut self, s: &Settings) {
+        let p = Picture::new(s);
+        if p != self.picture {
+            self.picture = p;
+            if self.raw.width > 0 {
+                self.show();
+            }
+        }
+    }
+
+    /// Recule d'un point. Faux quand il n'y a plus rien à rembobiner.
+    pub fn step_back(&mut self) -> bool {
+        let Some(s) = self.rewind.pop_back() else { return false };
+        self.rewind_bytes -= s.len();
+        if self.core.load_state(&s).is_err() {
+            return false;
+        }
+        self.core.run_frame(&Input::default(), &mut self.raw);
+        self.frame.audio.clear();
+        self.show();
+        true
+    }
+
+    /// Écrit la sauvegarde de la cartouche si elle a changé.
+    pub fn flush_save(&mut self) -> Result<(), String> {
+        self.save_dirty |= self.core.take_save_dirty();
+        if self.save_dirty && let Some(d) = self.core.save_ram() {
+            // En cas d'échec, `save_dirty` reste vrai : on réessaiera.
+            write_atomic(&self.save_path, &d).map_err(|e| format!("La sauvegarde du jeu n'a pas pu être écrite, nouvel essai dans un instant : {e}"))?;
+        }
+        self.save_dirty = false;
+        Ok(())
+    }
+
+    pub fn screenshot(&self) -> Result<PathBuf, String> {
+        std::fs::create_dir_all(&self.screenshot_dir).map_err(|e| e.to_string())?;
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let path = self.screenshot_dir.join(format!("{} {t}.png", self.name));
+        let f = &self.frame;
+        image::save_buffer(&path, bytemuck::cast_slice(&f.pixels), f.width as u32, f.height as u32, image::ColorType::Rgba8)
+            .map_err(|e| e.to_string())?;
+        Ok(path)
+    }
+
+    fn state_path(&self, slot: &str) -> PathBuf {
+        self.state_dir.join(format!("{}.{slot}.state", self.name))
+    }
+    pub fn save_state(&mut self, slot: &str) -> Result<(), String> {
+        let d = self.core.save_state();
+        write_atomic(&self.state_path(slot), &d).map_err(|e| e.to_string())
+    }
+    pub fn load_state(&mut self, slot: &str) -> Result<(), String> {
+        let d = std::fs::read(self.state_path(slot)).map_err(|_| "aucun état dans cet emplacement".to_string())?;
+        self.core.load_state(&d)
+    }
+    pub fn has_state(&self, slot: &str) -> bool {
+        self.state_path(slot).exists()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewind_returns_to_the_exact_past() {
+        let root = std::env::temp_dir().join(format!("multirust-rewind-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        // Boucle Z80 qui compte en mémoire : inc a / ld (C000),a / jr -6
+        let mut rom = vec![0; 0x8000];
+        rom[..6].copy_from_slice(&[0x3C, 0x32, 0x00, 0xC0, 0x18, 0xFA]);
+        let path = root.join("jeu.sms");
+        std::fs::write(&path, rom).unwrap();
+        let dirs = Dirs { root: root.clone() };
+        let mut cfg = Config::load(&dirs).unwrap();
+        let mut g = Game::open(&Launch { rom: Some(path), ..Default::default() }, &dirs, &mut cfg).unwrap();
+        let mut s = cfg.effective();
+        let mut past = vec![];
+        for n in 0..30 {
+            // L'avance des commandes ne doit rien changer au déroulement.
+            s.0.insert("emu.run_ahead".into(), emu_core::Value::Int(n / 10));
+            if n % 3 == 0 {
+                g.core.run_frame(&Input::default(), &mut g.raw);
+                past.push(g.core.save_state());
+            }
+            g.run(&Input::default(), &s, true);
+        }
+        while let Some(want) = past.pop() {
+            let recorded = g.rewind.back().unwrap().clone();
+            assert!(recorded == want);
+            assert!(g.step_back());
+        }
+        assert!(!g.step_back() && g.rewind_bytes == 0);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

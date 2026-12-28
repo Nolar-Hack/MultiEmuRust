@@ -1,0 +1,10 @@
+[package]
+name = "gallery"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+emu-core.workspace = true
+systems.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }

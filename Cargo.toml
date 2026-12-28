@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# `crates/android` est vide hors d'Android.
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+emu-core = { path = "crates/emu-core" }
+cpu-sm83 = { path = "crates/cpu-sm83" }
+cpu-z80 = { path = "crates/cpu-z80" }
+snd-sn76489 = { path = "crates/snd-sn76489" }
+snd-ym2413 = { path = "crates/snd-ym2413" }
+sys-gb = { path = "crates/sys-gb" }
+sys-sms = { path = "crates/sys-sms" }
+systems = { path = "crates/systems" }
+
+[profile.dev]
+opt-level = 2
+
+[profile.release]
+debug = "line-tables-only"
+strip = "debuginfo"
+
+# Version à distribuer : `cargo build --profile dist`
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 4
+strip = true

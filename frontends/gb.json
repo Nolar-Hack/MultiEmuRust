@@ -1,0 +1,42 @@
+{
+  "databaseVersion": 14,
+  "revisionNumber": 1,
+  "platform": {
+    "name": "Game Boy",
+    "uniqueId": "gb",
+    "shortname": "gb",
+    "description": null,
+    "acceptedFilenameRegex": "^(.*)\\.(?:gb|gbc|zip)$",
+    "scraperSourceList": [],
+    "boxArtAspectRatioId": 0,
+    "useCustomBoxArtAspectRatio": false,
+    "customBoxArtAspectRatio": null,
+    "screenAspectRatioId": 0,
+    "useCustomScreenAspectRatio": false,
+    "customScreenAspectRatio": null,
+    "retroAchievementsAlias": null,
+    "extra": ""
+  },
+  "playerList": [
+    {
+      "name": "MultiRust",
+      "uniqueId": "gb.org.multirust.app",
+      "description": "MultiRust, avec ses propres réglages",
+      "acceptedFilenameRegex": "^(.*)\\.(?:gb|gbc|zip)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    },
+    {
+      "name": "MultiRust (LCD)",
+      "uniqueId": "gb.org.multirust.app.lcd",
+      "description": "MultiRust avec un shader LCD",
+      "acceptedFilenameRegex": "^(.*)\\.(?:gb|gbc|zip)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e shader.preset handheld/lcd-grid-v2.slangp\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    }
+  ]
+}

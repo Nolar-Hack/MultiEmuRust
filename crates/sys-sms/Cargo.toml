@@ -1,0 +1,10 @@
+[package]
+name = "sys-sms"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+emu-core.workspace = true
+cpu-z80.workspace = true
+snd-sn76489.workspace = true
+snd-ym2413.workspace = true

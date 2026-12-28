@@ -1,0 +1,7 @@
+[package]
+name = "cpu-sm83"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+emu-core.workspace = true

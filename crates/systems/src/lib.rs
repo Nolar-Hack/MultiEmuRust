@@ -1,0 +1,7 @@
+//! Liste des consoles disponibles : le seul endroit à compléter pour en ajouter une.
+
+use emu_core::System;
+
+pub fn all() -> impl Iterator<Item = &'static System> {
+    sys_gb::SYSTEMS.iter().chain(&sys_sms::SYSTEMS)
+}

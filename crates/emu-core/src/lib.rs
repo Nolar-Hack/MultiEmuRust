@@ -1,0 +1,143 @@
+//! Socle commun à toutes les consoles : contrat des cœurs, réglages,
+//! sauvegardes d'état, rééchantillonnage audio.
+
+pub mod audio;
+pub mod eeprom;
+pub mod settings;
+pub mod state;
+
+pub use settings::{Kind, SettingDef, Settings, Value};
+pub use state::{Persist, StateIo};
+
+/// Boutons logiques communs. Chaque console n'en utilise qu'une partie.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum Button {
+    Up, Down, Left, Right,
+    A, B, X, Y,
+    L, R,
+    Start, Select,
+    C, Z,
+}
+
+impl Button {
+    pub const ALL: [Button; 14] = [
+        Button::Up, Button::Down, Button::Left, Button::Right,
+        Button::A, Button::B, Button::X, Button::Y,
+        Button::L, Button::R, Button::Start, Button::Select,
+        Button::C, Button::Z,
+    ];
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Pad(pub u16);
+
+impl Pad {
+    pub fn pressed(self, b: Button) -> bool {
+        self.0 >> b as u8 & 1 != 0
+    }
+    pub fn set(&mut self, b: Button, down: bool) {
+        self.0 = self.0 & !(1 << b as u8) | (down as u16) << b as u8;
+    }
+}
+
+/// Souris, doigt ou pistolet, sur l'image du jeu : 0 à 1 dans chaque sens.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Pointer {
+    pub x: f32,
+    pub y: f32,
+    pub down: bool,
+}
+
+/// Manettes branchées, une par joueur.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Input {
+    pub pads: [Pad; 4],
+    /// Stick analogique du premier joueur, de -1 à 1, vers la droite et vers le bas.
+    pub stick: [f32; 2],
+    /// Absent quand le pointeur est hors de l'image.
+    pub pointer: Option<Pointer>,
+}
+
+/// Ce qu'un cœur produit pour une image.
+pub struct Frame {
+    pub width: usize,
+    pub height: usize,
+    /// Largeur d'un pixel affiché, relativement à sa hauteur.
+    pub pixel_aspect: f64,
+    /// Pixels RGBA8, `width * height`.
+    pub pixels: Vec<[u8; 4]>,
+    /// Son stéréo à la fréquence `Core::audio_rate`.
+    pub audio: Vec<[f32; 2]>,
+}
+
+impl Default for Frame {
+    fn default() -> Self {
+        Self { width: 0, height: 0, pixel_aspect: 1.0, pixels: vec![], audio: vec![] }
+    }
+}
+
+/// Description statique d'une console.
+pub struct SystemInfo {
+    /// Identifiant stable, identique à ceux de Cocoon et Daijishō (`gb`, `snes`...).
+    pub id: &'static str,
+    pub name: &'static str,
+    pub extensions: &'static [&'static str],
+    pub fps: f64,
+    pub audio_rate: f64,
+    pub buttons: &'static [Button],
+    pub settings: &'static [SettingDef],
+    pub firmware: &'static [Firmware],
+}
+
+/// Un bios, cherché par l'application dans le dossier choisi par l'utilisateur.
+pub struct Firmware {
+    pub id: &'static str,
+    /// Noms de fichier courants, sans tenir compte de la casse.
+    pub names: &'static [&'static str],
+    pub size: usize,
+    pub required: bool,
+}
+
+/// Tout ce qu'il faut pour démarrer un jeu. Un cœur n'ouvre jamais de fichier
+/// lui-même : sous Android, les jeux arrivent par des adresses `content://`.
+#[derive(Default)]
+pub struct Media {
+    pub rom: Vec<u8>,
+    /// Nom du fichier : il indique souvent la région, ce que le jeu ne fait pas toujours.
+    pub name: String,
+    /// Contenu des bios trouvés, par identifiant.
+    pub firmware: std::collections::BTreeMap<&'static str, Vec<u8>>,
+}
+
+/// Contrat que tout cœur respecte. L'application ne connaît rien d'autre.
+pub trait Core: Send {
+    fn info(&self) -> &'static SystemInfo;
+    /// Fréquence du son produit ; elle peut dépendre de la région du jeu.
+    fn audio_rate(&self) -> f64 {
+        self.info().audio_rate
+    }
+    fn run_frame(&mut self, input: &Input, out: &mut Frame);
+    fn reset(&mut self);
+    /// Applique les réglages. Appelé au chargement et à chaque changement.
+    fn configure(&mut self, settings: &Settings);
+
+    /// Mémoire de sauvegarde de la cartouche, s'il y en a une.
+    fn save_ram(&self) -> Option<Vec<u8>> {
+        None
+    }
+    fn load_save_ram(&mut self, _data: &[u8]) {}
+    /// Vrai si la sauvegarde a changé depuis le dernier appel.
+    fn take_save_dirty(&mut self) -> bool {
+        false
+    }
+
+    fn save_state(&mut self) -> Vec<u8>;
+    fn load_state(&mut self, data: &[u8]) -> Result<(), String>;
+}
+
+/// Une console disponible : sa fiche et son constructeur.
+pub struct System {
+    pub info: &'static SystemInfo,
+    pub load: fn(media: Media, settings: &Settings) -> Result<Box<dyn Core>, String>,
+}

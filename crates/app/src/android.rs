@@ -1,0 +1,193 @@
+//! Lien avec l'activité Java, qui reçoit la manette, l'écran tactile et les
+//! demandes des frontends. Deux canaux de texte, un par sens.
+
+use crate::Args;
+use crate::config::{Config, Dirs};
+use crate::launch::Launch;
+use jni::objects::{JObject, JValue};
+use std::sync::Mutex;
+use winit::platform::android::activity::AndroidApp;
+
+const SEP: char = '\u{1f}';
+
+pub enum Message {
+    /// Extras d'un frontend, avec `rom` déjà ramené à un vrai fichier.
+    Launch(Launch),
+    /// Un frontend a demandé quelque chose d'impossible.
+    Error(String),
+    Button { pad: usize, code: i32, down: bool },
+    Key { code: i32, down: bool },
+    /// Sticks, croix et gâchettes, dans l'ordre de `MainActivity.AXES`.
+    Axes { pad: usize, v: [f32; 8] },
+    Unplugged(usize),
+    Touch { id: u64, phase: char, x: f64, y: f64 },
+    /// Fichier choisi dans le sélecteur d'Android ; vide si l'on a renoncé.
+    File(String),
+    Text(String),
+}
+
+/// La fenêtre Java. `ndk_context` ne donne que l'application, qui n'a pas nos méthodes.
+static ACTIVITY: std::sync::atomic::AtomicPtr<std::ffi::c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static INBOX: Mutex<Vec<Message>> = Mutex::new(vec![]);
+
+pub fn take() -> Vec<Message> {
+    std::mem::take(&mut INBOX.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+pub fn receive(text: &str) {
+    if let Some(m) = parse(text) {
+        INBOX.lock().unwrap_or_else(|e| e.into_inner()).push(m);
+    }
+}
+
+fn parse(text: &str) -> Option<Message> {
+    let mut it = text.split(SEP);
+    let mut next = || it.next();
+    Some(match next()? {
+        "launch" => {
+            let mut l = Launch::default();
+            let mut wrong = None;
+            while let (Some(k), Some(v)) = (next(), next()) {
+                // Les extras inconnus sont ignorés : Android et les frontends en ajoutent.
+                if let Err(e) = l.set(k, v) {
+                    wrong = Some(e);
+                }
+            }
+            match wrong {
+                Some(e) => Message::Error(e),
+                None => Message::Launch(l),
+            }
+        }
+        "error" => Message::Error(next()?.into()),
+        "button" => Message::Button { pad: next()?.parse().ok()?, code: next()?.parse().ok()?, down: next()? == "1" },
+        "key" => Message::Key { code: next()?.parse().ok()?, down: next()? == "1" },
+        "axes" => {
+            let pad = next()?.parse().ok()?;
+            let mut v = [0.0; 8];
+            for a in &mut v {
+                *a = next()?.parse().ok()?;
+            }
+            Message::Axes { pad, v }
+        }
+        "unplugged" => Message::Unplugged(next()?.parse().ok()?),
+        "touch" => Message::Touch {
+            id: next()?.parse().ok()?,
+            phase: next()?.chars().next()?,
+            x: next()?.parse().ok()?,
+            y: next()?.parse().ok()?,
+        },
+        "file" => Message::File(next()?.into()),
+        "text" => Message::Text(next()?.into()),
+        _ => return None,
+    })
+}
+
+/// Demande quelque chose à l'activité : `pick`, `text`, `fail` ou `quit`.
+pub fn ask(command: &str, arg: &str) {
+    let ctx = ndk_context::android_context();
+    // SAFETY : pointeurs fournis par Android, valables tant que l'activité existe.
+    let r = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.attach_current_thread(|env| -> jni::errors::Result<()> {
+        // SAFETY : idem ; l'objet est emprunté, jamais libéré ici.
+        let activity = unsafe { JObject::from_raw(env, ACTIVITY.load(std::sync::atomic::Ordering::Relaxed).cast()) };
+        let (c, a) = (env.new_string(command)?, env.new_string(arg)?);
+        env.call_method(&activity, jni::jni_str!("ask"), jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
+            &[JValue::Object(&c), JValue::Object(&a)])?;
+        Ok(())
+    });
+    if let Err(e) = r {
+        crate::log(&format!("appel Java {command} : {e}"));
+    }
+}
+
+pub fn log(text: &str) {
+    #[link(name = "log")]
+    unsafe extern "C" {
+        fn __android_log_write(level: i32, tag: *const std::ffi::c_char, text: *const std::ffi::c_char) -> i32;
+    }
+    const WARN: i32 = 5;
+    if let Ok(t) = std::ffi::CString::new(text.replace('\0', "")) {
+        // SAFETY : deux chaînes C valides pendant l'appel.
+        unsafe { __android_log_write(WARN, c"multirust".as_ptr(), t.as_ptr()) };
+    }
+}
+
+/// Nom du bouton, le même que sur PC. Codes de `android.view.KeyEvent`.
+pub fn pad_name(code: i32) -> Option<&'static str> {
+    Some(match code {
+        19 => "DPadUp", 20 => "DPadDown", 21 => "DPadLeft", 22 => "DPadRight",
+        96 => "South", 97 => "East", 98 => "C", 99 => "West", 100 => "North", 101 => "Z",
+        102 => "LeftTrigger", 103 => "RightTrigger", 104 => "LeftTrigger2", 105 => "RightTrigger2",
+        106 => "LeftThumb", 107 => "RightThumb", 108 => "Start", 109 => "Select", 110 => "Mode",
+        _ => return None,
+    })
+}
+
+pub fn key_code(code: i32) -> Option<winit::keyboard::KeyCode> {
+    use winit::keyboard::KeyCode::*;
+    const LETTERS: [winit::keyboard::KeyCode; 26] = [
+        KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM,
+        KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
+    ];
+    const DIGITS: [winit::keyboard::KeyCode; 10] = [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
+    const F: [winit::keyboard::KeyCode; 12] = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
+    Some(match code {
+        // Le geste ou bouton « retour » ouvre le menu, comme Échap sur PC.
+        4 | 111 => Escape,
+        7..=16 => DIGITS[code as usize - 7],
+        29..=54 => LETTERS[code as usize - 29],
+        131..=142 => F[code as usize - 131],
+        19 => ArrowUp, 20 => ArrowDown, 21 => ArrowLeft, 22 => ArrowRight,
+        59 => ShiftLeft, 60 => ShiftRight, 61 => Tab, 62 => Space, 66 => Enter, 67 => Backspace,
+        113 => ControlLeft, 114 => ControlRight,
+        _ => return None,
+    })
+}
+
+/// Déplie les shaders fournis avec l'application, une seule fois par version.
+fn install_shaders(app: AndroidApp, root: std::path::PathBuf) {
+    let run = move || -> Result<(), String> {
+        let (dir, done) = (root.join("shaders"), root.join("shaders").join(".version"));
+        let version = env!("CARGO_PKG_VERSION");
+        if std::fs::read_to_string(&done).is_ok_and(|v| v == version) {
+            return Ok(());
+        }
+        let Some(mut asset) = app.asset_manager().open(c"shaders.zip") else { return Ok(()) };
+        let mut data = vec![];
+        std::io::Read::read_to_end(&mut asset, &mut data).map_err(|e| e.to_string())?;
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(data)).map_err(|e| e.to_string())?;
+        zip.extract(&dir).map_err(|e| e.to_string())?;
+        std::fs::write(done, version).map_err(|e| e.to_string())
+    };
+    std::thread::spawn(move || {
+        if let Err(e) = run() {
+            log(&format!("shaders : {e}"));
+        }
+    });
+}
+
+pub fn main(app: AndroidApp) {
+    // Seconde fenêtre dans le même processus : `RestartActivity` prend le relais.
+    static USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if USED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    ACTIVITY.store(app.activity_as_ptr(), std::sync::atomic::Ordering::Relaxed);
+    let root = app.external_data_path().or(app.internal_data_path()).unwrap_or_default();
+    crate::log_panics(root.clone());
+    install_shaders(app.clone(), root.clone());
+    let dirs = Dirs { root };
+    let r = std::panic::catch_unwind(|| {
+        let cfg = Config::load(&dirs)?;
+        crate::window::run(Args::default(), dirs, cfg, app)
+    });
+    match r.unwrap_or_else(|_| Err("Erreur interne. Les détails sont dans plantage.txt.".into())) {
+        Ok(()) => ask("quit", ""),
+        Err(e) => {
+            log(&e);
+            ask("fail", &e);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {}

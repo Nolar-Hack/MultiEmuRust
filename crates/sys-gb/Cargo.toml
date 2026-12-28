@@ -1,0 +1,11 @@
+[package]
+name = "sys-gb"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+emu-core.workspace = true
+cpu-sm83.workspace = true
+
+[dev-dependencies]
+png = "0.17"

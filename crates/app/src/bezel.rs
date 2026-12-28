@@ -1,0 +1,127 @@
+//! Bordures autour de l'image : fichiers de l'utilisateur ou dessin intégré.
+
+use emu_core::Settings;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Rect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+pub struct Bezel {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+    /// Emplacement de l'écran, en pixels de l'image.
+    pub hole: Rect,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Source { None, Builtin, File(PathBuf) }
+
+pub fn choose(s: &Settings, dir: &Path, system: &str, game: &str) -> Source {
+    match s.text("bezel.mode") {
+        "none" => Source::None,
+        "builtin" => Source::Builtin,
+        "file" if !s.text("bezel.file").is_empty() => Source::File(s.text("bezel.file").into()),
+        "file" => Source::None,
+        _ => [dir.join(system).join(format!("{game}.png")), dir.join(format!("{system}.png"))]
+            .into_iter().find(|p| p.exists()).map_or(Source::Builtin, Source::File),
+    }
+}
+
+pub fn load(path: &Path) -> Result<Bezel, String> {
+    let img = image::open(path).map_err(|e| format!("bezel {} : {e}", path.display()))?.to_rgba8();
+    let (width, height) = img.dimensions();
+    let rgba = img.into_raw();
+    let hole = find_hole(&rgba, width as usize, height as usize)
+        .ok_or(format!("bezel {} : aucune zone transparente pour l'écran", path.display()))?;
+    Ok(Bezel { width, height, rgba, hole })
+}
+
+/// Part du point transparent le plus proche du centre et s'étend dans les
+/// quatre directions. Les bords d'image transparents ne sont donc pas pris
+/// pour l'écran, ni les coins arrondis pour un écran plus petit.
+fn find_hole(rgba: &[u8], w: usize, h: usize) -> Option<Rect> {
+    let clear = |x: usize, y: usize| rgba[(y * w + x) * 4 + 3] < 128;
+    let (cx, cy) = (w / 2, h / 2);
+    let (x, y) = (0..w.max(h) / 2).step_by(4).find_map(|d| {
+        [(cx, cy), (cx + d, cy), (cx.wrapping_sub(d), cy), (cx, cy + d), (cx, cy.wrapping_sub(d))]
+            .into_iter().find(|&(x, y)| x < w && y < h && clear(x, y))
+    })?;
+    let left = (0..=x).rev().take_while(|&i| clear(i, y)).last()?;
+    let right = (x..w).take_while(|&i| clear(i, y)).last()?;
+    let mid = (left + right) / 2;
+    let top = (0..=y).rev().take_while(|&i| clear(mid, i)).last()?;
+    let bottom = (y..h).take_while(|&i| clear(mid, i)).last()?;
+    let r = Rect { x: left as f32, y: top as f32, w: (right - left + 1) as f32, h: (bottom - top + 1) as f32 };
+    (r.w >= 16.0 && r.h >= 16.0).then_some(r)
+}
+
+/// Couleurs de coque, d'entourage d'écran et de voyant, par console.
+fn palette(system: &str) -> ([f32; 3], [f32; 3], [f32; 3]) {
+    match system {
+        "gb" => ([0.76, 0.75, 0.72], [0.35, 0.36, 0.42], [0.85, 0.12, 0.15]),
+        "gbc" => ([0.42, 0.25, 0.62], [0.10, 0.10, 0.12], [0.95, 0.25, 0.20]),
+        "sms" => ([0.13, 0.13, 0.14], [0.07, 0.07, 0.08], [0.90, 0.12, 0.12]),
+        "gg" => ([0.17, 0.18, 0.20], [0.06, 0.06, 0.07], [0.90, 0.20, 0.15]),
+        _ => ([0.16, 0.17, 0.19], [0.05, 0.05, 0.06], [0.30, 0.75, 0.95]),
+    }
+}
+
+/// Distance signée à un rectangle aux coins arrondis.
+fn rounded(px: f32, py: f32, r: Rect, radius: f32) -> f32 {
+    let qx = (px - (r.x + r.w / 2.0)).abs() - r.w / 2.0 + radius;
+    let qy = (py - (r.y + r.h / 2.0)).abs() - r.h / 2.0 + radius;
+    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - radius
+}
+
+/// Dessine une coque sobre à la taille de la fenêtre, donc toujours nette.
+pub fn builtin(system: &str, width: u32, height: u32, aspect: f32) -> Bezel {
+    let (body, lens, led) = palette(system);
+    let (w, h) = (width as f32, height as f32);
+    let sh = (h * 0.84).min(w * 0.84 / aspect).floor();
+    let sw = (sh * aspect).floor();
+    let hole = Rect { x: ((w - sw) / 2.0).floor(), y: ((h - sh) / 2.0).floor(), w: sw, h: sh };
+    let u = sh / 100.0;
+    let grow = |r: Rect, x: f32, y: f32| Rect { x: r.x - x, y: r.y - y, w: r.w + 2.0 * x, h: r.h + 2.0 * y };
+    let frame = grow(hole, 11.0 * u, 5.0 * u);
+    let (lx, ly) = (frame.x + 5.0 * u, hole.y + hole.h * 0.36);
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t);
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            // Lumière venant du haut, avec un grain très léger de plastique.
+            let grain = ((x.wrapping_mul(374761393) ^ y.wrapping_mul(668265263)).wrapping_mul(1274126177) >> 24) as f32 / 255.0;
+            let light = 1.06 - 0.16 * py / h + (grain - 0.5) * 0.012;
+            let mut c: [f32; 3] = body.map(|v| v * light);
+            let d = rounded(px, py, frame, 5.0 * u);
+            // Ombre et arête autour de l'entourage de l'écran.
+            c = mix(c, [0.0; 3], (0.30 * (1.0 - d / (3.0 * u))).clamp(0.0, 0.30));
+            c = mix(c, lens.map(|v| v * (1.08 - 0.16 * py / h)), (0.5 - d).clamp(0.0, 1.0));
+            let inner = rounded(px, py, grow(hole, 1.2 * u, 1.2 * u), 1.5 * u);
+            c = mix(c, [0.01; 3], (0.5 - inner).clamp(0.0, 1.0));
+            let ld = (px - lx).hypot(py - ly);
+            c = mix(c, led, (0.35 * (1.0 - ld / (3.5 * u))).clamp(0.0, 0.35));
+            c = mix(c, led.map(|v| (v * 1.1).min(1.0)), (1.1 * u - ld + 0.5).clamp(0.0, 1.0));
+            let a = (rounded(px, py, hole, 0.8 * u) + 0.5).clamp(0.0, 1.0);
+            rgba.extend(c.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8));
+            rgba.push((a * 255.0) as u8);
+        }
+    }
+    Bezel { width, height, rgba, hole }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hole_is_found_in_builtin() {
+        let b = builtin("gb", 640, 360, 10.0 / 9.0);
+        let h = find_hole(&b.rgba, 640, 360).unwrap();
+        for (a, b) in [(h.x, b.hole.x), (h.y, b.hole.y), (h.w, b.hole.w), (h.h, b.hole.h)] {
+            assert!((a - b).abs() <= 1.0, "{a} {b}");
+        }
+        assert!(find_hole(&vec![255; 64 * 64 * 4], 64, 64).is_none());
+    }
+}

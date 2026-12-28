@@ -1,0 +1,383 @@
+//! Configuration à trois niveaux : globale, par console, par jeu. Chaque fichier
+//! ne contient que ce qui diffère du niveau supérieur.
+
+use emu_core::{SettingDef, Settings, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// Réglages d'un shader précis ; leurs noms dépendent du préréglage choisi.
+pub const SHADER_PARAM: &str = "shader.param.";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Scope { Global, System, Game }
+
+impl Scope {
+    pub const ALL: [Scope; 3] = [Scope::Global, Scope::System, Scope::Game];
+}
+
+pub struct Dirs {
+    pub root: PathBuf,
+}
+
+impl Dirs {
+    pub fn find(forced: Option<PathBuf>) -> Self {
+        let portable = std::env::current_exe().ok().and_then(|e| {
+            let d = e.parent()?.to_path_buf();
+            d.join("portable.txt").exists().then_some(d)
+        });
+        let root = forced.or(portable).unwrap_or_else(|| {
+            let var = |k| std::env::var_os(k).map(PathBuf::from);
+            if cfg!(windows) {
+                var("APPDATA").unwrap_or_default().join("MultiRust")
+            } else {
+                var("XDG_CONFIG_HOME")
+                    .or_else(|| var("HOME").map(|h| h.join(".config")))
+                    .unwrap_or_default()
+                    .join("multirust")
+            }
+        });
+        Self { root }
+    }
+    pub fn sub(&self, name: &str) -> PathBuf {
+        self.root.join(name)
+    }
+}
+
+/// Écrit d'abord à côté puis renomme : une coupure n'abîme jamais l'ancien fichier.
+pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    // Sur le disque avant de renommer, sinon une coupure peut laisser un fichier vide.
+    let mut f = std::fs::File::create(&tmp)?;
+    std::io::Write::write_all(&mut f, data)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, path)
+}
+
+#[derive(Default)]
+struct Layer {
+    path: PathBuf,
+    values: BTreeMap<String, Value>,
+    /// Modifié depuis le dernier enregistrement.
+    changed: bool,
+}
+
+impl Layer {
+    /// Un fichier illisible ne doit pas empêcher de jouer : on le met de côté et on prévient.
+    fn load(path: PathBuf, warnings: &mut Vec<String>) -> Result<Self, String> {
+        let mut values = BTreeMap::new();
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                match text.trim_start_matches('\u{feff}').parse::<toml::Table>() {
+                    Ok(table) => flatten("", &table, &mut values),
+                    Err(e) => {
+                        let mut aside = path.as_os_str().to_owned();
+                        aside.push(".abime");
+                        let kept = std::fs::copy(&path, &aside).is_ok();
+                        let line = e.to_string().lines().next().unwrap_or_default().to_string();
+                        warnings.push(format!("Réglages ignorés, fichier abîmé : {} ({line}){}", path.display(),
+                            if kept { ". Une copie est gardée à côté." } else { "" }));
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            // Texte qui n'est pas de l'UTF-8.
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                warnings.push(format!("Réglages ignorés, fichier abîmé : {}", path.display()));
+            }
+            Err(e) => return Err(format!("{} : {e}", path.display())),
+        }
+        Ok(Self { path, values, changed: false })
+    }
+
+    fn save(&mut self) -> Result<(), String> {
+        let mut root = toml::Table::new();
+        for (k, v) in &self.values {
+            let v = match v {
+                Value::Bool(b) => toml::Value::Boolean(*b),
+                Value::Int(i) => toml::Value::Integer(*i),
+                Value::Float(f) => toml::Value::Float(*f),
+                Value::Text(t) => toml::Value::String(t.clone()),
+            };
+            let (section, name) = k.split_once('.').unwrap_or(("divers", k));
+            if let toml::Value::Table(t) = root.entry(section).or_insert_with(|| toml::Table::new().into()) {
+                t.insert(name.into(), v);
+            }
+        }
+        write_atomic(&self.path, root.to_string().as_bytes()).map_err(|e| format!("{} : {e}", self.path.display()))?;
+        self.changed = false;
+        Ok(())
+    }
+}
+
+fn flatten(prefix: &str, t: &toml::Table, out: &mut BTreeMap<String, Value>) {
+    for (k, v) in t {
+        let key = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+        let v = match v {
+            toml::Value::Table(t) => {
+                flatten(&key, t, out);
+                continue;
+            }
+            toml::Value::Boolean(b) => Value::Bool(*b),
+            toml::Value::Integer(i) => Value::Int(*i),
+            toml::Value::Float(f) => Value::Float(*f),
+            toml::Value::String(s) => Value::Text(s.clone()),
+            _ => continue,
+        };
+        out.insert(key, v);
+    }
+}
+
+pub struct Config {
+    dirs_root: PathBuf,
+    layers: [Layer; 3],
+    /// Profil choisi au lancement ou dans le menu : passe avant les trois niveaux.
+    profile: Option<(String, Layer)>,
+    /// Valeurs passées en ligne de commande : prioritaires, jamais enregistrées.
+    pub forced: BTreeMap<String, Value>,
+    pub defs: Vec<&'static SettingDef>,
+    /// À montrer à l'utilisateur.
+    pub warnings: Vec<String>,
+}
+
+impl Config {
+    pub fn load(dirs: &Dirs) -> Result<Self, String> {
+        let mut warnings = vec![];
+        Ok(Self {
+            dirs_root: dirs.root.clone(),
+            layers: [Layer::load(dirs.root.join("config.toml"), &mut warnings)?, Layer::default(), Layer::default()],
+            profile: None,
+            forced: BTreeMap::new(),
+            defs: crate::options::OPTIONS.iter().collect(),
+            warnings,
+        })
+    }
+
+    pub fn open_game(&mut self, system: &str, game: &str, core: &'static [SettingDef]) -> Result<(), String> {
+        self.flush()?;
+        let w = &mut self.warnings;
+        self.layers[1] = Layer::load(self.dirs_root.join("systems").join(format!("{system}.toml")), w)?;
+        self.layers[2] = Layer::load(self.dirs_root.join("games").join(system).join(format!("{game}.toml")), w)?;
+        self.defs = crate::options::OPTIONS.iter().chain(core).collect();
+        Ok(())
+    }
+
+    pub fn def(&self, key: &str) -> Option<&'static SettingDef> {
+        self.defs.iter().copied().find(|d| d.key == key)
+    }
+
+    pub fn has_scope(&self, s: Scope) -> bool {
+        !self.layers[s as usize].path.as_os_str().is_empty()
+    }
+
+    /// Valeurs vues depuis un niveau : les niveaux plus précis sont ignorés.
+    pub fn view(&self, scope: Scope) -> Settings {
+        let mut out = Settings(self.defs.iter().map(|d| (d.key.to_string(), d.default())).collect());
+        for l in &self.layers[..=scope as usize] {
+            self.merge(&mut out, &l.values);
+        }
+        out
+    }
+
+    pub fn effective(&self) -> Settings {
+        let mut out = self.view(Scope::Game);
+        if let Some((_, l)) = &self.profile {
+            self.merge(&mut out, &l.values);
+        }
+        self.merge(&mut out, &self.forced);
+        out
+    }
+
+    fn merge(&self, out: &mut Settings, values: &BTreeMap<String, Value>) {
+        // Changer de shader à un niveau annule les réglages du shader précédent.
+        if values.contains_key("shader.preset") {
+            out.0.retain(|k, _| !k.starts_with(SHADER_PARAM));
+        }
+        for (k, v) in values {
+            if let Some(v) = self.def(k).and_then(|d| d.sanitize(v)) {
+                out.0.insert(k.clone(), v);
+            } else if k.starts_with(SHADER_PARAM) {
+                out.0.insert(k.clone(), v.clone());
+            }
+        }
+    }
+
+    pub fn is_set(&self, scope: Scope, key: &str) -> bool {
+        self.layers[scope as usize].values.contains_key(key)
+    }
+
+    fn profile_path(&self, name: &str) -> Result<PathBuf, String> {
+        // Le nom peut venir d'un frontend : il ne doit pas sortir du dossier.
+        let bad = |c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c);
+        if name.trim().is_empty() || name.starts_with('.') || name.contains(bad) {
+            return Err(format!("nom de profil refusé : {name}"));
+        }
+        Ok(self.dirs_root.join("profiles").join(format!("{name}.toml")))
+    }
+
+    pub fn profiles(&self) -> Vec<String> {
+        let mut v: Vec<_> = std::fs::read_dir(self.dirs_root.join("profiles")).into_iter().flatten().flatten()
+            .map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "toml"))
+            .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned())).collect();
+        v.sort();
+        v
+    }
+    pub fn profile(&self) -> Option<&str> {
+        self.profile.as_ref().map(|p| p.0.as_str())
+    }
+    pub fn use_profile(&mut self, name: Option<&str>) -> Result<(), String> {
+        self.profile = None;
+        if let Some(n) = name {
+            let path = self.profile_path(n)?;
+            if !path.exists() {
+                return Err(format!("profil introuvable : {n}"));
+            }
+            self.profile = Some((n.into(), Layer::load(path, &mut self.warnings)?));
+        }
+        Ok(())
+    }
+
+    /// Enregistre tout ce qui diffère des valeurs d'origine ou des autres niveaux,
+    /// puis utilise ce profil : il redonne exactement les réglages en cours.
+    pub fn save_profile(&mut self, name: &str) -> Result<(), String> {
+        let below = self.view(Scope::Game);
+        let values = self.effective().0.into_iter()
+            .filter(|(k, v)| self.def(k).is_none_or(|d| d.default() != *v) || below.0.get(k) != Some(v)).collect();
+        let mut l = Layer { path: self.profile_path(name)?, values, changed: true };
+        l.save()?;
+        self.profile = Some((name.into(), l));
+        Ok(())
+    }
+
+    /// Un choix fait dans le menu l'emporte, pour cette partie, sur le lancement.
+    pub fn release(&mut self, key: &str) {
+        self.forced.remove(key);
+        if let Some((_, l)) = &mut self.profile {
+            l.values.remove(key);
+        }
+    }
+
+    /// `None` retire le réglage de ce niveau : il reprend la valeur du niveau supérieur.
+    pub fn set(&mut self, scope: Scope, key: &str, value: Option<Value>) -> Result<(), String> {
+        let l = &mut self.layers[scope as usize];
+        if key == "shader.preset" {
+            l.values.retain(|k, _| !k.starts_with(SHADER_PARAM));
+        }
+        match value {
+            Some(v) => l.values.insert(key.into(), v),
+            None => l.values.remove(key),
+        };
+        l.changed = true;
+        Ok(())
+    }
+
+    /// Enregistre ce qui a changé. Pas à chaque `set` : un curseur en envoie des dizaines par seconde.
+    pub fn flush(&mut self) -> Result<(), String> {
+        self.layers.iter_mut().filter(|l| l.changed).try_for_each(|l| l.save())
+    }
+
+    /// `clé=valeur` venu de la ligne de commande.
+    pub fn force(&mut self, text: &str) -> Result<(), String> {
+        let (k, v) = text.split_once('=').ok_or(format!("attendu clé=valeur : {text}"))?;
+        let parsed = v.parse::<bool>().map(Value::Bool)
+            .or_else(|_| v.parse::<i64>().map(Value::Int))
+            .or_else(|_| v.parse::<f64>().map(Value::Float))
+            .unwrap_or_else(|_| Value::Text(v.into()));
+        // Un texte peut ressembler à un nombre : la définition tranche.
+        let text = Value::Text(v.into());
+        let v = match self.def(k) {
+            Some(d) => d.sanitize(&parsed).or_else(|| d.sanitize(&text)).ok_or(format!("valeur refusée pour {k} : {v}"))?,
+            None if k.starts_with(SHADER_PARAM) => parsed,
+            None => return Err(format!("réglage inconnu : {k}")),
+        };
+        self.forced.insert(k.into(), v);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layers_override_and_reload() {
+        let root = std::env::temp_dir().join(format!("multirust-test-{}", std::process::id()));
+        let dirs = Dirs { root: root.clone() };
+        let core = systems::all().next().unwrap().info.settings;
+        let open = || {
+            let mut c = Config::load(&dirs).unwrap();
+            c.open_game("gb", "Jeu", core).unwrap();
+            c
+        };
+        let mut c = open();
+        c.set(Scope::Global, "shader.preset", Some(Value::Text("a.slangp".into()))).unwrap();
+        c.set(Scope::Global, "shader.param.X", Some(Value::Float(2.0))).unwrap();
+        c.set(Scope::System, "audio.volume", Some(Value::Int(50))).unwrap();
+        c.set(Scope::Game, "audio.volume", Some(Value::Int(9999))).unwrap();
+        c.flush().unwrap();
+        let mut c = open();
+        let e = c.effective();
+        assert_eq!((e.int("audio.volume"), e.float("shader.param.X")), (200, 2.0));
+        assert_eq!(c.view(Scope::System).int("audio.volume"), 50);
+        c.set(Scope::Game, "audio.volume", None).unwrap();
+        c.set(Scope::Game, "shader.preset", Some(Value::Text("b.slangp".into()))).unwrap();
+        c.flush().unwrap();
+        let e = open().effective();
+        assert_eq!((e.int("audio.volume"), e.0.contains_key("shader.param.X")), (50, false));
+        assert!(c.force("gb.palette=rien").is_err() && c.force("gb.palette=grey").is_ok());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn profile_sits_between_menu_and_command_line() {
+        let root = std::env::temp_dir().join(format!("multirust-profile-{}", std::process::id()));
+        let dirs = Dirs { root: root.clone() };
+        let mut c = Config::load(&dirs).unwrap();
+        c.set(Scope::Global, "audio.volume", Some(Value::Int(30))).unwrap();
+        c.set(Scope::Global, "video.scale", Some(Value::Text("integer".into()))).unwrap();
+        c.save_profile("Salon").unwrap();
+        c.set(Scope::Global, "audio.volume", Some(Value::Int(70))).unwrap();
+        // Remettre une valeur d'origine dans un profil doit aussi se retenir.
+        c.force("video.scale=fit").unwrap();
+        c.save_profile("Bureau").unwrap();
+        c.forced.clear();
+        assert_eq!(c.effective().text("video.scale"), "fit");
+        c.flush().unwrap();
+
+        let mut c = Config::load(&dirs).unwrap();
+        assert_eq!(c.profiles(), ["Bureau", "Salon"]);
+        assert_eq!(c.effective().int("audio.volume"), 70);
+        c.use_profile(Some("Salon")).unwrap();
+        assert_eq!(c.effective().int("audio.volume"), 30);
+        c.force("audio.volume=55").unwrap();
+        assert_eq!((c.effective().int("audio.volume"), c.effective().text("video.scale")), (55, "integer"));
+        c.release("audio.volume");
+        assert_eq!(c.effective().int("audio.volume"), 70);
+        for bad in ["../config", "", "a/b", "absent"] {
+            assert!(c.use_profile(Some(bad)).is_err());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn damaged_file_is_kept_aside() {
+        let root = std::env::temp_dir().join(format!("multirust-abime-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let dirs = Dirs { root: root.clone() };
+        // Un fichier retouché dans le Bloc-notes peut commencer par une marque invisible.
+        std::fs::write(root.join("config.toml"), "\u{feff}[audio]\nvolume = 30\n").unwrap();
+        assert_eq!(Config::load(&dirs).unwrap().effective().int("audio.volume"), 30);
+        std::fs::write(root.join("config.toml"), "[audio\nvolume = 30").unwrap();
+        let mut c = Config::load(&dirs).unwrap();
+        assert_eq!((c.warnings.len(), c.effective().int("audio.volume")), (1, 100));
+        c.set(Scope::Global, "audio.volume", Some(Value::Int(40))).unwrap();
+        c.flush().unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("config.toml.abime")).unwrap(), "[audio\nvolume = 30");
+        assert_eq!(Config::load(&dirs).unwrap().effective().int("audio.volume"), 40);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

@@ -1,0 +1,9 @@
+[package]
+name = "systems"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+emu-core.workspace = true
+sys-gb.workspace = true
+sys-sms.workspace = true

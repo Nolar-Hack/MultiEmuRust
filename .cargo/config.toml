@@ -1,0 +1,4 @@
+# Le compilateur de shaders (glslang) est en C++ : on lie sa bibliothèque
+# standard dans l'exécutable au lieu de livrer une DLL. Voir crates/app/build.rs.
+[env]
+CXXSTDLIB_x86_64_pc_windows_gnu = "static:-bundle=stdc++"

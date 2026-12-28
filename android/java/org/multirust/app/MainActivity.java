@@ -1,0 +1,276 @@
+package org.multirust.app;
+
+import android.app.AlertDialog;
+import android.app.NativeActivity;
+import android.content.Intent;
+import android.database.Cursor;
+import android.hardware.input.InputManager;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.widget.EditText;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+
+/**
+ * Fenêtre Android de MultiRust. L'émulateur est en Rust ; ici, seulement ce
+ * qu'Android ne donne qu'à Java : manettes, extras d'un frontend, fichiers.
+ */
+public class MainActivity extends NativeActivity implements InputManager.InputDeviceListener {
+    static { System.loadLibrary("multirust"); }
+
+    private static final char SEP = '\u001f';
+    private static final int PICK = 1;
+    /** Même ordre que dans `android.rs`. */
+    private static final int[] AXES = {
+        MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ,
+        MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y,
+    };
+    private String pickFolder = "import";
+    /** Vrai dès que ce processus a servi à une fenêtre. */
+    private static boolean used;
+    private static boolean restarting;
+
+    private static native void send(String message);
+
+    private static void send(Object... parts) {
+        StringBuilder b = new StringBuilder();
+        for (Object p : parts) {
+            if (b.length() > 0) b.append(SEP);
+            b.append(p);
+        }
+        send(b.toString());
+    }
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        if (used) {
+            restarting = true;
+            Intent next = new Intent(getIntent()).setClass(this, MainActivity.class)
+                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | getIntent().getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(new Intent(this, RestartActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("pid", android.os.Process.myPid()).putExtra("next", next));
+            finish();
+            return;
+        }
+        used = true;
+        // Sans file d'entrée native, Android livre tout aux méthodes dispatch ci-dessous.
+        getWindow().takeInputQueue(null);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getSystemService(InputManager.class).registerInputDeviceListener(this, null);
+        // Après une recréation par Android, l'ancienne demande ne doit pas relancer le jeu.
+        if (state == null) launch(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        launch(i);
+    }
+
+    @Override protected void onDestroy() {
+        getSystemService(InputManager.class).unregisterInputDeviceListener(this);
+        super.onDestroy();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (!focused) return;
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) {
+                c.hide(WindowInsets.Type.systemBars());
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+    }
+
+    // --- Lancement par un frontend ---
+
+    /** Le jeu vient de l'adresse de l'intent ou de l'extra `rom` ; les autres extras sont des options. */
+    private void launch(Intent i) {
+        if (i == null) return;
+        StringBuilder m = new StringBuilder("launch");
+        String rom = i.getDataString();
+        Bundle extras = i.getExtras();
+        if (extras != null) {
+            for (String key : extras.keySet()) {
+                Object v = extras.get(key);
+                if (v == null) continue;
+                if (key.equals("rom")) rom = v.toString();
+                else m.append(SEP).append(key).append(SEP).append(v);
+            }
+        }
+        if (rom == null || rom.isEmpty()) {
+            send(m.toString());
+            return;
+        }
+        final String source = rom;
+        new Thread(() -> {
+            try {
+                send(m.append(SEP).append("rom").append(SEP).append(open(source, "rom")).toString());
+            } catch (Exception e) {
+                send("error", "Jeu illisible : " + source + " (" + e.getMessage() + ")");
+            }
+        }).start();
+    }
+
+    /** Rend un vrai fichier : une adresse content:// est d'abord recopiée chez nous. */
+    private String open(String source, String folder) throws Exception {
+        Uri uri = source.startsWith("/") ? Uri.fromFile(new File(source)) : Uri.parse(source);
+        if ("file".equals(uri.getScheme())) {
+            File f = new File(uri.getPath());
+            new FileInputStream(f).close();
+            return f.getPath();
+        }
+        String name = null;
+        try (Cursor c = getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (c != null && c.moveToFirst()) name = c.getString(0);
+        } catch (RuntimeException e) {
+            // Certains fournisseurs ne donnent pas de nom : l'adresse le contient souvent.
+        }
+        if (name == null || name.isEmpty()) name = uri.getLastPathSegment();
+        name = new File(name == null ? "jeu" : name).getName();
+        boolean rom = folder.equals("rom");
+        File dir = rom ? new File(getCacheDir(), "rom") : new File(getExternalFilesDir(null), folder);
+        // Un seul jeu à la fois dans le cache.
+        File[] old = rom ? dir.listFiles() : null;
+        if (old != null) for (File f : old) f.delete();
+        dir.mkdirs();
+        File out = new File(dir, name);
+        try (InputStream in = getContentResolver().openInputStream(uri); OutputStream o = new FileOutputStream(out)) {
+            if (in == null) throw new java.io.IOException("fichier vide");
+            byte[] b = new byte[1 << 16];
+            for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
+        }
+        return out.getPath();
+    }
+
+    // --- Demandes de Rust ---
+
+    /** Appelée depuis le fil de l'émulateur. */
+    public void ask(String command, String arg) {
+        runOnUiThread(() -> {
+            switch (command) {
+                case "pick": pick(arg); break;
+                case "text": write(arg); break;
+                case "quit": finishAndRemoveTask(); exit(); break;
+                case "fail":
+                    new AlertDialog.Builder(this).setTitle("MultiRust").setMessage(arg)
+                        .setOnDismissListener(d -> { finishAndRemoveTask(); exit(); })
+                        .setPositiveButton(android.R.string.ok, null).show();
+                    break;
+            }
+        });
+    }
+
+    /** La boucle de Rust ne peut servir qu'une fois par processus : le suivant doit être neuf. */
+    private void exit() {
+        // Le relais s'en charge, une fois la nouvelle fenêtre prête à partir.
+        if (!restarting) getWindow().getDecorView().postDelayed(() -> System.exit(0), 300);
+    }
+
+    private void pick(String folder) {
+        pickFolder = folder;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        try {
+            startActivityForResult(i, PICK);
+        } catch (android.content.ActivityNotFoundException e) {
+            send("error", "Aucun sélecteur de fichiers sur cet appareil");
+        }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request != PICK) return;
+        Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
+        if (uri == null) {
+            send("file", "");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                send("file", open(uri.toString(), pickFolder));
+            } catch (Exception e) {
+                send("file", "");
+                send("error", "Fichier illisible : " + e.getMessage());
+            }
+        }).start();
+    }
+
+    private void write(String text) {
+        EditText e = new EditText(this);
+        e.setText(text);
+        e.setSingleLine();
+        new AlertDialog.Builder(this).setView(e)
+            .setPositiveButton(android.R.string.ok, (d, w) -> send("text", e.getText().toString().replace(SEP, ' ')))
+            .setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    // --- Manettes, clavier, écran tactile ---
+
+    private static boolean isPad(android.view.InputEvent e) {
+        return e.isFromSource(InputDevice.SOURCE_GAMEPAD) || e.isFromSource(InputDevice.SOURCE_JOYSTICK);
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        int code = e.getKeyCode();
+        boolean cross = code >= KeyEvent.KEYCODE_DPAD_UP && code <= KeyEvent.KEYCODE_DPAD_RIGHT;
+        boolean pad = KeyEvent.isGamepadButton(code) || cross && isPad(e);
+        // Le volume et les touches du système restent à Android.
+        if (!pad && e.isSystem() && code != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e);
+        if (e.getAction() != KeyEvent.ACTION_MULTIPLE && e.getRepeatCount() == 0) {
+            int down = e.getAction() == KeyEvent.ACTION_DOWN ? 1 : 0;
+            if (pad) send("button", e.getDeviceId() & 0xFFFF, code, down);
+            else send("key", code, down);
+        }
+        return true;
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
+        if (!e.isFromSource(InputDevice.SOURCE_JOYSTICK)) return super.dispatchGenericMotionEvent(e);
+        StringBuilder b = new StringBuilder("axes").append(SEP).append(e.getDeviceId() & 0xFFFF);
+        for (int a : AXES) b.append(SEP).append(e.getAxisValue(a));
+        // Selon la manette, les gâchettes ont un nom ou l'autre.
+        b.append(SEP).append(Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)));
+        b.append(SEP).append(Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS)));
+        send(b.toString());
+        return true;
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        int i = e.getActionIndex();
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN: touch(e, i, 'd'); break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP: touch(e, i, 'u'); break;
+            case MotionEvent.ACTION_MOVE: for (int k = 0; k < e.getPointerCount(); k++) touch(e, k, 'm'); break;
+            case MotionEvent.ACTION_CANCEL: for (int k = 0; k < e.getPointerCount(); k++) touch(e, k, 'c'); break;
+        }
+        return true;
+    }
+
+    private static void touch(MotionEvent e, int i, char phase) {
+        send("touch", e.getPointerId(i), phase, e.getX(i), e.getY(i));
+    }
+
+    @Override public void onInputDeviceRemoved(int id) { send("unplugged", id & 0xFFFF); }
+    @Override public void onInputDeviceAdded(int id) {}
+    @Override public void onInputDeviceChanged(int id) {}
+}

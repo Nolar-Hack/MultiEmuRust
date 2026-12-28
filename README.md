@@ -1,0 +1,94 @@
+# MultiRust
+
+Émulateur multi-consoles en Rust, à base commune : mêmes réglages, sauvegardes,
+shaders et bordures pour toutes les consoles.
+
+| Console | État |
+|---|---|
+| Game Boy, Game Boy Color | jouable |
+| Master System, Game Gear | jouable, avec son FM, pistolet et molette |
+| NES, Mega Drive, SNES, GBA | à venir |
+
+## Lancer
+
+    multirust jeu.gb
+    multirust --system gbc --fullscreen --shader.preset=crt/crt-royale.slangp jeu.zip
+    multirust --profile Salon --state auto jeu.sms
+
+Tout réglage du menu est aussi une option de lancement, sous la forme
+`--clé=valeur`. `--list-settings sms` les donne tous, avec les valeurs possibles.
+Échap (ou le bouton central de la manette) ouvre le menu. On peut aussi déposer
+un jeu sur la fenêtre.
+
+Les touches sont repérées par leur position sur un clavier QWERTY : sur un
+clavier AZERTY, « KeyZ » est la touche W.
+
+## Depuis un frontend
+
+Un **profil** est un ensemble complet de réglages, enregistré depuis la page
+« Profils » du menu, qui montre aussi la commande de lancement du jeu en cours.
+Du moins au plus prioritaire : tous les jeux, console, jeu, profil, options de lancement.
+
+| Option | Effet |
+|---|---|
+| `--profile NOM` | applique un profil |
+| `--state 0` à `9`, ou `auto` | reprend un état dès le lancement |
+| `--clé=valeur` | change un réglage pour cette partie |
+| `--set "clé=valeur;clé=valeur"` | plusieurs réglages en un seul champ |
+
+### Sur Android
+
+`dist/multirust.apk` s'installe comme toute application. Un frontend ouvre
+`org.multirust.app/.MainActivity`, avec le jeu en adresse de l'intent ou dans
+l'extra `rom`. Les options ci-dessus deviennent des extras, sans les tirets :
+`profile`, `state`, `set`, ou directement `gb.palette`.
+
+Le dossier `frontends/` contient un fichier par console, au format de Daijishō.
+Dans Cocoon : Settings → Library & data → Platforms → Custom players, puis Select
+pour importer. Chaque fichier ajoute « MultiRust » et une variante avec shader ;
+on choisit ensuite l'une d'elles dans « Default player » de la console.
+
+Pour une autre variante, ajouter une ligne `-e clé valeur` aux arguments de
+lancement d'une entrée, par exemple `-e profile Salon`.
+
+Commande équivalente, pour essayer sans frontend :
+
+    adb shell am start -n org.multirust.app/.MainActivity --es rom /chemin/jeu.gb --es gb.palette pocket
+
+Le bouton « retour » ouvre le menu. Les commandes à l'écran suivent
+`touch.controls` (`auto`, `on`, `off`), `touch.size` et `touch.opacity`.
+
+## Dossiers
+
+Avec un fichier `portable.txt` à côté de l'exécutable, tout reste dans ce dossier ;
+sinon les données vont dans le dossier de l'utilisateur. Sur Android :
+`Android/data/org.multirust.app/files`, que la désinstallation efface.
+
+- `config.toml` : réglages pour tous les jeux ; ceux d'une console ou d'un jeu les remplacent
+- `profiles/` : profils enregistrés
+- `shaders/` : contenu de [slang-shaders](https://github.com/libretro/slang-shaders)
+- `plantage.txt` : détails du dernier plantage, à joindre si on signale un problème
+- `bezels/<console>.png` ou `bezels/<console>/<jeu>.png` : bordure à zone transparente
+
+## Compiler
+
+    cargo build --release --target x86_64-pc-windows-gnu -p multirust   # depuis Linux, avec MinGW
+    cargo test -p emu-core -p sys-gb -p sys-sms -p snd-ym2413
+    cargo run --release -p sys-gb --example suite -- DOSSIER_DE_TESTS dmg
+    cargo run --release -p cpu-z80 --example zex -- zexall.cim
+    cargo run --release -p gallery -- DOSSIER_DE_JEUX planche.png        # essaie tous les jeux d'un dossier
+    EPREUVE=1 cargo run --release -p gallery -- DOSSIER_DE_JEUX planche.png   # les malmène : touches et états au hasard
+    android/build.sh      # APK ; demande JAVA_HOME et ANDROID_HOME, avec le NDK
+
+## Organisation
+
+- `crates/emu-core` : ce que partagent les consoles (trait `Core`, réglages, états, son)
+- `crates/cpu-*`, `crates/sys-*` : processeurs et consoles, sans accès au système ni aux fichiers
+- `crates/systems` : liste des consoles
+- `crates/app` : fenêtre, menu, vidéo, son, manettes
+- `crates/android`, `android/` : enveloppe Android
+
+Une console déclare ses réglages ; le menu, la ligne de commande et la
+configuration en découlent.
+
+Voir [THIRD-PARTY.md](THIRD-PARTY.md) pour l'origine du code.

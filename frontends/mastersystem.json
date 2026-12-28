@@ -1,0 +1,42 @@
+{
+  "databaseVersion": 14,
+  "revisionNumber": 1,
+  "platform": {
+    "name": "Master System",
+    "uniqueId": "mastersystem",
+    "shortname": "mastersystem",
+    "description": null,
+    "acceptedFilenameRegex": "^(.*)\\.(?:sms|ms|zip)$",
+    "scraperSourceList": [],
+    "boxArtAspectRatioId": 0,
+    "useCustomBoxArtAspectRatio": false,
+    "customBoxArtAspectRatio": null,
+    "screenAspectRatioId": 0,
+    "useCustomScreenAspectRatio": false,
+    "customScreenAspectRatio": null,
+    "retroAchievementsAlias": null,
+    "extra": ""
+  },
+  "playerList": [
+    {
+      "name": "MultiRust",
+      "uniqueId": "mastersystem.org.multirust.app",
+      "description": "MultiRust, avec ses propres réglages",
+      "acceptedFilenameRegex": "^(.*)\\.(?:sms|ms|zip)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    },
+    {
+      "name": "MultiRust (CRT)",
+      "uniqueId": "mastersystem.org.multirust.app.crt",
+      "description": "MultiRust avec un shader CRT",
+      "acceptedFilenameRegex": "^(.*)\\.(?:sms|ms|zip)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e shader.preset crt/crt-guest-advanced.slangp\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    }
+  ]
+}
