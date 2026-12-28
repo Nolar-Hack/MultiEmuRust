@@ -1,0 +1,442 @@
+//! Ce qui est commun aux deux écrans : polices, couleurs, icônes, et le
+//! passage d'egui à la carte graphique.
+
+pub mod dash;
+pub mod menu;
+pub mod presets;
+
+use crate::video::Gpu;
+use egui::{Align2, Color32, CornerRadius, Event, FontFamily, FontId, Pos2, Rect, Ui, Vec2, pos2, vec2};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+pub enum TextFor { Profile, Search }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum BrowseFor { Game, Setting(&'static str) }
+
+/// Ce que l'interface demande à l'application.
+pub enum Action {
+    Browse(&'static [&'static str], BrowseFor),
+    Resume,
+    Menu,
+    Reset,
+    Save(u32),
+    Load(u32),
+    Erase(u32),
+    Slot(u32),
+    Set(crate::config::Scope, String, Option<emu_core::Value>),
+    Profile(Option<String>),
+    SaveProfile(String),
+    EraseProfile(String),
+    Pause,
+    Fast,
+    /// Tant que le bouton reste tenu.
+    Rewind,
+    Capture,
+    Order(companion::Order),
+    /// Oublie la carte assemblée jusqu'ici.
+    ForgetMap,
+    Favorite(String),
+    Copy(String),
+    Quit,
+    /// Android : saisie dans une boîte du système, avec son clavier.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    AskText(TextFor, String),
+}
+
+pub mod icon {
+    pub const PAD: &str = "\u{e26e}";
+    pub const STATES: &str = "\u{e466}";
+    pub const SCREEN: &str = "\u{e32e}";
+    pub const BRUSH: &str = "\u{e6f0}";
+    pub const FRAME: &str = "\u{e626}";
+    pub const SOUND: &str = "\u{e44a}";
+    pub const CHIP: &str = "\u{e610}";
+    pub const KEYS: &str = "\u{e2d8}";
+    pub const TABLET: &str = "\u{e1e6}";
+    pub const GEAR: &str = "\u{e270}";
+    pub const USER: &str = "\u{e4c4}";
+    pub const PLAY: &str = "\u{e3d0}";
+    pub const PAUSE: &str = "\u{e39e}";
+    pub const FAST: &str = "\u{e6a6}";
+    pub const BACK: &str = "\u{e6a8}";
+    pub const CAMERA: &str = "\u{e10e}";
+    pub const RESET: &str = "\u{e038}";
+    pub const FOLDER: &str = "\u{e256}";
+    pub const QUIT: &str = "\u{e42a}";
+    pub const SAVE: &str = "\u{e248}";
+    pub const LOAD: &str = "\u{e20c}";
+    pub const TRASH: &str = "\u{e4a6}";
+    pub const STAR: &str = "\u{e46a}";
+    pub const SEARCH: &str = "\u{e30c}";
+    pub const SLIDERS: &str = "\u{e432}";
+    pub const RIGHT: &str = "\u{e13a}";
+    pub const LEFT: &str = "\u{e138}";
+    pub const CHECK: &str = "\u{e182}";
+    pub const CROSS: &str = "\u{e4f6}";
+    pub const MAP: &str = "\u{e31a}";
+    pub const TEAM: &str = "\u{e68e}";
+    pub const SWORD: &str = "\u{e5ba}";
+    pub const BAG: &str = "\u{e922}";
+    pub const BOLT: &str = "\u{e2de}";
+    pub const INFO: &str = "\u{e2ce}";
+    pub const HEART: &str = "\u{e2a8}";
+    pub const MONEY: &str = "\u{e78e}";
+    pub const CLOCK: &str = "\u{e19a}";
+    pub const BADGE: &str = "\u{e320}";
+    pub const BOOK: &str = "\u{e0e6}";
+    pub const KEY: &str = "\u{e2d6}";
+    pub const PLACE: &str = "\u{e316}";
+    pub const FOCUS: &str = "\u{e1d6}";
+    pub const PLUS: &str = "\u{e3d4}";
+    pub const MINUS: &str = "\u{e32a}";
+    pub const WAND: &str = "\u{e6b6}";
+    pub const SUN: &str = "\u{e472}";
+    pub const MUTE: &str = "\u{e45a}";
+    pub const WARNING: &str = "\u{e4e0}";
+    pub const LIST: &str = "\u{e2f0}";
+    pub const RUN: &str = "\u{e730}";
+    pub const COPY: &str = "\u{e1ca}";
+}
+
+/// Couleurs de l'interface.
+#[derive(Clone, Copy)]
+pub struct Look {
+    pub accent: Color32,
+    pub panel: Color32,
+    pub card: Color32,
+    pub raised: Color32,
+    pub text: Color32,
+    pub dim: Color32,
+}
+pub const GOOD: Color32 = Color32::from_rgb(0x57, 0xD0, 0x8A);
+pub const WARN: Color32 = Color32::from_rgb(0xF2, 0xB8, 0x4B);
+pub const BAD: Color32 = Color32::from_rgb(0xF0, 0x5D, 0x5E);
+
+pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgba_premultiplied(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()), f(a.a(), b.a()))
+}
+
+impl Look {
+    pub fn new(s: &emu_core::Settings, system: Option<&str>) -> Self {
+        let accent = match s.text("ui.color") {
+            "auto" => match system {
+                Some("gb") => [0xA6, 0xCE, 0x4E],
+                Some("gbc") => [0xA8, 0x7C, 0xFF],
+                Some("sms") => [0xFF, 0x64, 0x5E],
+                Some("gg") => [0x35, 0xC9, 0xB8],
+                Some("md") => [0x4C, 0x9B, 0xFF],
+                Some("nes") => [0xF2, 0x5C, 0x5C],
+                _ => [0x7E, 0x8C, 0xFF],
+            },
+            "blue" => [0x4C, 0x9B, 0xFF],
+            "violet" => [0xA8, 0x7C, 0xFF],
+            "pink" => [0xFF, 0x6F, 0xB5],
+            "red" => [0xFF, 0x64, 0x5E],
+            "orange" => [0xFF, 0x9F, 0x45],
+            "yellow" => [0xF5, 0xCB, 0x4B],
+            "green" => [0x5F, 0xD0, 0x7A],
+            _ => [0x35, 0xC9, 0xB8],
+        };
+        let accent = Color32::from_rgb(accent[0], accent[1], accent[2]);
+        let c = |r, g, b| Color32::from_rgb(r, g, b);
+        let (panel, card, raised) = match s.text("ui.theme") {
+            "black" => (c(0, 0, 0), c(0x12, 0x12, 0x14), c(0x22, 0x22, 0x26)),
+            "light" => (c(0xF3, 0xF4, 0xF8), c(0xFF, 0xFF, 0xFF), c(0xE2, 0xE5, 0xEE)),
+            // Le fond prend une pointe de la couleur choisie.
+            _ => (mix(c(0x10, 0x12, 0x19), accent, 0.025), mix(c(0x1A, 0x1D, 0x27), accent, 0.04), mix(c(0x28, 0x2C, 0x3A), accent, 0.07)),
+        };
+        let light = s.text("ui.theme") == "light";
+        let accent = if light { mix(accent, c(0x20, 0x20, 0x38), 0.25) } else { accent };
+        let (text, dim) = if light { (c(0x1D, 0x20, 0x2B), c(0x62, 0x69, 0x7C)) } else { (c(0xEE, 0xF0, 0xF7), c(0x9C, 0xA3, 0xB8)) };
+        Self { accent, panel, card, raised, text, dim }
+    }
+
+    /// Texte lisible posé sur cette couleur.
+    pub fn over(&self, c: Color32) -> Color32 {
+        let l = c.r() as f32 * 0.3 + c.g() as f32 * 0.59 + c.b() as f32 * 0.11;
+        if l > 140.0 { Color32::from_rgb(0x14, 0x16, 0x1E) } else { Color32::WHITE }
+    }
+}
+
+pub fn title(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("title".into()))
+}
+pub fn bold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("bold".into()))
+}
+pub fn body(size: f32) -> FontId {
+    FontId::proportional(size)
+}
+pub fn icons(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("icon".into()))
+}
+
+fn fonts() -> egui::FontDefinitions {
+    use egui::epaint::text::VariationCoords;
+    let mut f = egui::FontDefinitions::default();
+    let mut add = |name: &str, bytes: &'static [u8], weight: Option<f32>| {
+        let mut d = egui::FontData::from_static(bytes);
+        if let Some(w) = weight {
+            d.tweak.coords = VariationCoords::new([(b"wght", w)]);
+        }
+        f.font_data.insert(name.into(), Arc::new(d));
+    };
+    let nunito = include_bytes!("../../assets/Nunito.ttf");
+    add("nunito", nunito, Some(560.0));
+    add("nunito-bold", nunito, Some(800.0));
+    add("outfit", include_bytes!("../../assets/Outfit.ttf"), Some(650.0));
+    add("phosphor", include_bytes!("../../assets/Phosphor-Fill.ttf"), None);
+    // Les polices d'origine prennent le relais pour les signes rares.
+    let rest = f.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    for (family, first) in [
+        (FontFamily::Proportional, "nunito"), (FontFamily::Name("bold".into()), "nunito-bold"),
+        (FontFamily::Name("title".into()), "outfit"), (FontFamily::Name("icon".into()), "phosphor"),
+    ] {
+        f.families.insert(family, std::iter::once(first.to_string()).chain(rest.iter().cloned()).collect());
+    }
+    f
+}
+
+/// Texte coupé d'un « … » s'il dépasse `width`. Rend sa largeur.
+#[allow(clippy::too_many_arguments)]
+pub fn label(p: &egui::Painter, at: Pos2, align: Align2, text: &str, font: FontId, color: Color32, width: f32) -> f32 {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
+    job.wrap = egui::text::TextWrapping { max_width: width.max(1.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    let g = p.layout_job(job);
+    let r = align.anchor_size(at, g.size());
+    let w = g.size().x;
+    p.galley(r.min, g, color);
+    w
+}
+
+/// Barre remplie de 0 à 1.
+pub fn bar(p: &egui::Painter, r: Rect, v: f32, back: Color32, fill: Color32) {
+    let round = r.height() / 2.0;
+    p.rect_filled(r, round, back);
+    if v > 0.0 {
+        let w = (r.width() * v.clamp(0.0, 1.0)).max(r.height());
+        p.rect_filled(Rect::from_min_size(r.min, vec2(w, r.height())), round, fill);
+    }
+}
+
+/// Bouton dessiné : fond, icône, texte. Rend vrai au clic.
+pub struct Tile<'a> { pub icon: &'a str, pub text: &'a str, pub on: bool, pub enabled: bool }
+
+pub fn tile(ui: &mut Ui, r: Rect, look: &Look, t: Tile) -> egui::Response {
+    let resp = ui.interact(r, ui.scope_id().with((t.icon, t.text)), if t.enabled { egui::Sense::click_and_drag() } else { egui::Sense::hover() });
+    let down = resp.is_pointer_button_down_on() && t.enabled;
+    let hot = ui.ctx().animate_bool_with_time(resp.id.with("bas"), down, 0.08);
+    let base = if t.on { look.accent } else { look.card };
+    let fill = mix(base, if t.on { Color32::WHITE } else { look.raised }, hot * if t.on { 0.2 } else { 1.0 });
+    let ink = if t.on { look.over(look.accent) } else if t.enabled { look.text } else { mix(look.dim, look.card, 0.55) };
+    let r = r.shrink(hot * 1.5);
+    let p = ui.painter();
+    p.rect_filled(r, 14.0, fill);
+    let big = (r.height() * 0.36).min(30.0);
+    let tint = if t.on || !t.enabled { ink } else { look.accent };
+    if t.text.is_empty() {
+        p.text(r.center(), Align2::CENTER_CENTER, t.icon, icons(big), tint);
+    } else if r.width() > r.height() * 1.9 {
+        p.text(pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER, t.icon, icons(big), tint);
+        label(p, pos2(r.left() + 22.0 + big, r.center().y), Align2::LEFT_CENTER, t.text, bold(14.0), ink, r.width() - big - 30.0);
+    } else {
+        p.text(r.center() - vec2(0.0, 10.0), Align2::CENTER_CENTER, t.icon, icons(big), tint);
+        label(p, pos2(r.center().x, r.bottom() - 11.0), Align2::CENTER_BOTTOM, t.text, bold(12.5), ink, r.width() - 10.0);
+    }
+    resp
+}
+
+/// Un écran dessiné par egui. Les entrées lui sont données en pixels.
+pub struct Canvas {
+    pub ctx: egui::Context,
+    renderer: egui_wgpu::Renderer,
+    events: Vec<Event>,
+    modifiers: egui::Modifiers,
+    pointer: Pos2,
+    /// Doigt qui tient lieu de souris.
+    finger: Option<u64>,
+    start: Instant,
+    scale: f32,
+}
+
+pub struct Drawn {
+    jobs: Vec<egui::ClippedPrimitive>,
+    size: egui_wgpu::ScreenDescriptor,
+    free: Vec<egui::TextureId>,
+}
+
+impl Canvas {
+    pub fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Self {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        ctx.all_styles_mut(|s| {
+            s.interaction.selectable_labels = false;
+            s.spacing.item_spacing = vec2(8.0, 6.0);
+            s.spacing.scroll = egui::style::ScrollStyle::floating();
+        });
+        Self {
+            ctx, renderer: egui_wgpu::Renderer::new(&gpu.device, format, Default::default()), events: vec![],
+            modifiers: Default::default(), pointer: Pos2::ZERO, finger: None, start: Instant::now(), scale: 1.0,
+        }
+    }
+
+    fn at(&self, x: f64, y: f64) -> Pos2 {
+        pos2(x as f32 / self.scale, y as f32 / self.scale)
+    }
+    pub fn moved(&mut self, x: f64, y: f64) {
+        self.pointer = self.at(x, y);
+        self.events.push(Event::PointerMoved(self.pointer));
+    }
+    pub fn gone(&mut self) {
+        self.events.push(Event::PointerGone);
+    }
+    pub fn button(&mut self, button: egui::PointerButton, pressed: bool) {
+        self.events.push(Event::PointerButton { pos: self.pointer, button, pressed, modifiers: self.modifiers });
+    }
+    pub fn wheel(&mut self, d: Vec2, lines: bool) {
+        let unit = if lines { egui::MouseWheelUnit::Line } else { egui::MouseWheelUnit::Point };
+        let delta = if lines { d } else { d / self.scale };
+        self.events.push(Event::MouseWheel {
+            unit, delta, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: self.modifiers,
+        });
+    }
+    /// Les gestes à deux doigts viennent des touchers ; le premier doigt sert aussi de souris.
+    pub fn touch(&mut self, id: u64, phase: egui::TouchPhase, x: f64, y: f64) {
+        use egui::TouchPhase as T;
+        let pos = self.at(x, y);
+        self.events.push(Event::Touch { device_id: egui::TouchDeviceId(0), id: egui::TouchId(id), phase, pos, force: None });
+        if self.finger.is_some_and(|f| f != id) {
+            return;
+        }
+        self.pointer = pos;
+        match phase {
+            T::Start => {
+                self.finger = Some(id);
+                self.events.push(Event::PointerMoved(pos));
+                self.button(egui::PointerButton::Primary, true);
+            }
+            T::Move => self.events.push(Event::PointerMoved(pos)),
+            T::End | T::Cancel => {
+                self.finger = None;
+                if phase == T::End {
+                    self.button(egui::PointerButton::Primary, false);
+                }
+                self.events.push(Event::PointerGone);
+            }
+        }
+    }
+    /// Frappe pour un champ de texte.
+    pub fn typed(&mut self, key: Option<egui::Key>, text: Option<&str>) {
+        if let Some(key) = key {
+            for pressed in [true, false] {
+                self.events.push(Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: self.modifiers });
+            }
+        }
+        if let Some(t) = text.filter(|t| !t.chars().any(char::is_control)) {
+            self.events.push(Event::Text(t.into()));
+        }
+    }
+
+    /// `scale` : pixels par point.
+    pub fn run(&mut self, gpu: &Gpu, size: (u32, u32), scale: f32, ui: impl FnMut(&mut Ui)) -> Drawn {
+        self.scale = scale;
+        let mut views = egui::ViewportIdMap::default();
+        views.insert(egui::ViewportId::ROOT, egui::ViewportInfo { native_pixels_per_point: Some(scale), ..Default::default() });
+        let input = egui::RawInput {
+            viewports: views,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(size.0 as f32, size.1 as f32) / scale)),
+            max_texture_side: Some(gpu.device.limits().max_texture_dimension_2d as usize),
+            time: Some(self.start.elapsed().as_secs_f64()),
+            events: std::mem::take(&mut self.events),
+            ..Default::default()
+        };
+        let mut full = self.ctx.run_ui(input, ui);
+        for (id, deltas) in &full.textures_delta.set {
+            for d in deltas {
+                self.renderer.update_texture(&gpu.device, &gpu.queue, *id, d);
+            }
+        }
+        let free = full.textures_delta.free.iter().copied().collect();
+        full.textures_delta.clear();
+        let k = full.pixels_per_point;
+        Drawn {
+            jobs: self.ctx.tessellate(full.shapes, k),
+            size: egui_wgpu::ScreenDescriptor { size_in_pixels: [size.0, size.1], pixels_per_point: k },
+            free,
+        }
+    }
+
+    pub fn paint(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, d: &Drawn, clear: Option<Color32>) -> Vec<wgpu::CommandBuffer> {
+        let cmds = self.renderer.update_buffers(&gpu.device, &gpu.queue, enc, &d.jobs, &d.size);
+        let load = match clear {
+            None => wgpu::LoadOp::Load,
+            Some(c) => {
+                let f = |v: u8| v as f64 / 255.0;
+                wgpu::LoadOp::Clear(wgpu::Color { r: f(c.r()), g: f(c.g()), b: f(c.b()), a: 1.0 })
+            }
+        };
+        let pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("interface"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
+            })],
+            ..Default::default()
+        });
+        self.renderer.render(&mut pass.forget_lifetime(), &d.jobs, &d.size);
+        cmds
+    }
+
+    /// À appeler une fois l'image envoyée, ou abandonnée.
+    pub fn finish(&mut self, d: Drawn) {
+        d.free.iter().for_each(|id| self.renderer.free_texture(id));
+    }
+}
+
+/// Images envoyées à la carte graphique, refaites quand leur version change.
+#[derive(Default)]
+pub struct Images(HashMap<String, (u64, egui::TextureHandle)>);
+
+impl Images {
+    pub fn get(&mut self, ctx: &egui::Context, name: &str, version: u64, sharp: bool, make: impl FnOnce() -> (usize, usize, Vec<u8>)) -> egui::TextureHandle {
+        if let Some((v, t)) = self.0.get(name) && *v == version {
+            return t.clone();
+        }
+        let (w, h, rgba) = make();
+        let img = egui::ColorImage::from_rgba_unmultiplied([w.max(1), h.max(1)], if w * h == 0 { &[0; 4] } else { &rgba });
+        let opt = if sharp { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR };
+        let t = ctx.load_texture(name, img, opt);
+        self.0.insert(name.into(), (version, t.clone()));
+        t
+    }
+    pub fn picture(&mut self, ctx: &egui::Context, name: &str, p: &Arc<companion::Picture>) -> egui::TextureHandle {
+        self.get(ctx, name, Arc::as_ptr(p) as u64, true, || (p.width, p.height, p.rgba.clone()))
+    }
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+/// Dessine une image entière dans `r`.
+pub fn picture(p: &egui::Painter, t: &egui::TextureHandle, r: Rect) {
+    p.image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+}
+
+/// La même, coins arrondis.
+pub fn picture_rounded(p: &egui::Painter, t: &egui::TextureHandle, r: Rect, uv: Rect, round: u8) {
+    p.add(egui::epaint::RectShape::filled(r, CornerRadius::same(round), Color32::WHITE).with_texture(t.id(), uv));
+}
+
+/// Il y a combien de temps, en mots.
+pub fn ago(seconds: u64) -> String {
+    match seconds {
+        0..60 => "à l'instant".into(),
+        60..3600 => format!("il y a {} min", seconds / 60),
+        3600..86400 => format!("il y a {} h", seconds / 3600),
+        86400..172800 => "hier".into(),
+        _ => format!("il y a {} jours", seconds / 86400),
+    }
+}

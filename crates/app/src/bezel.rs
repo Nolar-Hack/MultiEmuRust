@@ -15,20 +15,59 @@ pub struct Bezel {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Source { None, Builtin, File(PathBuf) }
+pub enum Source { None, Builtin(Style), File(PathBuf) }
+
+/// Aspect de la bordure dessinée.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Style { body: [f32; 3], lens: [f32; 3], led: Option<[f32; 3]>, wood: bool, size: f32 }
+
+impl Style {
+    fn new(s: &Settings, system: &str) -> Self {
+        let (mut body, mut lens, led) = palette(system);
+        let name = s.text("bezel.style");
+        match name {
+            "dark" => (body, lens) = ([0.085, 0.087, 0.095], [0.03, 0.03, 0.035]),
+            "light" => (body, lens) = ([0.86, 0.86, 0.85], [0.16, 0.16, 0.18]),
+            "wood" => (body, lens) = ([0.36, 0.20, 0.10], [0.05, 0.045, 0.04]),
+            "color" => (body, lens) = (s.color("bezel.color").map(|v| v as f32 / 255.0), [0.06, 0.06, 0.07]),
+            _ => {}
+        }
+        Self { body, lens, led: s.bool("bezel.led").then_some(led), wood: name == "wood", size: s.int("bezel.size") as f32 / 100.0 }
+    }
+}
 
 pub fn choose(s: &Settings, dir: &Path, system: &str, game: &str) -> Source {
     match s.text("bezel.mode") {
         "none" => Source::None,
-        "builtin" => Source::Builtin,
+        "builtin" => Source::Builtin(Style::new(s, system)),
         "file" if !s.text("bezel.file").is_empty() => Source::File(s.text("bezel.file").into()),
         "file" => Source::None,
         _ => [dir.join(system).join(format!("{game}.png")), dir.join(format!("{system}.png"))]
-            .into_iter().find(|p| p.exists()).map_or(Source::Builtin, Source::File),
+            .into_iter().find(|p| p.exists()).map_or_else(|| Source::Builtin(Style::new(s, system)), Source::File),
     }
 }
 
+/// Image annoncée par une bordure RetroArch, et l'emplacement de l'écran s'il est donné.
+fn overlay(path: &Path) -> Result<PathBuf, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("bordure {} : {e}", path.display()))?;
+    let get = |key: &str| text.lines().find_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        (k.trim() == key).then(|| v.split('#').next().unwrap_or("").trim().trim_matches('"').to_string())
+    });
+    // Une bordure RetroArch s'atteint par `input_overlay` depuis un fichier de réglages, ou directement.
+    let next = get("overlay0_overlay").or_else(|| get("input_overlay")).ok_or(format!("bordure {} : aucune image indiquée", path.display()))?;
+    Ok(path.parent().unwrap_or(Path::new("")).join(next.replace('\\', "/").trim_start_matches(":/")))
+}
+
 pub fn load(path: &Path) -> Result<Bezel, String> {
+    let cfg = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cfg"));
+    let mut path = path.to_path_buf();
+    for _ in 0..3 {
+        if cfg(&path) {
+            path = overlay(&path)?;
+        }
+    }
+    let path = path.as_path();
     let img = image::open(path).map_err(|e| format!("bezel {} : {e}", path.display()))?.to_rgba8();
     let (width, height) = img.dimensions();
     let rgba = img.into_raw();
@@ -75,10 +114,10 @@ fn rounded(px: f32, py: f32, r: Rect, radius: f32) -> f32 {
 }
 
 /// Dessine une coque sobre à la taille de la fenêtre, donc toujours nette.
-pub fn builtin(system: &str, width: u32, height: u32, aspect: f32) -> Bezel {
-    let (body, lens, led) = palette(system);
+pub fn builtin(st: &Style, width: u32, height: u32, aspect: f32) -> Bezel {
+    let Style { body, lens, led, wood, size } = st.clone();
     let (w, h) = (width as f32, height as f32);
-    let sh = (h * 0.84).min(w * 0.84 / aspect).floor();
+    let sh = (h * size).min(w * size / aspect).floor();
     let sw = (sh * aspect).floor();
     let hole = Rect { x: ((w - sw) / 2.0).floor(), y: ((h - sh) / 2.0).floor(), w: sw, h: sh };
     let u = sh / 100.0;
@@ -94,6 +133,12 @@ pub fn builtin(system: &str, width: u32, height: u32, aspect: f32) -> Bezel {
             let grain = ((x.wrapping_mul(374761393) ^ y.wrapping_mul(668265263)).wrapping_mul(1274126177) >> 24) as f32 / 255.0;
             let light = 1.06 - 0.16 * py / h + (grain - 0.5) * 0.012;
             let mut c: [f32; 3] = body.map(|v| v * light);
+            if wood {
+                // Veines : des lignes horizontales qui ondulent lentement.
+                let v = py / h * 26.0 + (px / h * 1.7).sin() * 0.9 + (px / h * 5.3 + py / h * 3.0).sin() * 0.25;
+                let ring = (v * 2.1).sin() * 0.5 + (v * 6.7 + 1.3).sin() * 0.25;
+                c = c.map(|k| k * (1.0 + 0.20 * ring));
+            }
             let d = rounded(px, py, frame, 5.0 * u);
             // Ombre et arête autour de l'entourage de l'écran.
             c = mix(c, [0.0; 3], (0.30 * (1.0 - d / (3.0 * u))).clamp(0.0, 0.30));
@@ -101,8 +146,10 @@ pub fn builtin(system: &str, width: u32, height: u32, aspect: f32) -> Bezel {
             let inner = rounded(px, py, grow(hole, 1.2 * u, 1.2 * u), 1.5 * u);
             c = mix(c, [0.01; 3], (0.5 - inner).clamp(0.0, 1.0));
             let ld = (px - lx).hypot(py - ly);
-            c = mix(c, led, (0.35 * (1.0 - ld / (3.5 * u))).clamp(0.0, 0.35));
-            c = mix(c, led.map(|v| (v * 1.1).min(1.0)), (1.1 * u - ld + 0.5).clamp(0.0, 1.0));
+            if let Some(led) = led {
+                c = mix(c, led, (0.35 * (1.0 - ld / (3.5 * u))).clamp(0.0, 0.35));
+                c = mix(c, led.map(|v| (v * 1.1).min(1.0)), (1.1 * u - ld + 0.5).clamp(0.0, 1.0));
+            }
             let a = (rounded(px, py, hole, 0.8 * u) + 0.5).clamp(0.0, 1.0);
             rgba.extend(c.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8));
             rgba.push((a * 255.0) as u8);
@@ -117,11 +164,26 @@ mod tests {
 
     #[test]
     fn hole_is_found_in_builtin() {
-        let b = builtin("gb", 640, 360, 10.0 / 9.0);
+        let s = Settings::with_defaults(crate::options::OPTIONS);
+        let b = builtin(&Style::new(&s, "gb"), 640, 360, 10.0 / 9.0);
         let h = find_hole(&b.rgba, 640, 360).unwrap();
         for (a, b) in [(h.x, b.hole.x), (h.y, b.hole.y), (h.w, b.hole.w), (h.h, b.hole.h)] {
             assert!((a - b).abs() <= 1.0, "{a} {b}");
         }
         assert!(find_hole(&vec![255; 64 * 64 * 4], 64, 64).is_none());
+    }
+
+    #[test]
+    fn retroarch_overlay_leads_to_its_image() {
+        let dir = std::env::temp_dir().join(format!("multirust-overlay-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("img")).unwrap();
+        let px: Vec<u8> = (0..64 * 48).flat_map(|i| [9, 9, 9, if (16..48).contains(&(i % 64)) && (8..40).contains(&(i / 64)) { 0 } else { 255 }]).collect();
+        image::save_buffer(dir.join("img/tele.png"), &px, 64, 48, image::ColorType::Rgba8).unwrap();
+        std::fs::write(dir.join("a.cfg"), "overlays = 1\noverlay0_overlay = \"img/tele.png\"\noverlay0_full_screen = true\n").unwrap();
+        std::fs::write(dir.join("jeu.cfg"), "input_overlay = \"a.cfg\"\n").unwrap();
+        assert_eq!(load(&dir.join("jeu.cfg")).unwrap().hole, Rect { x: 16.0, y: 8.0, w: 32.0, h: 32.0 });
+        std::fs::write(dir.join("vide.cfg"), "overlays = 0").unwrap();
+        assert!(load(&dir.join("vide.cfg")).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -6,9 +6,9 @@ use crate::config::{Config, Dirs, Scope};
 use crate::game::Game;
 use crate::input::Inputs;
 use crate::launch::Launch;
-use crate::menu::{Action, BrowseFor, Menu, TextFor, View};
+use crate::ui::{self, Action, BrowseFor, Canvas, Images, Look, TextFor, dash::{self, Dash}, menu::{self, Key, Menu}};
 use crate::touch::{Spot, Touch};
-use crate::video::{self, Gpu, Renderer};
+use crate::video::{self, Gpu, Place, Renderer};
 use crate::Args;
 use emu_core::{Pointer, Settings, Value};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -17,24 +17,64 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Fullscreen, Window, WindowId};
 
-struct Screen {
-    // La surface doit disparaître avant la fenêtre.
+/// Une fenêtre ou un écran, et l'interface dessinée dessus.
+struct Pane {
+    // La surface doit disparaître avant sa fenêtre.
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
-    gpu: Gpu,
-    renderer: Renderer,
-    egui: egui_winit::State,
-    egui_gpu: egui_wgpu::Renderer,
-    no_vsync: wgpu::PresentMode,
+    canvas: Canvas,
     /// Depuis quand la surface refuse de donner une image.
     failing: Option<Instant>,
-    window: Arc<Window>,
+    window: Option<Arc<Window>>,
 }
+
+struct Second {
+    pane: Pane,
+    /// Sert quand le jeu s'affiche ici.
+    renderer: Renderer,
+    /// Prochain dessin : le compagnon n'a pas besoin de 60 images par seconde.
+    next: Instant,
+    /// Surface d'Android d'où il vient.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    version: u64,
+    /// Gardée tant que la surface sert ; après elle dans l'ordre de destruction.
+    #[cfg(target_os = "android")]
+    _native: Option<Arc<crate::android::Native>>,
+}
+
+struct Screen {
+    second: Option<Second>,
+    main: Pane,
+    renderer: Renderer,
+    gpu: Gpu,
+    adapter: wgpu::Adapter,
+    instance: wgpu::Instance,
+}
+
+impl Screen {
+    fn window(&self) -> &Arc<Window> {
+        self.main.window.as_ref().expect("la fenêtre principale existe toujours")
+    }
+}
+
+/// Ce qu'un écran montre.
+#[derive(Clone, Copy, PartialEq)]
+struct Role {
+    /// Écran principal : menu, messages, commandes tactiles.
+    main: bool,
+    game: bool,
+    dash: Option<DashAt>,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum DashAt { Whole, Side }
+
+/// Direction tenue dans le menu : elle se répète.
+struct Repeat { name: String, next: Instant, count: u32 }
 
 /// Quatre images environ, de quoi laisser le jeu voir la gâchette.
 const SHORTEST_CLICK: Duration = Duration::from_millis(70);
@@ -65,9 +105,21 @@ pub struct App {
     audio_retry: Instant,
     menu: Menu,
     menu_open: bool,
+    /// Ouverture du tiroir, de 0 à 1.
+    slide: f32,
+    repeat: Option<Repeat>,
+    dash: Dash,
+    favorites: Vec<String>,
+    /// Images de chaque écran.
+    images: [Images; 2],
+    /// Le bouton Rembobiner du compagnon est tenu.
+    rewinding: bool,
+    last_map: Instant,
+    /// Doigts posés sur l'interface plutôt que sur le jeu.
+    fingers: HashSet<u64>,
     paused: bool,
     focused: bool,
-    message: Option<(String, Instant)>,
+    message: Option<(String, Instant, bool)>,
     clock: Instant,
     /// Temps d'émulation dû, en secondes.
     owed: f64,
@@ -101,14 +153,7 @@ pub fn run(
     winit::platform::android::EventLoopBuilderExtAndroid::with_android_app(&mut builder, app);
     let events = builder.build().map_err(|e| e.to_string())?;
     events.set_control_flow(ControlFlow::Poll);
-    let now = Instant::now();
-    let mut app = App {
-        settings: cfg.effective(),
-        args, dirs, cfg, game: None, screen: None, blocked: HashSet::new(), inputs: Inputs::new(), touch: Touch::default(), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now,
-        menu: Menu::new(), menu_open: true, paused: false, focused: true, message: None, clock: now,
-        owed: 0.0, last_flush: now, unsaved: None, screenshot: false, fast: false, step_one: false, pointer: None,
-        clicked: false, aiming: None, shot: None, fps: (0, now, 0.0), launch: Launch::default(), quit: false, fatal: None,
-    };
+    let mut app = App::new(args, dirs, cfg);
     let r = events.run_app(&mut app).map_err(|e| e.to_string());
     app.close_game();
     app.save_settings();
@@ -116,13 +161,27 @@ pub fn run(
 }
 
 impl App {
+    pub fn new(args: Args, dirs: Dirs, cfg: Config) -> Self {
+        let now = Instant::now();
+        let favorites = std::fs::read_to_string(dirs.sub("shaders-favoris.txt")).unwrap_or_default().lines().map(String::from).collect();
+        Self {
+            settings: cfg.effective(), args, dirs, cfg, game: None, screen: None, blocked: HashSet::new(), inputs: Inputs::new(),
+            touch: Touch::default(), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu: Menu::new(),
+            menu_open: true, slide: 0.0, repeat: None, dash: Dash::default(), favorites, images: Default::default(),
+            rewinding: false, last_map: now, fingers: HashSet::new(), paused: false, focused: true, message: None, clock: now,
+            owed: 0.0, last_flush: now, unsaved: None, screenshot: false, fast: false, step_one: false, pointer: None,
+            clicked: false, aiming: None, shot: None, fps: (0, now, 0.0), launch: Launch::default(), quit: false, fatal: None,
+        }
+    }
+
+    /// Une erreur : toujours montrée.
     fn say(&mut self, text: impl Into<String>) {
-        self.message = Some((text.into(), Instant::now()));
+        self.message = Some((text.into(), Instant::now(), true));
     }
     /// Simple information, que l'utilisateur peut masquer.
     fn tell(&mut self, text: impl Into<String>) {
         if self.settings.bool("video.messages") {
-            self.say(text);
+            self.message = Some((text.into(), Instant::now(), false));
         }
     }
     fn check(&mut self, r: Result<(), String>) {
@@ -131,8 +190,19 @@ impl App {
         }
     }
 
+    fn show_menu(&mut self, on: bool) {
+        let on = on || self.game.is_none();
+        if on && !self.menu_open {
+            self.menu.opened();
+        }
+        self.menu_open = on;
+    }
+
     fn close_game(&mut self) {
         if let Some(mut g) = self.game.take() {
+            if self.settings.bool("map.keep") {
+                g.keep_map(true);
+            }
             let mut r = g.flush_save();
             if self.settings.bool("emu.auto_state") {
                 r = r.and(g.save_state("auto"));
@@ -164,14 +234,17 @@ impl App {
                     self.check(r);
                 }
                 self.launch = launch;
+                self.dash.reset();
+                self.images.iter_mut().for_each(Images::clear);
+                self.fast = false;
                 if let Some(s) = &self.screen {
-                    s.window.set_title(&format!("{} — MultiRust", g.name));
+                    s.window().set_title(&format!("{} — MultiRust", g.name));
                 }
                 self.game = Some(g);
                 (self.menu_open, self.paused, self.owed) = (false, false, 0.0);
             }
             Err(e) => {
-                self.menu_open = true;
+                self.show_menu(true);
                 self.say(e);
             }
         }
@@ -200,7 +273,7 @@ impl App {
             let saved = guard(|| g.flush_save()).and_then(|r| r).is_ok();
             // Son contenu n'est plus sûr : il ne doit plus rien écrire.
             std::mem::forget(g);
-            self.menu_open = true;
+            self.show_menu(true);
             self.say(format!("{e}. {}", if saved { "Sa sauvegarde est intacte." } else { "Sa sauvegarde n'a pas pu être mise à jour." }));
         }
     }
@@ -216,7 +289,7 @@ impl App {
             g.restyle(&self.settings);
         }
         if changed("video.vsync") && let Some(s) = &mut self.screen {
-            s.set_vsync(self.settings.bool("video.vsync"));
+            s.main.set_vsync(&s.gpu, &s.adapter, self.settings.bool("video.vsync"));
         }
     }
 
@@ -260,21 +333,14 @@ impl App {
                         self.inputs.key(k, down);
                     }
                 }
-                Message::Touch { id, phase, x, y } => {
+                Message::Touch { screen, id, phase, x, y } => {
                     let phase = match phase {
                         'd' => TouchPhase::Started,
                         'm' => TouchPhase::Moved,
                         'u' => TouchPhase::Ended,
                         _ => TouchPhase::Cancelled,
                     };
-                    let t = winit::event::Touch {
-                        // Un seul écran tactile nous parle : son identité ne sert pas.
-                        device_id: winit::event::DeviceId::dummy(),
-                        phase, location: (x, y).into(), force: None, id,
-                    };
-                    let used = self.menu_open && self.screen.as_mut()
-                        .is_some_and(|s| s.egui.on_window_event(&s.window, &WindowEvent::Touch(t)).consumed);
-                    self.touched(t, used);
+                    self.touched(screen, id, phase, x, y);
                 }
                 Message::File(path) => match self.picking.take() {
                     Some(BrowseFor::Game) if !path.is_empty() => self.open_file(Path::new(&path)),
@@ -282,41 +348,67 @@ impl App {
                     _ => {}
                 },
                 Message::Text(t) => match self.writing {
-                    TextFor::Profile => self.menu.profile_name = t,
-                    TextFor::Search => self.menu.search = t,
+                    TextFor::Profile => self.menu.answered(false, t),
+                    TextFor::Search => self.menu.answered(true, t),
                 },
             }
         }
     }
 
-    /// Un doigt sur l'écran : commande affichée, sinon visée du pistolet.
-    fn touched(&mut self, t: winit::event::Touch, used: bool) {
-        let Some(sc) = &self.screen else { return };
-        let size = egui::vec2(sc.config.width as f32, sc.config.height as f32);
-        let at = (t.location.x, t.location.y);
+    /// Un doigt sur un écran : interface, commande affichée, sinon visée du pistolet.
+    fn touched(&mut self, screen: usize, id: u64, phase: TouchPhase, x: f64, y: f64) {
+        let Some(sc) = &mut self.screen else { return };
+        let ephase = match phase {
+            TouchPhase::Started => egui::TouchPhase::Start,
+            TouchPhase::Moved => egui::TouchPhase::Move,
+            TouchPhase::Ended => egui::TouchPhase::End,
+            TouchPhase::Cancelled => egui::TouchPhase::Cancel,
+        };
+        if screen == 1 {
+            if let Some(s) = &mut sc.second {
+                s.pane.canvas.touch(id, ephase, x, y);
+                s.next = Instant::now();
+            }
+            return;
+        }
+        let whole = (sc.main.config.width, sc.main.config.height);
+        let role = roles(&self.settings, sc.second.is_some(), self.game.is_some()).0;
+        let play = playfield(&self.settings, role, whole);
+        // Un doigt posé sur l'interface lui appartient jusqu'à ce qu'il se lève.
+        if phase == TouchPhase::Started && (self.menu_open || !role.game || x as f32 > play.0) {
+            self.fingers.insert(id);
+        }
+        if self.fingers.contains(&id) {
+            sc.main.canvas.touch(id, ephase, x, y);
+            if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                self.fingers.remove(&id);
+            }
+            return self.touch.clear();
+        }
+        let size = egui::vec2(play.0, play.1);
+        let at = (x, y);
         let buttons = self.game.as_ref().map_or(&[][..], |g| g.system.info.buttons);
         let mut spot = None;
-        match t.phase {
-            _ if self.menu_open || used => self.touch.clear(),
-            TouchPhase::Started => spot = Some(self.touch.down(t.id, at, size, buttons, &self.settings)),
-            TouchPhase::Moved => self.touch.moved(t.id, at, size, buttons, &self.settings),
-            _ => self.touch.up(t.id),
+        match phase {
+            TouchPhase::Started => spot = Some(self.touch.down(id, at, size, buttons, &self.settings)),
+            TouchPhase::Moved => self.touch.moved(id, at, size, buttons, &self.settings),
+            _ => self.touch.up(id),
         }
         match spot {
             Some(Some(Spot::Menu)) => {
                 self.touch.clear();
-                self.menu_open = true;
+                self.show_menu(true);
             }
             Some(None) => {
                 self.pointer = Some(at);
                 self.shot = Some((at, Instant::now() + SHORTEST_CLICK));
-                self.aiming = Some(t.id);
+                self.aiming = Some(id);
             }
             _ => {}
         }
-        if self.aiming == Some(t.id) {
+        if self.aiming == Some(id) {
             self.pointer = Some(at);
-            self.clicked = matches!(t.phase, TouchPhase::Started | TouchPhase::Moved) && !used;
+            self.clicked = matches!(phase, TouchPhase::Started | TouchPhase::Moved);
             if !self.clicked {
                 self.aiming = None;
             }
@@ -351,11 +443,12 @@ impl App {
     fn act(&mut self, a: Action) {
         match a {
             Action::Browse(ext, target) => self.browse(ext, target),
-            Action::Resume => self.menu_open = self.game.is_none(),
+            Action::Resume => self.show_menu(false),
+            Action::Menu => self.show_menu(!self.menu_open),
             Action::Reset => {
                 if let Some(g) = &mut self.game {
                     g.core.reset();
-                    self.menu_open = false;
+                    self.show_menu(false);
                 }
             }
             Action::Slot(s) => {
@@ -364,21 +457,69 @@ impl App {
                     self.tell(format!("Emplacement {s}"));
                 }
             }
-            Action::Save | Action::Load => {
+            Action::Save(slot) | Action::Load(slot) => {
                 let Some(g) = &mut self.game else { return };
-                let slot = g.slot.to_string();
-                let (r, text) = if matches!(a, Action::Save) {
-                    (g.save_state(&slot), "État sauvegardé")
-                } else {
-                    (g.load_state(&slot), "État chargé")
-                };
+                g.slot = slot;
+                let saving = matches!(a, Action::Save(_));
+                let r = if saving { g.save_state(&slot.to_string()) } else { g.load_state(&slot.to_string()) };
                 match r {
                     Ok(()) => {
-                        self.tell(format!("{text} ({slot})"));
-                        self.menu_open = false;
+                        self.tell(format!("{} (emplacement {slot})", if saving { "État sauvegardé" } else { "État chargé" }));
+                        self.show_menu(false);
                     }
                     Err(e) => self.say(e),
                 }
+            }
+            Action::Erase(slot) => {
+                let r = self.game.as_mut().map_or(Ok(()), |g| g.erase_state(slot));
+                self.check(r);
+            }
+            Action::Pause => self.paused = !self.paused,
+            Action::Fast => {
+                self.fast = !self.fast;
+                self.show_menu(false);
+            }
+            Action::Rewind => self.rewinding = true,
+            Action::Capture => {
+                self.screenshot = true;
+                self.show_menu(false);
+            }
+            Action::Order(o) => {
+                if let Some(g) = &mut self.game {
+                    g.guide.order(o);
+                }
+            }
+            Action::ForgetMap => {
+                if let Some(g) = &mut self.game {
+                    g.forget_map();
+                    self.dash.reset();
+                    self.tell("Carte oubliée");
+                }
+            }
+            Action::Favorite(path) => {
+                if self.favorites.contains(&path) {
+                    self.favorites.retain(|f| *f != path);
+                } else {
+                    self.favorites.push(path);
+                }
+                let r = crate::config::write_atomic(&self.dirs.sub("shaders-favoris.txt"), self.favorites.join("\n").as_bytes()).map_err(|e| e.to_string());
+                self.check(r);
+            }
+            Action::Copy(text) => {
+                #[cfg(target_os = "android")]
+                let r: Result<(), String> = { crate::android::ask("copy", &text); Ok(()) };
+                #[cfg(not(target_os = "android"))]
+                let r = arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).map_err(|e| e.to_string());
+                match r {
+                    Ok(()) => self.tell("Commande copiée"),
+                    Err(e) => self.say(e),
+                }
+            }
+            Action::EraseProfile(name) => {
+                let r = self.cfg.erase_profile(&name);
+                self.check(r);
+                self.launch.profile = self.cfg.profile().map(String::from);
+                self.apply();
             }
             Action::Set(scope, k, v) => self.set(scope, &k, v),
             Action::Profile(name) => {
@@ -442,18 +583,20 @@ impl App {
             };
             if is("hot.quit") || is("hot.quit_pad") {
                 self.quit = true;
+            } else if self.menu_open && p == "key:Escape" {
+                self.menu.press(Key::Back);
             } else if is("hot.menu") || is("hot.menu_pad") {
-                self.menu_open = !self.menu_open || self.game.is_none();
+                self.show_menu(!self.menu_open);
             } else if self.menu_open {
                 self.navigate(&p);
             } else if is("hot.save") || is("hot.save_pad") {
-                self.act(Action::Save);
+                self.act(Action::Save(self.game.as_ref().map_or(0, |g| g.slot)));
             } else if is("hot.load") || is("hot.load_pad") {
-                self.act(Action::Load);
-            } else if is("hot.slot") {
+                self.act(Action::Load(self.game.as_ref().map_or(0, |g| g.slot)));
+            } else if is("hot.slot") || is("hot.slot_pad") {
                 let s = self.game.as_ref().map_or(0, |g| (g.slot + 1) % 10);
                 self.act(Action::Slot(s));
-            } else if is("hot.pause") {
+            } else if is("hot.pause") || is("hot.pause_pad") {
                 self.paused = !self.paused;
             } else if is("hot.frame") {
                 (self.paused, self.step_one) = (true, self.paused);
@@ -467,42 +610,57 @@ impl App {
                 self.tell(if on { "Son coupé" } else { "Son rétabli" });
             } else if self.settings.bool("emu.fast_toggle") && (is("hot.fast") || is("hot.fast_pad")) {
                 self.fast = !self.fast;
-            } else if is("hot.screenshot") {
+            } else if is("hot.screenshot") || is("hot.screenshot_pad") {
                 self.screenshot = true;
+            } else if is("hot.shader") || is("hot.shader_pad") {
+                let on = !self.settings.bool("shader.enabled");
+                self.cfg.forced.insert("shader.enabled".into(), Value::Bool(on));
+                self.apply();
+                self.tell(if on { "Shader activé" } else { "Shader désactivé" });
+            } else if is("hot.swap") || is("hot.swap_pad") {
+                let to = if self.settings.text("second.mode") == "swap" { "companion" } else { "swap" };
+                self.set(Scope::Global, "second.mode", Some(Value::Text(to.into())));
+            } else if is("hot.companion") {
+                let to = if self.settings.text("second.where") == "side" { "auto" } else { "side" };
+                self.set(Scope::Global, "second.where", Some(Value::Text(to.into())));
             } else if is("hot.fullscreen") {
                 self.toggle_fullscreen();
             }
         }
     }
 
-    /// Croix et boutons de la manette dans le menu.
+    /// Commandes du menu, manette ou clavier.
     fn navigate(&mut self, p: &str) {
-        use egui::Key;
-        let key = match p {
-            "pad:DPadUp" | "pad:StickUp" => Key::ArrowUp,
-            "pad:DPadDown" | "pad:StickDown" => Key::ArrowDown,
-            "pad:DPadLeft" | "pad:StickLeft" => Key::ArrowLeft,
-            "pad:DPadRight" | "pad:StickRight" => Key::ArrowRight,
-            "pad:South" => Key::Enter,
-            "pad:East" => {
-                self.menu_open = self.game.is_none();
-                return;
-            }
-            _ => return,
-        };
-        if let Some(s) = &mut self.screen {
-            for pressed in [true, false] {
-                s.egui.egui_input_mut().events.push(egui::Event::Key {
-                    key, physical_key: None, pressed, repeat: false, modifiers: Default::default(),
-                });
+        let Some(k) = menu_key(p) else { return };
+        // Pendant la saisie, le clavier écrit.
+        if self.menu.typing() && p.starts_with("key:") && k != Key::Ok {
+            return;
+        }
+        self.menu.boost = 1;
+        self.menu.press(k);
+        if matches!(k, Key::Up | Key::Down | Key::Left | Key::Right) {
+            self.repeat = Some(Repeat { name: p.into(), next: Instant::now() + Duration::from_millis(320), count: 0 });
+        }
+    }
+
+    fn repeat_keys(&mut self) {
+        let Some(r) = &mut self.repeat else { return };
+        if !self.menu_open || !self.inputs.held(&r.name) {
+            self.repeat = None;
+        } else if r.next <= Instant::now() {
+            r.count += 1;
+            r.next = Instant::now() + Duration::from_millis(if r.count > 14 { 35 } else { 65 });
+            self.menu.boost = match r.count { 0..12 => 1, 12..30 => 3, _ => 8 };
+            if let Some(k) = menu_key(&r.name) {
+                self.menu.press(k);
             }
         }
     }
 
     fn toggle_fullscreen(&mut self) {
         if let Some(s) = &self.screen {
-            let next = s.window.fullscreen().is_none().then_some(Fullscreen::Borderless(None));
-            s.window.set_fullscreen(next);
+            let next = s.window().fullscreen().is_none().then_some(Fullscreen::Borderless(None));
+            s.window().set_fullscreen(next);
         }
     }
 
@@ -512,7 +670,12 @@ impl App {
         let (x, y) = shot.map(|s| s.0).or(self.pointer)?;
         let (sc, g) = (self.screen.as_ref()?, self.game.as_ref()?);
         let aspect = video::aspect(&self.settings, &g.frame);
-        let (r, _) = sc.renderer.layout(&g.frame, &self.settings, aspect, sc.config.width as f32, sc.config.height as f32);
+        let role = roles(&self.settings, sc.second.is_some(), true).0;
+        if !role.game {
+            return None;
+        }
+        let (w, h) = playfield(&self.settings, role, (sc.main.config.width, sc.main.config.height));
+        let (r, _) = sc.renderer.layout(&g.frame, &self.settings, aspect, w, h);
         let (x, y) = ((x as f32 - r.x) / r.w, (y as f32 - r.y) / r.h);
         let inside = (0.0..1.0).contains(&x) && (0.0..1.0).contains(&y);
         inside.then(|| g.picture.pointer(Pointer { x, y, down: self.clicked || shot.is_some() }, &g.raw))
@@ -526,15 +689,18 @@ impl App {
         let stop = self.menu_open || self.paused || (!self.focused && self.settings.bool("emu.pause_unfocused"));
         let one = std::mem::take(&mut self.step_one) && !self.menu_open;
         let pointer = self.aim();
-        let size = self.screen.as_ref().map(|s| egui::vec2(s.config.width as f32, s.config.height as f32));
+        let size = self.screen.as_ref().map(|s| {
+            let p = playfield(&self.settings, roles(&self.settings, s.second.is_some(), true).0, (s.main.config.width, s.main.config.height));
+            egui::vec2(p.0, p.1)
+        });
         let s = &self.settings;
         let Some(g) = self.game.as_mut().filter(|_| !stop || one) else {
             self.owed = 0.0;
             return false;
         };
         let held = |k: &str| self.inputs.held(s.text(k)) || self.inputs.held(s.text(&format!("{k}_pad")));
-        let fast = if s.bool("emu.fast_toggle") { self.fast } else { held("hot.fast") };
-        let back = held("hot.rewind") && s.bool("emu.rewind");
+        let fast = self.fast || !s.bool("emu.fast_toggle") && held("hot.fast");
+        let back = (held("hot.rewind") || self.rewinding) && s.bool("emu.rewind");
         let mut speed = s.int("emu.speed") as f64 / 100.0;
         if fast {
             speed *= s.int("emu.fast_speed") as f64;
@@ -583,6 +749,10 @@ impl App {
         if self.last_flush.elapsed() > Duration::from_secs(3) {
             self.last_flush = Instant::now();
             let r = g.flush_save();
+            if self.last_map.elapsed() > Duration::from_secs(60) && self.settings.bool("map.keep") {
+                self.last_map = Instant::now();
+                g.keep_map(false);
+            }
             self.check(r);
         }
         fresh
@@ -597,6 +767,8 @@ impl App {
             self.inputs.take_pressed();
         }
         self.hotkeys();
+        self.repeat_keys();
+        self.sync_second(events);
         let since = self.fps.1.elapsed().as_secs_f64();
         if since >= 1.0 {
             self.fps = (0, Instant::now(), self.fps.0 as f64 / since);
@@ -613,7 +785,7 @@ impl App {
             self.say(w);
         }
         let trouble = self.screen.as_ref().map(|s| s.gpu.trouble()).unwrap_or_default();
-        let failing = self.screen.as_ref().and_then(|s| s.failing).is_some_and(|t| t.elapsed() > Duration::from_secs(1));
+        let failing = self.screen.as_ref().and_then(|s| s.main.failing).is_some_and(|t| t.elapsed() > Duration::from_secs(1));
         if trouble.lost || failing {
             self.rebuild_screen(events);
         } else if let Some(e) = trouble.error {
@@ -630,6 +802,7 @@ impl App {
         if fresh || self.menu_open || self.paused || self.game.is_none() {
             self.inputs.seen();
         }
+        self.rewinding = false;
         let actions = match self.draw(fresh) {
             Ok(a) => a,
             Err(e) => {
@@ -652,7 +825,7 @@ impl App {
     /// La carte graphique a été perdue. Le pilote met parfois quelques secondes à revenir.
     fn rebuild_screen(&mut self, events: &ActiveEventLoop) {
         let Some(old) = self.screen.take() else { return };
-        let full = old.window.fullscreen().is_some();
+        let full = old.window().fullscreen().is_some();
         let text = match old.renderer.suspect() {
             Some(p) => {
                 let name = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
@@ -663,16 +836,21 @@ impl App {
             None => "La carte graphique a redémarré, l'affichage a été recréé.".into(),
         };
         // Après une telle perte, wgpu peut paniquer en libérant l'image en cours.
-        let Screen { surface, renderer, egui_gpu, egui, gpu, window, .. } = old;
+        let Screen { second, main, renderer, gpu, adapter, instance } = old;
+        let Pane { surface, canvas, window, .. } = main;
+        self.images.iter_mut().for_each(Images::clear);
+        let _ = guard(|| drop(second));
+        #[cfg(target_os = "android")]
+        crate::android::second_released();
         let _ = guard(|| drop(surface));
-        let _ = guard(|| drop((renderer, egui_gpu, egui, gpu)));
+        let _ = guard(|| drop((renderer, canvas, gpu, adapter, instance)));
         drop(window);
         for _ in 0..10 {
             match Screen::new(events, &self.settings) {
                 Ok(s) => {
-                    s.window.set_fullscreen(full.then_some(Fullscreen::Borderless(None)));
+                    s.window().set_fullscreen(full.then_some(Fullscreen::Borderless(None)));
                     if let Some(g) = &self.game {
-                        s.window.set_title(&format!("{} — MultiRust", g.name));
+                        s.window().set_title(&format!("{} — MultiRust", g.name));
                     }
                     self.screen = Some(s);
                     (self.clock, self.fatal) = (Instant::now(), None);
@@ -686,78 +864,305 @@ impl App {
         events.exit();
     }
 
+    /// Suit la présence du second écran, ou la fenêtre qui en tient lieu.
+    fn sync_second(&mut self, events: &ActiveEventLoop) {
+        let place = self.settings.text("second.where");
+        #[cfg(target_os = "android")]
+        {
+            let _ = events;
+            crate::android::want_second(place == "auto" || place == "window");
+            let now = crate::android::second();
+            let Some(sc) = &mut self.screen else { return };
+            if sc.second.as_ref().map(|s| s.version) != now.as_ref().map(|n| n.version) {
+                self.images[1].clear();
+                sc.second = None;
+                crate::android::second_released();
+                if let Some(n) = now {
+                    // SAFETY : Java attend `second_released` avant de détruire cette surface.
+                    let r = unsafe { sc.instance.create_surface_unsafe(n.target()) }.map_err(|e| e.to_string())
+                        .and_then(|s| Second::new(sc, s, None, n.size, n.version));
+                    match r {
+                        Ok(mut s) => {
+                            s._native = Some(n.native);
+                            sc.second = Some(s);
+                        }
+                        Err(e) => self.say(format!("Second écran : {e}")),
+                    }
+                }
+            } else if let (Some(s), Some(n)) = (&mut sc.second, now) && (s.pane.config.width, s.pane.config.height) != n.size {
+                s.pane.resize(&sc.gpu, n.size);
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let Some(sc) = &mut self.screen else { return };
+            if place != "window" {
+                if sc.second.take().is_some() {
+                    self.images[1].clear();
+                }
+            } else if sc.second.is_none() {
+                let attr = Window::default_attributes().with_title("MultiRust — compagnon").with_inner_size(winit::dpi::LogicalSize::new(540.0, 720.0));
+                let r = events.create_window(attr).map_err(|e| e.to_string()).and_then(|w| {
+                    let w = Arc::new(w);
+                    let s = sc.instance.create_surface(w.clone()).map_err(|e| e.to_string())?;
+                    let size = w.inner_size();
+                    Second::new(sc, s, Some(w), (size.width, size.height), 0)
+                });
+                match r {
+                    Ok(s) => sc.second = Some(s),
+                    Err(e) => {
+                        self.say(format!("Fenêtre du compagnon : {e}"));
+                        self.set(Scope::Global, "second.where", Some(Value::Text("side".into())));
+                    }
+                }
+            }
+        }
+    }
+
     fn draw(&mut self, fresh: bool) -> Result<Vec<Action>, String> {
-        let Some(sc) = &mut self.screen else { return Ok(vec![]) };
-        let (w, h) = (sc.config.width, sc.config.height);
-        let shader_dir = self.dirs.sub("shaders");
+        let Some(mut sc) = self.screen.take() else { return Ok(vec![]) };
+        let r = self.draw_screens(&mut sc, fresh);
+        self.screen = Some(sc);
+        r
+    }
+
+    fn draw_screens(&mut self, sc: &mut Screen, fresh: bool) -> Result<Vec<Action>, String> {
+        let goal = if self.menu_open { 1.0 } else { 0.0 };
+        self.slide = if self.settings.bool("ui.motion") {
+            // Environ 120 ms, quelle que soit la cadence.
+            let step = 1.0 / 8.0;
+            self.slide + (goal - self.slide).clamp(-step, step)
+        } else {
+            goal
+        };
+        sc.window().set_cursor_visible(self.menu_open || !self.settings.bool("input.hide_cursor"));
+        let (main, other) = roles(&self.settings, sc.second.is_some(), self.game.is_some());
         let mut errors = vec![];
+        let Screen { gpu, renderer, main: pane, second, .. } = sc;
+        let mut actions = self.draw_pane(gpu, renderer, pane, main, fresh, &mut errors);
+        if let (Some(s), Some(role)) = (second, other) {
+            let now = Instant::now();
+            if role.game || now >= s.next {
+                s.next = now + Duration::from_millis(30);
+                actions.extend(self.draw_pane(gpu, &mut s.renderer, &mut s.pane, role, fresh, &mut errors));
+            }
+        }
+        if let Some(e) = errors.into_iter().next() {
+            self.say(e);
+        }
+        Ok(actions)
+    }
+
+    fn draw_pane(&mut self, gpu: &Gpu, renderer: &mut Renderer, pane: &mut Pane, role: Role, fresh: bool, errors: &mut Vec<String>) -> Vec<Action> {
+        let size = (pane.config.width, pane.config.height);
+        let Some(output) = pane.acquire(gpu) else { return vec![] };
+        let view = output.texture.create_view(&Default::default());
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        let (actions, drawn, mut cmds) = self.compose(gpu, renderer, &mut pane.canvas, &mut enc, &view, size, role, fresh, errors);
+        cmds.push(enc.finish());
+        gpu.queue.submit(cmds);
+        if let Some(w) = &pane.window {
+            w.pre_present_notify();
+        }
+        gpu.queue.present(output);
+        pane.canvas.finish(drawn);
+        actions
+    }
+
+    /// Dessine un écran complet : le jeu, puis l'interface.
+    #[allow(clippy::too_many_arguments)]
+    fn compose(
+        &mut self, gpu: &Gpu, renderer: &mut Renderer, canvas: &mut Canvas, enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView,
+        size: (u32, u32), role: Role, fresh: bool, errors: &mut Vec<String>,
+    ) -> (Vec<Action>, ui::Drawn, Vec<wgpu::CommandBuffer>) {
         let mut keep = |r: Result<(), String>| errors.extend(r.err());
-        keep(sc.renderer.sync_shader(&sc.gpu, &self.settings, &shader_dir, &self.blocked, false));
+        let (w, h) = (size.0 as f32, size.1 as f32);
+        let s = &self.settings;
+        let game = self.game.as_ref();
+        let look = Look::new(s, game.map(|g| g.system.info.id));
+        let play = playfield(s, role, size);
+        let scale = if role.main { (w.min(h) / 600.0).max(0.75) * s.int("ui.scale") as f32 / 100.0 } else { w.min(h) / 480.0 * s.int("second.scale") as f32 / 100.0 };
+        let slide = if role.main { 1.0 - (1.0 - self.slide).powi(3) } else { 0.0 };
+        let shader_dir = self.dirs.sub("shaders");
+
+        // Le jeu se range à droite du menu.
+        let mut place = Place::whole(play.0, play.1);
+        let drawer = Menu::width(egui::vec2(w, h) / scale) * scale;
+        if slide > 0.0 && s.bool("ui.preview") && drawer < w * 0.75 {
+            let room = w - drawer * slide - (w - play.0) * (1.0 - slide);
+            let k = room / play.0;
+            place.view = bezel::Rect { x: drawer * slide, y: (h - play.1 * k) / 2.0, w: room, h: play.1 * k };
+        }
         let mut aspect = 1.0;
-        if let Some(g) = &self.game {
-            aspect = video::aspect(&self.settings, &g.frame);
-            let id = g.system.info.id;
-            let src = bezel::choose(&self.settings, &self.dirs.sub("bezels"), id, &g.name);
-            keep(sc.renderer.sync_bezel(&sc.gpu, src, id, w, h, aspect));
+        if role.game {
+            keep(renderer.sync_shader(gpu, s, &shader_dir, &self.blocked, false));
+            if let Some(g) = game {
+                aspect = video::aspect(s, &g.frame);
+                let src = bezel::choose(s, &self.dirs.sub("bezels"), g.system.info.id, &g.name);
+                keep(renderer.sync_bezel(gpu, src, play.0 as u32, play.1 as u32, aspect));
+            }
         }
 
         let mut actions = vec![];
-        let input = sc.egui.take_egui_input(&sc.window);
-        let ctx = sc.egui.egui_ctx().clone();
-        let message = self.message.as_ref().filter(|m| m.1.elapsed() < SHOWN).map(|m| m.0.clone());
-        let mut full = ctx.run_ui(input, |ui| {
-            if self.menu_open {
-                let g = self.game.as_ref();
-                let slot = g.map_or(0, |g| g.slot);
-                actions.extend(self.menu.show(ui, &View {
-                    cfg: &self.cfg,
-                    game: g.map(|g| (g.name.as_str(), g.system.info.name)),
-                    core_defs: g.map_or(&[], |g| g.system.info.settings),
-                    slot,
-                    slot_used: g.is_some_and(|g| g.has_state(&slot.to_string())),
-                    shader: sc.renderer.shader.as_ref(),
-                    shader_loading: sc.renderer.loading(),
-                    shader_dir: &shader_dir,
-                    launch: &self.launch,
-                }));
+        let paused = self.paused && !self.menu_open;
+        let mut dash = std::mem::take(&mut self.dash);
+        let mut menu = std::mem::replace(&mut self.menu, Menu::new());
+        let mut images = std::mem::take(&mut self.images[if role.main { 0 } else { 1 }]);
+        menu.presets.sync(&shader_dir);
+        let muted = s.bool("audio.mute");
+        let drawn = canvas.run(gpu, size, scale, |ui| {
+            let all = ui.ctx().content_rect();
+            if let Some(g) = game.filter(|_| role.main && role.game && !self.menu_open && self.touch.visible(s)) {
+                let (size, buttons) = (egui::vec2(play.0, play.1), g.system.info.buttons);
+                let mut pad = self.inputs.state(s, g.tick).pads[0];
+                self.touch.press(&mut pad, size, buttons, s);
+                self.touch.draw(ui.ctx(), size, buttons, s, &pad);
             }
-            if let Some(g) = self.game.as_ref().filter(|_| !self.menu_open && self.touch.visible(&self.settings)) {
-                let (size, buttons) = (egui::vec2(w as f32, h as f32), g.system.info.buttons);
-                let mut pad = self.inputs.state(&self.settings, g.tick).pads[0];
-                self.touch.press(&mut pad, size, buttons, &self.settings);
-                self.touch.draw(ui.ctx(), size, buttons, &self.settings, &pad);
+            if let Some(at) = role.dash {
+                let area = match at {
+                    DashAt::Whole => all,
+                    DashAt::Side => egui::Rect::from_min_max(egui::pos2(play.0 / scale, 0.0), all.max),
+                };
+                actions.extend(dash.show(ui, area, &dash::View {
+                    look, now: s, game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
+                    slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), fast: self.fast, paused: self.paused, muted,
+                    played: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64), favorites: &self.favorites, presets: &menu.presets,
+                }, &mut images));
+                let dark = 1.0 - s.int("second.light") as f32 / 100.0;
+                if at == DashAt::Whole && !role.main && dark > 0.0 {
+                    ui.painter().rect_filled(area, 0.0, egui::Color32::from_black_alpha((dark * 235.0) as u8));
+                }
             }
-            if self.settings.bool("video.fps") && !self.menu_open {
-                egui::Area::new(egui::Id::unique("fps")).anchor(egui::Align2::RIGHT_TOP, [-12.0, 12.0]).show(ui.ctx(), |ui| {
-                    let text = egui::RichText::new(format!("{:.0}", self.fps.2)).size(16.0).color(egui::Color32::YELLOW);
-                    ui.add(egui::Label::new(text).extend());
-                });
+            if !role.main {
+                return;
             }
-            let text = message.clone().or_else(|| self.paused.then(|| "Pause".into()));
-            if let Some(t) = text {
-                egui::Area::new(egui::Id::unique("message")).anchor(egui::Align2::LEFT_BOTTOM, [16.0, -16.0]).show(ui.ctx(), |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| ui.label(egui::RichText::new(t).size(16.0)));
-                });
+            if game.is_none() {
+                let left = if drawer < w * 0.75 { drawer * slide / scale } else { 0.0 };
+                let r = egui::Rect::from_min_max(egui::pos2(left, 0.0), all.max);
+                ui.painter().rect_filled(r, 0.0, ui::mix(look.panel, egui::Color32::BLACK, 0.25));
+                menu::welcome(ui.painter(), r, &look, ui.input(|i| i.time));
+            }
+            if s.bool("video.fps") && !self.menu_open {
+                ui.painter().text(egui::pos2(play.0 / scale - 14.0, 12.0), egui::Align2::RIGHT_TOP, format!("{:.0}", self.fps.2), ui::bold(17.0), look.accent);
+            }
+            if paused {
+                let c = egui::pos2(play.0, play.1) / scale;
+                let c = egui::pos2(c.x / 2.0, c.y / 2.0);
+                ui.painter().circle_filled(c, 44.0, look.panel.gamma_multiply(0.8));
+                ui.painter().text(c, egui::Align2::CENTER_CENTER, ui::icon::PAUSE, ui::icons(44.0), look.accent);
+            }
+            if slide > 0.001 {
+                let g = game.map(|g| (g.name.as_str(), g.system.info.name, g.system.info.id));
+                actions.extend(menu.show(ui, &menu::View {
+                    cfg: &self.cfg, now: s, look, game: g, core_defs: game.map_or(&[], |g| g.system.info.settings),
+                    slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
+                    shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, launch: &self.launch, fast: self.fast,
+                }, &mut images, slide));
+            }
+            if let Some((text, since, error)) = &self.message {
+                let (t, end) = (since.elapsed().as_secs_f32(), SHOWN.as_secs_f32());
+                if t < end {
+                    let alpha = (t / 0.15).min((end - t) / 0.3).clamp(0.0, 1.0);
+                    let left = if slide > 0.0 && drawer < w * 0.75 { drawer * slide / scale } else { 0.0 };
+                    let r = egui::Rect::from_min_max(egui::pos2(left, 0.0), all.max);
+                    menu::toast(ui.painter(), r, &look, text, alpha, *error);
+                }
             }
         });
-        sc.egui.handle_platform_output(&sc.window, full.platform_output);
-        sc.window.set_cursor_visible(self.menu_open || !self.settings.bool("input.hide_cursor"));
+        (self.dash, self.menu) = (dash, menu);
+        self.images[if role.main { 0 } else { 1 }] = images;
 
-        // Les textures du menu doivent être envoyées même si l'image est abandonnée ensuite.
-        for (id, deltas) in &full.textures_delta.set {
-            for d in deltas {
-                sc.egui_gpu.update_texture(&sc.gpu.device, &sc.gpu.queue, *id, d);
-            }
-        }
+        let frame = self.game.as_ref().map(|g| &g.frame).filter(|_| role.game);
+        let clear = if frame.is_some() {
+            keep(renderer.draw(gpu, enc, view, size, place, frame, aspect, &self.settings, fresh));
+            None
+        } else {
+            Some(look.panel)
+        };
+        let cmds = canvas.paint(gpu, enc, view, &drawn, clear);
+        (actions, drawn, cmds)
+    }
+}
+
+/// Qui montre quoi : écran principal, second écran.
+fn roles(s: &Settings, second: bool, game: bool) -> (Role, Option<Role>) {
+    let swap = s.text("second.mode") == "swap" && game;
+    if second {
+        let dash = |main| Role { main, game: false, dash: Some(DashAt::Whole) };
+        let play = |main| Role { main, game: true, dash: None };
+        return if swap { (dash(true), Some(play(false))) } else { (play(true), Some(dash(false))) };
+    }
+    let side = s.text("second.where") == "side" && game;
+    (Role { main: true, game: true, dash: side.then_some(DashAt::Side) }, None)
+}
+
+/// Place laissée au jeu, en pixels.
+fn playfield(s: &Settings, role: Role, (w, h): (u32, u32)) -> (f32, f32) {
+    let side = if role.dash == Some(DashAt::Side) { s.int("second.width") as f32 / 100.0 } else { 0.0 };
+    ((w as f32 * (1.0 - side)).round(), h as f32)
+}
+
+fn menu_key(p: &str) -> Option<Key> {
+    Some(match p {
+        "pad:DPadUp" | "pad:StickUp" | "key:ArrowUp" => Key::Up,
+        "pad:DPadDown" | "pad:StickDown" | "key:ArrowDown" => Key::Down,
+        "pad:DPadLeft" | "pad:StickLeft" | "key:ArrowLeft" => Key::Left,
+        "pad:DPadRight" | "pad:StickRight" | "key:ArrowRight" => Key::Right,
+        "pad:South" | "key:Enter" | "key:NumpadEnter" => Key::Ok,
+        "pad:East" | "key:Backspace" => Key::Back,
+        "pad:LeftTrigger" | "key:PageUp" => Key::Prev,
+        "pad:RightTrigger" | "key:PageDown" => Key::Next,
+        "pad:West" | "key:Delete" => Key::Reset,
+        "pad:North" | "key:Insert" => Key::Alt,
+        _ => return None,
+    })
+}
+
+impl Pane {
+    fn new(gpu: &Gpu, adapter: &wgpu::Adapter, surface: wgpu::Surface<'static>, window: Option<Arc<Window>>, size: (u32, u32), vsync: bool) -> Result<Self, String> {
+        let caps = surface.get_capabilities(adapter);
+        // Les shaders et le menu attendent une cible sans conversion sRGB.
+        let format = caps.formats.iter().copied().find(|f| {
+            matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm)
+        }).or(caps.formats.first().copied()).ok_or("affichage non pris en charge")?;
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: size.0.max(1),
+            height: size.1.max(1),
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 1,
+            alpha_mode: caps.alpha_modes[0],
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            view_formats: vec![],
+        };
+        let mut p = Self { canvas: Canvas::new(gpu, format), surface, config, failing: None, window };
+        p.set_vsync(gpu, adapter, vsync);
+        Ok(p)
+    }
+
+    fn set_vsync(&mut self, gpu: &Gpu, adapter: &wgpu::Adapter, on: bool) {
+        let modes = self.surface.get_capabilities(adapter).present_modes;
+        let free = [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate].into_iter().find(|m| modes.contains(m));
+        self.config.present_mode = free.filter(|_| !on).unwrap_or(wgpu::PresentMode::Fifo);
+        self.surface.configure(&gpu.device, &self.config);
+    }
+
+    fn resize(&mut self, gpu: &Gpu, size: (u32, u32)) {
+        (self.config.width, self.config.height) = size;
+        self.surface.configure(&gpu.device, &self.config);
+    }
+
+    fn acquire(&mut self, gpu: &Gpu) -> Option<wgpu::SurfaceTexture> {
         use wgpu::CurrentSurfaceTexture as T;
-        let output = match sc.surface.get_current_texture() {
+        match self.surface.get_current_texture() {
             T::Success(t) | T::Suboptimal(t) => {
-                sc.failing = None;
+                self.failing = None;
                 Some(t)
             }
             T::Lost | T::Outdated | T::Validation => {
-                sc.failing.get_or_insert_with(Instant::now);
-                sc.surface.configure(&sc.gpu.device, &sc.config);
+                self.failing.get_or_insert_with(Instant::now);
+                self.surface.configure(&gpu.device, &self.config);
                 None
             }
             // Fenêtre cachée : on évite de tourner à vide.
@@ -765,41 +1170,19 @@ impl App {
                 std::thread::sleep(Duration::from_millis(5));
                 None
             }
-        };
-        if let Some(output) = output {
-            let view = output.texture.create_view(&Default::default());
-            let mut enc = sc.gpu.device.create_command_encoder(&Default::default());
-            let frame = self.game.as_ref().map(|g| &g.frame);
-            keep(sc.renderer.draw(&sc.gpu, &mut enc, &view, (w, h), frame, aspect, &self.settings, fresh));
-            let jobs = ctx.tessellate(full.shapes, full.pixels_per_point);
-            let desc = egui_wgpu::ScreenDescriptor { size_in_pixels: [w, h], pixels_per_point: full.pixels_per_point };
-            let mut cmds = sc.egui_gpu.update_buffers(&sc.gpu.device, &sc.gpu.queue, &mut enc, &jobs, &desc);
-            {
-                let pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("menu"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                    })],
-                    ..Default::default()
-                });
-                sc.egui_gpu.render(&mut pass.forget_lifetime(), &jobs, &desc);
-            }
-            cmds.push(enc.finish());
-            sc.gpu.queue.submit(cmds);
-            sc.window.pre_present_notify();
-            sc.gpu.queue.present(output);
         }
-        for id in &full.textures_delta.free {
-            sc.egui_gpu.free_texture(id);
-        }
-        full.textures_delta.clear();
-        if let Some(e) = errors.into_iter().next() {
-            self.say(e);
-        }
-        Ok(actions)
+    }
+}
+
+impl Second {
+    fn new(sc: &Screen, surface: wgpu::Surface<'static>, window: Option<Arc<Window>>, size: (u32, u32), version: u64) -> Result<Self, String> {
+        // Sans attente de synchronisation : les deux écrans se ralentiraient l'un l'autre.
+        let pane = Pane::new(&sc.gpu, &sc.adapter, surface, window, size, false)?;
+        Ok(Self {
+            renderer: Renderer::new(&sc.gpu, pane.config.format), pane, next: Instant::now(), version,
+            #[cfg(target_os = "android")]
+            _native: None,
+        })
     }
 }
 
@@ -815,40 +1198,118 @@ impl Screen {
         let instance = wgpu::Instance::default();
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
         let (gpu, adapter) = Gpu::new(&instance, Some(&surface))?;
-        let caps = surface.get_capabilities(&adapter);
-        // Les shaders et le menu attendent une cible sans conversion sRGB.
-        let format = caps.formats.iter().copied().find(|f| {
-            matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm)
-        }).or(caps.formats.first().copied()).ok_or("affichage non pris en charge")?;
-        let no_vsync = [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate]
-            .into_iter().find(|m| caps.present_modes.contains(m)).unwrap_or(wgpu::PresentMode::Fifo);
         let size = window.inner_size();
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width: size.width.max(1),
-            height: size.height.max(1),
-            present_mode: wgpu::PresentMode::Fifo,
-            desired_maximum_frame_latency: 1,
-            alpha_mode: caps.alpha_modes[0],
-            color_space: wgpu::SurfaceColorSpace::Auto,
-            view_formats: vec![],
-        };
-        surface.configure(&gpu.device, &config);
-        let egui = egui_winit::State::new(
-            egui::Context::default(), egui::ViewportId::ROOT, &window, Some(window.scale_factor() as f32), None,
-            Some(gpu.device.limits().max_texture_dimension_2d as usize),
-        );
-        let egui_gpu = egui_wgpu::Renderer::new(&gpu.device, format, Default::default());
-        let mut sc = Self { renderer: Renderer::new(&gpu, format), surface, config, gpu, egui, egui_gpu, no_vsync, failing: None, window };
-        sc.set_vsync(s.bool("video.vsync"));
-        Ok(sc)
+        let main = Pane::new(&gpu, &adapter, surface, Some(window), (size.width, size.height), s.bool("video.vsync"))?;
+        Ok(Self { renderer: Renderer::new(&gpu, main.config.format), second: None, main, gpu, adapter, instance })
+    }
+}
+
+/// Essai de l'interface sans fenêtre, pour en vérifier les images.
+struct Rehearsal { app: App, screens: Vec<(video::Offscreen, Canvas)> }
+
+impl Rehearsal {
+    fn draw(&mut self, which: usize, fresh: bool) -> Result<(), String> {
+        let (app, (off, canvas)) = (&mut self.app, &mut self.screens[which]);
+        let second = matches!(app.settings.text("second.where"), "auto" | "window");
+        let (main, other) = roles(&app.settings, second, app.game.is_some());
+        let role = if which == 0 { main } else { other.ok_or("pas de second écran")? };
+        app.slide = if app.menu_open { 1.0 } else { 0.0 };
+        let mut enc = off.gpu.device.create_command_encoder(&Default::default());
+        let view = off.target.create_view(&Default::default());
+        let size = (off.target.width(), off.target.height());
+        let mut errors = vec![];
+        let (acts, drawn, mut cmds) = app.compose(&off.gpu, &mut off.renderer, canvas, &mut enc, &view, size, role, fresh, &mut errors);
+        cmds.push(enc.finish());
+        off.gpu.queue.submit(cmds);
+        canvas.finish(drawn);
+        acts.into_iter().for_each(|a| app.act(a));
+        errors.into_iter().next().map_or(Ok(()), Err)
     }
 
-    fn set_vsync(&mut self, on: bool) {
-        self.config.present_mode = if on { wgpu::PresentMode::Fifo } else { self.no_vsync };
-        self.surface.configure(&self.gpu.device, &self.config);
+    fn step(&mut self, step: &str) -> Result<(), String> {
+        let (k, v) = step.split_once('=').unwrap_or((step, ""));
+        let number = v.parse::<u32>().unwrap_or(1);
+        let key = match k {
+            "up" => Some(Key::Up), "down" => Some(Key::Down), "left" => Some(Key::Left), "right" => Some(Key::Right),
+            "ok" => Some(Key::Ok), "back" => Some(Key::Back), "prev" => Some(Key::Prev), "next" => Some(Key::Next),
+            "reset" => Some(Key::Reset), "alt" => Some(Key::Alt), _ => None,
+        };
+        if let Some(key) = key {
+            for _ in 0..number {
+                self.app.menu.press(key);
+                self.draw(0, false)?;
+            }
+            return Ok(());
+        }
+        match k {
+            "run" => for _ in 0..number {
+                let s = &self.app.settings;
+                if let Some(g) = &mut self.app.game {
+                    g.run(&Default::default(), s, false);
+                }
+            },
+            // `a*5` : cinq appuis sur A, espacés.
+            "press" => {
+                let (b, n) = v.split_once('*').unwrap_or((v, "1"));
+                let button = emu_core::Button::ALL.into_iter().find(|x| format!("{x:?}").eq_ignore_ascii_case(b)).ok_or("bouton inconnu")?;
+                for i in 0..n.parse::<u32>().unwrap_or(1) * 40 {
+                    let s = &self.app.settings;
+                    let Some(g) = &mut self.app.game else { break };
+                    let mut input = emu_core::Input::default();
+                    input.pads[0].set(button, i % 40 < 8);
+                    g.run(&input, s, false);
+                }
+            }
+            // État brut d'un cœur, hors des emplacements.
+            "state" => if let Some(g) = &mut self.app.game {
+                g.core.load_state(&std::fs::read(v).map_err(|e| e.to_string())?)?;
+            },
+            "menu" => self.app.show_menu(!self.app.menu_open),
+            "wait" => std::thread::sleep(Duration::from_millis(number as u64)),
+            "say" => self.app.tell(v),
+            "tap" | "tap2" => {
+                let at = v.split_once('x').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))).ok_or("tap=XxY")?;
+                let which = (k == "tap2") as usize;
+                // Un premier dessin pour que l'interface sache où sont les boutons.
+                for p in [None, Some(egui::TouchPhase::Start), Some(egui::TouchPhase::End)] {
+                    if let Some(p) = p {
+                        self.screens[which].1.touch(1, p, at.0, at.1);
+                    }
+                    self.draw(which, false)?;
+                }
+            }
+            "shot" | "shot2" => {
+                let which = (k == "shot2") as usize;
+                // Le temps que les animations et les shaders se posent.
+                for _ in 0..20 {
+                    self.draw(which, true)?;
+                    std::thread::sleep(Duration::from_millis(16));
+                }
+                self.screens[which].0.save(Path::new(v))?;
+            }
+            _ => return Err(format!("étape inconnue : {step}")),
+        }
+        Ok(())
     }
+}
+
+/// `steps` : étapes séparées par des virgules.
+pub fn rehearse(mut args: Args, dirs: Dirs, cfg: Config, steps: &str, low: (u32, u32)) -> Result<(), String> {
+    let (launch, size) = (std::mem::take(&mut args.launch), args.size);
+    let screens = [size, low].into_iter().map(|(w, h)| {
+        let o = video::Offscreen::new(w, h)?;
+        let c = Canvas::new(&o.gpu, wgpu::TextureFormat::Rgba8Unorm);
+        Ok((o, c))
+    }).collect::<Result<_, String>>()?;
+    let mut r = Rehearsal { app: App::new(args, dirs, cfg), screens };
+    if launch.rom.is_some() {
+        r.app.open_game(launch);
+    }
+    let done = steps.split(',').map(str::trim).filter(|s| !s.is_empty()).try_for_each(|s| r.step(s).map_err(|e| format!("{s} : {e}")));
+    if let Some((e, _, true)) = &r.app.message {
+        eprintln!("message : {e}");
+    }
+    done
 }
 
 impl ApplicationHandler for App {
@@ -864,7 +1325,7 @@ impl ApplicationHandler for App {
         match Screen::new(events, &self.settings) {
             Ok(s) => {
                 if let Some(g) = &self.game {
-                    s.window.set_title(&format!("{} — MultiRust", g.name));
+                    s.window().set_title(&format!("{} — MultiRust", g.name));
                 }
                 self.screen = Some(s);
             }
@@ -885,52 +1346,108 @@ impl ApplicationHandler for App {
             if self.settings.bool("emu.auto_state") {
                 r = r.and(g.save_state("auto"));
             }
+            if self.settings.bool("map.keep") {
+                g.keep_map(true);
+            }
             self.check(r);
         }
         self.save_settings();
         self.inputs.release_all();
+        self.fingers.clear();
+        self.images.iter_mut().for_each(Images::clear);
         self.touch.clear();
         (self.screen, self.audio) = (None, None);
+        #[cfg(target_os = "android")]
+        crate::android::second_released();
         events.set_control_flow(ControlFlow::Wait);
     }
 
-    fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(sc) = &mut self.screen else { return };
-        let used = self.menu_open && sc.egui.on_window_event(&sc.window, &event).consumed;
-        match event {
-            WindowEvent::CloseRequested => events.exit(),
-            WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => {
-                (sc.config.width, sc.config.height) = (s.width, s.height);
-                sc.surface.configure(&sc.gpu.device, &sc.config);
+        let main = sc.window().id() == id;
+        let whole = (sc.main.config.width, sc.main.config.height);
+        let role = roles(&self.settings, sc.second.is_some(), self.game.is_some()).0;
+        let play = playfield(&self.settings, role, whole);
+        // Le compagnon à côté du jeu reçoit la souris même quand le menu est fermé.
+        let ui = !main || self.menu_open || !role.game || self.pointer.is_some_and(|p| p.0 as f32 > play.0);
+        let pane = match &mut sc.second {
+            Some(s) if !main => {
+                s.next = Instant::now();
+                &mut s.pane
             }
-            WindowEvent::Focused(f) => self.focused = f,
+            _ => &mut sc.main,
+        };
+        match event {
+            WindowEvent::CloseRequested if main => events.exit(),
+            WindowEvent::CloseRequested => self.set(Scope::Global, "second.where", Some(Value::Text("auto".into()))),
+            WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => pane.resize(&sc.gpu, (s.width, s.height)),
+            WindowEvent::Focused(f) => {
+                // Passer d'une de nos fenêtres à l'autre n'est pas quitter le jeu.
+                self.focused = f || sc.second.as_ref().is_some_and(|s| s.pane.window.as_ref().is_some_and(|w| w.has_focus())) || sc.window().has_focus();
+            }
             WindowEvent::DroppedFile(p) => self.open_file(&p),
-            WindowEvent::CursorMoved { position, .. } => self.pointer = Some((position.x, position.y)),
-            WindowEvent::CursorLeft { .. } => self.pointer = None,
+            WindowEvent::CursorMoved { position, .. } => {
+                pane.canvas.moved(position.x, position.y);
+                if main {
+                    self.pointer = Some((position.x, position.y));
+                }
+            }
+            WindowEvent::CursorLeft { .. } => {
+                pane.canvas.gone();
+                if main {
+                    self.pointer = None;
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } if ui => match delta {
+                MouseScrollDelta::LineDelta(x, y) => pane.canvas.wheel(egui::vec2(x, y), true),
+                MouseScrollDelta::PixelDelta(p) => pane.canvas.wheel(egui::vec2(p.x as f32, p.y as f32), false),
+            },
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
-                self.clicked = state == ElementState::Pressed && !used;
+                let down = state == ElementState::Pressed;
+                if ui || !down {
+                    pane.canvas.button(egui::PointerButton::Primary, down);
+                }
+                self.clicked = down && !ui;
                 if self.clicked {
                     self.shot = self.pointer.map(|p| (p, Instant::now() + SHORTEST_CLICK));
                 }
             }
-            WindowEvent::Touch(t) => self.touched(t, used),
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } if main => {
+                if self.menu_open { self.menu.press(Key::Back) } else { self.show_menu(true) }
+            }
+            WindowEvent::Touch(t) => self.touched(!main as usize, t.id, t.phase, t.location.x, t.location.y),
             WindowEvent::KeyboardInput { event, .. } => {
                 let down = event.state == ElementState::Pressed;
-                if let PhysicalKey::Code(c) = event.physical_key
-                    && !event.repeat
-                    && (!down || !used || self.menu.capture.is_some() || c == winit::keyboard::KeyCode::Escape)
-                {
+                if down && self.menu_open && self.menu.typing() {
+                    sc.main.canvas.typed(edit_key(&event.logical_key), event.text.as_deref());
+                }
+                if let PhysicalKey::Code(c) = event.physical_key && !event.repeat {
                     self.inputs.key(c, down);
                 }
             }
-            WindowEvent::RedrawRequested => self.tick(events),
+            WindowEvent::RedrawRequested if main => self.tick(events),
             _ => {}
         }
     }
 
     fn about_to_wait(&mut self, _: &ActiveEventLoop) {
         if let Some(s) = &self.screen {
-            s.window.request_redraw();
+            s.window().request_redraw();
         }
     }
+}
+
+/// Touches qui déplacent ou effacent dans un champ de texte.
+fn edit_key(k: &winit::keyboard::Key) -> Option<egui::Key> {
+    use winit::keyboard::{Key, NamedKey as N};
+    let Key::Named(n) = k else { return None };
+    Some(match n {
+        N::Backspace => egui::Key::Backspace,
+        N::Delete => egui::Key::Delete,
+        N::ArrowLeft => egui::Key::ArrowLeft,
+        N::ArrowRight => egui::Key::ArrowRight,
+        N::Home => egui::Key::Home,
+        N::End => egui::Key::End,
+        _ => return None,
+    })
 }

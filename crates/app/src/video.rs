@@ -123,7 +123,7 @@ impl Gpu {
 }
 
 const QUAD: &str = "
-struct U { rect: vec4f, tint: vec4f }
+struct U { rect: vec4f, tint: vec4f, sharp: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var tex: texture_2d<f32>;
 @group(0) @binding(2) var smp: sampler;
@@ -134,15 +134,60 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
     return V(vec4f(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), uv);
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
+    let size = vec2f(textureDimensions(tex));
     // Un point pile entre deux pixels tomberait d'un côté ou de l'autre selon l'arrondi.
-    let c = textureSample(tex, smp, v.uv + 0.002 / vec2f(textureDimensions(tex)));
+    var uv = v.uv + 0.002 / size;
+    if u.sharp.x > 0.0 {
+        // Net et régulier : on ne mélange deux pixels que sur la largeur d'un pixel d'écran.
+        let p = v.uv * size;
+        let k = max(u.sharp.xy, vec2f(1.0));
+        let f = fract(p) - 0.5;
+        let edge = 0.5 - 0.5 / k;
+        uv = (floor(p) + 0.5 + (f - clamp(f, -edge, edge)) * k) / size;
+    }
+    let c = textureSample(tex, smp, uv);
     return vec4f(c.rgb * u.tint.rgb, c.a * u.tint.a);
 }";
+
+/// Fond d'ambiance : l'image réduite à quelques points, puis étalée sans arêtes.
+const BLUR: &str = "
+struct U { rect: vec4f, tint: vec4f, sharp: vec4f }
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var tex: texture_2d<f32>;
+@group(0) @binding(2) var smp: sampler;
+struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> V {
+    let uv = vec2f(f32(i & 1u), f32(i >> 1u));
+    let p = u.rect.xy + uv * u.rect.zw;
+    return V(vec4f(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), uv);
+}
+@fragment fn fs(v: V) -> @location(0) vec4f {
+    var sum = vec3f(0.0);
+    var total = 0.0;
+    for (var y = -4; y <= 4; y++) {
+        for (var x = -4; x <= 4; x++) {
+            let d = vec2f(f32(x), f32(y));
+            let w = exp(-dot(d, d) * 0.12);
+            sum += w * textureSampleLevel(tex, smp, clamp(v.uv + d * u.sharp.xy, vec2f(0.01), vec2f(0.99)), 0.0).rgb;
+            total += w;
+        }
+    }
+    // Un bruit d'un demi-niveau évite les bandes dans les dégradés.
+    let n = fract(sin(dot(v.pos.xy, vec2f(12.9898, 78.233))) * 43758.5453) - 0.5;
+    return vec4f(sum / total * u.tint.rgb + n / 255.0, u.tint.a);
+}";
+
+/// Netteté demandée à un rectangle : échantillonnage et taille des pixels d'origine à l'écran.
+#[derive(Clone, Copy)]
+enum Sample { Nearest, Linear, Sharp([f32; 2]) }
 
 struct Quad {
     layout: wgpu::BindGroupLayout,
     opaque: wgpu::RenderPipeline,
     blended: wgpu::RenderPipeline,
+    blur: wgpu::RenderPipeline,
+    /// Vers la petite image intermédiaire, toujours en RGBA8.
+    shrink: wgpu::RenderPipeline,
     nearest: wgpu::Sampler,
     linear: wgpu::Sampler,
 }
@@ -150,10 +195,11 @@ struct Quad {
 impl Quad {
     fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Self {
         let d = &gpu.device;
-        let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let compile = |text: &'static str| d.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("quad"),
-            source: wgpu::ShaderSource::Wgsl(QUAD.into()),
+            source: wgpu::ShaderSource::Wgsl(text.into()),
         });
+        let (module, blur) = (compile(QUAD), compile(BLUR));
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -181,15 +227,15 @@ impl Quad {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipe = |blend| {
+        let pipe = |module: &wgpu::ShaderModule, format, blend| {
             d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("quad"),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState {
-                    module: &module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[],
+                    module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[],
                 },
                 fragment: Some(wgpu::FragmentState {
-                    module: &module, entry_point: Some("fs"), compilation_options: Default::default(),
+                    module, entry_point: Some("fs"), compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
                 }),
                 primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
@@ -201,8 +247,10 @@ impl Quad {
         };
         let sampler = |f| d.create_sampler(&wgpu::SamplerDescriptor { mag_filter: f, min_filter: f, ..Default::default() });
         Self {
-            opaque: pipe(None),
-            blended: pipe(Some(wgpu::BlendState::ALPHA_BLENDING)),
+            opaque: pipe(&module, format, None),
+            blended: pipe(&module, format, Some(wgpu::BlendState::ALPHA_BLENDING)),
+            blur: pipe(&blur, format, None),
+            shrink: pipe(&blur, wgpu::TextureFormat::Rgba8Unorm, None),
             layout,
             nearest: sampler(wgpu::FilterMode::Nearest),
             linear: sampler(wgpu::FilterMode::Linear),
@@ -210,12 +258,13 @@ impl Quad {
     }
 
     /// `rect` en fraction de la cible, y vers le bas.
-    fn bind(&self, gpu: &Gpu, tex: &wgpu::Texture, linear: bool, rect: [f32; 4], tint: [f32; 4]) -> wgpu::BindGroup {
+    fn bind(&self, gpu: &Gpu, tex: &wgpu::Texture, sample: Sample, rect: [f32; 4], tint: [f32; 4]) -> wgpu::BindGroup {
         let ubo = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: None, size: 32, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
+            label: None, size: 48, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
         });
-        gpu.queue.write_buffer(&ubo, 0, bytemuck::cast_slice(&[rect, tint]));
-        let sampler = if linear { &self.linear } else { &self.nearest };
+        let sharp = if let Sample::Sharp([x, y]) = sample { [x, y, 0.0, 0.0] } else { [0.0; 4] };
+        gpu.queue.write_buffer(&ubo, 0, bytemuck::cast_slice(&[rect, tint, sharp]));
+        let sampler = if matches!(sample, Sample::Nearest) { &self.nearest } else { &self.linear };
         gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.layout,
@@ -254,6 +303,9 @@ pub struct Renderer {
     shader_since: Option<Instant>,
     pending: Option<Receiver<Result<Shader, String>>>,
     applied: BTreeMap<String, Value>,
+    /// Le shader ou ses réglages ont changé : l'image est à refaire même en pause.
+    stale: bool,
+    small: Option<wgpu::Texture>,
     bezel: Option<(wgpu::Texture, Rect)>,
     bezel_key: Option<(Source, u32, u32, u32)>,
     frame_count: usize,
@@ -264,7 +316,7 @@ impl Renderer {
         Self {
             format, quad: Quad::new(gpu, format), source: None, output: None, shader: None, shader_path: None,
             shader_since: None,
-            pending: None, applied: BTreeMap::new(), bezel: None, bezel_key: None, frame_count: 0,
+            pending: None, applied: BTreeMap::new(), stale: true, small: None, bezel: None, bezel_key: None, frame_count: 0,
         }
     }
 
@@ -307,7 +359,7 @@ impl Renderer {
                     self.pending = None;
                     self.shader = None;
                     self.shader = Some(r.map_err(|_| "le compilateur de shader s'est arrêté".to_string())??);
-                    self.shader_since = Some(Instant::now());
+                    (self.shader_since, self.stale) = (Some(Instant::now()), true);
                 }
             }
         }
@@ -322,15 +374,15 @@ impl Renderer {
                         m.insert(p.id.clone(), v);
                     }
                 });
-                self.applied = want;
+                (self.applied, self.stale) = (want, true);
             }
         }
         Ok(())
     }
 
-    pub fn sync_bezel(&mut self, gpu: &Gpu, src: Source, system: &str, w: u32, h: u32, aspect: f32) -> Result<(), String> {
+    pub fn sync_bezel(&mut self, gpu: &Gpu, src: Source, w: u32, h: u32, aspect: f32) -> Result<(), String> {
         // Une image de fichier ne dépend pas de la taille de la fenêtre.
-        let key = if src == Source::Builtin { (src.clone(), w, h, aspect.to_bits()) } else { (src.clone(), 0, 0, 0) };
+        let key = if matches!(src, Source::Builtin(_)) { (src.clone(), w, h, aspect.to_bits()) } else { (src.clone(), 0, 0, 0) };
         if self.bezel_key.as_ref() == Some(&key) {
             return Ok(());
         }
@@ -338,7 +390,7 @@ impl Renderer {
         self.bezel = None;
         let Bezel { width, height, rgba, hole } = match src {
             Source::None => return Ok(()),
-            Source::Builtin => bezel::builtin(system, w, h, aspect),
+            Source::Builtin(st) => bezel::builtin(&st, w, h, aspect),
             Source::File(p) => bezel::load(&p)?,
         };
         if width.max(height) > gpu.device.limits().max_texture_dimension_2d {
@@ -350,21 +402,37 @@ impl Renderer {
         Ok(())
     }
 
-    /// Place l'image et le bezel, en pixels de la cible.
+    /// Le shader dessine lui-même tout l'écran, bordure comprise.
+    pub fn covers(&self, s: &Settings) -> bool {
+        self.shader.is_some() && match s.text("shader.area") {
+            "screen" => true,
+            "image" => false,
+            _ => {
+                let p = s.text("shader.preset").replace('\\', "/");
+                p.starts_with("bezel/") || p.contains("/bezel/")
+            }
+        }
+    }
+
+    /// Place l'image et le bezel, en pixels de la scène.
     pub fn layout(&self, f: &Frame, s: &Settings, aspect: f32, w: f32, h: f32) -> (Rect, Option<Rect>) {
         let full = Rect { x: 0.0, y: 0.0, w, h };
+        if self.covers(s) {
+            return (full, None);
+        }
         let (area, bezel) = match &self.bezel {
             None => (full, None),
             Some((t, hole)) => {
-                // Le bezel couvre la hauteur ; ce qui dépasse en largeur est coupé.
-                let k = h / t.height() as f32;
-                let (bw, bx) = (t.width() as f32 * k, (w - t.width() as f32 * k) / 2.0);
-                let a = Rect { x: bx + hole.x * k, y: hole.y * k, w: hole.w * k, h: hole.h * k };
-                if a.x < 0.0 || a.x + a.w > w + 1.0 {
-                    (full, None)
-                } else {
-                    (a, Some(Rect { x: bx, y: 0.0, w: bw, h }))
-                }
+                let (tw, th) = (t.width() as f32, t.height() as f32);
+                // Ce qui dépasse est coupé.
+                let (kx, ky) = match s.text("bezel.fit") {
+                    "stretch" => (w / tw, h / th),
+                    "width" => (w / tw, w / tw),
+                    _ => (h / th, h / th),
+                };
+                let b = Rect { x: (w - tw * kx) / 2.0, y: (h - th * ky) / 2.0, w: tw * kx, h: th * ky };
+                let a = Rect { x: b.x + hole.x * kx, y: b.y + hole.y * ky, w: hole.w * kx, h: hole.h * ky };
+                if a.x < -1.0 || a.y < -1.0 || a.x + a.w > w + 1.0 || a.y + a.h > h + 1.0 { (full, None) } else { (a, Some(b)) }
             }
         };
         let (iw, ih) = (f.width as f32, f.height as f32);
@@ -377,36 +445,64 @@ impl Renderer {
                 let snapped = (gw / iw).round() * iw;
                 (if (snapped - gw).abs() < iw * 0.06 { snapped } else { gw.round() }, ih * k)
             }
+            "fill" => {
+                let gh = area.h.max(area.w / aspect);
+                (gh * aspect, gh)
+            }
             _ => {
                 let gh = area.h.min(area.w / aspect);
                 (gh * aspect, gh)
             }
         };
-        let (gw, gh) = (gw.round(), gh.round());
-        let game = Rect { x: (area.x + (area.w - gw) / 2.0).round(), y: (area.y + (area.h - gh) / 2.0).round(), w: gw, h: gh };
-        (game, bezel)
+        let of = |k: &str| s.int(k) as f32 / 100.0;
+        let zoom = of("video.zoom");
+        let (gw, gh) = ((gw * zoom).round().max(1.0), (gh * zoom).round().max(1.0));
+        let x = area.x + (area.w - gw) / 2.0 + of("video.move_x") * area.w;
+        let y = area.y + (area.h - gh) / 2.0 + of("video.move_y") * area.h;
+        (Rect { x: x.round(), y: y.round(), w: gw, h: gh }, bezel)
     }
 
-    /// Dessine tout dans `target`. `fresh` : l'image du jeu est nouvelle.
+    /// Dessine la scène dans `place`, une partie de la cible aux mêmes proportions.
+    /// `fresh` : l'image du jeu est nouvelle.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView,
-        size: (u32, u32), frame: Option<&Frame>, aspect: f32, s: &Settings, fresh: bool,
+        size: (u32, u32), place: Place, frame: Option<&Frame>, aspect: f32, s: &Settings, fresh: bool,
     ) -> Result<(), String> {
-        let mut quads = vec![];
-        let (w, h) = (size.0 as f32, size.1 as f32);
+        // Rectangle, et vrai s'il se mélange à ce qui est dessous.
+        let mut quads: Vec<(&wgpu::RenderPipeline, wgpu::BindGroup)> = vec![];
+        let (tw, th) = (size.0 as f32, size.1 as f32);
+        let Place { scene: (w, h), view } = place;
+        let shrunk = (view.w - w).abs() > 0.5;
+        let norm = |r: Rect| {
+            let k = view.w / w;
+            [(view.x + r.x * k) / tw, (view.y + r.y * k) / th, r.w * k / tw, r.h * k / th]
+        };
+        let mut result = Ok(());
         if let Some(f) = frame.filter(|f| f.width > 0) {
             let (fw, fh) = (f.width as u32, f.height as u32);
-            if self.source.as_ref().is_none_or(|t| (t.width(), t.height()) != (fw, fh)) {
+            let new = self.source.as_ref().is_none_or(|t| (t.width(), t.height()) != (fw, fh));
+            if new {
                 self.source = Some(gpu.texture(fw, fh, wgpu::TextureFormat::Rgba8Unorm));
             }
             let src = self.source.as_ref().expect("créée juste avant");
-            if fresh {
+            if fresh || new {
                 gpu.upload(src, bytemuck::cast_slice(&f.pixels));
                 self.frame_count += 1;
             }
             let (game, bezel) = self.layout(f, s, aspect, w, h);
-            let norm = |r: Rect| [r.x / w, r.y / h, r.w / w, r.h / h];
+            let visible = game.x > 0.5 || game.y > 0.5 || game.x + game.w < w - 0.5 || game.y + game.h < h - 0.5;
+            if s.text("video.surround") == "blur" && (visible && bezel.is_none() || shrunk) {
+                let small = self.small.get_or_insert_with(|| gpu.texture(48, 32, wgpu::TextureFormat::Rgba8Unorm));
+                let all = [0.0, 0.0, 1.0, 1.0];
+                if fresh || new || self.stale {
+                    let group = self.quad.bind(gpu, src, Sample::Sharp([0.022, 0.03]), all, [1.0; 4]);
+                    let view = small.create_view(&Default::default());
+                    pass(enc, &view, wgpu::Color::BLACK, &[(&self.quad.shrink, group)]);
+                }
+                let k = s.int("video.surround_light") as f32 / 100.0;
+                quads.push((&self.quad.blur, self.quad.bind(gpu, small, Sample::Sharp([0.05, 0.07]), all, [k, k, k, 1.0])));
+            }
             if let Some(sh) = &mut self.shader {
                 let (gw, gh) = ((game.w as u32).max(1), (game.h as u32).max(1));
                 let resized = self.output.as_ref().is_none_or(|t| (t.width(), t.height()) != (gw, gh));
@@ -414,42 +510,62 @@ impl Renderer {
                     self.output = Some(gpu.texture(gw, gh, self.format));
                 }
                 let out = self.output.as_ref().expect("créée juste avant");
-                if fresh || resized {
+                if fresh || resized || self.stale {
                     let view = out.create_view(&Default::default());
                     let size = Size::new(gw, gh);
                     let vp = Viewport { x: 0.0, y: 0.0, mvp: None, size, output: WgpuOutputView::new_from_raw(&view, size, self.format) };
                     let opt = FrameOptions { aspect_ratio: aspect, frames_per_second: 60.0, ..Default::default() };
-                    sh.chain.frame(src, &vp, enc, self.frame_count, Some(&opt)).map_err(|e| format!("shader : {e}"))?;
+                    result = sh.chain.frame(src, &vp, enc, self.frame_count, Some(&opt)).map_err(|e| format!("shader : {e}"));
                 }
-                quads.push((false, self.quad.bind(gpu, out, false, norm(game), [1.0; 4])));
+                let sample = if shrunk { Sample::Linear } else { Sample::Nearest };
+                quads.push((&self.quad.opaque, self.quad.bind(gpu, out, sample, norm(game), [1.0; 4])));
             } else {
-                let linear = s.text("video.filter") == "linear";
-                quads.push((false, self.quad.bind(gpu, src, linear, norm(game), [1.0; 4])));
+                let r = norm(game);
+                let sample = match s.text("video.filter") {
+                    "linear" => Sample::Linear,
+                    "nearest" if !shrunk => Sample::Nearest,
+                    _ => Sample::Sharp([r[2] * tw / fw as f32, r[3] * th / fh as f32]),
+                };
+                quads.push((&self.quad.opaque, self.quad.bind(gpu, src, sample, r, [1.0; 4])));
             }
+            self.stale = false;
             if let (Some(r), Some((t, _))) = (bezel, &self.bezel) {
                 let b = s.int("bezel.brightness") as f32 / 100.0;
                 let tint = [b, b, b, s.int("bezel.opacity") as f32 / 100.0];
-                quads.push((true, self.quad.bind(gpu, t, true, norm(r), tint)));
+                quads.push((&self.quad.blended, self.quad.bind(gpu, t, Sample::Linear, norm(r), tint)));
             }
         }
         let [r, g, b] = s.color("video.background").map(|v| v as f64 / 255.0);
-        let back = wgpu::Color { r, g, b, a: 1.0 };
-        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("composition"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(back), store: wgpu::StoreOp::Store },
-            })],
-            ..Default::default()
-        });
-        for (blend, group) in &quads {
-            pass.set_pipeline(if *blend { &self.quad.blended } else { &self.quad.opaque });
-            pass.set_bind_group(0, group, &[]);
-            pass.draw(0..4, 0..1);
-        }
-        Ok(())
+        pass(enc, target, wgpu::Color { r, g, b, a: 1.0 }, &quads);
+        result
+    }
+}
+
+/// Taille de la scène, et où elle se place dans la cible.
+#[derive(Clone, Copy)]
+pub struct Place { pub scene: (f32, f32), pub view: Rect }
+
+impl Place {
+    pub fn whole(w: f32, h: f32) -> Self {
+        Self { scene: (w, h), view: Rect { x: 0.0, y: 0.0, w, h } }
+    }
+}
+
+fn pass(enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, back: wgpu::Color, quads: &[(&wgpu::RenderPipeline, wgpu::BindGroup)]) {
+    let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("composition"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: target,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(back), store: wgpu::StoreOp::Store },
+        })],
+        ..Default::default()
+    });
+    for (pipe, group) in quads {
+        pass.set_pipeline(pipe);
+        pass.set_bind_group(0, group, &[]);
+        pass.draw(0..4, 0..1);
     }
 }
 
@@ -457,7 +573,7 @@ impl Renderer {
 pub struct Offscreen {
     pub gpu: Gpu,
     pub renderer: Renderer,
-    target: wgpu::Texture,
+    pub target: wgpu::Texture,
 }
 
 impl Offscreen {
@@ -471,7 +587,7 @@ impl Offscreen {
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
         let view = self.target.create_view(&Default::default());
         let size = (self.target.width(), self.target.height());
-        self.renderer.draw(&self.gpu, &mut enc, &view, size, Some(frame), aspect, s, true)?;
+        self.renderer.draw(&self.gpu, &mut enc, &view, size, Place::whole(size.0 as f32, size.1 as f32), Some(frame), aspect, s, true)?;
         self.gpu.queue.submit([enc.finish()]);
         Ok(())
     }

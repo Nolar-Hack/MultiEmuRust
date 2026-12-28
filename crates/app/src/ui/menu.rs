@@ -1,0 +1,1080 @@
+//! Menu en jeu : un tiroir à gauche, le jeu reste visible à droite. Tout se
+//! fait à la manette, au doigt ou à la souris. Les pages de réglages sont
+//! construites à partir des définitions : un nouveau réglage dans un cœur
+//! apparaît ici sans rien ajouter.
+
+use super::{Action, BAD, BrowseFor, Images, Look, TextFor, WARN, ago, body, bold, icon, icons, label, mix, picture_rounded, presets, title};
+use crate::config::{Config, SHADER_PARAM, Scope};
+use crate::game::Slot;
+use crate::video::Shader;
+use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use emu_core::{Kind, SettingDef, Settings, Value, settings::parse_color};
+use std::path::Path;
+
+/// Une commande de menu, d'où qu'elle vienne.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Key { Up, Down, Left, Right, Ok, Back, Prev, Next, Reset, Alt }
+
+#[derive(PartialEq, Clone, Copy, Debug)]
+pub enum Page { Game, States, Image, Shader, Bezel, Sound, Core, Emulation, Controls, Second, Interface, Profiles }
+
+const PAGES: [(Page, &str, &str); 12] = [
+    (Page::Game, icon::PAD, "Jeu"),
+    (Page::States, icon::STATES, "États"),
+    (Page::Image, icon::SCREEN, "Image"),
+    (Page::Shader, icon::BRUSH, "Shaders"),
+    (Page::Bezel, icon::FRAME, "Bordure"),
+    (Page::Sound, icon::SOUND, "Son"),
+    (Page::Core, icon::CHIP, "Console"),
+    (Page::Emulation, icon::FAST, "Émulation"),
+    (Page::Controls, icon::KEYS, "Commandes"),
+    (Page::Second, icon::TABLET, "Compagnon"),
+    (Page::Interface, icon::GEAR, "Interface"),
+    (Page::Profiles, icon::USER, "Profils"),
+];
+
+/// Groupes de réglages montrés sur chaque page.
+fn groups(p: Page) -> &'static [&'static str] {
+    match p {
+        Page::Image => &["Image", "Cadrage", "Couleurs", "Autour de l'image"],
+        Page::Shader => &["Shader"],
+        Page::Bezel => &["Bordure"],
+        Page::Sound => &["Son"],
+        Page::Emulation => &["Vitesse", "Rembobinage", "Parties", "Dossiers"],
+        Page::Controls => &["Manette", "Joueur 1, manette", "Joueur 1, clavier", "Joueur 2, clavier", "Raccourcis, manette", "Raccourcis, clavier", "Écran tactile"],
+        Page::Second => &["Compagnon", "Carte"],
+        Page::Interface => &["Interface"],
+        _ => &[],
+    }
+}
+
+/// Sous-page ouverte par-dessus une page.
+#[derive(Clone)]
+enum Sub {
+    Choice(&'static SettingDef),
+    Color(&'static SettingDef),
+    Group(&'static str),
+    /// Dossier de shaders, `""` pour la racine.
+    Shaders(String),
+    Favorites,
+    Found,
+    Params,
+    Text(bool),
+}
+
+pub struct Menu {
+    pub page: Page,
+    pub scope: Scope,
+    subs: Vec<(Sub, usize)>,
+    cursor: usize,
+    /// Commandes reçues, une par image.
+    keys: Vec<Key>,
+    /// Multiplie le pas des curseurs quand la direction reste tenue.
+    pub boost: i64,
+    follow: bool,
+    /// Bouton qui attend une confirmation.
+    armed: Option<&'static str>,
+    pub presets: presets::Presets,
+    pub search: String,
+    pub profile_name: String,
+    /// Réglage en attente d'une touche.
+    pub capture: Option<&'static str>,
+    /// Commande tout juste attribuée, qui peut encore devenir une combinaison.
+    pub last_capture: Option<&'static str>,
+}
+
+/// Ce que le menu affiche, sans pouvoir le modifier directement.
+pub struct View<'a> {
+    pub cfg: &'a Config,
+    pub now: &'a Settings,
+    pub look: Look,
+    /// Nom du jeu, nom et code de sa console.
+    pub game: Option<(&'a str, &'a str, &'a str)>,
+    pub core_defs: &'static [SettingDef],
+    pub slots: &'a [Option<Slot>],
+    pub slot: u32,
+    pub shader: Option<&'a Shader>,
+    pub shader_loading: bool,
+    pub shader_dir: &'a Path,
+    pub favorites: &'a [String],
+    pub launch: &'a crate::launch::Launch,
+    pub fast: bool,
+}
+
+/// Ce qui est arrivé à une ligne.
+#[derive(Default)]
+struct Hit { ok: bool, step: i64, reset: bool, alt: bool, focused: bool, rect: Option<Rect> }
+
+/// Suite de lignes parcourue au curseur.
+struct Rows<'a> {
+    ui: &'a mut Ui,
+    look: Look,
+    n: usize,
+    cursor: &'a mut usize,
+    key: Option<Key>,
+    follow: bool,
+    help: Option<String>,
+    hints: Vec<(&'static str, &'static str)>,
+}
+
+const ROW: f32 = 46.0;
+
+impl Rows<'_> {
+    fn row(&mut self, height: f32) -> Hit {
+        let i = self.n;
+        self.n += 1;
+        let (rect, resp) = self.ui.allocate_exact_size(vec2(self.ui.available_width(), height), Sense::click());
+        let mut h = Hit { rect: Some(rect), ..Default::default() };
+        if resp.clicked() {
+            *self.cursor = i;
+            h.ok = true;
+        }
+        h.focused = *self.cursor == i;
+        if h.focused {
+            if self.follow {
+                self.ui.scroll_to_rect(rect.expand2(vec2(0.0, height)), None);
+            }
+            match self.key {
+                Some(Key::Ok) => h.ok = true,
+                Some(Key::Left) => h.step = -1,
+                Some(Key::Right) => h.step = 1,
+                Some(Key::Reset) => h.reset = true,
+                Some(Key::Alt) => h.alt = true,
+                _ => {}
+            }
+        }
+        if self.ui.is_rect_visible(rect) {
+            let on = self.ui.ctx().animate_bool_with_time(resp.id.with("vu"), h.focused, 0.10);
+            let p = self.ui.painter();
+            let base = if resp.hovered() { mix(self.look.panel, self.look.card, 0.7) } else { self.look.panel };
+            let r = rect.shrink2(vec2(0.0, 1.5));
+            p.rect_filled(r, 11.0, mix(base, self.look.raised, on));
+            if on > 0.0 {
+                p.rect_filled(Rect::from_center_size(pos2(r.left() + 3.0, r.center().y), vec2(3.5, (r.height() - 18.0) * on)), 2.0, self.look.accent);
+            }
+        } else {
+            h.rect = None;
+        }
+        h
+    }
+
+    fn title(&mut self, text: &str) {
+        let (r, _) = self.ui.allocate_exact_size(vec2(self.ui.available_width(), 34.0), Sense::hover());
+        label(self.ui.painter(), pos2(r.left() + 14.0, r.bottom() - 6.0), Align2::LEFT_BOTTOM, text, bold(13.0), self.look.accent, r.width() - 20.0);
+    }
+
+    fn note(&mut self, text: &str) {
+        let w = self.ui.available_width() - 28.0;
+        let g = self.ui.painter().layout(text.into(), body(13.5), self.look.dim, w);
+        let (r, _) = self.ui.allocate_exact_size(vec2(self.ui.available_width(), g.size().y + 14.0), Sense::hover());
+        self.ui.painter().galley(r.min + vec2(14.0, 7.0), g, self.look.dim);
+    }
+
+    /// Libellé à gauche ; rend la place qui reste à droite.
+    fn name(&self, r: Rect, ico: &str, text: &str, under: &str, right: f32, dim: bool) {
+        let p = self.ui.painter();
+        let mut x = r.left() + 16.0;
+        if !ico.is_empty() {
+            p.text(pos2(x + 9.0, r.center().y), Align2::CENTER_CENTER, ico, icons(20.0), self.look.accent);
+            x += 32.0;
+        }
+        let w = r.right() - right - x - 8.0;
+        let ink = if dim { self.look.dim } else { self.look.text };
+        if under.is_empty() {
+            label(p, pos2(x, r.center().y), Align2::LEFT_CENTER, text, body(15.5), ink, w);
+        } else {
+            label(p, pos2(x, r.center().y - 8.5), Align2::LEFT_CENTER, text, body(15.5), ink, w);
+            label(p, pos2(x, r.center().y + 10.5), Align2::LEFT_CENTER, under, body(12.0), self.look.dim, w);
+        }
+    }
+
+    /// Ligne qui fait quelque chose, avec une valeur facultative à droite.
+    fn button(&mut self, ico: &str, text: &str, under: &str, value: &str, on: bool) -> Hit {
+        let mut h = self.row(if under.is_empty() { ROW } else { 52.0 });
+        if let Some(r) = h.rect {
+            let vw = if value.is_empty() { 0.0 } else {
+                label(self.ui.painter(), pos2(r.right() - 14.0, r.center().y), Align2::RIGHT_CENTER, value, body(13.5), self.look.dim, r.width() * 0.45) + 14.0
+            };
+            self.name(r, ico, text, under, vw, !on);
+        }
+        h.ok &= on;
+        h
+    }
+
+    fn switch(&self, r: Rect, on: bool, id: egui::Id) {
+        let t = self.ui.ctx().animate_bool_with_time(id, on, 0.12);
+        let b = Rect::from_center_size(pos2(r.right() - 38.0, r.center().y), vec2(42.0, 24.0));
+        let p = self.ui.painter();
+        p.rect_filled(b, 12.0, mix(mix(self.look.raised, self.look.dim, 0.35), self.look.accent, t));
+        p.circle_filled(pos2(b.left() + 12.0 + 18.0 * t, b.center().y), 8.5, Color32::WHITE);
+    }
+}
+
+impl Menu {
+    pub fn new() -> Self {
+        Self {
+            page: Page::Game, scope: Scope::Global, subs: vec![], cursor: 0, keys: vec![], boost: 1, follow: false, armed: None,
+            presets: Default::default(), search: String::new(), profile_name: String::new(), capture: None, last_capture: None,
+        }
+    }
+
+    /// Le menu vient de s'ouvrir.
+    pub fn opened(&mut self) {
+        self.subs.clear();
+        self.keys.clear();
+        (self.page, self.cursor, self.capture, self.armed) = (Page::Game, 0, None, None);
+    }
+    pub fn press(&mut self, k: Key) {
+        self.keys.push(k);
+    }
+    /// Un champ de texte attend le clavier.
+    pub fn typing(&self) -> bool {
+        matches!(self.subs.last(), Some((Sub::Text(_), _)))
+    }
+    pub fn go(&mut self, p: Page) {
+        self.subs.clear();
+        (self.page, self.cursor, self.follow) = (p, 0, true);
+    }
+
+    fn open(&mut self, s: Sub, cursor: usize) {
+        self.subs.push((s, self.cursor));
+        (self.cursor, self.follow) = (cursor, true);
+    }
+    /// Faux s'il n'y avait rien à refermer.
+    fn back(&mut self) -> bool {
+        let Some((_, c)) = self.subs.pop() else { return false };
+        (self.cursor, self.follow) = (c, true);
+        true
+    }
+
+    fn pages(v: &View) -> impl Iterator<Item = (Page, &'static str, &'static str)> {
+        let game = v.game.is_some();
+        PAGES.into_iter().filter(move |p| game || !matches!(p.0, Page::States | Page::Core))
+    }
+
+    /// Largeur du tiroir pour un écran de cette taille, en points.
+    pub fn width(size: egui::Vec2) -> f32 {
+        if size.x < size.y { size.x } else { (size.x * 0.5).clamp(420.0, 560.0).min(size.x) }
+    }
+
+    /// `slide` : de 0, fermé, à 1, ouvert.
+    pub fn show(&mut self, ui: &mut Ui, v: &View, images: &mut Images, slide: f32) -> Vec<Action> {
+        let mut out = vec![];
+        let key = if self.keys.is_empty() || slide < 0.6 { None } else { Some(self.keys.remove(0)) };
+        if key.is_some() {
+            self.follow = true;
+        }
+        if !v.cfg.has_scope(self.scope) {
+            self.scope = Scope::Global;
+        }
+        let look = v.look;
+        let full = ui.ctx().content_rect();
+        let w = Self::width(full.size());
+        let r = Rect::from_min_size(pos2(-w * (1.0 - slide), 0.0), vec2(w, full.height()));
+        let p = ui.painter().clone();
+        // Ombre portée sur le jeu.
+        for i in 0..10 {
+            let x = r.right() + i as f32 * 4.0;
+            p.rect_filled(Rect::from_min_size(pos2(x, 0.0), vec2(4.0, r.height())), 0.0, Color32::from_black_alpha(90 - i * 9));
+        }
+        p.rect_filled(r, 0.0, look.panel);
+        let rail = Rect::from_min_max(r.min, pos2(r.left() + 62.0, r.bottom()));
+        p.rect_filled(rail, 0.0, mix(look.panel, look.card, 0.75));
+
+        // Rubriques.
+        let pages: Vec<_> = Self::pages(v).collect();
+        if !pages.iter().any(|p| p.0 == self.page) {
+            self.go(Page::Game);
+        }
+        let step = ((r.height() - 24.0) / pages.len() as f32).min(52.0);
+        let at = pages.iter().position(|p| p.0 == self.page).unwrap_or(0);
+        let shown = ui.ctx().animate_value_with_time(egui::Id::unique("rubrique"), at as f32, 0.12);
+        let cell = |i: f32| Rect::from_center_size(pos2(rail.center().x, 12.0 + step * (i + 0.5)), vec2(44.0, (step - 6.0).min(44.0)));
+        p.rect_filled(cell(shown), 13.0, look.accent);
+        for (i, (page, ico, name)) in pages.iter().enumerate() {
+            let c = cell(i as f32);
+            let resp = ui.interact(c.expand(4.0), egui::Id::unique(("rubrique", i)), Sense::click());
+            if resp.clicked() {
+                self.go(*page);
+                self.capture = None;
+            }
+            let near = (1.0 - (shown - i as f32).abs()).clamp(0.0, 1.0);
+            let ink = mix(if resp.hovered() { look.text } else { look.dim }, look.over(look.accent), near);
+            p.text(c.center(), Align2::CENTER_CENTER, ico, icons((step * 0.46).min(22.0)), ink);
+            resp.on_hover_text(*name);
+        }
+
+        // En-tête.
+        let inner = Rect::from_min_max(pos2(rail.right() + 14.0, r.top()), pos2(r.right() - 14.0, r.bottom()));
+        let name = match self.subs.last() {
+            None => pages[at].2.to_string(),
+            Some((s, _)) => match s {
+                Sub::Choice(d) | Sub::Color(d) => d.label.into(),
+                Sub::Group(g) => g.to_string(),
+                Sub::Shaders(d) if d.is_empty() => "Bibliothèque".into(),
+                Sub::Shaders(d) => d.trim_end_matches('/').rsplit('/').next().unwrap_or(d).into(),
+                Sub::Favorites => "Favoris".into(),
+                Sub::Found => format!("« {} »", self.search),
+                Sub::Params => "Réglages du shader".into(),
+                Sub::Text(_) => "Écrire".into(),
+            },
+        };
+        let mut x = inner.left() + 6.0;
+        if !self.subs.is_empty() {
+            let b = Rect::from_center_size(pos2(x + 14.0, 34.0), vec2(36.0, 36.0));
+            p.text(b.center(), Align2::CENTER_CENTER, icon::LEFT, icons(22.0), look.accent);
+            if ui.interact(b, egui::Id::unique("retour"), Sense::click()).clicked() {
+                self.back();
+            }
+            x += 34.0;
+        }
+        let tw = label(&p, pos2(x, 34.0), Align2::LEFT_CENTER, &name, title(26.0), look.text, inner.width() - 40.0);
+        if let Some((g, sys, _)) = v.game {
+            let room = inner.right() - (x + tw + 16.0) - 4.0;
+            if room > 60.0 {
+                label(&p, pos2(inner.right() - 4.0, 27.0), Align2::RIGHT_CENTER, g, body(13.0), look.dim, room);
+                label(&p, pos2(inner.right() - 4.0, 43.0), Align2::RIGHT_CENTER, sys, body(11.5), look.accent, room);
+            }
+        }
+
+        // Commandes générales ; le reste va à la ligne sous le curseur.
+        match key {
+            Some(Key::Up) => self.cursor = self.cursor.wrapping_sub(1),
+            Some(Key::Down) => self.cursor += 1,
+            Some(k @ (Key::Prev | Key::Next)) => {
+                let n = pages.len();
+                self.go(pages[(at + if k == Key::Next { 1 } else { n - 1 }) % n].0);
+            }
+            Some(Key::Back) => {
+                self.armed = None;
+                if !self.back() {
+                    out.push(Action::Resume);
+                }
+            }
+            _ => {}
+        }
+        if matches!(key, Some(Key::Up | Key::Down)) {
+            self.armed = None;
+        }
+
+        let foot = r.bottom() - 74.0;
+        let list = Rect::from_min_max(pos2(inner.left(), 62.0), pos2(inner.right(), foot));
+        let mut cursor = self.cursor;
+        let follow = std::mem::take(&mut self.follow);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list).id_salt(("page", self.page as u8, self.subs.len(), &name)));
+        child.set_clip_rect(list);
+        let (help, hints, n) = egui::ScrollArea::vertical()
+            .auto_shrink([false; 2])
+            .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Always, ..Default::default() })
+            .show(&mut child, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let mut rows = Rows { ui, look, n: 0, cursor: &mut cursor, key, follow, help: None, hints: vec![] };
+                self.content(&mut rows, v, images, &mut out);
+                rows.ui.allocate_space(vec2(1.0, 10.0));
+                (rows.help, rows.hints, rows.n)
+            }).inner;
+        // Une sous-page vient de s'ouvrir : son curseur est déjà placé.
+        if !self.follow {
+            self.cursor = if n == 0 { 0 } else if cursor == usize::MAX { self.follow = true; n - 1 } else if cursor >= n { self.follow = true; 0 } else { cursor };
+        }
+
+        // Pied : aide de la ligne, puis boutons utiles.
+        p.hline(inner.x_range(), foot, Stroke::new(1.0, look.raised));
+        if let Some(h) = help {
+            let g = p.layout(h, body(12.5), look.dim, inner.width() - 12.0);
+            let clip = p.with_clip_rect(Rect::from_min_max(pos2(inner.left(), foot), pos2(inner.right(), foot + 40.0)));
+            clip.galley(pos2(inner.left() + 6.0, foot + 5.0), g, look.dim);
+        }
+        let mut x = inner.left() + 6.0;
+        let y = r.bottom() - 18.0;
+        let mut hint = |key: &str, text: &str| {
+            // Les flèches n'existent que dans la police d'icônes.
+            let g = if key == "◀ ▶" { p.layout_no_wrap(format!("{} {}", icon::LEFT, icon::RIGHT), icons(10.0), look.panel) } else { p.layout_no_wrap(key.into(), bold(11.0), look.panel) };
+            let b = Rect::from_min_size(pos2(x, y - 9.0), vec2((g.size().x + 10.0).max(18.0), 18.0));
+            p.rect_filled(b, 9.0, look.dim);
+            p.galley(b.center() - g.size() / 2.0, g, look.panel);
+            x = b.right() + 5.0;
+            x += label(&p, pos2(x, y), Align2::LEFT_CENTER, text, body(12.0), look.dim, 200.0) + 12.0;
+        };
+        for (k, t) in hints {
+            hint(k, t);
+        }
+        hint("B", if self.subs.is_empty() { if v.game.is_some() { "Reprendre" } else { "" } } else { "Retour" });
+        hint("L1 R1", "Rubrique");
+        out
+    }
+
+    fn content(&mut self, r: &mut Rows, v: &View, images: &mut Images, out: &mut Vec<Action>) {
+        match self.subs.last().map(|s| s.0.clone()) {
+            Some(Sub::Choice(d)) => return self.choice(r, v, d, out),
+            Some(Sub::Color(d)) => return self.color(r, v, d, out),
+            Some(Sub::Group(g)) => {
+                if g.contains("anette") && g != "Manette" || g.contains("clavier") {
+                    r.note("Choisissez une commande puis appuyez sur la touche voulue. Échap efface. Pour une combinaison, tenez la première touche et appuyez sur la suivante.");
+                }
+                self.scope_row(r, v);
+                return self.options(r, v, &[g], out);
+            }
+            Some(Sub::Shaders(dir)) => return self.library(r, v, &dir, out),
+            Some(Sub::Favorites) => {
+                if v.favorites.is_empty() {
+                    r.note("Dans la bibliothèque, Y (ou un appui long) ajoute un shader aux favoris.");
+                }
+                v.favorites.iter().for_each(|f| self.preset(r, v, f, presets::name(f), f, out));
+                return;
+            }
+            Some(Sub::Found) => {
+                let found: Vec<String> = self.presets.search(&self.search).into_iter().map(String::from).collect();
+                if found.is_empty() {
+                    r.note("Aucun shader ne porte ce nom.");
+                }
+                found.iter().for_each(|f| self.preset(r, v, f, presets::name(f), f, out));
+                return;
+            }
+            Some(Sub::Params) => return self.params(r, v, out),
+            Some(Sub::Text(search)) => return self.text(r, search, out),
+            None => {}
+        }
+        match self.page {
+            Page::Game => self.game(r, v, out),
+            Page::States => self.states(r, v, images, out),
+            Page::Profiles => self.profiles(r, v, out),
+            Page::Shader => self.shader(r, v, out),
+            Page::Controls => {
+                for g in groups(Page::Controls) {
+                    let ico = if g.contains("tactile") { icon::TABLET } else if g.contains("accourcis") { icon::BOLT } else if g.contains("clavier") { icon::KEYS } else { icon::PAD };
+                    if r.button(ico, g, "", "", true).ok {
+                        self.open(Sub::Group(g), 0);
+                    }
+                }
+            }
+            Page::Core => {
+                self.scope_row(r, v);
+                let mut seen: Vec<&'static str> = vec![];
+                v.core_defs.iter().for_each(|d| if !seen.contains(&d.group) { seen.push(d.group) });
+                for g in seen {
+                    r.title(g);
+                    v.core_defs.iter().filter(|d| d.group == g).for_each(|d| self.setting(r, v, d, out));
+                }
+            }
+            p => {
+                self.scope_row(r, v);
+                self.options(r, v, groups(p), out);
+                if p == Page::Second && v.game.is_some() {
+                    r.title("Ce jeu");
+                    if self.confirm(r, icon::TRASH, "Oublier la carte assemblée", true) {
+                        out.push(Action::ForgetMap);
+                    }
+                }
+            }
+        }
+    }
+
+    fn scope_row(&mut self, r: &mut Rows, v: &View) {
+        let name = |s| match (s, v.game) {
+            (Scope::Global, _) => "Tous les jeux".to_string(),
+            (Scope::System, Some((_, sys, _))) => sys.to_string(),
+            (Scope::System, None) => "Console".into(),
+            (Scope::Game, _) => "Ce jeu".into(),
+        };
+        let h = r.row(ROW);
+        if let Some(b) = h.rect {
+            r.name(b, "", "S'applique à", "", b.width() * 0.6, false);
+            self.arrows(r, b, &name(self.scope), v.game.is_some(), r.look.accent);
+        }
+        if h.focused {
+            r.help = Some("Un réglage de ce jeu passe avant celui de la console, qui passe avant celui de tous les jeux.".into());
+            r.hints.push(("◀ ▶", "Changer"));
+        }
+        if h.step != 0 || h.ok {
+            let all: Vec<_> = Scope::ALL.into_iter().filter(|s| v.cfg.has_scope(*s)).collect();
+            let at = all.iter().position(|s| *s == self.scope).unwrap_or(0) as i64;
+            let step = if h.ok { 1 } else { h.step };
+            self.scope = all[(at + step).rem_euclid(all.len() as i64) as usize];
+        }
+    }
+
+    /// Valeur entre deux flèches, calée à droite.
+    fn arrows(&self, r: &Rows, b: Rect, text: &str, on: bool, ink: Color32) {
+        let p = r.ui.painter();
+        let right = b.right() - 12.0;
+        let c = if on { r.look.dim } else { r.look.raised };
+        p.text(pos2(right, b.center().y), Align2::RIGHT_CENTER, icon::RIGHT, icons(13.0), c);
+        let w = label(p, pos2(right - 20.0, b.center().y), Align2::RIGHT_CENTER, text, bold(14.0), ink, b.width() * 0.5);
+        p.text(pos2(right - 27.0 - w, b.center().y), Align2::RIGHT_CENTER, icon::LEFT, icons(13.0), c);
+    }
+
+    fn options(&mut self, r: &mut Rows, v: &View, wanted: &[&'static str], out: &mut Vec<Action>) {
+        for g in wanted {
+            if wanted.len() > 1 {
+                r.title(g);
+            }
+            for d in crate::options::OPTIONS.iter().filter(|d| d.group == *g) {
+                // Android ne donne pas de vrai chemin vers un dossier choisi.
+                let hidden = cfg!(target_os = "android") && (matches!(d.kind, Kind::Path(["/"])) || matches!(d.key, "video.fullscreen" | "input.hide_cursor"));
+                if !hidden {
+                    self.setting(r, v, d, out);
+                }
+            }
+        }
+    }
+
+    fn setting(&mut self, r: &mut Rows, v: &View, d: &'static SettingDef, out: &mut Vec<Action>) {
+        let s = v.cfg.view(self.scope);
+        let id = egui::Id::unique(("réglage", d.key));
+        let h = r.row(ROW);
+        let mine = v.cfg.is_set(self.scope, d.key);
+        if h.focused {
+            let mut t = d.help.to_string();
+            if d.restart {
+                t += if t.is_empty() { "Au prochain lancement du jeu." } else { " Au prochain lancement du jeu." };
+            }
+            if v.cfg.effective().0.get(d.key) != s.0.get(d.key) {
+                t = format!("En ce moment, un réglage plus précis l'emporte. {t}");
+            }
+            r.help = Some(t);
+            if mine {
+                r.hints.push(("X", "Rétablir"));
+            }
+        }
+        let mut set = |x: Option<Value>| out.push(Action::Set(self.scope, d.key.into(), x));
+        if h.reset && mine {
+            return set(None);
+        }
+        let Some(b) = h.rect else {
+            return;
+        };
+        // Un point signale ce qui a été changé à ce niveau.
+        if mine {
+            r.ui.painter().circle_filled(pos2(b.left() + 10.0, b.center().y), 2.5, r.look.accent);
+        }
+        let half = b.width() * 0.5;
+        match d.kind {
+            Kind::Bool(_) => {
+                let on = s.bool(d.key);
+                r.name(b, "", d.label, "", 70.0, false);
+                r.switch(b, on, id);
+                if h.ok || h.step != 0 {
+                    set(Some(Value::Bool(if h.step != 0 { h.step > 0 } else { !on })));
+                }
+            }
+            Kind::Int { min, max, .. } => {
+                r.name(b, "", d.label, "", half, false);
+                let x = s.int(d.key);
+                let step = match max - min { 0..=40 => 1, 41..=120 => 1, 121..=400 => 5, _ => 16 };
+                if let Some(f) = self.slider(r, b, id, x as f64, min as f64, max as f64, 1.0, &x.to_string()) {
+                    set(Some(Value::Int(f.round() as i64)));
+                } else if h.step != 0 {
+                    set(Some(Value::Int((x + h.step * step * if step == 1 && max - min > 40 { self.boost } else { 1 }).clamp(min, max))));
+                }
+                if h.focused { r.hints.push(("◀ ▶", "Régler")); }
+            }
+            Kind::Float { min, max, .. } => {
+                r.name(b, "", d.label, "", half, false);
+                let x = s.float(d.key);
+                if let Some(f) = self.slider(r, b, id, x, min, max, 0.0, &format!("{x:.2}")) {
+                    set(Some(Value::Float(f)));
+                } else if h.step != 0 {
+                    set(Some(Value::Float((x + h.step as f64 * (max - min) / 100.0 * self.boost as f64).clamp(min, max))));
+                }
+                if h.focused { r.hints.push(("◀ ▶", "Régler")); }
+            }
+            Kind::Choice(list) => {
+                let at = list.iter().position(|c| c.0 == s.text(d.key)).unwrap_or(0);
+                r.name(b, "", d.label, "", half + 30.0, false);
+                self.arrows(r, b, list[at].1, true, r.look.text);
+                if h.step != 0 {
+                    let to = (at as i64 + h.step).rem_euclid(list.len() as i64) as usize;
+                    set(Some(Value::Text(list[to].0.into())));
+                } else if h.ok {
+                    self.open(Sub::Choice(d), at);
+                }
+                if h.focused { r.hints.extend([("◀ ▶", "Changer"), ("A", "Liste")]); }
+            }
+            Kind::Color(_) => {
+                r.name(b, "", d.label, "", 80.0, false);
+                let c = parse_color(s.text(d.key)).unwrap_or_default();
+                let q = Rect::from_center_size(pos2(b.right() - 36.0, b.center().y), vec2(44.0, 24.0));
+                r.ui.painter().rect(q, 7.0, Color32::from_rgb(c[0], c[1], c[2]), Stroke::new(1.5, r.look.dim), StrokeKind::Inside);
+                if h.ok {
+                    self.open(Sub::Color(d), 0);
+                }
+            }
+            Kind::Path(ext) => {
+                let t = s.text(d.key);
+                let name = if ext == ["slangp"] { presets::name(t).to_string() } else { Path::new(t).file_name().unwrap_or_default().to_string_lossy().into_owned() };
+                r.name(b, "", d.label, "", half, false);
+                let name = if name.is_empty() { "Choisir…".into() } else { name };
+                label(r.ui.painter(), pos2(b.right() - 14.0, b.center().y), Align2::RIGHT_CENTER, &name, body(14.0), r.look.dim, half);
+                if h.ok {
+                    out.push(Action::Browse(ext, BrowseFor::Setting(d.key)));
+                }
+            }
+            Kind::Bind(_) => {
+                let waiting = self.capture == Some(d.key);
+                r.name(b, "", d.label, "", half, false);
+                let t = s.text(d.key);
+                let text = if waiting { "Appuyez…".into() } else { readable(t) };
+                let ink = if waiting { r.look.accent } else if t.is_empty() { r.look.dim } else { r.look.text };
+                let p = r.ui.painter();
+                let g = p.layout_no_wrap(text, bold(13.5), ink);
+                let q = Rect::from_min_size(pos2(b.right() - 12.0 - g.size().x - 20.0, b.center().y - 14.0), vec2(g.size().x + 20.0, 28.0));
+                p.rect(q, 8.0, r.look.card, Stroke::new(1.0, if waiting { r.look.accent } else { r.look.raised }), StrokeKind::Inside);
+                p.galley(q.center() - g.size() / 2.0, g, ink);
+                if h.ok {
+                    self.capture = Some(d.key);
+                }
+            }
+        }
+    }
+
+    /// Curseur au doigt ou à la souris. Rend la nouvelle valeur s'il a bougé.
+    #[allow(clippy::too_many_arguments)]
+    fn slider(&self, r: &Rows, b: Rect, id: egui::Id, x: f64, min: f64, max: f64, step: f64, text: &str) -> Option<f64> {
+        let track = Rect::from_min_max(pos2(b.center().x + 2.0, b.center().y - 2.5), pos2(b.right() - 66.0, b.center().y + 2.5));
+        let resp = r.ui.interact(track.expand2(vec2(10.0, 18.0)), id, Sense::click_and_drag());
+        let t = if max > min { ((x - min) / (max - min)).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        let p = r.ui.painter();
+        p.rect_filled(track, 2.5, mix(r.look.raised, r.look.dim, 0.35));
+        let knob = pos2(track.left() + track.width() * t, track.center().y);
+        p.rect_filled(Rect::from_min_max(track.min, pos2(knob.x, track.bottom())), 2.5, r.look.accent);
+        p.circle_filled(knob, if resp.is_pointer_button_down_on() { 10.0 } else { 7.5 }, Color32::WHITE);
+        label(p, pos2(b.right() - 14.0, b.center().y), Align2::RIGHT_CENTER, text, bold(14.0), r.look.text, 46.0);
+        let at = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.clicked())?;
+        let f = ((at.x - track.left()) / track.width()).clamp(0.0, 1.0) as f64 * (max - min) + min;
+        let f = if step > 0.0 { min + ((f - min) / step).round() * step } else { f };
+        (f != x).then_some(f.clamp(min, max))
+    }
+
+    /// Demande un second appui avant d'agir.
+    fn confirm(&mut self, r: &mut Rows, ico: &str, text: &'static str, on: bool) -> bool {
+        let armed = self.armed == Some(text);
+        let h = r.button(ico, if armed { "Appuyer encore pour confirmer" } else { text }, "", "", on);
+        if armed && let Some(b) = h.rect {
+            r.ui.painter().rect_stroke(b.shrink2(vec2(0.0, 1.5)), 11.0, Stroke::new(1.5, WARN), StrokeKind::Inside);
+        }
+        if h.ok {
+            self.armed = (!armed).then_some(text);
+        }
+        h.ok && armed
+    }
+
+    fn game(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        let on = v.game.is_some();
+        if on {
+            if r.button(icon::PLAY, "Reprendre", "", "", true).ok {
+                out.push(Action::Resume);
+            }
+            let used = v.slots.get(v.slot as usize).and_then(|s| s.as_ref());
+            if r.button(icon::SAVE, "Sauvegarder l'état", "", &format!("Emplacement {}", v.slot), true).ok {
+                out.push(Action::Save(v.slot));
+            }
+            if r.button(icon::LOAD, "Charger l'état", "", &used.map_or("Vide".into(), |s| ago(s.age())), used.is_some()).ok {
+                out.push(Action::Load(v.slot));
+            }
+            if r.button(icon::STATES, "Tous les états", "", "", true).ok {
+                self.go(Page::States);
+                return;
+            }
+            r.title("Partie");
+            let h = r.button(icon::FAST, "Avance rapide", "", "", true);
+            if let Some(b) = h.rect {
+                r.switch(b, v.fast, egui::Id::unique("avance"));
+            }
+            if h.ok {
+                out.push(Action::Fast);
+            }
+            if r.button(icon::CAMERA, "Capture d'écran", "", "", true).ok {
+                out.push(Action::Capture);
+            }
+            if self.confirm(r, icon::RESET, "Redémarrer la console", true) {
+                out.push(Action::Reset);
+            }
+            r.title("MultiRust");
+        }
+        if r.button(icon::FOLDER, "Ouvrir un jeu…", "", "", true).ok {
+            out.push(Action::Browse(&[], BrowseFor::Game));
+        }
+        if !on && !cfg!(target_os = "android") {
+            r.note("Vous pouvez aussi déposer un jeu sur la fenêtre.");
+        }
+        if self.confirm(r, icon::QUIT, "Quitter", true) {
+            out.push(Action::Quit);
+        }
+    }
+
+    fn states(&mut self, r: &mut Rows, v: &View, images: &mut Images, out: &mut Vec<Action>) {
+        for (i, s) in v.slots.iter().enumerate() {
+            let slot = i as u32;
+            let h = r.row(76.0);
+            if h.focused {
+                r.hints.extend(if s.is_some() { &[("A", "Charger"), ("Y", "Sauvegarder"), ("X", "Effacer")][..] } else { &[("A", "Sauvegarder ici")] }.iter().copied());
+                r.help = Some("L'emplacement utilisé en dernier est celui des raccourcis.".into());
+            }
+            let mut save = h.ok && s.is_none() || h.alt;
+            let mut load = h.ok && s.is_some();
+            let mut erase = h.reset && s.is_some();
+            if let Some(b) = h.rect {
+                let look = r.look;
+                let thumb = Rect::from_min_size(pos2(b.left() + 12.0, b.top() + 8.0), vec2(84.0, 60.0));
+                r.ui.painter().rect_filled(thumb, 7.0, look.card);
+                match s {
+                    Some(s) => {
+                        if let Some(p) = &s.picture {
+                            let t = images.get(r.ui.ctx(), &format!("état {i}"), s.stamp(), false, || (p.width, p.height, p.rgba.clone()));
+                            picture_rounded(r.ui.painter(), &t, thumb, cover(t.resolution_vec2(), thumb.size()), 7);
+                        }
+                    }
+                    None => { r.ui.painter().text(thumb.center(), Align2::CENTER_CENTER, icon::PLUS, icons(20.0), look.dim); }
+                }
+                if slot == v.slot {
+                    r.ui.painter().rect_stroke(thumb, 7.0, Stroke::new(2.0, look.accent), StrokeKind::Outside);
+                }
+                let x = thumb.right() + 14.0;
+                let p = r.ui.painter();
+                label(p, pos2(x, b.center().y - 10.0), Align2::LEFT_CENTER, &format!("Emplacement {i}"), bold(15.5), look.text, 170.0);
+                let armed = self.armed == Some(ERASE[i]);
+                let under = match s { _ if armed => "Effacer : appuyer encore".into(), Some(s) => ago(s.age()), None => "Vide".into() };
+                label(p, pos2(x, b.center().y + 11.0), Align2::LEFT_CENTER, &under, body(13.0), if armed { WARN } else { look.dim }, 190.0);
+                // Au doigt : les mêmes actions, en boutons.
+                let small = |k: f32, ico: &str| {
+                    let q = Rect::from_center_size(pos2(b.right() - 26.0 - k * 42.0, b.center().y), vec2(38.0, 44.0));
+                    let resp = r.ui.interact(q, egui::Id::unique(("état", i, ico)), Sense::click());
+                    r.ui.painter().text(q.center(), Align2::CENTER_CENTER, ico, icons(20.0), if resp.hovered() { look.text } else { look.dim });
+                    resp.clicked()
+                };
+                if s.is_some() {
+                    erase |= small(0.0, icon::TRASH);
+                    if small(1.0, icon::SAVE) { save = true; load = false; }
+                }
+                if erase {
+                    load = false;
+                    self.armed = (!armed).then_some(ERASE[i]);
+                    if armed {
+                        out.push(Action::Erase(slot));
+                    }
+                }
+            }
+            if save {
+                out.push(Action::Save(slot));
+            } else if load {
+                out.push(Action::Load(slot));
+            }
+        }
+    }
+
+    fn profiles(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        r.note("Un profil garde un ensemble complet de réglages. Un frontend comme Cocoon peut lancer un jeu avec le profil de son choix.");
+        let now = v.cfg.profile();
+        let tick = |on: bool| if on { icon::CHECK } else { icon::USER };
+        if r.button(tick(now.is_none()), "Aucun profil", "", "", true).ok {
+            out.push(Action::Profile(None));
+        }
+        for p in v.cfg.profiles() {
+            let h = r.button(tick(now == Some(&p)), &p, "", "", true);
+            if h.focused {
+                r.hints.extend([("A", "Utiliser"), ("X", if self.armed == Some("profil") { "Confirmer" } else { "Effacer" })]);
+            }
+            if h.reset {
+                if self.armed == Some("profil") {
+                    out.push(Action::EraseProfile(p.clone()));
+                }
+                self.armed = (self.armed != Some("profil")).then_some("profil");
+            } else if h.ok {
+                self.profile_name = p.clone();
+                out.push(Action::Profile(Some(p)));
+            }
+        }
+        r.title("Enregistrer les réglages actuels");
+        let name = self.profile_name.trim().to_string();
+        if r.button(icon::KEYS, "Nom du profil", "", if name.is_empty() { "Écrire…" } else { &name }, true).ok {
+            self.ask(false, out);
+            return;
+        }
+        let known = v.cfg.profiles().contains(&name);
+        if r.button(icon::SAVE, if known { "Remplacer ce profil" } else { "Créer ce profil" }, "", "", !name.is_empty()).ok {
+            out.push(Action::SaveProfile(name));
+        }
+        r.title("Pour un frontend");
+        let c = v.launch.command();
+        r.note(&c);
+        if r.button(icon::COPY, "Copier cette commande", "", "", true).ok {
+            out.push(Action::Copy(c));
+        }
+    }
+
+    /// Saisie : boîte du système sous Android, page d'écriture ailleurs.
+    fn ask(&mut self, search: bool, out: &mut Vec<Action>) {
+        if cfg!(target_os = "android") {
+            let (what, now) = if search { (TextFor::Search, &self.search) } else { (TextFor::Profile, &self.profile_name) };
+            out.push(Action::AskText(what, now.clone()));
+        } else {
+            self.open(Sub::Text(search), 0);
+        }
+    }
+    /// Le texte demandé par `ask` est arrivé.
+    pub fn answered(&mut self, search: bool, text: String) {
+        if search {
+            self.search = text;
+            if !self.search.trim().is_empty() {
+                self.open(Sub::Found, 0);
+            }
+        } else {
+            self.profile_name = text;
+        }
+    }
+
+    fn text(&mut self, r: &mut Rows, search: bool, _: &mut Vec<Action>) {
+        let text = if search { &mut self.search } else { &mut self.profile_name };
+        let e = egui::TextEdit::singleline(text).font(body(18.0)).desired_width(f32::INFINITY).margin(egui::Margin::same(12))
+            .hint_text(if search { "crt, lcd, scanline…" } else { "Nom du profil" });
+        r.ui.add_space(8.0);
+        r.ui.add(e).request_focus();
+        r.ui.add_space(8.0);
+        if r.button(icon::CHECK, "Valider", "", "", true).ok {
+            self.back();
+            if search {
+                self.answered(true, self.search.clone());
+            }
+        }
+    }
+
+    fn choice(&mut self, r: &mut Rows, v: &View, d: &'static SettingDef, out: &mut Vec<Action>) {
+        let Kind::Choice(list) = d.kind else { return };
+        let s = v.cfg.view(self.scope);
+        for (k, l) in list {
+            let on = s.text(d.key) == *k;
+            let h = r.button("", l, "", "", true);
+            if on && let Some(b) = h.rect {
+                r.ui.painter().text(pos2(b.right() - 24.0, b.center().y), Align2::CENTER_CENTER, icon::CHECK, icons(18.0), r.look.accent);
+            }
+            if h.ok {
+                out.push(Action::Set(self.scope, d.key.into(), Some(Value::Text(k.to_string()))));
+                self.back();
+            }
+        }
+        r.help = Some(d.help.into());
+    }
+
+    fn color(&mut self, r: &mut Rows, v: &View, d: &'static SettingDef, out: &mut Vec<Action>) {
+        let s = v.cfg.view(self.scope);
+        let mut c = parse_color(s.text(d.key)).unwrap_or_default();
+        let before = c;
+        let (q, _) = r.ui.allocate_exact_size(vec2(r.ui.available_width(), 60.0), Sense::hover());
+        r.ui.painter().rect_filled(q.shrink2(vec2(0.0, 6.0)), 11.0, Color32::from_rgb(c[0], c[1], c[2]));
+        for (i, n) in ["Rouge", "Vert", "Bleu"].into_iter().enumerate() {
+            let h = r.row(ROW);
+            let Some(b) = h.rect else { continue };
+            r.name(b, "", n, "", b.width() * 0.5, false);
+            let x = c[i] as f64;
+            if let Some(f) = self.slider(r, b, egui::Id::unique(("couleur", i)), x, 0.0, 255.0, 1.0, &c[i].to_string()) {
+                c[i] = f as u8;
+            } else if h.step != 0 {
+                c[i] = (c[i] as i64 + h.step * 3 * self.boost).clamp(0, 255) as u8;
+            }
+        }
+        // Teintes toutes prêtes.
+        const READY: [u32; 16] = [0x000000, 0x1A1C22, 0x4A4E5A, 0x9AA0AE, 0xFFFFFF, 0x9BBC0F, 0x8BAC0F, 0x306230, 0x0F380F, 0xE0F8D0, 0x3B2A6B, 0x7A2430, 0x20406A, 0xF2C14E, 0xD9534F, 0x5BC0BE];
+        let w = r.ui.available_width() / 8.0;
+        let (q, resp) = r.ui.allocate_exact_size(vec2(w * 8.0, 92.0), Sense::click());
+        for (i, hex) in READY.into_iter().enumerate() {
+            let k = [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8];
+            let b = Rect::from_min_size(q.min + vec2((i % 8) as f32 * w, 8.0 + (i / 8) as f32 * 42.0), vec2(w, 40.0)).shrink(4.0);
+            r.ui.painter().rect(b, 8.0, Color32::from_rgb(k[0], k[1], k[2]), Stroke::new(1.0, r.look.raised), StrokeKind::Inside);
+            if resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| b.contains(p)) {
+                c = k;
+            }
+        }
+        if c != before {
+            out.push(Action::Set(self.scope, d.key.into(), Some(Value::Text(format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])))));
+        }
+    }
+
+    fn preset(&mut self, r: &mut Rows, v: &View, path: &str, name: &str, under: &str, out: &mut Vec<Action>) {
+        let on = v.now.text("shader.preset") == path && v.now.bool("shader.enabled");
+        let loved = v.favorites.iter().any(|f| f == path);
+        let h = r.button("", name, under, "", true);
+        if let Some(b) = h.rect {
+            let q = Rect::from_center_size(pos2(b.right() - 24.0, b.center().y), vec2(40.0, 44.0));
+            let star = r.ui.interact(q, egui::Id::unique(("favori", path, r.n)), Sense::click());
+            let ink = if loved { WARN } else { mix(r.look.raised, r.look.dim, 0.3) };
+            r.ui.painter().text(q.center(), Align2::CENTER_CENTER, icon::STAR, icons(18.0), ink);
+            if star.clicked() {
+                return out.push(Action::Favorite(path.into()));
+            }
+            if on {
+                let (at, a) = (pos2(b.right() - 58.0, b.center().y), r.look.accent);
+                if v.shader_loading {
+                    let t = r.ui.input(|i| i.time) as f32 * 6.0;
+                    r.ui.painter().circle_stroke(at, 8.0, Stroke::new(2.0, r.look.raised));
+                    r.ui.painter().circle_filled(at + vec2(t.cos(), t.sin()) * 8.0, 3.0, a);
+                } else {
+                    r.ui.painter().text(at, Align2::CENTER_CENTER, icon::CHECK, icons(18.0), a);
+                }
+            }
+        }
+        if h.focused {
+            r.hints.extend([("A", if on { "Retirer" } else { "Essayer" }), ("Y", if loved { "Oublier" } else { "Favori" })]);
+            r.help = Some(path.into());
+        }
+        if h.alt {
+            out.push(Action::Favorite(path.into()));
+        } else if h.ok {
+            out.push(Action::Set(self.scope, "shader.enabled".into(), Some(Value::Bool(!on))));
+            if !on {
+                out.push(Action::Set(self.scope, "shader.preset".into(), Some(Value::Text(path.into()))));
+            }
+        }
+    }
+
+    fn shader(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        self.scope_row(r, v);
+        self.options(r, v, groups(Page::Shader), out);
+        if let Some(sh) = v.shader.filter(|s| !s.params.is_empty())
+            && r.button(icon::SLIDERS, "Réglages du shader", "", &format!("{}", sh.params.iter().filter(|p| p.minimum < p.maximum).count()), true).ok
+        {
+            self.open(Sub::Params, 0);
+            return;
+        }
+        if r.button(icon::LIST, "Toute la bibliothèque", "", &self.presets.all.len().to_string(), !self.presets.all.is_empty()).ok {
+            self.open(Sub::Shaders(String::new()), 0);
+            return;
+        }
+        if r.button(icon::STAR, "Favoris", "", &v.favorites.len().to_string(), true).ok {
+            self.open(Sub::Favorites, 0);
+            return;
+        }
+        if self.presets.all.is_empty() {
+            r.note(&format!("Placez les shaders libretro (slang-shaders) dans {}", v.shader_dir.display()));
+            if r.button(icon::RESET, "Relire le dossier", "", "", true).ok {
+                self.presets.refresh();
+            }
+            return;
+        }
+        r.title("Conseillés");
+        let picks: Vec<_> = self.presets.picks().collect();
+        for (path, name, under) in picks {
+            self.preset(r, v, path, name, under, out);
+        }
+    }
+
+    fn library(&mut self, r: &mut Rows, v: &View, dir: &str, out: &mut Vec<Action>) {
+        if dir.is_empty() && r.button(icon::SEARCH, "Chercher…", "", "", true).ok {
+            self.ask(true, out);
+            return;
+        }
+        let (dirs, files) = self.presets.inside(dir);
+        let files: Vec<String> = files.into_iter().map(String::from).collect();
+        for (d, n) in dirs {
+            if r.button(icon::FOLDER, &d.replace(['_', '-'], " "), "", &n.to_string(), true).ok {
+                self.open(Sub::Shaders(format!("{dir}{d}/")), 0);
+                return;
+            }
+        }
+        for f in files {
+            self.preset(r, v, &format!("{dir}{f}"), f.trim_end_matches(".slangp"), "", out);
+        }
+    }
+
+    fn params(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        let Some(sh) = v.shader else { return r.note("Le shader se prépare…") };
+        self.scope_row(r, v);
+        let s = v.cfg.view(self.scope);
+        for p in &sh.params {
+            // Certains shaders utilisent de faux paramètres comme titres.
+            if p.minimum >= p.maximum {
+                let t = p.description.trim().trim_matches(['-', '=', '[', ']', ' ', ':', '*']);
+                if !t.is_empty() {
+                    r.title(t);
+                }
+                continue;
+            }
+            let key = format!("{SHADER_PARAM}{}", p.id);
+            let mine = v.cfg.is_set(self.scope, &key);
+            let h = r.row(ROW);
+            if h.focused {
+                r.help = Some(format!("{} — d'origine : {}", p.description.trim(), p.initial));
+                r.hints.push(("◀ ▶", "Régler"));
+                if mine { r.hints.push(("X", "Rétablir")); }
+            }
+            if h.reset && mine {
+                out.push(Action::Set(self.scope, key, None));
+                continue;
+            }
+            let Some(b) = h.rect else { continue };
+            if mine {
+                r.ui.painter().circle_filled(pos2(b.left() + 10.0, b.center().y), 2.5, r.look.accent);
+            }
+            let x = if s.0.contains_key(&key) { s.float(&key) } else { p.initial as f64 };
+            r.name(b, "", p.description.trim(), "", b.width() * 0.5, false);
+            let (min, max, step) = (p.minimum as f64, p.maximum as f64, if p.step > 0.0 { p.step as f64 } else { (p.maximum - p.minimum) as f64 / 100.0 });
+            let text = format!("{x:.3}");
+            let text = if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.') } else { &text };
+            let new = self.slider(r, b, egui::Id::unique(("param", &p.id)), x, min, max, step, text)
+                .or((h.step != 0).then(|| (x + h.step as f64 * step * self.boost as f64).clamp(min, max)));
+            if let Some(f) = new {
+                out.push(Action::Set(self.scope, key, Some(Value::Float(f))));
+            }
+        }
+    }
+}
+
+/// Une confirmation par emplacement.
+const ERASE: [&str; 10] = ["e0", "e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8", "e9"];
+
+/// Partie centrale d'une image, aux proportions de sa place.
+pub fn cover(image: egui::Vec2, place: egui::Vec2) -> Rect {
+    let (a, b) = (image.x / image.y.max(1.0), place.x / place.y.max(1.0));
+    let s = if a > b { vec2(b / a, 1.0) } else { vec2(1.0, a / b) };
+    Rect::from_center_size(pos2(0.5, 0.5), s)
+}
+
+/// Nom d'une touche ou d'un bouton comme il est écrit sur l'appareil.
+pub fn readable(t: &str) -> String {
+    if t.is_empty() {
+        return "—".into();
+    }
+    t.split('+').map(|n| {
+        let n = n.trim_start_matches("key:").trim_start_matches("pad:");
+        match n {
+            "South" => "A", "East" => "B", "West" => "X", "North" => "Y",
+            "LeftTrigger" => "L1", "RightTrigger" => "R1", "LeftTrigger2" => "L2", "RightTrigger2" => "R2",
+            "LeftThumb" => "L3", "RightThumb" => "R3", "Mode" => "Accueil",
+            "DPadUp" | "ArrowUp" => "Haut", "DPadDown" | "ArrowDown" => "Bas", "DPadLeft" | "ArrowLeft" => "Gauche", "DPadRight" | "ArrowRight" => "Droite",
+            "Enter" => "Entrée", "Escape" => "Échap", "Backspace" => "Retour arrière", "Space" => "Espace",
+            "ShiftLeft" => "Maj gauche", "ShiftRight" => "Maj droite", "ControlLeft" => "Ctrl gauche", "ControlRight" => "Ctrl droite",
+            n => n.strip_prefix("Key").or(n.strip_prefix("Digit")).unwrap_or(n),
+        }.to_string()
+    }).collect::<Vec<_>>().join(" + ")
+}
+
+/// Fenêtre sans jeu : le nom de l'application et ce qu'elle sait lancer.
+pub fn welcome(p: &egui::Painter, r: Rect, look: &Look, time: f64) {
+    let t = time as f32;
+    for i in 0..5 {
+        let a = i as f32 * 1.26 + t * 0.12;
+        let at = r.center() + vec2(a.cos() * r.width() * 0.33, (a * 1.3).sin() * r.height() * 0.33);
+        for k in 0..8 {
+            p.circle_filled(at, r.height() * (0.10 + 0.035 * k as f32), look.accent.gamma_multiply(0.010));
+        }
+    }
+    let c = r.center();
+    p.text(c - vec2(0.0, 74.0), Align2::CENTER_CENTER, icon::PAD, icons(78.0), look.accent);
+    p.text(c - vec2(0.0, 6.0), Align2::CENTER_CENTER, "MultiRust", title(46.0), look.text);
+    let names: Vec<_> = crate::game::systems().map(|s| s.info.name).collect();
+    let g = p.layout(names.join("  ·  "), body(15.0), look.dim, r.width() - 40.0);
+    p.galley(pos2(c.x - g.size().x / 2.0, c.y + 34.0), g, look.dim);
+}
+
+/// Message bref, en haut de l'écran.
+pub fn toast(p: &egui::Painter, area: Rect, look: &Look, text: &str, alpha: f32, error: bool) {
+    let g = p.layout(text.into(), bold(15.0), look.text, (area.width() - 90.0).clamp(80.0, 620.0));
+    let size = g.size() + vec2(58.0, 20.0);
+    let r = Rect::from_min_size(pos2(area.center().x - size.x / 2.0, area.top() + 16.0 - 24.0 * (1.0 - alpha)), size);
+    let mut p = p.clone();
+    p.set_opacity(alpha);
+    p.rect_filled(r.translate(vec2(0.0, 3.0)), 18.0, Color32::from_black_alpha(90));
+    p.rect_filled(r, 18.0, look.card);
+    p.text(pos2(r.left() + 24.0, r.center().y), Align2::CENTER_CENTER, if error { icon::WARNING } else { icon::INFO }, icons(20.0), if error { BAD } else { look.accent });
+    p.galley(pos2(r.left() + 42.0, r.top() + 10.0), g, look.text);
+}

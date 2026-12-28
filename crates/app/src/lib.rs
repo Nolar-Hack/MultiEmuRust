@@ -10,10 +10,10 @@ mod config;
 mod game;
 mod input;
 mod launch;
-mod menu;
 mod options;
 mod picture;
 mod touch;
+mod ui;
 mod video;
 mod window;
 
@@ -49,10 +49,13 @@ pub struct Args {
     render: Option<PathBuf>,
     frames: u32,
     size: (u32, u32),
+    /// Essai de l'interface : étapes, et taille du second écran.
+    rehearse: Option<String>,
+    low: (u32, u32),
 }
 
 fn parse() -> Result<Option<Args>, String> {
-    let mut a = Args { frames: 60, size: (1280, 720), ..Default::default() };
+    let mut a = Args { frames: 60, size: (1280, 720), low: (768, 1024), ..Default::default() };
     let mut it = std::env::args_os().skip(1);
     while let Some(arg) = it.next() {
         let text = arg.to_string_lossy().to_string();
@@ -75,6 +78,8 @@ fn parse() -> Result<Option<Args>, String> {
                 a.size = v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
                     .filter(|(w, h)| (1..=8192).contains(w) && (1..=8192).contains(h)).ok_or("--size attend LxH")?;
             }
+            // Pour les essais, absent de l'aide.
+            "--rehearse" => a.rehearse = Some(string(next()?)),
             "--list-systems" => {
                 for s in game::systems() {
                     println!("{}\t{}\t{}", s.info.id, s.info.name, s.info.extensions.join(","));
@@ -120,7 +125,7 @@ fn render(a: &Args, dirs: &Dirs, mut cfg: Config, out: &std::path::Path) -> Resu
         if i + 8 >= a.frames {
             let aspect = video::aspect(&s, &game.frame);
             let src = bezel::choose(&s, &dirs.sub("bezels"), game.system.info.id, &game.name);
-            off.renderer.sync_bezel(&off.gpu, src, game.system.info.id, w, h, aspect)?;
+            off.renderer.sync_bezel(&off.gpu, src, w, h, aspect)?;
             off.draw(&game.frame, aspect, &s)?;
         }
     }
@@ -143,6 +148,10 @@ fn run() -> Result<(), String> {
     }
     if let Some(out) = a.render.clone() {
         return render(&a, &dirs, cfg, &out);
+    }
+    if let Some(steps) = a.rehearse.clone() {
+        let low = a.low;
+        return window::rehearse(a, dirs, cfg, &steps, low);
     }
     #[cfg(not(target_os = "android"))]
     return window::run(a, dirs, cfg);

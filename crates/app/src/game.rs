@@ -3,6 +3,7 @@
 use crate::config::{Config, Dirs, write_atomic};
 use crate::launch::Launch;
 use crate::picture::Picture;
+use companion::Guide;
 use emu_core::{Core, Frame, Input, Media, Settings, System};
 use std::collections::VecDeque;
 use std::io::Read;
@@ -69,6 +70,22 @@ fn find_firmware(sys: &System, dirs: &[PathBuf]) -> std::collections::BTreeMap<&
     sys.info.firmware.iter().filter_map(|f| Some((f.id, find(f)?))).collect()
 }
 
+/// Un état enregistré : sa date et son image.
+pub struct Slot {
+    time: std::time::SystemTime,
+    pub picture: Option<companion::Picture>,
+}
+
+impl Slot {
+    /// En secondes.
+    pub fn age(&self) -> u64 {
+        self.time.elapsed().map_or(0, |d| d.as_secs())
+    }
+    pub fn stamp(&self) -> u64 {
+        self.time.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    }
+}
+
 pub struct Game {
     pub system: &'static System,
     pub name: String,
@@ -89,6 +106,9 @@ pub struct Game {
     rewind_bytes: usize,
     /// Images émulées depuis l'ouverture.
     pub tick: u32,
+    pub slots: Vec<Option<Slot>>,
+    pub guide: Box<dyn Guide>,
+    map_path: PathBuf,
 }
 
 impl Drop for Game {
@@ -126,15 +146,37 @@ impl Game {
             // Continuer écraserait plus tard une sauvegarde existante mais illisible.
             Err(e) => return Err(format!("sauvegarde illisible, {} : {e}", save_path.display())),
         }
-        Ok(Self {
+        let mut guide = companion::detect(core.as_ref());
+        let map_path = dirs.sub("maps").join(id).join(format!("{name}.map"));
+        if s.bool("map.keep") && let Some(d) = std::fs::read(&map_path).ok().and_then(|d| unpack(&d)) {
+            guide.load(&d);
+        }
+        let mut game = Self {
+            guide, map_path, slots: vec![],
             system, core, frame: Frame::default(), raw: Frame::default(), ahead: Frame::default(),
             picture: Picture::new(&s), slot: 0, save_path, save_dirty: false,
             state_dir: place("dir.states", "states").join(id), screenshot_dir: place("dir.screenshots", "screenshots"), name,
             rewind: VecDeque::new(), rewind_bytes: 0, tick: 0,
-        })
+        };
+        game.slots = (0..10).map(|n| game.look(n)).collect();
+        Ok(game)
+    }
+
+    fn look(&self, slot: u32) -> Option<Slot> {
+        let path = self.state_path(&slot.to_string());
+        let time = std::fs::metadata(&path).ok()?.modified().ok()?;
+        let picture = image::open(path.with_extension("png")).ok().map(|i| i.to_rgba8())
+            .map(|i| companion::Picture { width: i.width() as usize, height: i.height() as usize, rgba: i.into_raw() });
+        Some(Slot { time, picture })
     }
 
     pub fn run(&mut self, input: &Input, set: &Settings, record: bool) {
+        let mut input = *input;
+        let guided = set.text("second.where") != "off";
+        if guided {
+            self.guide.drive(self.core.as_ref(), &mut input.pads[0]);
+        }
+        let input = &input;
         if record && self.tick % set.int("emu.rewind_step").max(1) as u32 == 0 {
             let s = self.core.save_state();
             self.rewind_bytes += s.len();
@@ -145,6 +187,9 @@ impl Game {
         }
         self.tick = self.tick.wrapping_add(1);
         self.core.run_frame(input, &mut self.raw);
+        if guided && self.tick % 4 == 0 {
+            self.guide.update(self.core.as_ref(), &self.raw);
+        }
         std::mem::swap(&mut self.frame.audio, &mut self.raw.audio);
         let n = set.int("emu.run_ahead");
         if n > 0 {
@@ -217,7 +262,43 @@ impl Game {
     }
     pub fn save_state(&mut self, slot: &str) -> Result<(), String> {
         let d = self.core.save_state();
-        write_atomic(&self.state_path(slot), &d).map_err(|e| e.to_string())
+        let path = self.state_path(slot);
+        write_atomic(&path, &d).map_err(|e| e.to_string())?;
+        if let Ok(n) = slot.parse::<u32>() {
+            // Sans image, l'état reste bon : l'échec ne compte pas.
+            let f = &self.frame;
+            let _ = image::save_buffer(path.with_extension("png"), bytemuck::cast_slice(&f.pixels), f.width as u32, f.height as u32, image::ColorType::Rgba8);
+            let seen = self.look(n);
+            if let Some(s) = self.slots.get_mut(n as usize) {
+                *s = seen;
+            }
+        }
+        Ok(())
+    }
+    pub fn erase_state(&mut self, slot: u32) -> Result<(), String> {
+        let path = self.state_path(&slot.to_string());
+        std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(path.with_extension("png"));
+        self.slots[slot as usize] = None;
+        Ok(())
+    }
+
+    /// Garde la carte assemblée. L'écriture se fait à part : elle peut prendre un instant.
+    pub fn keep_map(&mut self, wait: bool) {
+        let Some(d) = self.guide.save() else { return };
+        let path = self.map_path.clone();
+        let t = std::thread::spawn(move || {
+            if let Err(e) = write_atomic(&path, &pack(&d)) {
+                crate::log(&format!("carte : {e}"));
+            }
+        });
+        if wait {
+            let _ = t.join();
+        }
+    }
+    pub fn forget_map(&mut self) {
+        self.guide = companion::detect(self.core.as_ref());
+        let _ = std::fs::remove_file(&self.map_path);
     }
     pub fn load_state(&mut self, slot: &str) -> Result<(), String> {
         let d = std::fs::read(self.state_path(slot)).map_err(|_| "aucun état dans cet emplacement".to_string())?;
@@ -226,6 +307,18 @@ impl Game {
     pub fn has_state(&self, slot: &str) -> bool {
         self.state_path(slot).exists()
     }
+}
+
+fn pack(d: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut z = flate2::write::DeflateEncoder::new(vec![], flate2::Compression::fast());
+    // Écrire en mémoire n'échoue pas.
+    z.write_all(d).and_then(|_| z.finish()).unwrap_or_default()
+}
+fn unpack(d: &[u8]) -> Option<Vec<u8>> {
+    let mut v = vec![];
+    flate2::read::DeflateDecoder::new(d).take(256 << 20).read_to_end(&mut v).ok()?;
+    Some(v)
 }
 
 #[cfg(test)]

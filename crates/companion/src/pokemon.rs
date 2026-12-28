@@ -98,7 +98,7 @@ pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
     }
     let game = [RED, YELLOW, CRYSTAL, GOLD].into_iter()
         .find(|g| g.proof.1.iter().enumerate().all(|(i, b)| gb.rom(g.proof.0.0, g.proof.0.1 + i as u16) == *b))?;
-    Some(Box::new(Pokemon { game, status: Status::default(), map_key: 0, moved: (0, 0), settled: 0, calm: (0, 0), place: (0, 0), since: 0, pictures: HashMap::new(), pilot: None }))
+    Some(Box::new(Pokemon { game, status: Status::default(), corner: (0, 0), map_key: 0, map_base: 0, moved: (0, 0), settled: 0, calm: (0, 0), place: (0, 0), since: 0, pictures: HashMap::new(), pilot: None }))
 }
 
 struct Pilot { order: Order, held: u8, rest: u8, button: Button, left: u16, done: bool }
@@ -106,7 +106,11 @@ struct Pilot { order: Order, held: u8, rest: u8, button: Button, left: u16, done
 pub struct Pokemon {
     game: Game,
     status: Status,
+    /// Bordure vide retirée à gauche et en haut de la carte.
+    corner: (usize, usize),
     map_key: u64,
+    /// La même, sans les cases animées.
+    map_base: u64,
     moved: (u8, u8),
     /// Relevés faits depuis que le joueur est sur ce lieu.
     settled: u32,
@@ -481,7 +485,11 @@ impl Pokemon {
         (0..(w as u16 + 6) * (h as u16 + 6)).for_each(|i| gb.ram(g.blocks.wrapping_add(i)).hash(&mut hash));
         if g.second {
             (0..64).for_each(|i| gb.ram_bank(g.palettes.0, g.palettes.1 + i).hash(&mut hash));
+        }
+        let base = hash.finish();
+        if g.second {
             // Une partie des cases : elles arrivent en mémoire vidéo après le reste.
+            // L'eau et les fleurs s'y animent : elles ne comptent pas pour juger du calme.
             gb.vram.get(0x1000..0x1600).hash(&mut hash);
         }
         let key = hash.finish();
@@ -489,7 +497,7 @@ impl Pokemon {
         self.settled = if (x, y) != self.moved { self.settled + 1 } else { self.settled };
         let fresh = self.moved != (x, y);
         self.moved = (x, y);
-        self.calm = if self.calm.0 == key { (key, self.calm.1 + 1) } else { (key, 0) };
+        self.calm = if self.calm.0 == base { (base, self.calm.1 + 1) } else { (base, 0) };
         // Lieu tout juste atteint : aucun menu n'est encore ouvert. Ses données arrivent
         // en plusieurs fois, on redessine donc à chaque pause pendant quelques instants.
         self.since += 1;
@@ -497,15 +505,18 @@ impl Pokemon {
             (self.place, self.since) = (place, 0);
         }
         let calm = self.calm.1 > 5 && (self.since < 45 || self.status.map.is_none());
-        if key != self.map_key && (calm || fresh && self.settled > 1 && self.since >= 45) {
-            if let Some(p) = self.draw(gb, colors) {
-                self.map_key = key;
+        let walk = fresh && self.settled > 1 && self.since >= 45 && (self.since < 300 || base != self.map_base);
+        if key != self.map_key && (calm || walk) {
+            if let Some((p, corner)) = self.draw(gb, colors).map(trim) {
+                self.corner = corner;
+                (self.map_key, self.map_base) = (key, base);
                 self.status.map = Some(Map { title: self.place(gb), image: Arc::new(p), version: key, marks: vec![], view: None });
             }
         }
         let g = &self.game;
         if let Some(m) = &mut self.status.map {
-            let at = |x: f32, y: f32, kind| Mark { x: 96.0 + x * 16.0 + 8.0, y: 96.0 + y * 16.0 + 8.0, kind };
+            let (cx, cy) = (104.0 - self.corner.0 as f32, 104.0 - self.corner.1 as f32);
+            let at = |x: f32, y: f32, kind| Mark { x: cx + x * 16.0, y: cy + y * 16.0, kind };
             m.marks.clear();
             if !g.second {
                 // Personnages présents, la place 0 étant celle du joueur.
@@ -609,4 +620,25 @@ impl Guide for Pokemon {
         }
         true
     }
+}
+
+/// Le jeu entoure chaque lieu de trois blocs. Dehors on y voit le voisinage ;
+/// à l'intérieur ils sont vides : on n'en garde qu'un liseré.
+fn trim(p: Picture) -> (Picture, (usize, usize)) {
+    const EDGE: usize = 96;
+    const KEEP: usize = 16;
+    let (w, h) = (p.width, p.height);
+    let px = |x: usize, y: usize| &p.rgba[(y * w + x) * 4..][..4];
+    let empty = |xs: std::ops::Range<usize>, ys: std::ops::Range<usize>| {
+        let first = px(xs.start, ys.start);
+        ys.clone().all(|y| xs.clone().all(|x| px(x, y) == first))
+    };
+    if w <= EDGE * 2 || h <= EDGE * 2 {
+        return (p, (0, 0));
+    }
+    let cut = |e: bool| if e { EDGE - KEEP } else { 0 };
+    let (l, r) = (cut(empty(0..EDGE, 0..h)), w - cut(empty(w - EDGE..w, 0..h)));
+    let (t, b) = (cut(empty(0..w, 0..EDGE)), h - cut(empty(0..w, h - EDGE..h)));
+    let rgba = (t..b).flat_map(|y| p.rgba[(y * w + l) * 4..(y * w + r) * 4].iter().copied()).collect();
+    (Picture { width: r - l, height: b - t, rgba }, (l, t))
 }

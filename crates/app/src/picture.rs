@@ -6,7 +6,7 @@ use emu_core::{Frame, Pointer, Settings};
 #[derive(Clone, PartialEq)]
 pub struct Picture {
     /// Correspondance par niveau : luminosité, contraste et gamma réunis.
-    curve: [u8; 256],
+    curve: [[u8; 256]; 3],
     saturation: i32,
     /// haut, bas, gauche, droite
     crop: [usize; 4],
@@ -17,11 +17,13 @@ impl Picture {
     pub fn new(s: &Settings) -> Self {
         let f = |k: &str| s.int(k) as f32 / 100.0;
         let (b, c, g) = (f("video.brightness"), f("video.contrast"), f("video.gamma").max(0.01));
+        let warm = f("video.warmth");
         Self {
-            curve: std::array::from_fn(|i| {
+            // Chaud : le bleu baisse, le vert un peu ; froid : le rouge baisse.
+            curve: [(-warm).max(0.0) * 0.4, warm.abs() * 0.12, warm.max(0.0) * 0.5].map(|cut| std::array::from_fn(|i| {
                 let v = (i as f32 / 255.0).powf(1.0 / g) * b;
-                (((v - 0.5) * c + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8
-            }),
+                (((v - 0.5) * c + 0.5).clamp(0.0, 1.0) * (1.0 - cut) * 255.0).round() as u8
+            })),
             saturation: s.int("video.saturation") as i32,
             crop: ["top", "bottom", "left", "right"].map(|k| s.int(&format!("video.crop_{k}")) as usize),
             turns: s.text("video.rotate").parse::<usize>().unwrap_or(0) / 90 % 4,
@@ -42,7 +44,7 @@ impl Picture {
                 *v = (grey + (*v as i32 - grey) * self.saturation / 100).clamp(0, 255) as u8;
             }
         }
-        [self.curve[c[0] as usize], self.curve[c[1] as usize], self.curve[c[2] as usize], p[3]]
+        [self.curve[0][c[0] as usize], self.curve[1][c[1] as usize], self.curve[2][c[2] as usize], p[3]]
     }
 
     /// Tout sauf le son, qui reste dans `src`.

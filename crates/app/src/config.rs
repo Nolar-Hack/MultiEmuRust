@@ -253,6 +253,14 @@ impl Config {
         Ok(())
     }
 
+    pub fn erase_profile(&mut self, name: &str) -> Result<(), String> {
+        std::fs::remove_file(self.profile_path(name)?).map_err(|e| format!("profil {name} : {e}"))?;
+        if self.profile() == Some(name) {
+            self.profile = None;
+        }
+        Ok(())
+    }
+
     /// Un choix fait dans le menu l'emporte, pour cette partie, sur le lancement.
     pub fn release(&mut self, key: &str) {
         self.forced.remove(key);
