@@ -10,7 +10,7 @@ use apu::Apu;
 use cart::Cart;
 use cpu_sm83::{Bus, Sm83};
 use emu_core::{
-    Button, Core, Firmware, Frame, Input, Kind, Media, Pad, SettingDef, Settings, StateIo, System,
+    Button, Core, Firmware, Frame, Input, Kind, Media, Pad, Region, Scenery, SettingDef, Settings, StateIo, System,
     SystemInfo, persist,
 };
 use ppu::{DOTS_PER_FRAME, H, Layers, Ppu, W};
@@ -655,6 +655,30 @@ impl Core for Gb {
     }
     fn take_save_dirty(&mut self) -> bool {
         std::mem::take(&mut self.hw.cart.dirty)
+    }
+
+    fn memory(&self, region: Region) -> &[u8] {
+        match region {
+            Region::Rom => &self.hw.cart.rom,
+            Region::Ram => &self.hw.wram,
+            Region::Vram => &self.hw.ppu.vram,
+            Region::High => &self.hw.hram,
+            Region::SaveRam => &self.hw.cart.ram,
+        }
+    }
+    fn scenery(&self, out: &mut Scenery) -> bool {
+        let p = &self.hw.ppu;
+        (out.width, out.height, out.wrap) = (W, H, [256; 2]);
+        out.scroll = emu_core::main_scroll(&p.scrolls);
+        out.pixels.clear();
+        for (line, row) in p.scrolls.iter().zip(p.scenery.chunks_exact(W)) {
+            let same = *line == out.scroll;
+            out.pixels.extend(row.iter().map(|c| if same && *c != ppu::HIDDEN { self.lut[*c as usize] } else { [0; 4] }));
+        }
+        true
+    }
+    fn colors(&self) -> &[[u8; 4]] {
+        &self.lut
     }
 
     fn save_state(&mut self) -> Vec<u8> {

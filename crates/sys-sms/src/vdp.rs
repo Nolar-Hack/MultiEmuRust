@@ -17,7 +17,7 @@ persist!(Object { x, y, pattern, color });
 pub struct View { pub background: bool, pub sprites: bool, pub sprite_limit: bool }
 
 pub struct Vdp {
-    vram: Vec<u8>,
+    pub vram: Vec<u8>,
     cram: [u16; 32],
     regs: [u8; 16],
     code: u8,
@@ -47,8 +47,12 @@ pub struct Vdp {
     pub view: View,
     /// Couleurs brutes, 256 colonnes sur 240 lignes.
     pub pixels: Vec<u16>,
+    /// Décor seul, `HIDDEN` hors du décor, et défilement de chaque ligne.
+    pub scenery: Vec<u16>,
+    pub scrolls: [[i32; 2]; 240],
     pub frame_done: bool,
 }
+pub const HIDDEN: u16 = 0xFFFF;
 persist!(Vdp {
     vram, cram, regs, code, addr, second, buffer, cram_latch, h, line, h_latch, line_counter, line_irq,
     frame_irq, overflow, overflow_index, collision, scroll, objects, count,
@@ -64,7 +68,7 @@ impl Vdp {
             overflow: false, overflow_index: 31, collision: false, scroll: [0; 2],
             objects: [Object::default(); 64], count: 0, gg, pal: false, first_revision: false,
             view: View { background: true, sprites: true, sprite_limit: true },
-            pixels: vec![0; 256 * 240], frame_done: false,
+            pixels: vec![0; 256 * 240], scenery: vec![HIDDEN; 256 * 240], scrolls: [[0; 2]; 240], frame_done: false,
         }
     }
 
@@ -126,6 +130,9 @@ impl Vdp {
         }
         if self.line < height {
             self.scroll = [self.regs[8], self.regs[9]];
+            // Les deux premières rangées peuvent rester fixes : ce n'est alors plus le même décor.
+            let fixed = self.regs[0] & 0x40 != 0 && self.line < 16;
+            self.scrolls[self.line as usize] = [if fixed { -1 } else { (256 - self.scroll[0] as i32) & 255 }, self.scroll[1] as i32];
             self.find_sprites();
         }
     }
@@ -195,6 +202,9 @@ impl Vdp {
                 index = self.regs[7] & 15;
             }
         }
+        let shown = mode4 && self.shown() && (self.regs[0] & 0x20 == 0 || x >= 8) && x >= (self.scroll[0] & 7) as i32
+            && (self.regs[0] & 0x80 == 0 || x < 192);
+        self.scenery[self.line as usize * 256 + x as usize] = if shown { self.cram[bg as usize] } else { HIDDEN };
         let c = if mode4 { self.cram[index as usize] } else { TMS[index as usize & 15] };
         self.pixels[self.line as usize * 256 + x as usize] = if self.gg && !mode4 {
             // Deux bits par couleur étendus à quatre.

@@ -16,6 +16,7 @@ snd-ym2413 = { path = "crates/snd-ym2413" }
 sys-gb = { path = "crates/sys-gb" }
 sys-sms = { path = "crates/sys-sms" }
 systems = { path = "crates/systems" }
+companion = { path = "crates/companion" }
 
 [profile.dev]
 opt-level = 2

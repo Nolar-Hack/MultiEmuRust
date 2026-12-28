@@ -7,7 +7,7 @@ use emu_core::persist;
 pub enum Mapper { Sega, Codemasters, Korea, Zemina, Janggun, Eeprom }
 
 pub struct Cart {
-    rom: Vec<u8>,
+    pub rom: Vec<u8>,
     pub ram: Vec<u8>,
     pub mapper: Mapper,
     /// Banques de 16 Ko (Sega, Codemasters, Korea) ou de 8 Ko (les autres).

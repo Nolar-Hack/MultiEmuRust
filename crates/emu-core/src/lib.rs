@@ -77,6 +77,30 @@ impl Default for Frame {
     }
 }
 
+/// Le décor seul, sans sprites ni fenêtre fixe : de quoi assembler la carte d'un niveau.
+#[derive(Default)]
+pub struct Scenery {
+    pub width: usize,
+    pub height: usize,
+    /// Comme `Frame::pixels` ; transparent là où le décor n'est pas visible.
+    pub pixels: Vec<[u8; 4]>,
+    /// Point du décor montré en haut à gauche, et taille au bout de laquelle il se répète.
+    pub scroll: [i32; 2],
+    pub wrap: [i32; 2],
+}
+
+/// Défilement le plus répandu parmi les lignes : les autres sont des barres d'état ou des effets.
+pub fn main_scroll(lines: &[[i32; 2]]) -> [i32; 2] {
+    let mut seen: Vec<([i32; 2], usize)> = vec![];
+    for l in lines {
+        match seen.iter_mut().find(|s| s.0 == *l) {
+            Some(s) => s.1 += 1,
+            None => seen.push((*l, 1)),
+        }
+    }
+    seen.into_iter().max_by_key(|s| s.1).map_or([0; 2], |s| s.0)
+}
+
 /// Description statique d'une console.
 pub struct SystemInfo {
     /// Identifiant stable, identique à ceux de Cocoon et Daijishō (`gb`, `snes`...).
@@ -110,6 +134,10 @@ pub struct Media {
     pub firmware: std::collections::BTreeMap<&'static str, Vec<u8>>,
 }
 
+/// Une mémoire de la console, telle que la puce la contient, toutes banques à la suite.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Region { Rom, Ram, Vram, High, SaveRam }
+
 /// Contrat que tout cœur respecte. L'application ne connaît rien d'autre.
 pub trait Core: Send {
     fn info(&self) -> &'static SystemInfo;
@@ -130,6 +158,19 @@ pub trait Core: Send {
     /// Vrai si la sauvegarde a changé depuis le dernier appel.
     fn take_save_dirty(&mut self) -> bool {
         false
+    }
+
+    /// Lecture directe d'une mémoire, sans effet sur le jeu. Vide si la console n'en a pas.
+    fn memory(&self, _region: Region) -> &[u8] {
+        &[]
+    }
+    /// Décor et défilement de la dernière image. Faux si l'écran est éteint ou sans décor.
+    fn scenery(&self, _out: &mut Scenery) -> bool {
+        false
+    }
+    /// Couleur affichée pour chaque valeur que la console produit, réglages compris.
+    fn colors(&self) -> &[[u8; 4]] {
+        &[]
     }
 
     fn save_state(&mut self) -> Vec<u8>;

@@ -1,0 +1,7 @@
+[package]
+name = "companion"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+emu-core.workspace = true

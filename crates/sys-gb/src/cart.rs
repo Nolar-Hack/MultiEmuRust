@@ -54,7 +54,7 @@ impl Rtc {
 }
 
 pub struct Cart {
-    rom: Vec<u8>,
+    pub rom: Vec<u8>,
     pub ram: Vec<u8>,
     board: Board,
     pub battery: bool,

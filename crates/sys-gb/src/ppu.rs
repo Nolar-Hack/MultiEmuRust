@@ -74,8 +74,12 @@ pub struct Ppu {
     pub frame_done: bool,
     /// Couleur 15 bits ; sur Game Boy, teinte du fond (0-3) ou d'une palette de sprites (4-7, 8-11).
     pub fb: Vec<u16>,
+    /// Décor seul, au même format ; `HIDDEN` sous la fenêtre. Puis défilement de chaque ligne.
+    pub scenery: Vec<u16>,
+    pub scrolls: [[i32; 2]; H],
     pub layers: Layers,
 }
+pub const HIDDEN: u16 = 0xFFFF;
 persist!(Ppu {
     vram, oam, lcdc, stat_en, scy, scx, lyc, wy, wx, bgp, obp, vbk, bgpi, obpi, pal, opri,
     lx, ly, mode, mode_history, irq_line, lyc_flag, stall, px, tile, refetch, window_on, window_line,
@@ -95,6 +99,7 @@ impl Ppu {
             warming: false, off_dots: 0, cgb, cgb_mode, double: false, irq: 0,
             hblank_edge: false, frame_done: false,
             fb: vec![if cgb { 0x7FFF } else { 0 }; W * H],
+            scenery: vec![HIDDEN; W * H], scrolls: [[0; 2]; H],
             layers: Layers { bg: true, window: true, sprites: true, sprite_limit: true },
         }
     }
@@ -213,6 +218,7 @@ impl Ppu {
             self.update_stat();
             if !self.on() {
                 self.fb.fill(if self.cgb { 0x7FFF } else { 0 });
+                self.scenery.fill(HIDDEN);
             }
         }
     }
@@ -291,6 +297,7 @@ impl Ppu {
         }
         self.mode = 3;
         self.px = 0;
+        self.scrolls[self.ly as usize] = [self.scx as i32, self.scy as i32];
         self.stall = 12 + (self.scx & 7);
         self.window_on = false;
         self.refetch = true;
@@ -420,6 +427,11 @@ impl Ppu {
         let visible = if in_window { self.layers.window } else { self.layers.bg };
         let bg = if bg_on && visible { self.tile.pixel(x) } else { 0 };
 
+        let shade = if bg_on { self.bgp >> (bg * 2) & 3 } else { 0 };
+        let scene = if self.cgb_mode { self.color((self.tile.attr as usize & 7) * 4 + bg as usize) }
+            else if self.cgb { self.color(shade as usize) } else { shade as u16 };
+        self.scenery[self.ly as usize * W + px as usize] = if in_window || !bg_on { HIDDEN } else { scene };
+
         let mut sprite = None;
         if self.lcdc & 2 != 0 && self.layers.sprites {
             for s in &self.sprites[..self.sprite_count as usize] {
@@ -447,10 +459,6 @@ impl Ppu {
                 return if self.cgb { self.color(32 + p * 4 + shade as usize) } else { (4 + p * 4) as u16 + shade as u16 };
             }
         }
-        if self.cgb_mode {
-            return self.color((self.tile.attr as usize & 7) * 4 + bg as usize);
-        }
-        let shade = if bg_on { self.bgp >> (bg * 2) & 3 } else { 0 };
-        if self.cgb { self.color(shade as usize) } else { shade as u16 }
+        scene
     }
 }

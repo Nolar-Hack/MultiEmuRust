@@ -7,7 +7,7 @@ mod vdp;
 
 use cart::{Cart, Mapper};
 use cpu_z80::{Bus, Z80};
-use emu_core::{Button, Core, Frame, Input, Kind, Media, Persist, SettingDef, Settings, StateIo, System, SystemInfo, persist};
+use emu_core::{Button, Core, Frame, Input, Kind, Media, Persist, Scenery, SettingDef, Settings, StateIo, System, SystemInfo, persist};
 use snd_sn76489::{Sn76489, level};
 use snd_ym2413::Ym2413;
 use vdp::Vdp;
@@ -360,6 +360,23 @@ impl Persist for Snapshot<'_> {
 const TAG: &[u8; 8] = b"MRSMS\0\0\x02";
 
 impl Sms {
+    /// Partie de l'image montrée : gauche, haut, largeur, hauteur.
+    fn window(&self) -> (usize, usize, usize, usize) {
+        if self.hw.gg {
+            return (48, 24, 160, 144);
+        }
+        let x = if self.crop_left { 8 } else { 0 };
+        (x, 0, 256 - x, self.hw.vdp.height() as usize)
+    }
+    fn color(&self, c: u16) -> [u8; 4] {
+        let c = c as usize;
+        if self.hw.gg {
+            return [(c & 15) as u8 * 17, (c >> 4 & 15) as u8 * 17, (c >> 8 & 15) as u8 * 17, 255];
+        }
+        let blue = if self.blue { [0, 104, 170, 255] } else { [0, 85, 170, 255] };
+        [(c & 3) as u8 * 85, (c >> 2 & 3) as u8 * 85, blue[c >> 4 & 3], 255]
+    }
+
     fn new(info: &'static SystemInfo, media: Media, s: &Settings) -> Result<Self, String> {
         let gg = info.id == "gg";
         let mapper = match s.text("sms.mapper") {
@@ -487,25 +504,12 @@ impl Core for Sms {
         }
 
         let vdp = &self.hw.vdp;
-        let (x0, y0, w, h) = if self.hw.gg {
-            (48, 24, 160, 144)
-        } else {
-            let x = if self.crop_left { 8 } else { 0 };
-            (x, 0, 256 - x, vdp.height() as usize)
-        };
+        let (x0, y0, w, h) = self.window();
         (out.width, out.height) = (w, h);
         out.pixel_aspect = match (self.hw.gg, vdp.pal) { (true, _) => 1.2 / (160.0 / 144.0), (_, true) => 1.3868, _ => 8.0 / 7.0 };
         out.pixels.clear();
-        let blue = if self.blue { [0, 104, 170, 255] } else { [0, 85, 170, 255] };
         for y in y0..y0 + h {
-            out.pixels.extend(vdp.pixels[y * 256 + x0..][..w].iter().map(|c| {
-                let c = *c as usize;
-                if self.hw.gg {
-                    [(c & 15) as u8 * 17, (c >> 4 & 15) as u8 * 17, (c >> 8 & 15) as u8 * 17, 255]
-                } else {
-                    [(c & 3) as u8 * 85, (c >> 2 & 3) as u8 * 85, blue[c >> 4 & 3], 255]
-                }
-            }));
+            out.pixels.extend(vdp.pixels[y * 256 + x0..][..w].iter().map(|c| self.color(*c)));
         }
         if self.crosshair && self.hw.control == Control::Phaser && self.hw.aim[1] >= 0 {
             let [cx, cy] = [self.hw.aim[0] - x0 as i32, self.hw.aim[1]];
@@ -525,6 +529,36 @@ impl Core for Sms {
             }
             self.last.clone_from(&out.pixels);
         }
+    }
+
+    fn memory(&self, region: emu_core::Region) -> &[u8] {
+        match region {
+            emu_core::Region::Rom => &self.hw.cart.rom,
+            emu_core::Region::Ram => &self.hw.ram,
+            emu_core::Region::Vram => &self.hw.vdp.vram,
+            emu_core::Region::SaveRam => &self.hw.cart.ram,
+            emu_core::Region::High => &[],
+        }
+    }
+
+    fn scenery(&self, out: &mut Scenery) -> bool {
+        let (x0, y0, w, h) = self.window();
+        let v = &self.hw.vdp;
+        let tall = v.height() as i32;
+        (out.width, out.height, out.wrap) = (w, h, [256, if tall == 192 { 224 } else { 256 }]);
+        let lines = &v.scrolls[y0..y0 + h];
+        let main = emu_core::main_scroll(lines);
+        // Rangées fixes partout : l'écran n'a pas de vrai décor.
+        if main[0] < 0 {
+            return false;
+        }
+        out.scroll = [main[0] + x0 as i32, main[1] + y0 as i32];
+        out.pixels.clear();
+        for (y, line) in lines.iter().enumerate() {
+            let row = &v.scenery[(y0 + y) * 256 + x0..][..w];
+            out.pixels.extend(row.iter().map(|c| if *line == main && *c != vdp::HIDDEN { self.color(*c) } else { [0; 4] }));
+        }
+        true
     }
 
     fn configure(&mut self, s: &Settings) {

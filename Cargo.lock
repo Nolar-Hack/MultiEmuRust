@@ -576,6 +576,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "companion"
+version = "0.1.0"
+dependencies = [
+ "emu-core",
+]
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1263,6 +1270,7 @@ dependencies = [
 name = "gallery"
 version = "0.1.0"
 dependencies = [
+ "companion",
  "emu-core",
  "image",
  "systems",
