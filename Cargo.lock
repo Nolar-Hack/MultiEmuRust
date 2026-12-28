@@ -1986,8 +1986,6 @@ dependencies = [
 [[package]]
 name = "librashader-runtime-wgpu"
 version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36af7533810a1ba684aafd690ad46dc568ef54a4d16acccf499d7e3750f2e622"
 dependencies = [
  "array-concat",
  "bytemuck",

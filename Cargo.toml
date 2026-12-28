@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["vendor"]
 # `crates/android` est vide hors d'Android.
 
 [workspace.package]
@@ -35,3 +36,4 @@ strip = true
 # Accepte une centaine de shaders RetroArch de plus ; voir vendor/librashader-reflect/README.md.
 [patch.crates-io]
 librashader-reflect = { path = "vendor/librashader-reflect" }
+librashader-runtime-wgpu = { path = "vendor/librashader-runtime-wgpu" }
