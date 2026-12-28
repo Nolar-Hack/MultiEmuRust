@@ -2,15 +2,23 @@ package org.multirust.app;
 
 import android.app.AlertDialog;
 import android.app.NativeActivity;
+import android.app.Presentation;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.database.Cursor;
+import android.hardware.display.DisplayManager;
 import android.hardware.input.InputManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.view.Display;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -68,6 +76,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         getWindow().takeInputQueue(null);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getSystemService(InputManager.class).registerInputDeviceListener(this, null);
+        getSystemService(DisplayManager.class).registerDisplayListener(displays, null);
         // Après une recréation par Android, l'ancienne demande ne doit pas relancer le jeu.
         if (state == null) launch(getIntent());
     }
@@ -80,6 +89,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
 
     @Override protected void onDestroy() {
         getSystemService(InputManager.class).unregisterInputDeviceListener(this);
+        getSystemService(DisplayManager.class).unregisterDisplayListener(displays);
         super.onDestroy();
     }
 
@@ -162,6 +172,70 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         return out.getPath();
     }
 
+    // --- Second écran ---
+
+    /** Affichage du bas : une simple surface où Rust dessine. */
+    private final class Below extends Presentation implements SurfaceHolder.Callback {
+        Below(Display d) { super(MainActivity.this, d, R_STYLE_FULL); }
+
+        @Override protected void onCreate(Bundle state) {
+            super.onCreate(state);
+            // La manette doit rester à la fenêtre principale quand on touche cet écran.
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+            SurfaceView v = new SurfaceView(getContext());
+            v.getHolder().addCallback(this);
+            v.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+            setContentView(v);
+            setCancelable(false);
+        }
+        @Override public void surfaceCreated(SurfaceHolder h) {}
+        @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int hh) { surface(h.getSurface(), w, hh); }
+        @Override public void surfaceDestroyed(SurfaceHolder h) { surface(null, 0, 0); }
+
+        @Override public boolean dispatchTouchEvent(MotionEvent e) { touches("touch2", e); return true; }
+        // Si Android lui donne quand même la manette, elle passe à la fenêtre principale.
+        @Override public boolean dispatchKeyEvent(KeyEvent e) { return MainActivity.this.dispatchKeyEvent(e); }
+        @Override public boolean dispatchGenericMotionEvent(MotionEvent e) { return MainActivity.this.dispatchGenericMotionEvent(e); }
+    }
+
+    private static final int R_STYLE_FULL = android.R.style.Theme_Black_NoTitleBar_Fullscreen;
+    private static native void surface(Surface s, int width, int height);
+    private Below below;
+    private boolean wantBelow, visible;
+
+    /** Ouvre ou ferme le second écran selon le réglage et la présence de l'écran. */
+    private void updateBelow() {
+        Display[] all = getSystemService(DisplayManager.class).getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
+        int here = getWindowManager().getDefaultDisplay().getDisplayId();
+        Display found = null;
+        for (Display d : all) if (d.getDisplayId() != here && found == null) found = d;
+        boolean show = wantBelow && visible && found != null;
+        if (below != null && (!show || below.getDisplay().getDisplayId() != found.getDisplayId())) {
+            below.dismiss();
+            below = null;
+        }
+        if (show && below == null) {
+            Below b = new Below(found);
+            try {
+                b.show();
+                below = b;
+            } catch (WindowManager.InvalidDisplayException e) {
+                // L'écran vient d'être débranché : on repassera ici.
+            }
+        }
+    }
+
+    private final DisplayManager.DisplayListener displays = new DisplayManager.DisplayListener() {
+        @Override public void onDisplayAdded(int id) { updateBelow(); }
+        @Override public void onDisplayRemoved(int id) { updateBelow(); }
+        @Override public void onDisplayChanged(int id) {}
+    };
+
+    @Override protected void onStart() { super.onStart(); visible = true; updateBelow(); }
+    @Override protected void onStop() { visible = false; updateBelow(); super.onStop(); }
+
     // --- Demandes de Rust ---
 
     /** Appelée depuis le fil de l'émulateur. */
@@ -170,6 +244,10 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
             switch (command) {
                 case "pick": pick(arg); break;
                 case "text": write(arg); break;
+                case "second": wantBelow = arg.equals("1"); updateBelow(); break;
+                case "copy":
+                    getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("MultiRust", arg));
+                    break;
                 case "quit": finishAndRemoveTask(); exit(); break;
                 case "fail":
                     new AlertDialog.Builder(this).setTitle("MultiRust").setMessage(arg)
@@ -254,20 +332,24 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
-        int i = e.getActionIndex();
-        switch (e.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-            case MotionEvent.ACTION_POINTER_DOWN: touch(e, i, 'd'); break;
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_POINTER_UP: touch(e, i, 'u'); break;
-            case MotionEvent.ACTION_MOVE: for (int k = 0; k < e.getPointerCount(); k++) touch(e, k, 'm'); break;
-            case MotionEvent.ACTION_CANCEL: for (int k = 0; k < e.getPointerCount(); k++) touch(e, k, 'c'); break;
-        }
+        touches("touch", e);
         return true;
     }
 
-    private static void touch(MotionEvent e, int i, char phase) {
-        send("touch", e.getPointerId(i), phase, e.getX(i), e.getY(i));
+    private static void touches(String screen, MotionEvent e) {
+        int i = e.getActionIndex();
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN: touch(screen, e, i, 'd'); break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP: touch(screen, e, i, 'u'); break;
+            case MotionEvent.ACTION_MOVE: for (int k = 0; k < e.getPointerCount(); k++) touch(screen, e, k, 'm'); break;
+            case MotionEvent.ACTION_CANCEL: for (int k = 0; k < e.getPointerCount(); k++) touch(screen, e, k, 'c'); break;
+        }
+    }
+
+    private static void touch(String screen, MotionEvent e, int i, char phase) {
+        send(screen, e.getPointerId(i), phase, e.getX(i), e.getY(i));
     }
 
     @Override public void onInputDeviceRemoved(int id) { send("unplugged", id & 0xFFFF); }

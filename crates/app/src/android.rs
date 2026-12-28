@@ -5,7 +5,7 @@ use crate::Args;
 use crate::config::{Config, Dirs};
 use crate::launch::Launch;
 use jni::objects::{JObject, JValue};
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex};
 use winit::platform::android::activity::AndroidApp;
 
 const SEP: char = '\u{1f}';
@@ -20,7 +20,8 @@ pub enum Message {
     /// Sticks, croix et gâchettes, dans l'ordre de `MainActivity.AXES`.
     Axes { pad: usize, v: [f32; 8] },
     Unplugged(usize),
-    Touch { id: u64, phase: char, x: f64, y: f64 },
+    /// `screen` : 0 pour l'écran principal, 1 pour le second.
+    Touch { screen: usize, id: u64, phase: char, x: f64, y: f64 },
     /// Fichier choisi dans le sélecteur d'Android ; vide si l'on a renoncé.
     File(String),
     Text(String),
@@ -70,7 +71,8 @@ fn parse(text: &str) -> Option<Message> {
             Message::Axes { pad, v }
         }
         "unplugged" => Message::Unplugged(next()?.parse().ok()?),
-        "touch" => Message::Touch {
+        t @ ("touch" | "touch2") => Message::Touch {
+            screen: (t == "touch2") as usize,
             id: next()?.parse().ok()?,
             phase: next()?.chars().next()?,
             x: next()?.parse().ok()?,
@@ -82,7 +84,7 @@ fn parse(text: &str) -> Option<Message> {
     })
 }
 
-/// Demande quelque chose à l'activité : `pick`, `text`, `fail` ou `quit`.
+/// Demande quelque chose à l'activité : `pick`, `text`, `copy`, `second`, `fail` ou `quit`.
 pub fn ask(command: &str, arg: &str) {
     let ctx = ndk_context::android_context();
     // SAFETY : pointeurs fournis par Android, valables tant que l'activité existe.
@@ -96,6 +98,101 @@ pub fn ask(command: &str, arg: &str) {
     });
     if let Err(e) = r {
         crate::log(&format!("appel Java {command} : {e}"));
+    }
+}
+
+// --- Second écran ---
+
+/// Surface native prêtée par Android, rendue quand plus rien ne s'en sert.
+pub struct Native(std::ptr::NonNull<std::ffi::c_void>);
+// SAFETY : ANativeWindow se partage entre fils, son compteur de références est atomique.
+unsafe impl Send for Native {}
+unsafe impl Sync for Native {}
+
+#[link(name = "android")]
+unsafe extern "C" {
+    fn ANativeWindow_fromSurface(env: *mut std::ffi::c_void, surface: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    fn ANativeWindow_release(window: *mut std::ffi::c_void);
+}
+
+impl Drop for Native {
+    fn drop(&mut self) {
+        // SAFETY : la référence prise dans `surface_changed`, rendue une seule fois.
+        unsafe { ANativeWindow_release(self.0.as_ptr()) }
+    }
+}
+
+#[derive(Clone)]
+pub struct SecondSurface { pub native: Arc<Native>, pub size: (u32, u32), pub version: u64 }
+
+impl SecondSurface {
+    pub fn target(&self) -> wgpu::SurfaceTargetUnsafe {
+        use wgpu::rwh::{AndroidDisplayHandle, AndroidNdkWindowHandle};
+        wgpu::SurfaceTargetUnsafe::RawHandle {
+            raw_display_handle: Some(AndroidDisplayHandle::new().into()),
+            raw_window_handle: AndroidNdkWindowHandle::new(self.native.0).into(),
+        }
+    }
+}
+
+static SECOND: Mutex<Option<SecondSurface>> = Mutex::new(None);
+/// Vrai tant que Rust dessine sur la surface.
+static BUSY: Mutex<bool> = Mutex::new(false);
+static FREED: Condvar = Condvar::new();
+
+fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Surface disponible, s'il y en a une. La prendre engage à appeler `second_released`.
+pub fn second() -> Option<SecondSurface> {
+    let mut busy = locked(&BUSY);
+    let s = locked(&SECOND).clone();
+    if s.is_some() {
+        *busy = true;
+    }
+    s
+}
+pub fn second_released() {
+    *locked(&BUSY) = false;
+    FREED.notify_all();
+}
+
+/// Appelée par Java quand la surface apparaît ou change de taille.
+///
+/// # Safety
+/// `env` et `surface` sont ceux de l'appel JNI en cours.
+pub unsafe fn surface_changed(env: *mut std::ffi::c_void, surface: *mut std::ffi::c_void, size: (u32, u32)) {
+    // SAFETY : garantie par l'appelant.
+    let Some(w) = std::ptr::NonNull::new(unsafe { ANativeWindow_fromSurface(env, surface) }) else { return };
+    static VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let mut s = locked(&SECOND);
+    match &mut *s {
+        // Même surface : seule la taille change. La nouvelle référence est rendue aussitôt.
+        Some(old) if old.native.0 == w => {
+            old.size = size;
+            drop(Native(w));
+        }
+        s => {
+            let version = VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            *s = Some(SecondSurface { native: Arc::new(Native(w)), size, version });
+        }
+    }
+}
+
+/// Java va détruire la surface : on attend que Rust l'ait lâchée, mais pas indéfiniment.
+pub fn surface_lost() {
+    // Dans l'ordre de `second`, sinon les deux fils pourraient s'attendre.
+    let busy = locked(&BUSY);
+    *locked(&SECOND) = None;
+    let _ = FREED.wait_timeout_while(busy, std::time::Duration::from_millis(600), |b| *b);
+}
+
+/// Demande à Java d'ouvrir ou de fermer l'affichage du bas. Sans effet si rien ne change.
+pub fn want_second(on: bool) {
+    static LAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+    if LAST.swap(on as u8, std::sync::atomic::Ordering::Relaxed) != on as u8 {
+        ask("second", if on { "1" } else { "0" });
     }
 }
 

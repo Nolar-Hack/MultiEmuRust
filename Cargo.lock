@@ -1947,8 +1947,6 @@ dependencies = [
 [[package]]
 name = "librashader-reflect"
 version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "819de04398d5bc53bde506421f405859fa98d12e48a2ac2092a85f28fc93521e"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",

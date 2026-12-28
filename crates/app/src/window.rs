@@ -1281,6 +1281,12 @@ impl Rehearsal {
             "shot" | "shot2" => {
                 let which = (k == "shot2") as usize;
                 // Le temps que les animations et les shaders se posent.
+                let start = Instant::now();
+                self.draw(which, true)?;
+                while self.screens[which].0.renderer.loading() && start.elapsed() < Duration::from_secs(60) {
+                    std::thread::sleep(Duration::from_millis(30));
+                    self.draw(which, true)?;
+                }
                 for _ in 0..20 {
                     self.draw(which, true)?;
                     std::thread::sleep(Duration::from_millis(16));

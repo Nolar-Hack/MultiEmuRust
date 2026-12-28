@@ -21,7 +21,6 @@ pub const PICKS: &[(&str, &str, &str)] = &[
     ("edge-smoothing/scalefx/scalefx-9x.slangp", "Contours lissés", "Dessin animé, ScaleFX"),
     ("edge-smoothing/xbrz/xbrz-freescale.slangp", "xBRZ", "Contours lissés, plus doux"),
     ("pixel-art-scaling/sharp-bilinear.slangp", "Net sans défaut", "Pixels nets à toute taille"),
-    ("bezel/koko-aio/Presets_Handhelds-ng/GameboyMono-Overlay.slangp", "Game Boy entière", "Tout l'écran : coque, vitre et écran"),
     ("bezel/koko-aio/Presets_Handhelds-ng/GameboyPocket-Overlay.slangp", "Game Boy Pocket entière", "Tout l'écran : coque, vitre et écran"),
     ("bezel/koko-aio/Presets_Handhelds-ng/GameboyColor-Overlay.slangp", "Game Boy Color entière", "Tout l'écran : coque, vitre et écran"),
     ("bezel/koko-aio/Presets_Handhelds-ng/GameGear-Overlay.slangp", "Game Gear entière", "Tout l'écran : coque, vitre et écran"),

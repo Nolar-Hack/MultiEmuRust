@@ -80,6 +80,12 @@ fn parse() -> Result<Option<Args>, String> {
             }
             // Pour les essais, absent de l'aide.
             "--rehearse" => a.rehearse = Some(string(next()?)),
+            // Pour les essais : un fichier texte, un shader par ligne.
+            "--check-shaders" => {
+                let list = std::fs::read_to_string(next()?).map_err(|e| e.to_string())?;
+                video::check_shaders(&list.lines().map(PathBuf::from).collect::<Vec<_>>())?;
+                return Ok(None);
+            }
             "--list-systems" => {
                 for s in game::systems() {
                     println!("{}\t{}\t{}", s.info.id, s.info.name, s.info.extensions.join(","));

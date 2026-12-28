@@ -236,7 +236,8 @@ impl Quad {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module, entry_point: Some("fs"), compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
+                    targets: &[Some(wgpu::ColorTargetState { format, blend, // La cible reste opaque : certains shaders laissent une transparence quelconque.
+                    write_mask: wgpu::ColorWrites::COLOR })],
                 }),
                 primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
                 depth_stencil: None,
@@ -282,14 +283,59 @@ pub struct Shader {
     pub params: Vec<ShaderParameter>,
 }
 
+/// Une dernière passe à taille imposée est calculée à cette taille puis étirée,
+/// comme dans RetroArch : on ajoute pour cela une passe qui recopie l'image.
+fn stretch_last(preset: &mut ShaderPreset, path: &Path) {
+    use librashader::presets::{PassConfig, PassMeta, Scale2D, ScaleFactor, ScaleType, Scaling};
+    let Some(last) = preset.passes.last() else { return };
+    let s = &last.meta.scaling;
+    let full = |a: &Scaling| matches!(a.scale_type, ScaleType::Viewport) && f32::from(a.factor) == 1.0;
+    let stock = path.ancestors().map(|d| d.join("stock.slang")).find(|p| p.exists());
+    if s.valid && !(full(&s.x) && full(&s.y)) && let Some(stock) = stock {
+        let one = Scaling { scale_type: ScaleType::Viewport, factor: ScaleFactor::Float(1.0) };
+        let meta = PassMeta {
+            id: last.meta.id + 1, alias: None, filter: librashader::FilterMode::Linear, wrap_mode: Default::default(), frame_count_mod: 0,
+            srgb_framebuffer: false, float_framebuffer: false, mipmap_input: false, scaling: Scale2D { valid: false, x: one.clone(), y: one },
+        };
+        preset.passes.push(PassConfig { path: stock, meta });
+        preset.pass_count += 1;
+    }
+}
+
 fn load_shader(path: &Path, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Shader, String> {
-    let err = |e: &dyn std::fmt::Display| format!("shader {} : {e}", path.display());
+    // Le message utile est souvent tout au bout de la chaîne des causes.
+    let err = |e: &dyn std::error::Error| {
+        let mut text = format!("shader {} : {e}", path.display());
+        let mut next = e.source();
+        while let Some(s) = next {
+            text += &format!(" : {s}");
+            next = s.source();
+        }
+        text
+    };
     let features = ShaderFeatures::ORIGINAL_ASPECT_UNIFORMS | ShaderFeatures::FRAMETIME_UNIFORMS;
-    let preset = ShaderPreset::try_parse(path, features).map_err(|e| err(&e))?;
+    let mut preset = ShaderPreset::try_parse(path, features).map_err(|e| err(&e))?;
+    stretch_last(&mut preset, path);
     let mut params: Vec<_> = get_parameter_meta(&preset).map_err(|e| err(&e))?.collect();
     params.sort_by(|a, b| a.id.cmp(&b.id));
     let chain = FilterChain::load_from_preset(preset, device, queue, None).map_err(|e| err(&e))?;
     Ok(Shader { chain, params })
+}
+
+/// Compile chaque fichier de la liste et dit lesquels échouent.
+pub fn check_shaders(list: &[PathBuf]) -> Result<(), String> {
+    let (gpu, _) = Gpu::new(&wgpu::Instance::default(), None)?;
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| for _ in 0..6 {
+        s.spawn(|| while let Some(p) = list.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            let t = Instant::now();
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| load_shader(p, &gpu.device, &gpu.queue).map(|_| ())));
+            let bad = gpu.trouble().error;
+            let r = r.unwrap_or_else(|_| Err("plantage".into())).err().or(bad);
+            println!("{}\t{}\t{:.1}\t{}", if r.is_none() { "ok" } else { "NON" }, p.display(), t.elapsed().as_secs_f32(), r.unwrap_or_default().replace('\n', " "));
+        });
+    });
+    Ok(())
 }
 
 pub struct Renderer {
@@ -403,13 +449,19 @@ impl Renderer {
     }
 
     /// Le shader dessine lui-même tout l'écran, bordure comprise.
-    pub fn covers(&self, s: &Settings) -> bool {
-        self.shader.is_some() && match s.text("shader.area") {
-            "screen" => true,
-            "image" => false,
+    /// Rend la largeur à couvrir pour cette taille d'écran.
+    fn covers(&self, s: &Settings, w: f32, h: f32) -> Option<f32> {
+        self.shader.as_ref()?;
+        let tv = w.min(h * 4.0 / 3.0);
+        match s.text("shader.area") {
+            "screen" => Some(w),
+            "4:3" => Some(tv),
+            "image" => None,
             _ => {
                 let p = s.text("shader.preset").replace('\\', "/");
-                p.starts_with("bezel/") || p.contains("/bezel/")
+                let under = |d: &str| p.starts_with(d) || p.contains(&format!("/{d}"));
+                // Le Super Game Boy dessinait pour une télévision 4:3.
+                if under("border/sgb") { Some(tv) } else { (under("bezel/") || under("border/")).then_some(w) }
             }
         }
     }
@@ -417,8 +469,9 @@ impl Renderer {
     /// Place l'image et le bezel, en pixels de la scène.
     pub fn layout(&self, f: &Frame, s: &Settings, aspect: f32, w: f32, h: f32) -> (Rect, Option<Rect>) {
         let full = Rect { x: 0.0, y: 0.0, w, h };
-        if self.covers(s) {
-            return (full, None);
+        if let Some(cw) = self.covers(s, w, h) {
+            let ch = if cw < w { h.min(cw * 0.75) } else { h };
+            return (Rect { x: ((w - cw) / 2.0).round(), y: ((h - ch) / 2.0).round(), w: cw.round(), h: ch.round() }, None);
         }
         let (area, bezel) = match &self.bezel {
             None => (full, None),

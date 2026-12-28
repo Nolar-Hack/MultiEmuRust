@@ -51,7 +51,7 @@ pub static OPTIONS: &[SettingDef] = &[
     yes("shader.enabled", "Shader", "Activer le shader", "", true),
     def("shader.preset", "Shader", "Fichier .slangp", "Tous les shaders RetroArch au format slang conviennent.", Kind::Path(&["slangp"])),
     def("shader.area", "Shader", "Le shader couvre", "Tout l'écran : pour ceux qui dessinent eux-mêmes une bordure (Mega Bezel, koko-aio, uborder). Automatique les reconnaît.",
-        Kind::Choice(&[("auto", "Automatique"), ("image", "L'image du jeu"), ("screen", "Tout l'écran")])),
+        Kind::Choice(&[("auto", "Automatique"), ("image", "L'image du jeu"), ("screen", "Tout l'écran"), ("4:3", "Un cadre 4:3")])),
     def("bezel.mode", "Bordure", "Bordure", "Automatique : bezels/<console>/<jeu>.png, puis bezels/<console>.png, puis la bordure dessinée.",
         Kind::Choice(&[("auto", "Automatique"), ("builtin", "Dessinée"), ("file", "Fichier"), ("none", "Aucune")])),
     def("bezel.file", "Bordure", "Fichier", "Image PNG à trou transparent, ou bordure RetroArch (.cfg).", Kind::Path(&["png", "webp", "cfg"])),

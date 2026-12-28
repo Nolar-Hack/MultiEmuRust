@@ -1,9 +1,9 @@
 //! Bibliothèque chargée par l'activité Java (`android/java`). Tout le reste est
-//! dans `multirust_app` : ici, seulement les deux points d'entrée d'Android.
+//! dans `multirust_app` : ici, seulement les points d'entrée d'Android.
 #![cfg(target_os = "android")]
 
 use jni::EnvUnowned;
-use jni::objects::{JClass, JString};
+use jni::objects::{JClass, JObject, JString};
 use winit::platform::android::activity::AndroidApp;
 
 #[unsafe(no_mangle)]
@@ -19,4 +19,15 @@ pub extern "system" fn Java_org_multirust_app_MainActivity_send<'a>(mut env: Env
         Ok(())
     })
     .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+/// `MainActivity.surface(Surface, int, int)` : surface du second écran ; nulle quand elle disparaît.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_multirust_app_MainActivity_surface<'a>(env: EnvUnowned<'a>, _: JClass<'a>, surface: JObject<'a>, w: i32, h: i32) {
+    if surface.is_null() {
+        multirust_app::android::surface_lost();
+    } else if w > 0 && h > 0 {
+        // SAFETY : les deux viennent de l'appel en cours.
+        unsafe { multirust_app::android::surface_changed(env.as_raw().cast(), surface.as_raw().cast(), (w as u32, h as u32)) };
+    }
 }

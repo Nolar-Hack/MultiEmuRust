@@ -31,3 +31,7 @@ inherits = "release"
 lto = "thin"
 codegen-units = 4
 strip = true
+
+# Accepte une centaine de shaders RetroArch de plus ; voir vendor/librashader-reflect/README.md.
+[patch.crates-io]
+librashader-reflect = { path = "vendor/librashader-reflect" }

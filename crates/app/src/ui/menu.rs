@@ -399,7 +399,9 @@ impl Menu {
         for (k, t) in hints {
             hint(k, t);
         }
-        hint("B", if self.subs.is_empty() { if v.game.is_some() { "Reprendre" } else { "" } } else { "Retour" });
+        if v.game.is_some() || !self.subs.is_empty() {
+            hint("B", if self.subs.is_empty() { "Reprendre" } else { "Retour" });
+        }
         hint("L1 R1", "Rubrique");
         out
     }
