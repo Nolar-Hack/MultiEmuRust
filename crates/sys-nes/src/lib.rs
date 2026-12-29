@@ -113,6 +113,8 @@ fn control(name: &str) -> Control {
 }
 
 struct Hw {
+    /// Codes de triche en service.
+    pub cheats: emu_core::cheat::Cheats,
     cart: Cart,
     ppu: Ppu,
     apu: Apu,
@@ -176,7 +178,10 @@ impl Hw {
             0x4015 => self.apu.status(self.open),
             0x4016 | 0x4017 => self.port(a as usize & 1),
             0x4000..=0x401F => self.open,
-            _ => self.cart.read(a, self.open),
+            _ => {
+                let v = self.cart.read(a, self.open);
+                self.cheats.byte(a as u32, v)
+            }
         }
     }
 
@@ -367,6 +372,7 @@ impl Nes {
             _ => region(&cart, &media.name),
         };
         let hw = Hw {
+            cheats: Default::default(),
             cart, ppu: Ppu::new(region), apu: Apu::new(region == Region::Pal), ram: vec![0xFF; 0x800], open: 0, odd: false,
             oam_dma: false, dmc_dma: false, dmc_ready: false, page: 0, ppu_clock: 0, strobe: false, shift: [0; 2], extra: [0; 3],
             mix: 0.0, count: 0, pads: [0; 4], control: Control::Pad, multi: 0, aim: [-1; 2], trigger: false, paddle: 0,
@@ -455,6 +461,10 @@ impl Core for Nes {
     }
 
     fn run_frame(&mut self, input: &Input, out: &mut Frame) {
+        for i in 0..self.hw.cheats.writes.len() {
+            let p = self.hw.cheats.writes[i];
+            self.hw.ram[p.addr as usize & 0x7FF] = p.value as u8;
+        }
         for (p, pad) in self.hw.pads.iter_mut().zip(&input.pads) {
             let mut v = BUTTONS.iter().enumerate().fold(0, |v, (i, b)| v | (pad.pressed(*b) as u8) << i);
             // Une vraie croix ne permet pas deux directions opposées.
@@ -501,6 +511,10 @@ impl Core for Nes {
                 }
             }
         }
+    }
+
+    fn set_cheats(&mut self, list: &[emu_core::cheat::Patch]) {
+        self.hw.cheats = emu_core::cheat::Cheats::new(list, |a| a < 0x2000);
     }
 
     fn memory(&self, region: emu_core::Region) -> &[u8] {

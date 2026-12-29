@@ -121,6 +121,8 @@ fn word(ram: &[u8], a: u32) -> u16 {
 }
 
 struct Hw {
+    /// Codes de triche en service.
+    pub cheats: emu_core::cheat::Cheats,
     /// Horloge maîtresse, et où en est chaque puce.
     now: u64,
     vdp_next: u64,
@@ -404,9 +406,9 @@ impl cpu_m68000::Bus for Board {
         let v = match a >> 20 {
             0..=7 => {
                 self.refresh(false);
-                self.hw.mem.cart.read(a, open)
+                self.hw.cheats.word(a, self.hw.mem.cart.read(a, open), true)
             }
-            8 | 9 => self.hw.mem.cart.read(a, open),
+            8 | 9 => self.hw.cheats.word(a, self.hw.mem.cart.read(a, open), true),
             0xA if a < 0xA1_0000 => {
                 if !(self.hw.bus_granted && self.hw.z80_running) {
                     open
@@ -542,6 +544,7 @@ impl Md {
         let auto_six = cart.devices().contains(&b'6');
         let view = View { sprite_limit: true, plane_a: true, plane_b: true, window: true, sprites: true };
         let hw = Hw {
+            cheats: Default::default(),
             now: 0, vdp_next: 16, z80_time: 0, fm_time: 0, psg_time: 0, stolen: 0, refresh: [0; 2],
             mem: Mem { cart, ram: vec![0; 0x1_0000] }, vdp: Vdp::new(region == Region::Europe, view),
             z80_ram: vec![0; 0x2000], z80_bank: 0, z80_running: false, bus_request: false, bus_granted: false,
@@ -615,6 +618,15 @@ impl Core for Md {
     }
 
     fn run_frame(&mut self, input: &Input, out: &mut Frame) {
+        for i in 0..self.board.hw.cheats.writes.len() {
+            let p = self.board.hw.cheats.writes[i];
+            let (a, ram) = (p.addr as usize & 0xFFFF, &mut self.board.hw.mem.ram);
+            if p.wide {
+                ram[a & !1..][..2].copy_from_slice(&p.value.to_be_bytes());
+            } else {
+                ram[a] = p.value as u8;
+            }
+        }
         for (port, pad) in self.board.hw.ports.iter_mut().zip(input.pads) {
             port.set_pad(pad, self.swap);
         }
@@ -662,6 +674,10 @@ impl Core for Md {
             }
         }
         self.follow_scroll();
+    }
+
+    fn set_cheats(&mut self, list: &[emu_core::cheat::Patch]) {
+        self.board.hw.cheats = emu_core::cheat::Cheats::new(list, |a| a >= 0xE0_0000);
     }
 
     fn memory(&self, region: Memory) -> &[u8] {

@@ -4,6 +4,7 @@
 //! apparaît ici sans rien ajouter.
 
 use super::{Action, BAD, BrowseFor, Images, Look, TextFor, WARN, ago, body, bold, icon, icons, label, mix, picture_rounded, plan::{self, Section}, presets, slid, title};
+use crate::cheats::{self, Cheats};
 use crate::config::{Config, SHADER_PARAM, Scope};
 use crate::game::Slot;
 use crate::video::Shader;
@@ -50,6 +51,9 @@ enum Sub {
     Found,
     Params,
     Text(TextFor),
+    Cheats,
+    /// Codes connus : numéro de la liste.
+    Known(usize),
 }
 
 pub struct Menu {
@@ -70,6 +74,8 @@ pub struct Menu {
     pub search: String,
     /// Réglage cherché.
     pub wanted: String,
+    /// Code de triche en train d'être écrit.
+    code: String,
     pub profile_name: String,
     /// Réglage en attente d'une touche.
     pub capture: Option<&'static str>,
@@ -91,6 +97,7 @@ pub struct View<'a> {
     pub shader_loading: bool,
     pub shader_dir: &'a Path,
     pub favorites: &'a [String],
+    pub cheats: Option<&'a Cheats>,
     pub launch: &'a crate::launch::Launch,
     pub fast: bool,
 }
@@ -214,7 +221,7 @@ impl Menu {
     pub fn new() -> Self {
         Self {
             page: Page::Game, scope: Scope::Global, picked: false, subs: vec![], cursor: 0, keys: vec![], boost: 1, follow: false, armed: None,
-            presets: Default::default(), search: String::new(), wanted: String::new(), profile_name: String::new(), capture: None, last_capture: None,
+            presets: Default::default(), search: String::new(), wanted: String::new(), code: String::new(), profile_name: String::new(), capture: None, last_capture: None,
         }
     }
 
@@ -323,6 +330,7 @@ impl Menu {
                 Sub::Shader => "Shader".into(),
                 Sub::Profiles => "Profils".into(),
                 Sub::Search => format!("« {} »", self.wanted),
+                Sub::Cheats | Sub::Known(_) => "Codes de triche".into(),
                 Sub::Changed => "Réglages modifiés".into(),
                 Sub::Shaders(d) if d.is_empty() => "Bibliothèque".into(),
                 Sub::Shaders(d) => d.trim_end_matches('/').rsplit('/').next().unwrap_or(d).into(),
@@ -434,6 +442,8 @@ impl Menu {
             Some(Sub::Shader) => return self.shader(r, v, out),
             Some(Sub::Profiles) => return self.profiles(r, v, out),
             Some(Sub::Search) => return self.found(r, v, out),
+            Some(Sub::Cheats) => return self.cheats(r, v, out),
+            Some(Sub::Known(i)) => return self.known(r, v, i, out),
             Some(Sub::Changed) => return self.changed(r, v, out),
             Some(Sub::Shaders(dir)) => return self.library(r, v, &dir, out),
             Some(Sub::Favorites) => {
@@ -855,6 +865,9 @@ impl Menu {
             if r.button(icon::CAMERA, "Capture d'écran", "", "", true).ok {
                 out.push(Action::Capture);
             }
+            if let Some(c) = v.cheats && r.button(icon::WAND, "Codes de triche", "", &match c.active() { 0 => String::new(), 1 => "1 actif".into(), n => format!("{n} actifs") }, true).ok {
+                return self.open(Sub::Cheats, 0);
+            }
             if self.confirm(r, icon::RESET, "Redémarrer la console", true) {
                 out.push(Action::Reset);
             }
@@ -863,11 +876,78 @@ impl Menu {
         if r.button(icon::FOLDER, "Ouvrir un jeu…", "", "", true).ok {
             out.push(Action::Browse(&[], BrowseFor::Game));
         }
+        if on && r.button(icon::PLUS, "Appliquer une traduction ou un patch…", "", "", true).ok {
+            out.push(Action::Browse(&["ips", "ups", "bps"], BrowseFor::Patch));
+        }
         if !on && !cfg!(target_os = "android") {
             r.note("Vous pouvez aussi déposer un jeu sur la fenêtre.");
         }
         if self.confirm(r, icon::QUIT, "Quitter", true) {
             out.push(Action::Quit);
+        }
+    }
+
+    fn cheats(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        let Some(c) = v.cheats else { return };
+        for (i, x) in c.list.iter().enumerate() {
+            let under = if x.name == x.code { "" } else { &x.code };
+            let h = r.row(if under.is_empty() { ROW } else { 52.0 });
+            if let Some(b) = h.rect {
+                r.name(b, "", &x.name, under, 70.0, false);
+                r.switch(b, x.on, egui::Id::unique(("code", i)));
+            }
+            if h.focused {
+                let armed = self.armed == Some("code");
+                r.hints.extend([("A", if x.on { "Couper" } else { "Activer" }), ("X", if armed { "Confirmer" } else { "Effacer" })]);
+            }
+            if h.reset {
+                if self.armed == Some("code") {
+                    out.push(Action::Cheat(cheats::Do::Remove(i)));
+                }
+                self.armed = (self.armed != Some("code")).then_some("code");
+            } else if h.ok {
+                out.push(Action::Cheat(cheats::Do::Switch(i)));
+            }
+        }
+        if r.button(icon::PLUS, "Écrire un code…", "", "", true).ok {
+            return self.ask(TextFor::Cheat, out);
+        }
+        if c.active() > 0 && r.button(icon::CROSS, "Tout couper", "", "", true).ok {
+            out.push(Action::Cheat(cheats::Do::AllOff));
+        }
+        if !c.extra.is_empty() {
+            r.note(&format!("Donnés au lancement : {}", c.extra.join(", ")));
+        }
+        if c.known.is_empty() {
+            r.note("Aucun code connu pour ce jeu. Vous pouvez écrire un code Game Genie, Action Replay, GameShark, ou adresse:valeur.");
+            return;
+        }
+        r.title("Codes connus pour ce jeu");
+        for (i, k) in c.known.iter().enumerate() {
+            if r.button(icon::LIST, &k.title, "", &k.list.len().to_string(), true).ok {
+                self.open(Sub::Known(i), 0);
+            }
+        }
+        r.note("Choisissez la version qui correspond à votre jeu : un code prévu pour une autre région peut ne rien faire, ou bloquer la partie.");
+    }
+
+    fn known(&mut self, r: &mut Rows, v: &View, i: usize, out: &mut Vec<Action>) {
+        let Some(k) = v.cheats.and_then(|c| c.known.get(i)) else { return };
+        r.title(&k.title);
+        for (j, (name, code)) in k.list.iter().enumerate() {
+            let on = v.cheats.is_some_and(|c| c.uses(name, code));
+            let h = r.row(ROW);
+            if let Some(b) = h.rect {
+                r.name(b, "", name, "", 70.0, false);
+                r.switch(b, on, egui::Id::unique(("connu", i, j)));
+            }
+            if h.focused {
+                r.help = Some(code.clone());
+                r.hints.push(("A", if on { "Couper" } else { "Activer" }));
+            }
+            if h.ok {
+                out.push(Action::Cheat(cheats::Do::Known(i, j)));
+            }
         }
     }
 
@@ -986,24 +1066,31 @@ impl Menu {
             TextFor::Profile => &mut self.profile_name,
             TextFor::Search => &mut self.search,
             TextFor::Setting => &mut self.wanted,
+            TextFor::Cheat => &mut self.code,
         }
     }
 
     /// Le texte demandé par `ask` est arrivé.
-    pub fn answered(&mut self, what: TextFor, text: String) {
+    pub fn answered(&mut self, what: TextFor, text: String) -> Option<Action> {
         let some = !text.trim().is_empty();
+        if what == TextFor::Cheat {
+            self.code.clear();
+            return some.then(|| Action::Cheat(cheats::Do::Write(text)));
+        }
         *self.field(what) = text;
         match what {
             TextFor::Search if some => self.open(Sub::Found, 0),
             TextFor::Setting if some => self.open(Sub::Search, 0),
             _ => {}
         }
+        None
     }
 
-    fn text(&mut self, r: &mut Rows, what: TextFor, _: &mut Vec<Action>) {
+    fn text(&mut self, r: &mut Rows, what: TextFor, out: &mut Vec<Action>) {
         let hint = match what {
             TextFor::Profile => "Nom du profil",
             TextFor::Search => "crt, lcd, scanline…",
+            TextFor::Cheat => "Vies infinies = SXIOPO",
             TextFor::Setting => "luminosité, bordure, volume…",
         };
         let e = egui::TextEdit::singleline(self.field(what)).font(body(18.0)).desired_width(f32::INFINITY).margin(egui::Margin::same(12)).hint_text(hint);
@@ -1013,7 +1100,7 @@ impl Menu {
         if r.button(icon::CHECK, "Valider", "", "", true).ok {
             self.back();
             let text = self.field(what).clone();
-            self.answered(what, text);
+            out.extend(self.answered(what, text));
         }
     }
 

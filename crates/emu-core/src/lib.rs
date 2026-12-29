@@ -2,6 +2,7 @@
 //! sauvegardes d'état, rééchantillonnage audio.
 
 pub mod audio;
+pub mod cheat;
 pub mod clock;
 pub mod eeprom;
 pub mod i2c;
@@ -161,6 +162,9 @@ pub trait Core: Send {
     fn take_save_dirty(&mut self) -> bool {
         false
     }
+
+    /// Remplace les codes de triche en service.
+    fn set_cheats(&mut self, _list: &[cheat::Patch]) {}
 
     /// Lecture directe d'une mémoire, sans effet sur le jeu. Vide si la console n'en a pas.
     fn memory(&self, _region: Region) -> &[u8] {

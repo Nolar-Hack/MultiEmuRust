@@ -41,6 +41,13 @@ Les textes complets sont dans `crates/app/assets/`.
 L'emplacement des données lues par le compagnon vient de projets de désassemblage
 (pret, zladx, oracles-disasm).
 
+## Codes de triche
+
+`crates/app/assets/codes/` contient les codes de [libretro-database](https://github.com/libretro/libretro-database)
+(dossier `cht`, contributeurs du projet libretro), sous licence Creative Commons Attribution - Partage dans les
+mêmes conditions 4.0 (CC BY-SA 4.0). Modifications : regroupés par console, et sans ceux que MultiRust ne sait pas lire.
+Ces fichiers gardent cette licence.
+
 ## Bibliothèques Rust
 
 Les dépendances et leurs licences sont listées par `cargo tree -f "{p} {l}"`.

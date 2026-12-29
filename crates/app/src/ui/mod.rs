@@ -13,10 +13,11 @@ use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum TextFor { Profile, Search, Setting }
+pub enum TextFor { Profile, Search, Setting, Cheat }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum BrowseFor { Game, Setting(&'static str) }
+pub enum BrowseFor { Game, /// Modification à appliquer au jeu en cours.
+    Patch, Setting(&'static str) }
 
 /// Ce que l'interface demande à l'application.
 pub enum Action {
@@ -39,6 +40,7 @@ pub enum Action {
     /// Tant que le bouton reste tenu.
     Rewind,
     Capture,
+    Cheat(crate::cheats::Do),
     Order(companion::Order),
     /// Oublie la carte assemblée jusqu'ici.
     ForgetMap,

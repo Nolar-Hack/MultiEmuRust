@@ -248,6 +248,11 @@ impl Core for Snes {
     }
 
     fn run_frame(&mut self, input: &Input, out: &mut Frame) {
+        for i in 0..self.hw.cheats.writes.len() {
+            let p = self.hw.cheats.writes[i];
+            let at = if p.addr >> 17 == 0x3F { p.addr & 0x1_FFFF } else { p.addr & 0x1FFF };
+            self.hw.wram[at as usize] = p.value as u8;
+        }
         self.inputs(input);
         self.hw.frame_done = false;
         while !self.hw.frame_done {
@@ -288,6 +293,10 @@ impl Core for Snes {
             }
         }
         self.follow_scroll();
+    }
+
+    fn set_cheats(&mut self, list: &[emu_core::cheat::Patch]) {
+        self.hw.cheats = emu_core::cheat::Cheats::new(list, |a| a >> 17 == 0x3F || a & 0x40_E000 == 0);
     }
 
     fn memory(&self, region: Region) -> &[u8] {

@@ -229,6 +229,11 @@ impl App {
         self.open_game(Launch { rom: Some(path.into()), profile, ..Default::default() });
     }
 
+    /// Relance le jeu en cours avec ce fichier IPS, UPS ou BPS.
+    fn open_patched(&mut self, patch: std::path::PathBuf) {
+        self.open_game(Launch { patch: Some(patch), state: None, ..self.launch.clone() });
+    }
+
     fn open_game(&mut self, launch: Launch) {
         self.close_game();
         self.save_settings();
@@ -241,6 +246,11 @@ impl App {
                     g.slot = slot.parse().unwrap_or(0);
                     let r = g.load_state(slot);
                     self.check(r);
+                }
+                match (&g.patched, g.cheats.active()) {
+                    (Some(p), _) => self.tell(format!("Modification appliquée : {p}")),
+                    (_, 0) => {}
+                    (_, n) => self.tell(format!("Codes de triche actifs : {n}")),
                 }
                 self.launch = launch;
                 self.dash.reset();
@@ -354,10 +364,14 @@ impl App {
                 }
                 Message::File(path) => match self.picking.take() {
                     Some(BrowseFor::Game) if !path.is_empty() => self.open_file(Path::new(&path)),
+                    Some(BrowseFor::Patch) if !path.is_empty() => self.open_patched(path.into()),
                     Some(BrowseFor::Setting(k)) if !path.is_empty() => self.set(self.menu.scope, k, Some(Value::Text(path))),
                     _ => {}
                 },
-                Message::Text(t) => self.menu.answered(self.writing, t),
+                Message::Text(t) => {
+                    let a = self.menu.answered(self.writing, t);
+                    a.into_iter().for_each(|a| self.act(a));
+                }
             }
         }
     }
@@ -440,6 +454,7 @@ impl App {
         self.clock = Instant::now();
         match (picked, target) {
             (Some(p), BrowseFor::Game) => self.open_file(&p),
+            (Some(p), BrowseFor::Patch) => self.open_patched(p),
             (Some(p), BrowseFor::Setting(k)) => {
                 self.set(self.menu.scope, k, Some(Value::Text(p.to_string_lossy().into())))
             }
@@ -490,6 +505,12 @@ impl App {
             Action::Capture => {
                 self.screenshot = true;
                 self.show_menu(false);
+            }
+            Action::Cheat(d) => {
+                if let Some(g) = &mut self.game {
+                    let r = g.cheat(d);
+                    self.check(r);
+                }
             }
             Action::Order(o) => {
                 if let Some(g) = &mut self.game {
@@ -1069,7 +1090,7 @@ impl App {
                 actions.extend(menu.show(ui, &menu::View {
                     cfg: &self.cfg, now: s, look, game: g, core_defs: game.map_or(&[], |g| g.system.info.settings),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
-                    shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, launch: &self.launch, fast: self.fast,
+                    shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), launch: &self.launch, fast: self.fast,
                 }, &mut images, slide));
             }
             if let Some((text, since, error)) = &self.message {

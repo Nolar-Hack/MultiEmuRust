@@ -12,6 +12,10 @@ pub struct Launch {
     pub state: Option<String>,
     /// Réglages `clé=valeur`, valables pour cette partie seulement.
     pub set: Vec<String>,
+    /// Codes de triche pour cette partie seulement.
+    pub cheats: Vec<String>,
+    /// Fichier IPS, UPS ou BPS à appliquer au jeu.
+    pub patch: Option<PathBuf>,
 }
 
 impl Launch {
@@ -29,6 +33,8 @@ impl Launch {
             }
             // Plusieurs réglages d'un coup, pour les frontends limités à un seul champ.
             "set" => self.set.extend(value.split(';').map(str::trim).filter(|t| !t.is_empty()).map(String::from)),
+            "cheat" => self.cheats.extend(value.split(';').map(str::trim).filter(|t| !t.is_empty()).map(String::from)),
+            "patch" => self.patch = Some(value.into()).filter(|_| !value.is_empty()),
             "fullscreen" => self.set.push(format!("video.fullscreen={value}")),
             n if n.contains('.') => self.set.push(format!("{n}={value}")),
             _ => return Ok(false),
@@ -48,6 +54,12 @@ impl Launch {
         }
         for s in &self.set {
             add(format!("--{}", quote(s)));
+        }
+        for c in &self.cheats {
+            add(format!("--cheat {}", quote(c)));
+        }
+        if let Some(p) = &self.patch {
+            add(format!("--patch {}", quote(&p.to_string_lossy())));
         }
         if let Some(r) = &self.rom {
             add(quote(&r.to_string_lossy()));

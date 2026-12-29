@@ -7,11 +7,13 @@ pub mod android;
 mod audio;
 mod bezel;
 mod clock;
+mod cheats;
 mod config;
 mod game;
 mod input;
 mod launch;
 mod options;
+mod patch;
 mod picture;
 mod touch;
 mod ui;
@@ -32,6 +34,9 @@ const HELP: &str = r#"multirust [options] [JEU]
   --CLÉ=VALEUR         change un réglage pour cette partie, par exemple
                        --gb.palette=pocket --shader.preset=crt/crt-geom.slangp
   --set "CLÉ=V;CLÉ=V"  la même chose, plusieurs réglages en un seul champ
+  --cheat "CODE;CODE"  codes de triche pour cette partie : Game Genie, Action Replay,
+                       GameShark, ou adresse:valeur
+  --patch FICHIER      applique une traduction ou une modification IPS, UPS ou BPS
   --data-dir DOSSIER   dossier des réglages et sauvegardes
   --list-systems       consoles et extensions prises en charge
   --list-settings ID   réglages d'une console, avec valeurs possibles et d'origine

@@ -1,5 +1,6 @@
 //! Un jeu en cours : cœur, sauvegardes, états, rembobinage.
 
+use crate::cheats::Cheats;
 use crate::config::{Config, Dirs, write_atomic};
 use crate::launch::Launch;
 use crate::picture::Picture;
@@ -61,6 +62,14 @@ fn open_rom(path: &Path, forced: Option<&str>) -> Result<(&'static System, Vec<u
 }
 
 /// Range un fichier de bios ouvert comme un jeu. Rend le nom de la console servie.
+/// Fichier de modification : celui du lancement, sinon celui qui porte le nom du jeu à côté de lui.
+fn find_patch(rom: &Path, asked: Option<&Path>) -> Result<Option<(PathBuf, Vec<u8>)>, String> {
+    if let Some(p) = asked {
+        return std::fs::read(p).map(|d| Some((p.into(), d))).map_err(|e| format!("{} : {e}", p.display()));
+    }
+    Ok(["bps", "ups", "ips"].into_iter().map(|e| rom.with_extension(e)).find_map(|p| Some((p.clone(), std::fs::read(&p).ok()?))))
+}
+
 pub fn install_firmware(path: &Path, dir: &Path) -> Option<&'static str> {
     let size = std::fs::metadata(path).ok()?.len();
     let name = path.file_name()?;
@@ -124,6 +133,9 @@ pub struct Game {
     pub slots: Vec<Option<Slot>>,
     pub guide: Box<dyn Guide>,
     map_path: PathBuf,
+    pub cheats: Cheats,
+    /// Nom du fichier de modification appliqué.
+    pub patched: Option<String>,
 }
 
 impl Drop for Game {
@@ -136,9 +148,19 @@ impl Drop for Game {
 impl Game {
     pub fn open(launch: &Launch, dirs: &Dirs, cfg: &mut Config) -> Result<Self, String> {
         let path = launch.rom.as_deref().ok_or("aucun jeu à ouvrir")?;
-        let (system, rom, file_name) = open_rom(path, launch.system.as_deref())?;
+        let (system, mut rom, file_name) = open_rom(path, launch.system.as_deref())?;
         let id = system.info.id;
         let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "jeu".into());
+        // Les codes connus portent le nom du jeu d'origine.
+        let title = name.clone();
+        let (mut name, mut patched) = (name, None);
+        if let Some((file, data)) = find_patch(path, launch.patch.as_deref())? {
+            let stem = |p: &Path| p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            rom = crate::patch::apply(&rom, &data).map_err(|e| format!("{} : {e}", file.display()))?;
+            // Un fichier choisi à part donne un autre jeu, avec ses propres sauvegardes.
+            name = stem(&file);
+            patched = Some(name.clone());
+        }
         cfg.open_game(id, &name, system.info.settings)?;
         cfg.forced.clear();
         cfg.use_profile(launch.profile.as_deref())?;
@@ -162,13 +184,18 @@ impl Game {
             // Continuer écraserait plus tard une sauvegarde existante mais illisible.
             Err(e) => return Err(format!("sauvegarde illisible, {} : {e}", save_path.display())),
         }
+        let cheats = Cheats::load(dirs.sub("cheats").join(id).join(format!("{name}.cht")), id, launch.cheats.clone(), &title);
+        for c in &cheats.extra {
+            emu_core::cheat::parse(id, c)?;
+        }
+        core.set_cheats(&cheats.patches());
         let mut guide = companion::detect(core.as_ref());
         let map_path = dirs.sub("maps").join(id).join(format!("{name}.map"));
         if s.bool("map.keep") && let Some(d) = std::fs::read(&map_path).ok().and_then(|d| unpack(&d)) {
             guide.load(&d);
         }
         let mut game = Self {
-            guide, map_path, slots: vec![],
+            cheats, patched, guide, map_path, slots: vec![],
             system, core, frame: Frame::default(), raw: Frame::default(), ahead: Frame::default(),
             picture: Picture::new(&s), slot: 0, save_path, save_dirty: false,
             state_dir: place("dir.states", "states").join(id), screenshot_dir: place("dir.screenshots", "screenshots"), name,
@@ -176,6 +203,13 @@ impl Game {
         };
         game.slots = (0..10).map(|n| game.look(n)).collect();
         Ok(game)
+    }
+
+    /// Change les codes de triche, et les applique aussitôt.
+    pub fn cheat(&mut self, d: crate::cheats::Do) -> Result<(), String> {
+        let r = self.cheats.act(d);
+        self.core.set_cheats(&self.cheats.patches());
+        r
     }
 
     fn look(&self, slot: u32) -> Option<Slot> {

@@ -166,7 +166,8 @@ mod tests {
     #[test]
     fn every_setting_has_a_place() {
         for d in crate::options::OPTIONS {
-            assert_ne!(place(d, false), d.group, "{} n'est rangé nulle part", d.key);
+            let p = place(d, false);
+            assert!(p != d.group || super::super::menu::PAGES.iter().any(|x| x.2 == p), "{} n'est rangé nulle part", d.key);
         }
     }
 

@@ -102,6 +102,8 @@ persist!(Prefetch { addr, load, wait, stopped, ahead });
 const STEPS: usize = 9;
 
 pub struct Hw {
+    /// Codes de triche en service.
+    pub cheats: emu_core::cheat::Cheats,
     pub now: u64,
     next: u64,
     /// Début de la ligne en cours, et prochaine étape de cette ligne.
@@ -174,6 +176,7 @@ impl Persist for Hw {
 impl Hw {
     pub fn new(cart: Cart, bios: Vec<u8>) -> Self {
         let mut h = Self {
+            cheats: Default::default(),
             now: 0, next: 0, line_at: 0, phase: 0, vcount: 0, frame_done: false, status: 0, vcompare: 0, capture: false, draw_at: 46,
             bios, bios_bus: 0, iwram: vec![0; 0x8000], ewram: vec![0; 0x4_0000], iwram_bus: 0, mdr: 0, fetch_at: 0,
             cart, ppu: Ppu::new(), apu: Apu::new(),
@@ -197,6 +200,16 @@ impl Hw {
             self.ppu.write(a + 1, 1);
         }
         self.ppu.write(0, 0x80);
+    }
+    /// Écrit une valeur de code de triche en mémoire de travail.
+    pub fn poke(&mut self, p: emu_core::cheat::Patch) {
+        let ram = if p.addr >> 24 == 2 { &mut self.ewram } else { &mut self.iwram };
+        let a = p.addr as usize & (ram.len() - 1);
+        if p.wide {
+            ram[a & !1..][..2].copy_from_slice(&p.value.to_le_bytes());
+        } else {
+            ram[a] = p.value as u8;
+        }
     }
     pub fn iwram(&self) -> &[u8] {
         &self.iwram
@@ -624,7 +637,8 @@ impl Hw {
                 }
             }
         }
-        let v = self.cart.peek(self.prefetch.addr) as u32;
+        let v = self.cart.peek(self.prefetch.addr);
+        let v = self.cheats.word(self.prefetch.addr & 0x1FF_FFFF | 0x800_0000, v, false) as u32;
         self.prefetch.addr += 2;
         v
     }
@@ -637,7 +651,8 @@ impl Hw {
         }
         self.step(self.wait(a, *burst));
         *burst = true;
-        self.cart.read(a) as u32
+        let v = self.cart.read(a);
+        self.cheats.word(a & 0x1FF_FFFF | 0x800_0000, v, false) as u32
     }
 
     #[inline(always)]

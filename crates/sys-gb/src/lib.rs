@@ -87,6 +87,8 @@ pub static SYSTEMS: [System; 2] = [
 
 /// Tout sauf le processeur : c'est le bus qui fait avancer la console.
 pub struct Hw {
+    /// Codes de triche en service.
+    pub cheats: emu_core::cheat::Cheats,
     pub cart: Cart,
     ppu: Ppu,
     apu: Apu,
@@ -130,6 +132,7 @@ impl Hw {
     fn new(cart: Cart, cgb: bool, boot: Vec<u8>) -> Self {
         let mode = cgb && cart.cgb_flag & 0x80 != 0;
         let mut hw = Self {
+            cheats: Default::default(),
             cart, ppu: Ppu::new(cgb, mode), apu: Apu::new(cgb),
             boot_on: !boot.is_empty(), boot,
             wram: vec![0; 0x8000], hram: vec![0; 0x80], svbk: 0, pad: 0, p1: 0x30, iflag: 0, ie: 0,
@@ -272,7 +275,7 @@ impl Hw {
         match a {
             0..=0xFF if self.boot_on => self.boot[a as usize],
             0x200..=0x8FF if self.boot_on && self.boot.len() > 0x100 => self.boot[a as usize],
-            0..=0x7FFF | 0xA000..=0xBFFF => self.cart.read(a),
+            0..=0x7FFF | 0xA000..=0xBFFF => self.cheats.byte(a as u32, self.cart.read(a)),
             0x8000..=0x9FFF if self.ppu.vram_readable() => {
                 self.ppu.vram[(self.ppu.vbk as usize & 1) << 13 | a as usize & 0x1FFF]
             }
@@ -585,6 +588,20 @@ impl Core for Gb {
     }
 
     fn run_frame(&mut self, input: &Input, out: &mut Frame) {
+        for i in 0..self.hw.cheats.writes.len() {
+            let p = self.hw.cheats.writes[i];
+            if (0xFF80..0xFFFF).contains(&p.addr) {
+                self.hw.hram[p.addr as usize & 0x7F] = p.value as u8;
+                continue;
+            }
+            let at = match p.addr >> 16 {
+                0 => self.hw.wram_at(p.addr as u16),
+                bank => (bank as usize & 7) << 12 | p.addr as usize & 0xFFF,
+            };
+            if let Some(b) = self.hw.wram.get_mut(at) {
+                *b = p.value as u8;
+            }
+        }
         let pad: Pad = input.pads[0];
         let bits = BUTTONS.iter().enumerate().fold(0, |v, (i, b)| v | (pad.pressed(*b) as u8) << i);
         // Une croix réelle ne peut pas presser deux directions opposées.
@@ -626,7 +643,8 @@ impl Core for Gb {
         let blank = Cart::new(vec![0; 0x8000]).expect("cartouche vide valide");
         let mut cart = std::mem::replace(&mut self.hw.cart, blank);
         cart.reset();
-        self.hw = Hw::new(cart, cgb, boot);
+        let cheats = std::mem::take(&mut self.hw.cheats);
+        self.hw = Hw { cheats, ..Hw::new(cart, cgb, boot) };
         (self.hw.apu.gains, self.hw.ppu.layers) = (gains, layers);
         self.power();
     }
@@ -655,6 +673,10 @@ impl Core for Gb {
     }
     fn take_save_dirty(&mut self) -> bool {
         std::mem::take(&mut self.hw.cart.dirty)
+    }
+
+    fn set_cheats(&mut self, list: &[emu_core::cheat::Patch]) {
+        self.hw.cheats = emu_core::cheat::Cheats::new(list, |a| (0xC000..0xE000).contains(&(a & 0xFFFF)) || a >= 0xFF80);
     }
 
     fn memory(&self, region: Region) -> &[u8] {

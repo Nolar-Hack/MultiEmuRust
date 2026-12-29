@@ -183,6 +183,7 @@ impl Core for Gba {
         let mut cart = std::mem::replace(&mut old.cart, none);
         cart.burst = false;
         let mut h = Hw::new(cart, std::mem::take(&mut old.bios));
+        h.cheats = std::mem::take(&mut old.cheats);
         h.ppu.view = old.ppu.view;
         (h.apu.volumes, h.apu.smooth, h.fast_rom) = (old.apu.volumes, old.apu.smooth, old.fast_rom);
         h.set_waits();
@@ -191,6 +192,10 @@ impl Core for Gba {
     }
 
     fn run_frame(&mut self, input: &Input, out: &mut Frame) {
+        for i in 0..self.hw.cheats.writes.len() {
+            let p = self.hw.cheats.writes[i];
+            self.hw.poke(p);
+        }
         use Button::*;
         let pad = input.pads[0];
         let mut keys = [A, B, Select, Start, Right, Left, Up, Down, R, L].iter().enumerate().fold(0, |k, (i, b)| k | (pad.pressed(*b) as u16) << i);
@@ -267,6 +272,10 @@ impl Core for Gba {
     }
     fn take_save_dirty(&mut self) -> bool {
         std::mem::take(&mut self.hw.cart.dirty)
+    }
+
+    fn set_cheats(&mut self, list: &[emu_core::cheat::Patch]) {
+        self.hw.cheats = emu_core::cheat::Cheats::new(&list.iter().map(|p| if p.addr >> 27 == 1 { emu_core::cheat::Patch { addr: p.addr & 0x1FF_FFFF | 0x800_0000, ..*p } } else { *p }).collect::<Vec<_>>(), |a| matches!(a >> 24, 2 | 3));
     }
 
     fn memory(&self, r: Region) -> &[u8] {

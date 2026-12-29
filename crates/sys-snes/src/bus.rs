@@ -29,6 +29,8 @@ impl Channel {
 }
 
 pub struct Hw {
+    /// Codes de triche en service.
+    pub cheats: emu_core::cheat::Cheats,
     pub ppu: Ppu,
     pub apu: Apu,
     pub cart: Cart,
@@ -116,6 +118,7 @@ impl Hw {
             table: 0xFFFF, lines: 0xFF, unknown: 0xFF, completed: false, transfer: false,
         };
         Self {
+            cheats: Default::default(),
             ppu: Ppu::new(pal), apu: Apu::new(clock), cart, wram: vec![0x55; 0x20000], ports: Default::default(), open: 0, aim: None,
             h: 0, v: 0, period: 1364, lines: if pal { 312 } else { 262 }, field: false, interlace: false, next: 0, clock: 0, done: [0; 2],
             frame_done: false, irq_lock: false, refresh_at: 538, refreshed: false, setup_at: 12, setup_done: false, hdma_done: false,
@@ -134,7 +137,8 @@ impl Hw {
         cart.reset();
         let ports = std::mem::take(&mut self.ports);
         let wram = std::mem::take(&mut self.wram);
-        *self = Self { ports, wram, aim: self.aim, ..Self::new(cart, self.ppu.pal, clock) };
+        let cheats = std::mem::take(&mut self.cheats);
+        *self = Self { ports, wram, cheats, aim: self.aim, ..Self::new(cart, self.ppu.pal, clock) };
     }
 
     /// Fait avancer la console de `clocks` cycles de l'horloge principale.
@@ -775,6 +779,7 @@ impl Bus for Hw {
         self.dma_edge();
         self.step(self.cycle - 4);
         let v = self.get(a);
+        let v = self.cheats.byte(a, v);
         self.step(4);
         self.arithmetic();
         // Les registres internes du processeur ne passent pas par le bus.

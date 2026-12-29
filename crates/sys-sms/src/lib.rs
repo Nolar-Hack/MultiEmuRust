@@ -108,6 +108,8 @@ fn control(name: &str) -> Control {
 }
 
 struct Hw {
+    /// Codes de triche en service.
+    pub cheats: emu_core::cheat::Cheats,
     fm: Ym2413,
     fm_clock: u32,
     /// Sortie FM tenue entre deux pas de la puce.
@@ -242,7 +244,7 @@ impl Bus for Hw {
             v = self.ram[a as usize & 0x1FFF];
         }
         if (self.gg || self.enable & 0x40 == 0) && let Some(c) = self.cart.read(a) {
-            v = c;
+            v = if a < 0xC000 { self.cheats.byte(a as u32, c) } else { c };
         }
         self.mdr = v;
         v
@@ -397,6 +399,7 @@ impl Sms {
         };
         let has_fm = !gg && match s.text("sms.fm") { "on" => true, "off" => false, _ => region == Region::Japan };
         let hw = Hw {
+            cheats: Default::default(),
             fm: Ym2413::default(), fm_clock: 0, fm_out: 0.0, audio_mode: 0, paddle_clock: 0, paddle_high: false,
             lit: false, aim: [-1; 2], has_fm, fm_volumes: [1.0; 2], control: Control::Pad, aim_offset: [0; 2],
             cart, vdp: Vdp::new(gg), psg: Sn76489::default(), psg_clock: 0, half: false, balance: 0xFF, ram: vec![0; 0x2000],
@@ -465,6 +468,10 @@ impl Core for Sms {
     }
 
     fn run_frame(&mut self, input: &Input, out: &mut Frame) {
+        for i in 0..self.hw.cheats.writes.len() {
+            let p = self.hw.cheats.writes[i];
+            self.hw.ram[p.addr as usize & 0x1FFF] = p.value as u8;
+        }
         for (i, p) in self.hw.pads.iter_mut().enumerate() {
             let pad = input.pads[i];
             let mut v = 0xC0;
@@ -529,6 +536,10 @@ impl Core for Sms {
             }
             self.last.clone_from(&out.pixels);
         }
+    }
+
+    fn set_cheats(&mut self, list: &[emu_core::cheat::Patch]) {
+        self.hw.cheats = emu_core::cheat::Cheats::new(list, |a| a >= 0xC000);
     }
 
     fn memory(&self, region: emu_core::Region) -> &[u8] {
