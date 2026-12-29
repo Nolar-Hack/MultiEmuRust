@@ -177,6 +177,8 @@ pub struct Config {
     layers: [Layer; 4],
     /// Nom du dossier du jeu en cours.
     folder: String,
+    /// Shader habituel de la console en cours.
+    usual: Option<&'static str>,
     /// Profil choisi au lancement ou dans le menu : passe avant les autres niveaux.
     profile: Option<(String, Layer)>,
     /// Valeurs passées en ligne de commande : prioritaires, jamais enregistrées.
@@ -193,6 +195,7 @@ impl Config {
             dirs_root: dirs.root.clone(),
             layers: [Layer::load(dirs.root.join("config.toml"), &mut warnings)?, Layer::default(), Layer::default(), Layer::default()],
             folder: String::new(),
+            usual: None,
             profile: None,
             forced: BTreeMap::new(),
             defs: crate::options::OPTIONS.iter().collect(),
@@ -209,6 +212,7 @@ impl Config {
             None => Layer::default(),
         };
         self.folder = folder.map(folder_name).unwrap_or_default();
+        self.usual = crate::ui::presets::usual(system).filter(|p| self.dirs_root.join("shaders").join(p).exists());
         self.layers[3] = if game.is_empty() { Layer::default() } else { Layer::load(self.dirs_root.join("games").join(system).join(format!("{game}.toml")), w)? };
         self.defs = crate::options::OPTIONS.iter().chain(core).collect();
         Ok(())
@@ -219,6 +223,7 @@ impl Config {
         let r = self.flush();
         self.layers[1..].iter_mut().for_each(|l| *l = Layer::default());
         self.folder.clear();
+        self.usual = None;
         self.defs = crate::options::OPTIONS.iter().collect();
         r
     }
@@ -238,6 +243,9 @@ impl Config {
     /// Valeurs vues depuis un niveau : les niveaux plus précis sont ignorés.
     pub fn view(&self, scope: Scope) -> Settings {
         let mut out = Settings(self.defs.iter().map(|d| (d.key.to_string(), d.default())).collect());
+        if let Some(p) = self.usual.filter(|_| scope != Scope::Global) {
+            out.0.insert("shader.preset".into(), Value::Text(p.into()));
+        }
         for l in &self.layers[..=scope as usize] {
             self.merge(&mut out, &l.values);
         }
@@ -375,6 +383,30 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_console_has_its_own_shader_until_one_is_chosen() {
+        let root = std::env::temp_dir().join(format!("multirust-usual-{}", std::process::id()));
+        for f in ["crt/crt-guest-advanced-fast.slangp", "handheld/lcd1x.slangp"] {
+            write_atomic(&root.join("shaders").join(f), b"").unwrap();
+        }
+        let mut c = Config::load(&Dirs { root: root.clone() }).unwrap();
+        let now = |c: &Config| c.effective().text("shader.preset").to_string();
+        c.open_game("snes", "a", None, &[]).unwrap();
+        assert_eq!(now(&c), "crt/crt-guest-advanced-fast.slangp");
+        c.open_game("gba", "a", None, &[]).unwrap();
+        assert_eq!(now(&c), "handheld/lcd1x.slangp");
+        // Fichier absent : aucun shader, et pas d'erreur.
+        c.open_game("gg", "a", None, &[]).unwrap();
+        assert_eq!(now(&c), "");
+        c.open_game("gba", "a", None, &[]).unwrap();
+        c.set(Scope::Global, "shader.preset", Some(Value::Text("x.slangp".into()))).unwrap();
+        assert_eq!(now(&c), "x.slangp");
+        c.leave().unwrap();
+        c.set(Scope::Global, "shader.preset", None).unwrap();
+        assert_eq!(now(&c), "");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn layers_override_and_reload() {

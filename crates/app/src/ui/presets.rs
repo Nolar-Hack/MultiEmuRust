@@ -16,6 +16,8 @@ pub struct Family {
     pub list: &'static [Pick],
 }
 
+const GRID: Pick = ("handheld/lcd1x.slangp", "Grille discrète", "Trame légère, image lumineuse");
+
 /// Grandes familles : nom, description, icône.
 pub const GROUPS: &[(&str, &str, &str)] = &[
     ("Console de salon", "Télévisions, moniteurs, bornes d'arcade", icon::SCREEN),
@@ -45,21 +47,26 @@ pub const FAMILIES: &[Family] = &[
         ("bezel/koko-aio/Presets-4.1/monitor-Commodore_1084S.slangp", "Moniteur Commodore", "Tout l'écran : le vrai moniteur 1084S"),
     ] },
     Family { group: "Console portable", name: "Game Boy", icon: icon::TABLET, systems: &["gb"], list: &[
-        ("handheld/gameboy.slangp", "Game Boy d'origine", "Grille et teintes vertes"),
-        ("handheld/gameboy-pocket.slangp", "Game Boy Pocket", "Grille et teintes grises"),
-        ("handheld/gameboy-light.slangp", "Game Boy Light", "Rétroéclairage bleu-vert"),
+        GRID,
         ("handheld/sameboy-lcd.slangp", "LCD lumineux", "Sous-pixels bien visibles"),
+        ("handheld/simpletex_lcd.slangp", "Écran mat", "Grille et grain de l'ancien écran"),
+        ("handheld/gameboy.slangp", "Game Boy d'origine", "Teintes vertes, très sombre"),
+        ("handheld/gameboy-pocket.slangp", "Game Boy Pocket", "Teintes grises, très sombre"),
+        ("handheld/gameboy-light.slangp", "Game Boy Light", "Rétroéclairage bleu-vert"),
         ("bezel/koko-aio/Presets_Handhelds-ng/GameboyPocket-Overlay.slangp", "Game Boy Pocket entière", "Tout l'écran : coque, vitre et écran"),
     ] },
     Family { group: "Console portable", name: "Game Boy Color", icon: icon::TABLET, systems: &["gbc"], list: &[
+        GRID,
+        ("handheld/lcd3x.slangp", "LCD à bandes", "Bandes rouges, vertes et bleues"),
         ("handheld/authentic_gbc_fast.slangp", "Écran de Game Boy Color", "Sous-pixels fidèles"),
         ("handheld/gameboy-color-dot-matrix.slangp", "Matrice de points", "Points et légère ombre"),
         ("bezel/koko-aio/Presets_Handhelds-ng/GameboyColor-Overlay.slangp", "Game Boy Color entière", "Tout l'écran : coque, vitre et écran"),
     ] },
     Family { group: "Console portable", name: "Game Boy Advance", icon: icon::TABLET, systems: &["gba"], list: &[
-        ("handheld/agb001.slangp", "Advance d'origine", "Écran sombre du premier modèle"),
+        GRID,
         ("handheld/ags001.slangp", "Advance SP", "Écran éclairé du modèle pliant"),
         ("handheld/gameboy-advance-dot-matrix.slangp", "Points d'Advance", "Points et légère ombre"),
+        ("handheld/agb001.slangp", "Advance d'origine", "Très sombre, comme le premier modèle"),
     ] },
     Family { group: "Console portable", name: "Game Gear", icon: icon::TABLET, systems: &["gg"], list: &[
         ("handheld/lcd3x.slangp", "LCD à bandes", "Bandes rouges, vertes et bleues"),
@@ -67,7 +74,7 @@ pub const FAMILIES: &[Family] = &[
     ] },
     Family { group: "Console portable", name: "Toutes", icon: icon::LIST, systems: &[], list: &[
         ("handheld/lcd-grid-v2.slangp", "Écran à cristaux liquides", "Grille fine de portable"),
-        ("handheld/lcd1x.slangp", "Grille discrète", "Juste une trame légère"),
+        GRID,
         ("handheld/zfast-lcd.slangp", "LCD rapide", "Pour les petites puces"),
         ("handheld/retro-v3.slangp", "Points rétro", "Pixels en relief"),
     ] },
@@ -79,6 +86,11 @@ pub const FAMILIES: &[Family] = &[
         ("edge-smoothing/scalefx/scalefx-9x.slangp", "ScaleFX", "Dessin animé"),
     ] },
 ];
+
+/// Shader d'une console tant que rien n'est choisi : le premier de sa famille.
+pub fn usual(system: &str) -> Option<&'static str> {
+    Some(FAMILIES[family_of(system)?].list.first()?.0)
+}
 
 /// La famille qui imite l'écran de cette console.
 pub fn family_of(system: &str) -> Option<usize> {

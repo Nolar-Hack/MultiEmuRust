@@ -1975,13 +1975,18 @@ impl Dash {
         if list.is_empty() {
             note(ui, &look, if family == LOVED { "Touchez l'étoile d'un shader pour le garder ici." } else { "Ces shaders ne sont pas installés." });
         }
+        let mut shown: Vec<&str> = list.iter().map(|x| x.0).collect();
+        let usual = presets::usual(v.system);
         for (path, name, under) in list {
-            shade(ui, v, path, name, under, out);
+            let best = format!("Conseillé pour cette console · {under}");
+            shade(ui, v, path, name, if usual == Some(path) { &best } else { under }, out);
         }
         // Le reste de la même sorte d'écran, sans avoir à changer d'onglet.
         if let Some(g) = group {
             for (i, f) in presets::FAMILIES.iter().enumerate().filter(|(i, f)| f.group == g && *i != family) {
-                let more: Vec<_> = v.presets.picks(i).copied().collect();
+                // Un même shader peut convenir à plusieurs consoles : on ne le montre qu'une fois.
+                let more: Vec<_> = v.presets.picks(i).copied().filter(|x| !shown.contains(&x.0)).collect();
+                shown.extend(more.iter().map(|x| x.0));
                 if !more.is_empty() {
                     head(ui, &look, f.name);
                 }
