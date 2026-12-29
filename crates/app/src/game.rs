@@ -56,6 +56,17 @@ fn open_rom(path: &Path, forced: Option<&str>) -> Result<(&'static System, Vec<u
     Ok((sys, read(&mut f)?, name.clone()))
 }
 
+/// Range un fichier de bios ouvert comme un jeu. Rend le nom de la console servie.
+pub fn install_firmware(path: &Path, dir: &Path) -> Option<&'static str> {
+    let size = std::fs::metadata(path).ok()?.len();
+    let name = path.file_name()?;
+    let known = |f: &&emu_core::Firmware| f.size as u64 == size && f.names.iter().any(|n| name.eq_ignore_ascii_case(n));
+    let (system, f) = systems().find_map(|s| Some((s, s.info.firmware.iter().find(known)?)))?;
+    std::fs::create_dir_all(dir).ok()?;
+    std::fs::copy(path, dir.join(f.names[0])).ok()?;
+    Some(system.info.name)
+}
+
 fn find_firmware(sys: &System, dirs: &[PathBuf]) -> std::collections::BTreeMap<&'static str, Vec<u8>> {
     let files: Vec<PathBuf> = dirs.iter()
         .filter_map(|d| std::fs::read_dir(d).ok())
@@ -136,7 +147,7 @@ impl Game {
         let firmware = find_firmware(system, &bios);
         crate::clock::set();
         if let Some(f) = system.info.firmware.iter().find(|f| f.required && !firmware.contains_key(f.id)) {
-            return Err(format!("bios nécessaire introuvable : {}, à placer dans {}", f.names.join(" ou "), bios[0].display()));
+            return Err(format!("il manque le bios {} ({} octets) : ouvrez-le avec « Ouvrir un jeu… », ou placez-le dans {}", f.names[0], f.size, bios[0].display()));
         }
         let mut core = (system.load)(Media { rom, name: file_name, firmware }, &s)?;
         let place = |key: &str, name: &str| match s.text(key) { "" => dirs.sub(name), p => p.into() };

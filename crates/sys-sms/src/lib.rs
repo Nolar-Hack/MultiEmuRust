@@ -26,8 +26,8 @@ const MAPPER: SettingDef = restart(def("sms.mapper", "Console", "Type de cartouc
     Kind::Choice(&[("auto", "Automatique"), ("sega", "Sega"), ("codemasters", "Codemasters"), ("korea", "Coréen"), ("zemina", "Zemina"), ("janggun", "Janggun"), ("eeprom", "Sega avec EEPROM")])));
 const CONTROL: SettingDef = def("sms.control", "Commandes", "Manette du joueur 1", "Automatique branche le pistolet ou la molette aux jeux qui en ont besoin. La souris vise et tire.",
     Kind::Choice(&[("auto", "Automatique"), ("pad", "Manette"), ("phaser", "Pistolet Light Phaser"), ("paddle", "Molette (paddle)")]));
-const AIM_X: SettingDef = def("sms.aim_x", "Commandes", "Réglage horizontal du pistolet", "En pixels, si les tirs tombent à côté.", Kind::Int { default: 0, min: -32, max: 32 });
-const AIM_Y: SettingDef = def("sms.aim_y", "Commandes", "Réglage vertical du pistolet", "", Kind::Int { default: 0, min: -32, max: 32 });
+const AIM_X: SettingDef = def("sms.aim_x", "Commandes", "Pistolet, horizontal", "En pixels, si les tirs tombent à côté.", Kind::Int { default: 0, min: -32, max: 32 });
+const AIM_Y: SettingDef = def("sms.aim_y", "Commandes", "Pistolet, vertical", "", Kind::Int { default: 0, min: -32, max: 32 });
 const CROSSHAIR: SettingDef = def("sms.crosshair", "Commandes", "Afficher un viseur", "", Kind::Bool(true));
 const FM: SettingDef = restart(def("sms.fm", "Son", "Module FM", "Musique plus riche dans les jeux compatibles. Automatique : seulement pour les jeux japonais, comme à l'époque.",
     Kind::Choice(&[("auto", "Automatique"), ("on", "Branché"), ("off", "Absent")])));

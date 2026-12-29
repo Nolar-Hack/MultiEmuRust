@@ -646,6 +646,7 @@ impl Menu {
         let knob = pos2(track.left() + track.width() * t, track.center().y);
         p.rect_filled(Rect::from_min_max(track.min, pos2(knob.x, track.bottom())), 2.5, r.look.accent);
         p.circle_filled(knob, if resp.is_pointer_button_down_on() { 10.0 } else { 7.5 }, Color32::WHITE);
+        p.circle_stroke(knob, 7.5, Stroke::new(1.5, r.look.accent));
         label(p, pos2(b.right() - 14.0, b.center().y), Align2::RIGHT_CENTER, text, bold(14.0), r.look.text, 46.0);
         let at = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.clicked())?;
         let f = ((at.x - track.left()) / track.width()).clamp(0.0, 1.0) as f64 * (max - min) + min;

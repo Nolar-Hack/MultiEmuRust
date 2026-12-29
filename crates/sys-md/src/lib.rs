@@ -46,7 +46,7 @@ static SETTINGS: &[SettingDef] = &[
     def("md.vol_fm4", "Son", "Volume FM 4", "", VOL),
     def("md.vol_fm5", "Son", "Volume FM 5", "", VOL),
     def("md.vol_fm6", "Son", "Volume FM 6", "", VOL),
-    def("md.vol_pcm", "Son", "Volume des sons enregistrés", "Voix et batteries.", VOL),
+    def("md.vol_pcm", "Son", "Volume sons PCM", "Voix et batteries.", VOL),
     def("md.vol_square1", "Son", "Volume carré 1", "", VOL),
     def("md.vol_square2", "Son", "Volume carré 2", "", VOL),
     def("md.vol_square3", "Son", "Volume carré 3", "", VOL),

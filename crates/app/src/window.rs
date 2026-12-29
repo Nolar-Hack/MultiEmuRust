@@ -140,6 +140,8 @@ pub struct App {
     fps: (u32, Instant, f64),
     /// Le jeu en cours, tel qu'il a été lancé.
     launch: Launch,
+    /// Ouverture refusée, à reprendre si le bios qui manquait arrive.
+    failed: Option<Launch>,
     quit: bool,
     fatal: Option<String>,
 }
@@ -170,7 +172,7 @@ impl App {
             menu_open: true, slide: 0.0, repeat: None, dash: Dash::default(), favorites, images: Default::default(),
             rewinding: false, last_map: now, fingers: HashSet::new(), paused: false, focused: true, message: None, clock: now,
             owed: 0.0, last_flush: now, unsaved: None, screenshot: false, fast: false, step_one: false, pointer: None,
-            clicked: false, aiming: None, shot: None, fps: (0, now, 0.0), launch: Launch::default(), quit: false, fatal: None,
+            clicked: false, aiming: None, shot: None, fps: (0, now, 0.0), launch: Launch::default(), failed: None, quit: false, fatal: None,
         }
     }
 
@@ -216,6 +218,13 @@ impl App {
 
     /// Un autre jeu, ouvert à la main : le profil en cours reste actif.
     fn open_file(&mut self, path: &Path) {
+        if let Some(system) = crate::game::install_firmware(path, &self.dirs.sub("bios")) {
+            match self.failed.take() {
+                Some(l) => self.open_game(l),
+                None => self.tell(format!("Bios installé : {system}")),
+            }
+            return;
+        }
         let profile = self.cfg.profile().map(String::from);
         self.open_game(Launch { rom: Some(path.into()), profile, ..Default::default() });
     }
@@ -244,6 +253,7 @@ impl App {
                 (self.menu_open, self.paused, self.owed) = (false, false, 0.0);
             }
             Err(e) => {
+                self.failed = Some(launch);
                 self.show_menu(true);
                 self.say(e);
             }
