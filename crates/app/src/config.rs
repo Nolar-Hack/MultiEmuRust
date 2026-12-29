@@ -282,8 +282,14 @@ impl Config {
         }
     }
 
+    /// Pour tous les jeux, un réglage revenu à sa valeur d'origine ne change rien.
+    /// Sauf le shader : « aucun » remplace celui que chaque console aurait d'elle-même.
+    fn differs(&self, scope: Scope, key: &str, v: &Value) -> bool {
+        scope != Scope::Global || key == "shader.preset" || self.def(key).is_none_or(|d| d.default() != *v)
+    }
+
     pub fn is_set(&self, scope: Scope, key: &str) -> bool {
-        self.layers[scope as usize].values.contains_key(key)
+        self.layers[scope as usize].values.get(key).is_some_and(|v| self.differs(scope, key, v))
     }
 
     fn profile_path(&self, name: &str) -> Result<PathBuf, String> {
@@ -365,7 +371,7 @@ impl Config {
 
     /// Nombre de réglages gardés à ce niveau.
     pub fn count(&self, scope: Scope) -> usize {
-        self.layers[scope as usize].values.len()
+        self.layers[scope as usize].values.iter().filter(|(k, v)| self.differs(scope, k, v)).count()
     }
 
     /// Fichier des réglages d'un dossier de jeux.
@@ -397,7 +403,7 @@ impl Config {
         all.sort_by_key(|a| a.0 as usize);
         all.into_iter().filter(|a| a.1.extension().is_some_and(|e| e == "toml")).filter_map(|(scope, path, system)| {
             let count = match self.layers.iter().find(|l| l.path == path) {
-                Some(l) => l.values.len(),
+                Some(l) => l.values.iter().filter(|(k, v)| self.differs(scope, k, v)).count(),
                 None => Layer::load(path.clone(), &mut vec![]).map_or(0, |l| l.values.len()),
             };
             let stem = path.file_stem()?.to_string_lossy().into_owned();
@@ -498,6 +504,8 @@ mod tests {
         let all = c.owned();
         assert_eq!(all.iter().map(|o| (o.scope, o.name.as_str(), o.count)).collect::<Vec<_>>(),
             [(Scope::Global, "config", 1), (Scope::System, "gb", 1), (Scope::Folder, "Game-Boy", 1), (Scope::Game, "Jeu", 1)]);
+        c.set(Scope::Global, "video.fps", Some(Value::Bool(false))).unwrap();
+        assert_eq!((c.count(Scope::Global), c.is_set(Scope::Global, "video.fps")), (1, false));
         c.wipe(&[all[3].path.clone(), all[2].path.clone()]).unwrap();
         assert_eq!((c.effective().int("audio.volume"), c.owned().len(), c.wiped()), (11, 2, 2));
         c.restore().unwrap();
