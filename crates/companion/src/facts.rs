@@ -63,10 +63,12 @@ struct Watch {
     by: u32,
     /// Au-delà, la valeur n'a pas de sens : écran titre, autre version du jeu.
     limit: u32,
+    /// Montré en minutes et secondes.
+    clock: bool,
 }
 
 const fn w(icon: Icon, label: &'static str, at: u32, how: As) -> Watch {
-    Watch { icon, label, at, how, max: None, add: 0, by: 1, limit: 99_999_999 }
+    Watch { icon, label, at, how, max: None, add: 0, by: 1, limit: 99_999_999, clock: false }
 }
 impl Watch {
     const fn max(self, at: u32) -> Self { Self { max: Some(at), ..self } }
@@ -189,7 +191,7 @@ static SHEETS: &[Sheet] = &[
         w(Life, LIVES, 0x7E0379, Num(2)).limit(999), w(Coin, "Pièces", 0x7E037B, Num(2)).limit(99),
     ] },
     Sheet { system: &["snes"], title: &["chronotrigger"], items: &[], list: &[w(Money, "Pièces d'or", 0x7E2C53, Num(3)).limit(9_999_999)] },
-    Sheet { system: &["md"], title: &["sonichedgehog", "sonichedgehog2", "sonichedgehog3", "sonicknuckles", "sonicandknuckles", "sonic3knuckles"], items: &[], list: SONIC },
+    Sheet { system: &["md"], title: &["sonichedgehog", "sonichedgehog2", "sonichedgehog3", "sonicknuckles", "sonicandknuckles", "sonic3knuckles", "sonicknucklessonichedgehog2", "sonicknucklessonichedgehog3"], items: &[], list: SONIC },
     Sheet { system: &["gb"], title: &["supermarioland"], items: &[], list: &[
         w(Life, LIVES, 0xDA15, Bcd(1)).limit(99), w(Coin, "Pièces", 0xFFFA, Bcd(1)).limit(99), w(Time, "Temps", 0xDA01, Bcd(2)).limit(400),
     ] },
@@ -257,11 +259,12 @@ fn correct(system: &str, title: &str, list: &mut Vec<Watch>) -> Vec<&'static str
 /// « C0E0 n2-1x10 » : adresse, forme, correction, facteur.
 fn place(spec: &str) -> Option<Watch> {
     let (at, form) = spec.split_once(' ')?;
+    let (form, clock) = form.strip_suffix('m').map_or((form, false), |f| (f, true));
     let (form, by) = form.split_once('x').map_or((form, 1), |(f, b)| (f, b.parse().unwrap_or(1)));
     let cut = form.find(['+', '-']).unwrap_or(form.len());
     let (n, add) = (form.get(1..cut)?.parse().ok()?, form[cut..].parse::<i32>().unwrap_or(0));
     let how = match form.as_bytes()[0] { b'n' => Num(n), b'N' => Big(n), b'b' => Bcd(n), b'p' => Pairs(n), b'd' => Digits(n), b'e' => Slid(n), b'c' => Cent(n), b't' => Tiles(n), b'g' => Gauge(n), _ => return None };
-    Some(Watch { by, ..w(Badge, "", u32::from_str_radix(at, 16).ok()?, how).add(add as u32) })
+    Some(Watch { by, clock, ..w(Badge, "", u32::from_str_radix(at, 16).ok()?, how).add(add as u32) })
 }
 
 /// Octet vu par le processeur, sans effet sur le jeu.
@@ -388,6 +391,14 @@ fn guess(system: &str, hints: &[Hint], rom: &[u8]) -> Vec<Watch> {
             }
         }
         bytes.sort();
+        // Un code Mega Drive écrit toujours un mot : s'il finit par zéro, la valeur est l'octet de tête.
+        if system == "md" && h.patches.len() == 1 && matches!(bytes[..], [(_, 1..), (_, 0)]) {
+            bytes.pop();
+        }
+        // Ce processeur n'écrit jamais un mot à une adresse impaire : seul l'octet faible compte.
+        if system == "md" && h.patches.len() == 1 && let [(a, 0), (_, v)] = bytes[..] && a & 1 == 1 {
+            bytes = vec![(a, v)];
+        }
         if bytes.iter().all(|b| is_ram(system, b.0)) {
             if !bytes.windows(2).all(|p| p[1].0 == p[0].0 + 1) || bytes.len() > 4 {
                 continue;
@@ -432,6 +443,14 @@ fn guess(system: &str, hints: &[Hint], rom: &[u8]) -> Vec<Watch> {
         // À voix égales, le premier : les listes les plus fournies viennent d'abord.
         let best = seen.iter().map(|s| s.2).max().unwrap_or(0);
         if let Some(s) = seen.iter().find(|s| s.2 == best) && !out.iter().any(|w| w.at == s.0) {
+            let mut s = *s;
+            if system == "md" && s.1 == Num(2) {
+                // L'instruction lue dans le jeu connaît la taille exacte ; à défaut, un code d'un seul octet.
+                let near = |c: &&(String, u32, As, bool)| words.contains(&c.0.as_str()) && c.1 & !1 == s.0;
+                let traced = clues.iter().filter(near).find(|c| !c.3);
+                let short = clues.iter().filter(near).find(|c| c.3 && c.2 == Num(1) && c.1 == s.0);
+                if let Some(c) = traced.or(short) { (s.0, s.1) = (c.1, c.2) }
+            }
             let how = match s.1 { Num(n) if matches!(*label, "Énergie" | "Énergie 2" | "Énergie 3" | "Énergie 4" | "Carburant" | "Air") => Gauge(n), h => h };
             out.push(w(*icon, label, s.0, how).limit(*limit));
         }
@@ -568,6 +587,12 @@ impl Known {
                 // Pas encore obtenu.
                 Some(0) => return None,
                 Some(m) => format!("{} / {m}", v.wrapping_add(x.add)),
+                None if x.clock => {
+                    // Un nombre compte des secondes ; en chiffres, les minutes sont déjà devant.
+                    let v = v.wrapping_add(x.add);
+                    let (m, s) = if matches!(x.how, Num(_) | Big(_)) { (v / 60, v % 60) } else { (v / 100, v % 100) };
+                    format!("{m}:{s:02}")
+                }
                 None => (v.wrapping_add(x.add) * x.by).to_string(),
             },
         })

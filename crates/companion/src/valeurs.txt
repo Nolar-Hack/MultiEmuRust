@@ -1,7 +1,8 @@
 # Valeurs vérifiées en jeu, une par ligne : console|jeu|intitulé|où.
 # « où » : adresse puis forme, qui remplace ce que les codes laissent deviner ;
 #   n2 nombre de 2 octets, N2 octet fort d'abord ; b2 décimal codé, p2 octet fort d'abord ;
-#   d3 un chiffre par octet, e3 unités d'abord ; ensuite +1 ou -1, puis x10 s'il y a lieu.
+#   d3 un chiffre par octet, e3 unités d'abord ; ensuite +1 ou -1, puis x10 s'il y a lieu ;
+#   m à la fin montre des minutes et secondes : b2m pour 1:30 écrit 130, n2m pour 90 secondes.
 # « =-1 » corrige seulement le nombre affiché ; « - » retire une valeur fausse.
 gb|Atomic Punk|Argent|C0E0 n2
 gb|Blaster Master Boy|Vies|-
@@ -190,3 +191,84 @@ snes|Battletoads in Battlemaniacs|Score|7E0020 b3
 snes|Super Tetris 3|Score|7E150C n3
 snes|Kirby's Avalanche|Score|7E070A n3
 snes|Dark Half|Temps|7E9C19 n2
+gbc|Balloon Fight GB|Vies|DE21 n1
+gbc|Tetris DX|Score|AF89 b3
+gbc|SD Hiryuu no Ken EX|Temps|D277 n1
+md|Adventures of Batman & Robin, The|Énergie|FFF658 n1
+md|Aladdin|Vies|FF7E3C t1
+md|Aladdin|Fruits|FFEFE0 t2
+md|Alien Storm|Vies|-
+md|Alien Storm|Énergie|FFCE0C n1
+md|Alisia Dragoon|Énergie|FF0022 n1
+md|Bare Knuckle - Ikari no Tekken ~ Streets of Rage|Vies|FFFF20 n1
+md|Bare Knuckle - Ikari no Tekken ~ Streets of Rage|Temps|FFFB00 b1
+md|Daimakaimura ~ Ghouls'n Ghosts|Vies|FFB213 n1
+md|Daimakaimura ~ Ghouls'n Ghosts|Temps|FFB048 b2m
+md|DEcapAttack|Vies|FFC27E t2
+md|DEcapAttack|Énergie|FFC267 n1
+md|Donald in Maui Mallard|Énergie|FF1346 b2
+md|Desert Demolition Starring Road Runner and Wile E. Coyote|Temps|FFBD82 d2
+md|Earthworm Jim 2|Crédits|FFA201 n1
+md|Fire Shark|Bombes|FF042B n1
+md|Ghostbusters|Énergie|FFFE2C n1
+md|Ghostbusters|Arme spéciale|FFFE32 n1
+md|Golden Axe II|Magie|FF0884 n1
+md|Golden Axe III|Vies|FFC8E0 n1
+md|Jungle Book, The|Vies|FFFAD4 t1
+md|Magical Taruruuto-kun|Magie|-
+md|Mamono Hunter Youko - Dai 7 no Keishou|Vies|FF7F94 n1
+md|Mamono Hunter Youko - Dai 7 no Keishou|Crédits|FF7F95 n1
+md|Mega Turrican|Vies|FFBF26 n1
+md|Mega Turrican|Énergie|FFBF20 n1
+md|Mega Turrican|Bombes|-
+md|Mega Turrican|Temps|FFBF28 b2
+md|OutRun 2019|Temps|FFF350 d2
+md|Panorama Cotton|Crédits|FFF31F n1
+md|Pulseman|Crédits|FFFD49 n1
+md|Revenge of Shinobi, The|Vies|FFE141 n1-1
+md|MUSHA - Metallic Uniframe Super Hybrid Armor|Vies|FFD113 n1-1
+md|Road Rash II|Énergie|FF0ABE n1
+md|Road Rash II|Arme spéciale|-
+md|Shadow Dancer - The Secret of Shinobi (World)|Crédits|FF0CB2 n1
+md|Shadow Dancer - The Secret of Shinobi (World)|Temps|FF0F02 b2m
+md|Shadowrun|Munitions|-
+md|Shining Force II|Magie|FFE810 n1
+md|Sonic Spinball|Vies|FF579E n1
+md|Spider-Man|Temps|FFE691 n1
+md|Streets of Rage 2|Crédits|FFEFA5 n1
+md|Super Hang-On|Temps|FF0554 b1
+md|Shinobi III - Return of the Ninja Master|Énergie|FF37E8 n1
+md|Senjou no Ookami II ~ Mercs|Temps|FFC5BC b2
+md|Senjou no Ookami II ~ Mercs|Vies|FFD156 n1
+md|Streets of Rage 2|Temps|FFFC3C b1+1
+md|Teenage Mutant Ninja Turtles - The Hyperstone Heist|Crédits|FFC027 n1
+md|Toki - Going Ape Spit|Temps|FF1B82 b2m
+md|Tom Mason's Dinosaurs for Hire|Énergie|FF64C9 n1
+md|Twinkle Tale|Énergie|FF8F29 n1
+md|Vapor Trail|Crédits|FF11CC n1
+md|Vectorman 2|Arme spéciale|-
+md|Vectorman 2|Temps|-
+md|Zero Tolerance|Énergie|FF0DE5 n1
+md|World of Illusion Starring Mickey Mouse and Donald Duck|Énergie|FFA038 n1
+md|World of Illusion Starring Mickey Mouse and Donald Duck|Crédits|FFFD53 n1
+md|NBA Jam - Tournament Edition|Turbo|-
+md|NHL '94|Temps|FFC468 n2m
+md|Side Pocket|Munitions|FFC094 n1
+md|Speedball 2|Temps|FF009F b1
+md|World Series Baseball '95|Balles|FF8ABC n1
+md|Splatterhouse 3|Temps|FF00B6 n2m
+md|Mutant League Hockey|Temps|FFB06A n2m
+md|Road Rash|Énergie|FF1F06 n1
+md|Shining Force|Énergie|FF9CA5 n1
+md|Vectorman|Arme spéciale|-
+md|Kid Chameleon|Temps|-
+gba|Crash Bandicoot - The Huge Adventure|Énergie|-
+gba|Dragon Ball - Advanced Adventure|Score|2020660 n4x10
+gba|Gradius Galaxies|Score|3004D3C n4x100
+gba|Harvest Moon - Friends of Mineral Town|Énergie|-
+gba|Harvest Moon - Friends of Mineral Town|Argent|-
+gba|Mario vs. Donkey Kong|Temps|-
+gba|Pokemon - Emerald Version|Argent|-
+gba|Pokemon - Emerald Version|Pièces|-
+gba|Pokemon - Ruby Version|Cœurs|-
+gba|Pokemon - Sapphire Version|Cœurs|-

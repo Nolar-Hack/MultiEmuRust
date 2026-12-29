@@ -129,7 +129,9 @@ fn game(line: &str, codes: &str, bios: &str) -> String {
     // Preuves, essais, plus petite et plus grande part changée, cadre.
     let mut seen = vec![(0, 0, 9f32, 0f32, [0; 4]); list.len()];
     let mut at = 0;
-    for stop in [1500, 2700, 3900, 5100, 6300, 7500] {
+    // `LISTE` : dit seulement où sont les valeurs, sans jouer.
+    let stops: &[usize] = if std::env::var("LISTE").is_ok() { &[] } else { &[1500, 2700, 3900, 5100, 6300, 7500] };
+    for &stop in stops {
         while at < stop { core.run_frame(&play(at), &mut f); at += 1 }
         let s = core.save_state();
         if let Some(d) = &views {
