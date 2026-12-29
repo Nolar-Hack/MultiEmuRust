@@ -28,7 +28,9 @@ pub struct Library {
     pub roots: Vec<String>,
     pub shelves: Vec<Shelf>,
     /// Dossiers pleins d'archives dont le nom ne dit pas la console.
-    pub unknown: usize,
+    pub unknown: Vec<String>,
+    /// Console choisie par le joueur pour un dossier.
+    told: BTreeMap<String, &'static str>,
     found: BTreeMap<String, Vec<Found>>,
     loved: BTreeSet<String>,
     place: PathBuf,
@@ -59,6 +61,13 @@ pub fn system_of(folder: &str) -> Option<&'static str> {
     })
 }
 
+/// Une console qu'on reconnaît, mais que MultiRust n'émule pas.
+fn foreign(folder: &str) -> bool {
+    let n: String = folder.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
+    ["nintendo64", "n64", "nintendods", "nds", "3ds", "gamecube", "wii", "switch", "playstation", "psx", "ps1", "ps2", "psp", "vita", "saturn", "dreamcast", "megacd", "segacd", "32x", "neogeo", "pcengine", "turbografx",
+        "atari", "amiga", "mame", "arcade", "fbneo", "wonderswan", "virtualboy", "lynx", "jaguar", "msx", "commodore", "scummvm", "3do", "xbox", "amstrad", "spectrum", "colecovision", "vectrex", "intellivision"].iter().any(|w| n.contains(w))
+}
+
 /// « Nintendo - Super Nintendo Entertainment System - Hacks » devient « Super Nintendo · Hacks ».
 fn label(folder: &str, system: &str) -> String {
     let base = crate::game::systems().find(|s| s.info.id == system).map_or(system, |s| s.info.name);
@@ -77,6 +86,11 @@ fn label(folder: &str, system: &str) -> String {
         return folder.into();
     }
     if rest.is_empty() { base } else { format!("{base} · {}", rest.join(" · ")) }
+}
+
+/// Le nom d'un dossier tel qu'on le montre sur son étagère.
+pub fn short(folder: &str) -> String {
+    system_of(folder).map_or(folder.into(), |s| label(folder, s))
 }
 
 pub fn tail(dir: &str) -> &str {
@@ -111,6 +125,7 @@ impl Library {
             let p: Vec<&str> = line.split('\t').collect();
             match p[..] {
                 ["dossier", r] => l.roots.push(r.into()),
+                ["console", d, s] => if let Some(s) = crate::game::systems().find(|x| x.info.id == s) { l.told.insert(d.into(), s.info.id); },
                 ["jeu", d, f, s] => if let Some(r) = l.roots.last() { l.found.entry(r.clone()).or_default().push((d.into(), f.into(), s.into())) },
                 _ => {}
             }
@@ -121,7 +136,7 @@ impl Library {
     }
 
     fn save(&self) -> Result<(), String> {
-        let mut t = String::new();
+        let mut t: String = self.told.iter().map(|(d, s)| format!("console\t{d}\t{s}\n")).collect();
         for r in &self.roots {
             t += &format!("dossier\t{r}\n");
             for (d, f, s) in self.found.get(r).into_iter().flatten() {
@@ -136,7 +151,7 @@ impl Library {
         for f in self.roots.iter().filter_map(|r| self.found.get(r)).flatten() {
             by.entry(&f.0).or_default().push(f);
         }
-        (self.shelves, self.unknown) = (vec![], 0);
+        (self.shelves, self.unknown) = (vec![], vec![]);
         for (dir, files) in by {
             // Un rayon de bios n'est pas une console.
             if dir.split(['/', '\\']).any(|p| p.to_lowercase().starts_with("bios")) {
@@ -145,7 +160,7 @@ impl Library {
             // Le nom du dossier, sinon celui qui le contient : « Game Boy/A-M ».
             let own = tail(dir);
             let above = tail(dir.trim_end_matches(['/', '\\']).strip_suffix(own).unwrap_or(""));
-            let said = system_of(own).or_else(|| system_of(above));
+            let said = self.told.get(dir).copied().or_else(|| system_of(own)).or_else(|| system_of(above));
             let mut kinds: BTreeMap<&'static str, Vec<Entry>> = BTreeMap::new();
             let mut lost = false;
             for (_, file, source) in files {
@@ -162,7 +177,7 @@ impl Library {
                     None => lost |= ext == "zip",
                 }
             }
-            self.unknown += (lost && kinds.is_empty()) as usize;
+            if lost && kinds.is_empty() && !foreign(own) && !foreign(above) { self.unknown.push(dir.into()) }
             // Quelques jeux d'une console voisine restent avec les autres.
             let main = said.filter(|s| kinds.contains_key(s)).or_else(|| kinds.iter().max_by_key(|k| k.1.len()).map(|k| *k.0));
             let Some(main) = main else { continue };
@@ -188,6 +203,13 @@ impl Library {
             self.roots.push(root.clone());
         }
         self.scan_one(root);
+    }
+
+    /// Dit la console d'un dossier dont le nom ne suffit pas.
+    pub fn tell(&mut self, dir: String, system: &'static str) -> Result<(), String> {
+        self.told.insert(dir, system);
+        self.build();
+        self.save()
     }
 
     pub fn remove(&mut self, i: usize) -> Result<(), String> {
@@ -248,6 +270,13 @@ impl Library {
 
     pub fn count(&self) -> usize {
         self.shelves.iter().map(|s| s.games.len()).sum()
+    }
+
+    /// L'étagère d'un jeu déjà joué. Le même titre existe parfois sur deux consoles : son dossier tranche.
+    pub fn from(&self, path: &Path, name: &str) -> Option<(&Shelf, &Entry)> {
+        let dir = crate::config::folder_of(path);
+        let here = |s: &&Shelf| dir.as_deref().is_some_and(|d| Path::new(&s.dir) == d);
+        self.shelves.iter().find(here).and_then(|s| Some((s, s.games.iter().find(|g| g.name == name)?))).or_else(|| self.named(name))
     }
 
     /// Un jeu dont on n'a que le nom.
@@ -370,7 +399,13 @@ mod tests {
         let f = |d: &str, n: &str| (d.to_string(), n.to_string(), format!("{d}/{n}"));
         l.take("r".into(), vec![f("/x/Game Boy", "Tetris 10.zip"), f("/x/Game Boy", "Tetris 2.gb"), f("/x/PSX", "jeu.bin"), f("/x/BIOS - RetroArch/system", "a.sms"), f("/x/divers", "a.zip"), f("/x/Mega Drive", "README.md"), f("/x/Mega Drive", "The Ooze.md")]).unwrap();
         assert_eq!(l.shelves.iter().map(|s| (s.name.as_str(), s.games.len())).collect::<Vec<_>>(), [("Game Boy", 2), ("Mega Drive", 1)]);
-        assert_eq!((l.shelves[0].games[0].name.as_str(), l.unknown), ("Tetris 2", 1));
+        assert!(foreign("Nintendo - Nintendo 64") && foreign("Sony - PlayStation") && !foreign("divers"));
+        assert_eq!((l.shelves[0].games[0].name.as_str(), l.unknown.len()), ("Tetris 2", 1));
+        l.tell("/x/divers".into(), "nes").unwrap();
+        assert_eq!((l.shelves.iter().find(|s| s.name == "divers").map(|s| s.system), l.unknown.len(), Library::load(&dir).unknown.len()), (Some("nes"), 0, 0));
+        l.told.clear();
+        l.build();
+        l.save().unwrap();
         l.love((0, 1)).unwrap();
         let l = Library::load(&dir);
         std::fs::create_dir_all(dir.join("temps/gb")).unwrap();

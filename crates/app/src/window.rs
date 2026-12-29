@@ -376,7 +376,8 @@ impl App {
                 }
                 let menu = launch.menu;
                 self.dash.reset();
-                if let Some(t) = &launch.tab {
+                let first = self.settings.text("second.first").to_string();
+                if let Some(t) = launch.tab.as_ref().or(Some(&first)) {
                     self.dash.open(t);
                 }
                 self.launch = launch;
@@ -639,7 +640,7 @@ impl App {
                 match r {
                     Ok(()) => {
                         self.tell(format!("{} (emplacement {slot})", if saving { "Partie sauvegardée" } else { "Partie retrouvée" }));
-                        self.show_menu(false);
+                        if self.settings.bool("emu.save_resume") { self.show_menu(false) }
                     }
                     Err(e) => self.say(e),
                 }
@@ -702,16 +703,43 @@ impl App {
                 None => self.covers.start(self.covers.missing(&self.library)),
             },
             Action::Letter(c) => self.menu.home().jump(&self.library, c),
-            Action::Console(id) => {
+            Action::Aim(id, dir) => {
                 (self.shown, self.picked) = (None, None);
                 let system = id.and_then(|id| crate::game::systems().find(|s| s.info.id == id));
+                let dir = dir.map(|d| crate::config::real(d.into()));
                 let r = match system {
-                    Some(s) => self.cfg.open_game(s.info.id, "", None, s.info.settings),
+                    Some(s) => self.cfg.open_game(s.info.id, "", dir.as_deref(), s.info.settings),
                     None => self.cfg.leave(),
                 };
-                self.target = system.map(|s| ("Tous ses jeux".to_string(), s));
+                let scope = if dir.is_some() { Scope::Folder } else { Scope::System };
+                self.target = system.map(|s| (dir.map_or("Tous ses jeux".to_string(), |_| format!("Dossier {}", self.cfg.folder())), s));
                 self.check(r);
                 self.apply();
+                if id.is_some() && self.menu.page == ui::menu::Page::Game { self.menu.aim(scope) }
+            }
+            Action::Wipe(paths) => {
+                let r = self.cfg.wipe(&paths);
+                if r.is_ok() { self.tell("Remis à zéro. « Annuler » reste possible tant que MultiRust est ouvert.") }
+                self.check(r);
+                (self.shown, self.picked) = (None, None);
+                self.apply();
+            }
+            Action::Unwipe => {
+                let r = self.cfg.restore();
+                if r.is_ok() { self.tell("Vos réglages sont revenus") }
+                self.check(r);
+                (self.shown, self.picked) = (None, None);
+                self.apply();
+            }
+            Action::Tell(dir, system) => {
+                let r = self.library.tell(dir, system);
+                (self.shown, self.picked) = (None, None);
+                self.check(r);
+            }
+            Action::Quick => {
+                let Some(g) = &self.game else { return };
+                let slot = if self.settings.bool("emu.slot_auto") { free_slot(&g.slots) } else { g.slot };
+                self.act(Action::Save(slot));
             }
             Action::Untarget => if self.target.take().is_some() {
                 (self.shown, self.picked) = (None, None);
@@ -901,7 +929,7 @@ impl App {
             } else if self.menu_open {
                 self.navigate(&p);
             } else if is("hot.save") || is("hot.save_pad") {
-                self.act(Action::Save(self.game.as_ref().map_or(0, |g| g.slot)));
+                self.act(Action::Quick);
             } else if is("hot.load") || is("hot.load_pad") {
                 self.act(Action::Load(self.game.as_ref().map_or(0, |g| g.slot)));
             } else if is("hot.slot") || is("hot.slot_pad") {
@@ -1074,6 +1102,7 @@ impl App {
             self.backup_at = g.tick;
             g.keep_backup();
         }
+        g.moments.rules = crate::moments::Rules { place: s.bool("emu.moments_place"), life: s.bool("emu.moments_life"), every: s.int("emu.moments_every") as u32, keep: s.int("emu.moments_keep") as usize };
         if fresh && s.bool("emu.moments") {
             g.remember();
         }
@@ -1327,7 +1356,7 @@ impl App {
             self.shown = Some(self.recents.iter().map(|p| {
                 let r = crate::recents::look(p, &self.dirs, &self.settings);
                 // Pas encore de partie : la bibliothèque connaît peut-être sa console.
-                match self.library.named(&r.name).filter(|_| r.system.is_none() || !p.is_file()) {
+                match self.library.from(p, &r.name).filter(|_| r.system.is_none() || !p.is_file()) {
                     Some((s, _)) => {
                         let dir = crate::config::folder_of(p).unwrap_or_else(|| s.dir.clone().into());
                         crate::recents::known(&p.to_string_lossy(), &r.name, r.system.map_or(s.system, |s| s.0), &dir, &self.dirs, &self.settings)
@@ -1421,7 +1450,7 @@ impl App {
                 actions.extend(dash.show(ui, area, &dash::View {
                     look, now: s, core: game.map(|g| g.core.as_ref()), buttons: game.map_or(&[], |g| g.system.info.buttons), keys: game.map_or(&[], |g| &g.keys.list), system: game.map_or("", |g| g.system.info.id), guide: game.map(|g| g.guide.as_ref()), pins: game.map_or(&[], |g| &g.pins.list), game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), backups: game.map(|g| &g.backups), behind: game.map_or(0.0, |g| g.behind(s)), fast: self.fast, paused: self.paused, muted,
-                    next, cover: art.clone(), shelf, letters: letters.clone(), moments: game.map_or(past, |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
+                    next, first: choice.as_ref().is_some_and(|c| c.rank == Some(0)), console: menu.home().console(&self.library, &self.lasts).filter(|_| game.is_none()), cover: art.clone(), shelf, letters: letters.clone(), moments: game.map_or(past, |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
                     played: game.map_or(0, |g| g.played as u64), cheats: game.map(|g| &g.cheats), journal: game.map(|g| &g.journal), resumed: game.is_some_and(|g| g.resumed), undo: game.is_some_and(|g| g.can_undo().0), favorites: &self.favorites, presets: &menu.presets,
                 }, &mut images));
                 let dark = 1.0 - s.int("second.light") as f32 / 100.0;
@@ -1461,7 +1490,7 @@ impl App {
                 let (t, end) = (since.elapsed().as_secs_f32(), SHOWN.as_secs_f32());
                 if t < end {
                     let alpha = (t / 0.15).min((end - t) / 0.3).clamp(0.0, 1.0);
-                    menu::toast(ui.painter(), all, &look, text, alpha, *error);
+                    menu::toast(ui.painter(), all, &look, text, alpha, *error, self.menu_open);
                 }
             }
         });
@@ -1514,6 +1543,12 @@ fn share((main, other): (Role, Option<Role>), menu: &Menu, open: bool, game: boo
 fn playfield(s: &Settings, role: Role, (w, h): (u32, u32)) -> (f32, f32) {
     let side = if role.dash == Some(DashAt::Side) { s.int("second.width") as f32 / 100.0 } else { 0.0 };
     ((w as f32 * (1.0 - side)).round(), h as f32)
+}
+
+/// Une place libre, sinon la plus ancienne.
+fn free_slot(slots: &[Option<crate::game::Slot>]) -> u32 {
+    let old = slots.iter().enumerate().max_by_key(|(_, s)| s.as_ref().map_or(u64::MAX, |s| s.age()));
+    slots.iter().position(|s| s.is_none()).or(old.map(|o| o.0)).unwrap_or(0) as u32
 }
 
 fn menu_key(p: &str) -> Option<Key> {

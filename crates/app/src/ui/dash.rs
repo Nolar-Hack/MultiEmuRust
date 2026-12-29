@@ -154,6 +154,10 @@ pub struct View<'a> {
     pub presets: &'a presets::Presets,
     /// Sans jeu : le rang et le nom de celui mis en avant sur l'accueil.
     pub next: Option<&'a crate::recents::Recent>,
+    /// C'est celui montré en grand en haut : inutile de redire son nom.
+    pub first: bool,
+    /// Sans jeu : la console choisie sur l'accueil, et la dernière partie dessus.
+    pub console: Option<(&'a crate::library::Shelf, Option<&'a crate::recents::Recent>)>,
     /// Sa jaquette, son étagère, puis les lettres de la liste et celle où l'on est.
     pub cover: Option<std::path::PathBuf>,
     pub shelf: &'a str,
@@ -231,6 +235,11 @@ impl Dash {
         }
         t.push((Tab::Actions, icon::BOLT, "Actions"));
         t.push((Tab::Picture, icon::WAND, "Image"));
+        // Ceux que le joueur ne veut pas.
+        t.retain(|t| {
+            let key = match t.0 { Tab::Home => return true, Tab::Battle => "tab.battle", Tab::Map => "tab.map", Tab::Team => "tab.team", Tab::Bag => "tab.bag", Tab::Dex => "tab.dex", Tab::Moments => "tab.moments", Tab::Actions => "tab.actions", Tab::Picture => "tab.image" };
+            v.now.bool(key)
+        });
         t
     }
 
@@ -795,7 +804,7 @@ impl Dash {
         for (i, (icon, text, lit, enabled, hold, a)) in [
             (icon::BACK, "Reculer", false, on && v.now.bool("emu.rewind"), true, Action::Rewind),
             (icon::FAST, "Vite", v.fast, on, false, Action::Fast),
-            (icon::SAVE, "Garder", false, on, false, Action::Save(v.slot)),
+            (icon::SAVE, "Garder", false, on, false, Action::Quick),
             (icon::HOME, if sure { "Sûr ?" } else { "Accueil" }, sure, on, false, Action::Home),
         ].into_iter().enumerate() {
             let b = Rect::from_min_size(r.min + vec2(i as f32 * (w + 7.0), 0.0), vec2(w, r.height()));
@@ -2433,11 +2442,17 @@ fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Actio
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(16.0)).id_salt("ensuite"));
     scroll().id_salt(("ensuite", v.next.map(|n| &n.name))).show(&mut child, |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
+        if let Some((s, last)) = v.console {
+            return console(ui, look, s, last, out);
+        }
         let Some(game) = v.next else {
             head(ui, look, "Le compagnon");
             note(ui, look, "Pendant le jeu, cet écran montre ce que l'autre ne montre pas.");
             return promise(ui, look);
         };
+        if v.first {
+            head(ui, look, "Où vous en êtes");
+        } else {
         let high = if art.is_some() { 190.0 } else { 58.0 };
         let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::hover());
         let mut x = q.left();
@@ -2453,11 +2468,18 @@ fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Actio
         job.wrap.max_rows = if art.is_some() { 4 } else { 1 };
         let g = ui.painter().layout_job(job);
         ui.painter().galley(pos2(x, q.top() + 24.0), g, look.text);
+        }
         super::detail::row(ui, look, &[
             ("Temps de jeu".into(), if game.played < 60 { "—".into() } else { super::span(game.played) }, false),
             ("Dernière partie".into(), game.age.map_or("Jamais".into(), super::ago), false),
             ("Moments gardés".into(), v.moments.len().to_string(), false),
         ]);
+        let to = |k: &'static str, x: &str| Action::Play(game.path.to_string_lossy().into(), vec![(k, x.to_string())]);
+        let mut tiles = vec![];
+        if game.resumes { tiles.push((icon::RESET, "Depuis le début", to("state", "none"))) }
+        tiles.push((icon::SLIDERS, "Régler ce jeu", to("configure", "game")));
+        tiles.push((icon::FOLDER, "Régler son dossier", to("configure", "folder")));
+        buttons(ui, look, tiles, out);
         if !v.moments.is_empty() {
             head(ui, look, "Repartir d'un moment");
         }
@@ -2479,6 +2501,35 @@ fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Actio
             note(ui, look, "Les moments gardés pendant la partie apparaîtront ici, pour repartir de l'un d'eux.");
         }
     });
+}
+
+/// Une rangée de grands boutons de même largeur.
+fn buttons(ui: &mut Ui, look: &Look, list: Vec<(&str, &str, Action)>, out: &mut Vec<Action>) {
+    let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::hover());
+    let w = (q.width() + 8.0) / list.len() as f32 - 8.0;
+    for (i, (ico, text, a)) in list.into_iter().enumerate() {
+        let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 50.0));
+        if tile(ui, b, look, Tile { icon: ico, text, on: false, enabled: true, hold: false }).clicked() {
+            out.push(a);
+        }
+    }
+}
+
+/// Une console de l'accueil : ce qu'elle contient, et de quoi la régler.
+fn console(ui: &mut Ui, look: &Look, s: &crate::library::Shelf, last: Option<&crate::recents::Recent>, out: &mut Vec<Action>) {
+    label(ui.painter(), ui.cursor().min + vec2(2.0, 14.0), Align2::LEFT_CENTER, &s.name, title(24.0), look.text, ui.available_width());
+    ui.add_space(34.0);
+    super::detail::row(ui, look, &[
+        ("Jeux".into(), s.games.len().to_string(), false),
+        ("Dernier joué".into(), last.map_or("Aucun".into(), |r| super::start::clean(&r.name)), false),
+        ("Quand".into(), last.and_then(|r| r.age).map_or("Jamais".into(), super::ago), false),
+    ]);
+    note(ui, look, &format!("Rangés dans {}", s.dir));
+    head(ui, look, "Régler sans lancer de jeu");
+    buttons(ui, look, vec![
+        (icon::CHIP, "Toute la console", Action::Aim(Some(s.system), None)),
+        (icon::FOLDER, "Ce dossier seulement", Action::Aim(Some(s.system), Some(s.dir.clone()))),
+    ], out);
 }
 
 /// Barre de lettres sous le pouce : on y glisse le doigt pour sauter dans la liste.

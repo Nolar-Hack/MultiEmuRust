@@ -2,7 +2,7 @@
 //! expliquée, et le jeu ou le compagnon tel qu'il sera.
 
 use super::menu::{Focus, Page, View, cover};
-use super::{Action, Images, Look, Tile, ago, body, bold, dash::{chips, head, scroll}, fit, icon, icons, label, picture_rounded, slid, span, tile, title, words};
+use super::{Action, Images, Look, Tile, ago, body, bold, dash::{chips, head, scroll}, fit, icon, icons, label, picture_rounded, span, tile, title, words};
 use crate::config::Scope;
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use emu_core::{Kind, SettingDef, Settings, Value};
@@ -40,7 +40,7 @@ pub fn show(ui: &mut Ui, f: &Focus, v: &View, last: Option<&std::sync::Arc<compa
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area).id_salt("détail"));
     scroll().id_salt(("détail", &f.title)).show(&mut child, |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
-        header(ui, f, v, &look);
+        header(ui, f, &look);
         // L'aide du menu, ou celle du réglage : la même des deux côtés.
         let help = f.def.map_or_else(|| f.help.clone(), words::help);
         if !help.is_empty() {
@@ -55,7 +55,7 @@ pub fn show(ui: &mut Ui, f: &Focus, v: &View, last: Option<&std::sync::Arc<compa
                 text(ui, "Entouré : ce qui changerait.", 13.0, look.dim);
             }
             _ if !f.inside.is_empty() => {
-                head(ui, &look, if f.page == Page::General { "Ce que vous avez changé" } else { "Ce qu'on y règle" });
+                head(ui, &look, if f.page == Page::General { "Ce que vous avez changé pour tous les jeux" } else { "Ce qu'on y règle" });
                 let cards: Vec<_> = f.inside.iter().map(|d| (words::name(d).to_string(), words::spell(d, v.now), v.now.0.get(d.key).is_some_and(|x| *x != d.default()))).collect();
                 row(ui, &look, &cards);
             }
@@ -70,14 +70,13 @@ pub fn show(ui: &mut Ui, f: &Focus, v: &View, last: Option<&std::sync::Arc<compa
     out
 }
 
-fn header(ui: &mut Ui, f: &Focus, v: &View, look: &Look) {
+fn header(ui: &mut Ui, f: &Focus, look: &Look) {
     let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
     let p = ui.painter();
     p.circle_filled(pos2(q.left() + 22.0, q.center().y), 22.0, look.card);
     p.text(pos2(q.left() + 22.0, q.center().y), Align2::CENTER_CENTER, f.icon, icons(22.0), look.accent);
-    let value = match f.def { Some(d) => words::spell(d, &v.cfg.view(f.scope)), None => f.value.clone() };
-    let used = if value.is_empty() { 0.0 } else { label(p, q.right_center(), Align2::RIGHT_CENTER, &value, bold(19.0), look.accent, q.width() * 0.42) + 12.0 };
-    let room = q.width() - 56.0 - used;
+    // La valeur se lit déjà en haut.
+    let room = q.width() - 56.0;
     if f.title.is_empty() || f.title == f.section {
         label(p, pos2(q.left() + 56.0, q.center().y), Align2::LEFT_CENTER, &f.section, title(23.0), look.text, room);
     } else {
@@ -102,17 +101,22 @@ fn setting(ui: &mut Ui, f: &Focus, d: &'static SettingDef, v: &View, look: &Look
     let mut set = |x: Option<Value>| out.push(Action::Set(f.scope, d.key.into(), x));
     match d.kind {
         Kind::Choice(list) => {
-            if let Some(i) = chips(ui, look, d.key, &list.iter().map(|c| (c.1, c.0 == s.text(d.key))).collect::<Vec<_>>()) {
+            // En haut, seule la valeur choisie se voit : ici, toutes, et ce qu'elles font.
+            let picked = if list.iter().any(|c| !words::choice(d.key, c.0).is_empty()) {
+                options(ui, look, d, list, s.text(d.key))
+            } else {
+                chips(ui, look, d.key, &list.iter().map(|c| (c.1, c.0 == s.text(d.key))).collect::<Vec<_>>())
+            };
+            if let Some(i) = picked {
                 set(Some(Value::Text(list[i].0.into())));
             }
-            let about = words::choice(d.key, s.text(d.key));
-            if !about.is_empty() {
-                text(ui, about, 14.5, look.dim);
-            }
         }
-        Kind::Int { min, max, default } => if let Some(x) = gauge(ui, look, d, s.int(d.key), min, max, default) {
-            set(Some(Value::Int(x)));
-        },
+        // Le curseur est en haut ; ici, ses repères.
+        Kind::Int { min, max, default } => row(ui, look, &[
+            ("Au plus bas".into(), words::number(d, min), s.int(d.key) == min),
+            ("D'origine".into(), words::number(d, default), s.int(d.key) == default),
+            ("Au plus haut".into(), words::number(d, max), s.int(d.key) == max),
+        ]),
         _ => {}
     }
     // Le niveau le plus précis qui dit quelque chose l'emporte.
@@ -146,32 +150,26 @@ fn setting(ui: &mut Ui, f: &Focus, d: &'static SettingDef, v: &View, look: &Look
     }
 }
 
-/// Où en est un nombre entre ses deux bouts, avec sa valeur d'origine.
-fn gauge(ui: &mut Ui, look: &Look, d: &SettingDef, x: i64, min: i64, max: i64, default: i64) -> Option<i64> {
-    let (q, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click_and_drag());
-    let track = Rect::from_min_max(pos2(q.left() + 12.0, q.top() + 14.0), pos2(q.right() - 12.0, q.top() + 22.0));
-    let at = |v: i64| track.left() + track.width() * ((v - min) as f32 / (max - min).max(1) as f32).clamp(0.0, 1.0);
-    let p = ui.painter();
-    p.rect_filled(track, 4.0, look.raised);
-    p.rect_filled(Rect::from_min_max(track.min, pos2(at(x), track.bottom())), 4.0, look.accent);
-    let o = at(default);
-    p.rect_filled(Rect::from_center_size(pos2(o, track.center().y), vec2(3.0, 18.0)), 1.5, look.dim);
-    p.circle_filled(pos2(at(x), track.center().y), 11.0, Color32::WHITE);
-    p.circle_stroke(pos2(at(x), track.center().y), 11.0, Stroke::new(2.0, look.accent));
-    let y = track.bottom() + 20.0;
-    let a = label(p, pos2(track.left() - 8.0, y), Align2::LEFT_CENTER, &words::number(d, min), body(12.5), look.dim, 120.0);
-    let b = label(p, pos2(track.right() + 8.0, y), Align2::RIGHT_CENTER, &words::number(d, max), body(12.5), look.dim, 120.0);
-    let text = format!("D'origine : {}", words::number(d, default));
-    let half = p.layout_no_wrap(text.clone(), body(12.5), look.dim).size().x / 2.0;
-    // Sans jamais recouvrir les deux bouts ; confondue avec l'un d'eux, elle se tait.
-    let (l, r) = (track.left() - 8.0 + a + 12.0 + half, track.right() + 8.0 - b - 12.0 - half);
-    if default != min && default != max && l < r {
-        label(p, pos2(o.clamp(l, r), y), Align2::CENTER_CENTER, &text, body(12.5), look.dim, half * 2.0 + 4.0);
+/// Un choix par ligne, avec ce qu'il fait ; celui en cours est coché.
+fn options(ui: &mut Ui, look: &Look, d: &SettingDef, list: &[(&str, &str)], now: &str) -> Option<usize> {
+    let mut to = None;
+    ui.spacing_mut().item_spacing.y = 5.0;
+    for (i, (id, name)) in list.iter().enumerate() {
+        let on = *id == now;
+        let about = ui.painter().layout(words::choice(d.key, id).into(), body(13.0), look.dim, ui.available_width() - 60.0);
+        let more = if about.text().is_empty() { 0.0 } else { about.size().y + 2.0 };
+        let (b, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0 + more), Sense::click());
+        let p = ui.painter();
+        p.rect_filled(b, 12.0, if resp.hovered() || on { look.raised } else { look.card });
+        let c = pos2(b.left() + 24.0, b.top() + 18.0);
+        p.circle_stroke(c, 8.0, Stroke::new(2.0, if on { look.accent } else { look.dim }));
+        if on { p.circle_filled(c, 4.5, look.accent); }
+        label(p, pos2(b.left() + 46.0, b.top() + 18.0), Align2::LEFT_CENTER, name, bold(15.0), look.text, b.width() - 60.0);
+        p.galley(pos2(b.left() + 46.0, b.top() + 30.0), about, look.dim);
+        if resp.clicked() { to = Some(i) }
     }
-    let to = slid(ui, &resp)?;
-    let f = ((to.x - track.left()) / track.width()).clamp(0.0, 1.0) as f64;
-    let n = min + (f * (max - min) as f64).round() as i64;
-    (n != x).then_some(n)
+    ui.spacing_mut().item_spacing.y = 8.0;
+    to
 }
 
 fn text(ui: &mut Ui, text: &str, size: f32, ink: Color32) {

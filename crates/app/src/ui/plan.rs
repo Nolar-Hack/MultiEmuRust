@@ -35,13 +35,20 @@ pub fn sections(p: Page) -> (&'static [&'static str], &'static [Section]) {
         s(icon::KEYS, "Clavier du joueur 2", "Les touches du second joueur sur le même clavier.", &["Joueur 2, clavier"]),
         s(icon::BOLT, "Raccourcis du clavier", "Menu, avance rapide, sauvegarde… au clavier.", &["Raccourcis, clavier"]),
     ];
+    static COMPANION: [Section; 5] = [
+        s(icon::LIST, "Onglets", "Lesquels montrer. Un onglet sans rien à dire dans un jeu se cache déjà tout seul.", &["Onglets"]),
+        s(icon::BOLT, "Ce qu'il fait tout seul", "Suivre un combat, proposer une action, deviner les vies et l'énergie.", &["Tout seul"]),
+        s(icon::INFO, "Aides pendant le jeu", "Conseils et boutons à portée de main.", &["Aides"]),
+        s(icon::MAP, "Carte", "Son allure, et ce qu'elle montre.", &["Carte"]),
+        s(icon::BRUSH, "Allure", "Taille du texte, lumière, heure et ambiance.", &["Allure"]),
+    ];
     match p {
         Page::Image => (&["Image"], &IMAGE),
         Page::Sound => (&["Son", "Rendu du son"], &[]),
         Page::Controls => (&["Manette", "Vibrations", "Écran tactile"], &CONTROLS),
-        Page::Second => (&["Compagnon", "Aides", "Carte", "Pokémon"], &[]),
+        Page::Second => (&["Écran"], &COMPANION),
         Page::Core => (&["Vitesse", "Retour en arrière"], &[]),
-        Page::States => (&["Automatique"], &[]),
+        Page::States => (&["Reprise", "Emplacements", "Moments", "Secours"], &[]),
         Page::General => (&["Apparence", "Pendant le jeu"], &[]),
         _ => (&[], &[]),
     }
@@ -118,6 +125,8 @@ pub fn useful(key: &str, s: &Settings) -> bool {
         "bezel.file" => is("bezel.mode", &["file"]),
         "bezel.fit" => is("bezel.mode", &["auto", "file"]),
         "bezel.opacity" | "bezel.brightness" => !is("bezel.mode", &["none"]),
+        "emu.moments_place" | "emu.moments_life" | "emu.moments_every" | "emu.moments_keep" => on("emu.moments"),
+        "second.first" => !is("second.where", &["off"]),
         "video.surround_light" => is("video.surround", &["blur"]),
         "video.background" => is("video.surround", &["color"]),
         "video.filter" => !on("shader.enabled") || !has("shader.preset") || s.text("shader.preset").is_empty(),

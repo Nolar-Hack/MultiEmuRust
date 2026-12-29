@@ -172,6 +172,10 @@ fn flatten(prefix: &str, t: &toml::Table, out: &mut BTreeMap<String, Value>) {
     }
 }
 
+/// Un niveau qui change quelque chose : son fichier, son nom, combien de réglages.
+#[derive(Clone)]
+pub struct Owned { pub scope: Scope, pub path: PathBuf, pub name: String, pub system: String, pub count: usize }
+
 pub struct Config {
     dirs_root: PathBuf,
     layers: [Layer; 4],
@@ -184,6 +188,8 @@ pub struct Config {
     /// Valeurs passées en ligne de commande : prioritaires, jamais enregistrées.
     pub forced: BTreeMap<String, Value>,
     pub defs: Vec<&'static SettingDef>,
+    /// Fichiers effacés par la dernière remise à zéro, pour pouvoir y revenir.
+    wiped: Vec<(PathBuf, String)>,
     /// À montrer à l'utilisateur.
     pub warnings: Vec<String>,
 }
@@ -200,6 +206,7 @@ impl Config {
             forced: BTreeMap::new(),
             defs: crate::options::OPTIONS.iter().collect(),
             warnings,
+            wiped: vec![],
         })
     }
 
@@ -356,6 +363,78 @@ impl Config {
         Ok(())
     }
 
+    /// Nombre de réglages gardés à ce niveau.
+    pub fn count(&self, scope: Scope) -> usize {
+        self.layers[scope as usize].values.len()
+    }
+
+    /// Fichier des réglages d'un dossier de jeux.
+    pub fn folder_path(&self, dir: &Path) -> PathBuf {
+        self.dirs_root.join("folders").join(folder_file(dir))
+    }
+
+    /// Tous les niveaux qui changent quelque chose, du plus général au plus précis.
+    pub fn owned(&self) -> Vec<Owned> {
+        let files = |d: PathBuf| {
+            let mut v: Vec<PathBuf> = std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect();
+            v.sort();
+            v
+        };
+        let mut all = vec![(Scope::Global, self.dirs_root.join("config.toml"), String::new())];
+        all.extend(files(self.dirs_root.join("systems")).into_iter().map(|p| (Scope::System, p, String::new())));
+        all.extend(files(self.dirs_root.join("folders")).into_iter().map(|p| (Scope::Folder, p, String::new())));
+        for d in files(self.dirs_root.join("games")) {
+            let sys = d.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            all.extend(files(d).into_iter().map(|p| (Scope::Game, p, sys.clone())));
+        }
+        // Un niveau tout juste modifié n'est pas encore sur le disque.
+        for (s, l) in Scope::ALL.into_iter().zip(&self.layers) {
+            if !l.values.is_empty() && !all.iter().any(|a| a.1 == l.path) {
+                let sys = l.path.parent().and_then(|p| p.file_name()).unwrap_or_default().to_string_lossy().into_owned();
+                all.push((s, l.path.clone(), if s == Scope::Game { sys } else { String::new() }));
+            }
+        }
+        all.sort_by_key(|a| a.0 as usize);
+        all.into_iter().filter(|a| a.1.extension().is_some_and(|e| e == "toml")).filter_map(|(scope, path, system)| {
+            let count = match self.layers.iter().find(|l| l.path == path) {
+                Some(l) => l.values.len(),
+                None => Layer::load(path.clone(), &mut vec![]).map_or(0, |l| l.values.len()),
+            };
+            let stem = path.file_stem()?.to_string_lossy().into_owned();
+            let name = if scope == Scope::Folder { stem.rsplit_once('-').map_or(stem.clone(), |x| x.0.into()) } else { stem.clone() };
+            (count > 0).then(|| Owned { scope, system: if scope == Scope::System { stem } else { system }, name, path, count })
+        }).collect()
+    }
+
+    /// Remet ces niveaux comme à l'origine. `restore` les retrouve.
+    pub fn wipe(&mut self, paths: &[PathBuf]) -> Result<(), String> {
+        self.flush()?;
+        self.wiped.clear();
+        for p in paths {
+            let text = std::fs::read_to_string(p).map_err(|e| format!("{} : {e}", p.display()))?;
+            std::fs::remove_file(p).map_err(|e| format!("{} : {e}", p.display()))?;
+            self.wiped.push((p.clone(), text));
+            for l in self.layers.iter_mut().filter(|l| l.path == *p) {
+                (l.values, l.changed) = (BTreeMap::new(), false);
+            }
+        }
+        Ok(())
+    }
+    pub fn wiped(&self) -> usize {
+        self.wiped.len()
+    }
+    pub fn restore(&mut self) -> Result<(), String> {
+        self.flush()?;
+        while let Some((p, text)) = self.wiped.last() {
+            write_atomic(p, text.as_bytes()).map_err(|e| format!("{} : {e}", p.display()))?;
+            for l in self.layers.iter_mut().filter(|l| l.path == *p) {
+                *l = Layer::load(p.clone(), &mut self.warnings)?;
+            }
+            self.wiped.pop();
+        }
+        Ok(())
+    }
+
     /// Enregistre ce qui a changé. Pas à chaque `set` : un curseur en envoie des dizaines par seconde.
     pub fn flush(&mut self) -> Result<(), String> {
         self.layers.iter_mut().filter(|l| l.changed).try_for_each(|l| l.save())
@@ -405,6 +484,24 @@ mod tests {
         c.leave().unwrap();
         c.set(Scope::Global, "shader.preset", None).unwrap();
         assert_eq!(now(&c), "");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_reset_touches_one_level_and_can_be_undone() {
+        let root = std::env::temp_dir().join(format!("multirust-raz-{}", std::process::id()));
+        let mut c = Config::load(&Dirs { root: root.clone() }).unwrap();
+        c.open_game("gb", "Jeu", Some(Path::new("/x/Game-Boy")), &[]).unwrap();
+        for (i, s) in Scope::ALL.into_iter().enumerate() {
+            c.set(s, "audio.volume", Some(Value::Int(10 + i as i64))).unwrap();
+        }
+        let all = c.owned();
+        assert_eq!(all.iter().map(|o| (o.scope, o.name.as_str(), o.count)).collect::<Vec<_>>(),
+            [(Scope::Global, "config", 1), (Scope::System, "gb", 1), (Scope::Folder, "Game-Boy", 1), (Scope::Game, "Jeu", 1)]);
+        c.wipe(&[all[3].path.clone(), all[2].path.clone()]).unwrap();
+        assert_eq!((c.effective().int("audio.volume"), c.owned().len(), c.wiped()), (11, 2, 2));
+        c.restore().unwrap();
+        assert_eq!((c.effective().int("audio.volume"), c.owned().len(), c.wiped()), (13, 4, 0));
         std::fs::remove_dir_all(root).unwrap();
     }
 

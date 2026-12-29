@@ -58,9 +58,16 @@ pub enum Action {
     Covers,
     /// Saute à cette lettre dans la liste.
     Letter(char),
+    /// Sans jeu : régler une console, ou un de ses dossiers, ou de nouveau tous les jeux.
+    Aim(Option<&'static str>, Option<String>),
+    /// Remet des niveaux de réglages comme à l'origine, puis les retrouve.
+    Wipe(Vec<std::path::PathBuf>),
+    Unwipe,
+    /// Console d'un dossier dont le nom ne suffit pas.
+    Tell(String, &'static str),
+    /// Sauvegarde là où le joueur l'a choisi dans ses réglages.
+    Quick,
     /// Fin des réglages d'un jeu qui ne tourne pas.
-    /// Sans jeu : régler toute une console, ou de nouveau tous les jeux.
-    Console(Option<&'static str>),
     Untarget,
     /// Rouvre un des derniers jeux ; `false` : l'oublie.
     Recent(usize, bool),

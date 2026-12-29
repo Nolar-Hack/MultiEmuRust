@@ -10,8 +10,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Au-delà, les plus anciens s'en vont, les moments réguliers d'abord.
-const MANY: usize = 18;
+/// Ce que le joueur veut garder. Au-delà de `keep`, les plus anciens s'en vont, les réguliers d'abord.
+pub struct Rules { pub place: bool, pub life: bool, pub every: u32, pub keep: usize }
+
 const REGULAR: &str = "En jeu";
 const MAGIC: &[u8] = b"MOMENT1\n";
 
@@ -35,6 +36,7 @@ pub struct Moments {
     pub list: Vec<Moment>,
     /// Le joueur a touché à la manette depuis le dernier moment.
     pub played: bool,
+    pub rules: Rules,
     /// Les secondes qui viennent de passer : image du jeu, état.
     past: VecDeque<(u32, Shot)>,
     /// Lieu actuel, et depuis quand.
@@ -56,7 +58,7 @@ impl Moments {
             Some(Moment { id, label, picture: Arc::new(picture) })
         }).collect();
         list.sort_by_key(|m| m.id);
-        Self { dir, list, played: false, past: VecDeque::new(), place: None, kept: None, lives: None, last: 0, lost: None }
+        Self { dir, list, played: false, rules: Rules { place: true, life: true, every: 2, keep: 18 }, past: VecDeque::new(), place: None, kept: None, lives: None, last: 0, lost: None }
     }
 
     fn path(&self, id: u64) -> PathBuf {
@@ -105,12 +107,12 @@ impl Moments {
         let lives = status.facts.iter().find(|f| f.icon == Icon::Life).and_then(|f| f.value.parse::<u32>().ok());
         let before = self.lives;
         self.lives = lives.or(before);
-        if let (Some(a), Some(b)) = (before, lives) && b + 1 == a && self.lost.is_none_or(|t| tick.wrapping_sub(t) > second * 8) {
+        if self.rules.life && let (Some(a), Some(b)) = (before, lives) && b + 1 == a && self.lost.is_none_or(|t| tick.wrapping_sub(t) > second * 8) {
             self.lost = Some(tick);
             return Some(Take::Before("Avant de perdre une vie".into()));
         }
         let since = tick.wrapping_sub(self.last);
-        if let Some(m) = &status.map {
+        if let Some(m) = status.map.as_ref().filter(|_| self.rules.place) {
             match self.place {
                 Some((p, at)) if p == m.place => {
                     // Rester un peu : un lieu traversé en un éclair est un menu.
@@ -122,7 +124,7 @@ impl Moments {
                 _ => self.place = Some((m.place, tick)),
             }
         }
-        (self.played && since >= second * 120).then(|| Take::Now(REGULAR.into()))
+        (self.played && since >= second * 60 * self.rules.every).then(|| Take::Now(REGULAR.into()))
     }
 
     pub fn keep(&mut self, label: &str, state: Vec<u8>, picture: Picture) {
@@ -134,9 +136,9 @@ impl Moments {
         let (path, picture) = (self.path(id), Arc::new(picture));
         self.list.push(Moment { id, label: label.clone(), picture: picture.clone() });
         let mut gone = vec![];
-        while self.list.len() > MANY {
+        while self.list.len() > self.rules.keep.max(6) {
             // Le tout dernier reste, même s'il est régulier.
-            let i = self.list[..MANY - 4].iter().position(|m| m.label == REGULAR).unwrap_or(0);
+            let i = self.list[..self.rules.keep.max(6) - 4].iter().position(|m| m.label == REGULAR).unwrap_or(0);
             let id = self.list.remove(i).id;
             gone.push(self.path(id));
         }
@@ -220,7 +222,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(Moments::load(dir.clone()).list.len(), 3);
         run(&mut m, 13_900, 13_900 + 7200 * 30, 2, 2, true);
-        assert_eq!(m.list.len(), MANY);
+        assert_eq!(m.list.len(), 18);
         assert!(m.list.iter().any(|m| m.label == "Lieu 1"));
         std::thread::sleep(Duration::from_millis(300));
         std::fs::remove_dir_all(dir).unwrap();
