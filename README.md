@@ -11,7 +11,7 @@ shaders et bordures pour toutes les consoles.
 | Famicom Disk System | jouable ; demande `disksys.rom` |
 | Super Nintendo, Super Famicom | jouable, puces d'extension comprises ; manquent ST018, l'horloge de cartouche et MSU-1 |
 | Master System, Game Gear | jouable, avec son FM, pistolet et molette |
-| Mega Drive | jouable ; manquent la puce SVP (Virtua Racing), J-Cart, multitap et la cartouche de Pier Solar |
+| Mega Drive | jouable, jusqu'à 4 joueurs (Team Player et 4 Way Play branchées selon le jeu) ; manquent la puce SVP (Virtua Racing), J-Cart et la cartouche de Pier Solar |
 
 Les bios ne sont pas fournis. Ils se placent dans `bios/`, ou s'ouvrent comme un jeu.
 
@@ -35,8 +35,7 @@ La carte garde les lieux visités et accepte des repères (trésor, porte fermé
 - **Carte de région** (Pokémon) : Kanto, Johto, Hoenn et les îles Sevii d'un doigt, sans ouvrir de menu ; toucher un lieu donne son nom.
 - **Pokémon** : Pokédex complet (capturés, vus, manquants, où les trouver, évolutions), espèces
   sauvages du lieu, attaques, changement de Pokémon et objets au doigt. Toucher la carte y fait marcher.
-  Sur Game Boy Advance, le bouton Objet ouvre le sac du jeu sans choisir l'objet ; Rubis et Saphir
-  font de même pour l'équipe.
+  Rubis et Saphir : les boutons Objet et Changer ouvrent le menu du jeu sans y choisir.
 - **Super Metroid, Zelda (Super Nintendo) et Link's Awakening** : armes et objets se prennent en main d'un doigt.
 
 Le compagnon n'écrit jamais dans le jeu : il appuie sur la manette, et la rend dès qu'on y touche.

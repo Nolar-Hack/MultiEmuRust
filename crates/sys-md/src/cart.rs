@@ -153,8 +153,14 @@ impl Cart {
         let head = if self.rom.len() == 0x40_0000 && self.rom[0x180..].starts_with(b"GM MK-1563 -00") { 0x20_0000 } else { 0 };
         self.rom.get(head + 0x1F0..head + 0x200).unwrap_or(&[])
     }
+    /// Jeux d'Electronic Arts vérifiés avec la 4 Way Play : l'en-tête n'en dit rien.
+    pub fn four_way(&self) -> bool {
+        [&b"T-50936 "[..], b"T-50656 ", b"T-50916 ", b"T-50926 ", b"T-106253"].contains(&&self.rom[0x183..0x18B])
+    }
     pub fn devices(&self) -> &[u8] {
-        &self.rom[0x190..0x1A0]
+        // Certains jeux n'ont pas d'en-tête : du code s'y trouve.
+        let list = &self.rom[0x190..0x1A0];
+        if list.is_ascii() && !list.iter().any(u8::is_ascii_control) { list } else { &[] }
     }
 
     /// Octet de la mémoire de sauvegarde visé par une adresse, sur le bus 8 bits.

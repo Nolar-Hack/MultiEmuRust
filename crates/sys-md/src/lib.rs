@@ -10,7 +10,7 @@ use cart::Cart;
 use cpu_m68000::M68000;
 use cpu_z80::Z80;
 use emu_core::{Button, Core, Frame, Input, Kind, Media, Persist, Region as Memory, Scenery, SettingDef, Settings, StateIo, System, SystemInfo, persist};
-use pad::Port;
+use pad::{Port, Tap, TapKind};
 use snd_sn76489::{Sn76489, level};
 use snd_ym2612::Ym2612;
 use vdp::{Source, Vdp, View};
@@ -26,6 +26,8 @@ static SETTINGS: &[SettingDef] = &[
         Kind::Choice(&[("auto", "Automatique"), ("us", "États-Unis (60 Hz)"), ("japan", "Japon (60 Hz)"), ("pal", "Europe (50 Hz)")])) },
     def("md.pad1", "Commandes", "Manette du joueur 1", "Automatique : 6 boutons pour les jeux qui la connaissent. Les autres peuvent mal réagir à une manette trop récente.", PADS),
     def("md.pad2", "Commandes", "Manette du joueur 2", "", PADS),
+    SettingDef { restart: true, ..def("md.tap", "Commandes", "Prise à quatre joueurs", "Pour jouer à trois ou quatre. Automatique la branche dans les jeux qui la connaissent. Electronic Arts avait la sienne, la 4 Way Play.",
+        Kind::Choice(&[("auto", "Automatique"), ("none", "Débranchée"), ("team", "Team Player (Sega)"), ("team2", "Team Player, deuxième port"), ("four", "4 Way Play (Electronic Arts)")])) },
     def("md.swap", "Commandes", "Échanger A et C", "Certains trouvent plus naturel de sauter avec le premier bouton.", Kind::Bool(false)),
     def("md.colors", "Couleurs", "Rendu des couleurs", "La vraie console éclaircit les teintes sombres.",
         Kind::Choice(&[("console", "Comme la console"), ("linear", "Régulier")])),
@@ -143,6 +145,7 @@ struct Hw {
     fm: Ym2612,
     psg: Sn76489,
     ports: [Port; 3],
+    tap: Tap,
     region: Region,
 
     volumes: [f32; 4],
@@ -248,6 +251,7 @@ impl Hw {
                         let export = self.region != Region::Japan;
                         0x20 | (self.region == Region::Europe) as u8 * 0x40 | export as u8 * 0x80
                     }
+                    r @ 1..=2 if self.tap.kind.holds(r as usize - 1, self.tap.on) => self.tap.read(r as usize - 1, self.now),
                     r @ 1..=3 => self.ports[r as usize - 1].read(self.now),
                     r @ 4..=6 => self.ports[r as usize - 4].control,
                     r => if r % 3 == 1 { 0xFF } else { 0 },
@@ -261,8 +265,21 @@ impl Hw {
     fn io_write(&mut self, upper: bool, lower: bool, a: u32, v: u16) {
         match a {
             0xA1_0000..=0xA1_00FF if lower => match a >> 1 & 15 {
-                r @ 1..=3 => self.ports[r as usize - 1].write(v as u8, self.now),
-                r @ 4..=6 => self.ports[r as usize - 4].set_control(v as u8, self.now),
+                // Les ports suivent même sous une prise : eux sont dans les sauvegardes d'état.
+                r @ 1..=3 => {
+                    let port = r as usize - 1;
+                    self.ports[port].write(v as u8, self.now);
+                    if self.tap.kind.holds(port, self.tap.on) {
+                        self.tap.write(port, v as u8, self.now);
+                    }
+                }
+                r @ 4..=6 => {
+                    let port = r as usize - 4;
+                    self.ports[port].set_control(v as u8, self.now);
+                    if self.tap.kind.holds(port, self.tap.on) {
+                        self.tap.set_control(port, v as u8, self.now);
+                    }
+                }
                 _ => {}
             },
             0xA1_3000..=0xA1_30FF if lower => self.mem.cart.control(a, v),
@@ -548,7 +565,7 @@ impl Md {
             now: 0, vdp_next: 16, z80_time: 0, fm_time: 0, psg_time: 0, stolen: 0, refresh: [0; 2],
             mem: Mem { cart, ram: vec![0; 0x1_0000] }, vdp: Vdp::new(region == Region::Europe, view),
             z80_ram: vec![0; 0x2000], z80_bank: 0, z80_running: false, bus_request: false, bus_granted: false,
-            fm: Ym2612::default(), psg: Sn76489::default(), ports: Default::default(), region, volumes: [1.0; 4],
+            fm: Ym2612::default(), psg: Sn76489::default(), ports: Default::default(), tap: Tap::default(), region, volumes: [1.0; 4],
             fm_volume: 1.0, levels: std::array::from_fn(|i| level(i as u8)), psg_sum: 0.0, psg_count: 0, audio: vec![],
         };
         let mut c = Self {
@@ -612,7 +629,7 @@ impl Core for Md {
         h.fm.reset();
         h.psg = Sn76489::default();
         (h.z80_running, h.bus_request, h.bus_granted, h.z80_bank) = (false, false, false, 0);
-        h.ports.iter_mut().for_each(Port::reset);
+        h.ports.iter_mut().chain(&mut h.tap.pads).for_each(Port::reset);
         self.board.z80 = Z80::new();
         self.cpu.reset(&mut self.board);
     }
@@ -628,6 +645,16 @@ impl Core for Md {
             }
         }
         for (port, pad) in self.board.hw.ports.iter_mut().zip(input.pads) {
+            port.set_pad(pad, self.swap);
+        }
+        // Sur le deuxième port, la prise porte les joueurs 2 et suivants.
+        let Hw { tap, ports, now, .. } = &mut self.board.hw;
+        for i in 0..2 {
+            if tap.kind.holds(i, tap.on) {
+                tap.set_control(i, ports[i].control, *now);
+            }
+        }
+        for (port, pad) in tap.pads.iter_mut().zip(input.pads.into_iter().skip(tap.on)) {
             port.set_pad(pad, self.swap);
         }
         self.board.hw.vdp.frame_done = false;
@@ -721,6 +748,16 @@ impl Core for Md {
         };
         for (p, k) in h.ports.iter_mut().zip(["md.pad1", "md.pad2"]) {
             p.six = match s.text(k) { "3" => false, "6" => true, _ => self.auto_six };
+        }
+        let tap = match s.text("md.tap") {
+            "auto" if h.mem.cart.devices().contains(&b'4') => "team2",
+            "auto" if h.mem.cart.four_way() => "four",
+            v => v,
+        };
+        h.tap.on = (tap == "team2") as usize;
+        h.tap.kind = match tap { "team" | "team2" => TapKind::TeamPlayer, "four" => TapKind::FourWay, _ => TapKind::None };
+        for (i, p) in h.tap.pads.iter_mut().enumerate() {
+            p.six = match s.text(if i + h.tap.on == 0 { "md.pad1" } else { "md.pad2" }) { "3" => false, "6" => true, _ => self.auto_six };
         }
         let vol = |k: &str| s.int(k) as f32 / 100.0;
         h.fm.volumes = ["1", "2", "3", "4", "5", "6"].map(|n| vol(&format!("md.vol_fm{n}"))).into_iter().chain([vol("md.vol_pcm")]).collect::<Vec<_>>().try_into().unwrap();
