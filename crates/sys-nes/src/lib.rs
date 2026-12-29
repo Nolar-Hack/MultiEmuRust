@@ -345,6 +345,8 @@ struct Nes {
     auto_disk: bool,
     /// Cycles depuis que le jeu attend une autre disquette.
     waiting: u32,
+    /// Images passées sans regarder la disquette.
+    idle: u32,
 }
 
 struct Snapshot<'a>(&'a mut Mos6502, &'a mut Hw, &'a mut Filter);
@@ -380,7 +382,7 @@ impl Nes {
         };
         let mut c = Self {
             info, cpu: Mos6502::default(), hw, filter: Filter::default(), colors: vec![], crop: [0, 0, 8], crosshair: true,
-            auto_control: control(&media.name), auto_disk: true, waiting: 0,
+            auto_control: control(&media.name), auto_disk: true, waiting: 0, idle: 0,
         };
         c.cpu.power();
         c.configure(s);
@@ -483,7 +485,13 @@ impl Core for Nes {
         }
         if drive {
             // Le jeu guette le retrait de la disquette : on la sort un instant.
-            self.waiting = if std::mem::take(&mut self.hw.cart.fds.polled) { self.waiting + 1 } else { 0 };
+            // Certains jeux ne regardent qu'une image sur deux.
+            if std::mem::take(&mut self.hw.cart.fds.polled) {
+                (self.waiting, self.idle) = (self.waiting + 1, 0);
+            } else {
+                self.idle += 1;
+                if self.idle > 8 { (self.waiting, self.idle) = (0, 0) }
+            }
             if self.waiting > 60 {
                 self.waiting = 0;
                 self.hw.cart.fds.eject();

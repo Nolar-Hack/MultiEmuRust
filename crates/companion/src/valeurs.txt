@@ -272,3 +272,10 @@ gba|Pokemon - Emerald Version|Argent|-
 gba|Pokemon - Emerald Version|Pièces|-
 gba|Pokemon - Ruby Version|Cœurs|-
 gba|Pokemon - Sapphire Version|Cœurs|-
+gba|Shaman King - Master of Spirits 2|Énergie|30064A4 n2
+gba|Shaman King - Master of Spirits 2|Magie|30064AA n2
+gba|Shaman King - Master of Spirits 2|Air|-
+gba|Sonic Advance|Vies|=-1
+gba|Sonic Advance 2|Vies|=-1
+gba|Sonic Advance 3|Vies|=-1
+gba|Spider-Man - Mysterio's Menace|Vies|=-1
