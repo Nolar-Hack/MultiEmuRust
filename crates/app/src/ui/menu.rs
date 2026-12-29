@@ -149,6 +149,8 @@ pub struct Focus {
     pub def: Option<&'static SettingDef>,
     /// Réglages rangés derrière cette ligne.
     pub inside: Vec<&'static SettingDef>,
+    /// Ce que la ligne changerait : nom, valeur, et si c'est nouveau.
+    pub cards: Vec<(String, String, bool)>,
     pub slot: Option<usize>,
     pub scope: Scope,
     /// Peut-on choisir pour qui ?
@@ -207,6 +209,7 @@ struct Rows<'a> {
     /// Réglage, valeur ou état sous le curseur.
     def: Option<&'static SettingDef>,
     inside: Vec<&'static SettingDef>,
+    cards: Vec<(String, String, bool)>,
     value: String,
     slot: Option<usize>,
     cols: Option<Cols>,
@@ -482,7 +485,7 @@ impl Menu {
     /// Cette page règle-t-elle quelque chose qui peut dépendre du jeu ?
     fn scoped(&self, v: &View) -> bool {
         let choice = Scope::ALL.into_iter().any(|s| s != Scope::Global && v.cfg.has_scope(s));
-        choice && match self.subs.last().map(|s| &s.0) {
+        (choice || self.whole(v)) && match self.subs.last().map(|s| &s.0) {
             Some(Sub::Cheats | Sub::Known(_) | Sub::Codes | Sub::Library | Sub::More | Sub::Profiles | Sub::Frontend | Sub::Text(_)) => false,
             Some(Sub::Search | Sub::Changed) => true,
             _ => !matches!(self.page, Page::Game | Page::States | Page::General),
@@ -491,6 +494,19 @@ impl Menu {
     /// Y sert déjà à autre chose sur ces listes.
     fn alt_taken(&self) -> bool {
         matches!(self.subs.last(), Some((Sub::Family(_) | Sub::Shaders(_) | Sub::Favorites | Sub::Found | Sub::Shader | Sub::Group(_), _)))
+    }
+    /// Sans jeu, on règle tous les jeux ou une console entière.
+    fn whole(&self, v: &View) -> bool {
+        !v.live && !v.cfg.has_scope(Scope::Folder) && !v.cfg.has_scope(Scope::Game)
+    }
+    fn next_console(&mut self, v: &View) -> Action {
+        // Celles de la bibliothèque, sinon toutes.
+        let mine: Vec<_> = crate::game::systems().map(|s| s.info.id).filter(|id| v.library.shelves.iter().any(|s| s.system == *id)).collect();
+        let list = if mine.is_empty() { crate::game::systems().map(|s| s.info.id).collect() } else { mine };
+        let next = match v.game { Some(g) => list.iter().position(|id| *id == g.2).map_or(0, |i| i + 1), None => 0 };
+        let to = list.get(next).copied();
+        self.picked = to.map(|_| Scope::System);
+        Action::Console(to)
     }
     fn next_scope(&mut self, v: &View, step: i64) {
         let all: Vec<_> = Scope::ALL.into_iter().filter(|s| v.cfg.has_scope(*s)).collect();
@@ -649,7 +665,7 @@ impl Menu {
             label(&p, pos2(b.left() + 62.0, line), Align2::LEFT_CENTER, &scope_name(self.scope, v), bold(14.0), look.accent, most);
             p.text(pos2(b.right() - 14.0, line), Align2::RIGHT_CENTER, icon::RIGHT, icons(13.0), look.dim);
             if resp.clicked() || key == Some(Key::Alt) && !self.alt_taken() {
-                self.next_scope(v, 1);
+                if self.whole(v) { out.push(self.next_console(v)) } else { self.next_scope(v, 1) }
             }
             right = b.left() - 16.0;
         }
@@ -698,14 +714,14 @@ impl Menu {
             child.set_opacity(0.0);
         }
         let mut hop = false;
-        let (mut def, mut inside, mut value, mut slot) = (None, vec![], String::new(), None);
+        let (mut def, mut inside, mut value, mut slot, mut cards) = (None, vec![], String::new(), None, vec![]);
         let (help, hints, n, named) = egui::ScrollArea::vertical()
             .auto_shrink([false; 2])
             .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Always, ..Default::default() })
             .show(&mut child, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let ui_min = ui.cursor().min;
-                let mut rows = Rows { ui, look, n: 0, cursor: &mut cursor, key, follow, help: None, hints: vec![], hot: false, named: Default::default(), def: None, inside: vec![], value: String::new(), slot: None,
+                let mut rows = Rows { ui, look, n: 0, cursor: &mut cursor, key, follow, help: None, hints: vec![], hot: false, named: Default::default(), def: None, inside: vec![], cards: vec![], value: String::new(), slot: None,
                     cols: two.then(|| Cols { at: ui_min, w: (list.width() - GAP) / 2.0, y: [0.0; 2], cut: known.unwrap_or(usize::MAX) }), items: vec![], spots: vec![], hop: false };
                 self.content(&mut rows, v, images, &mut out);
                 rows.ui.allocate_space(vec2(1.0, 10.0));
@@ -720,7 +736,7 @@ impl Menu {
                         }
                     }
                 }
-                (def, inside, value, slot) = (rows.def, rows.inside, rows.value, rows.slot);
+                (def, inside, value, slot, cards) = (rows.def, rows.inside, rows.value, rows.slot, rows.cards);
                 (rows.help, rows.hints, rows.n, rows.named.into_inner())
             }).inner;
         // Une sous-page vient de s'ouvrir : son curseur est déjà placé.
@@ -731,10 +747,10 @@ impl Menu {
         self.follow |= hop;
 
         // L'aide de la ligne : sur l'autre écran, sous la grande image, ou en bas.
-        let help = help.filter(|h| !h.is_empty()).unwrap_or_else(|| if def.is_some() || !inside.is_empty() { String::new() } else { tell(&named, self.page).into() });
+        let help = help.filter(|h| !h.is_empty()).unwrap_or_else(|| if def.is_some() { String::new() } else { tell(&named, self.page).into() });
         self.focus = Some(Focus {
             page: self.page, icon: pages[at].1, section: if self.subs.is_empty() { pages[at].2.into() } else { format!("{} › {name}", pages[at].2) },
-            title: named.clone(), help: help.clone(), value, def, inside, slot, scope: self.scope, scoped,
+            title: named.clone(), help: help.clone(), value, def, inside, cards, slot, scope: self.scope, scoped,
         });
         if v.helped {
         } else if let Some(h) = hero {
@@ -822,7 +838,11 @@ impl Menu {
             Page::Game => self.game(r, v, out),
             Page::States => self.states(r, v, images, out),
             Page::Image => {
-                if r.button(icon::WAND, "Style tout prêt", "", presets::style_now(v.now).map_or("À ma façon", |s| s.1), true).ok {
+                let h = r.button(icon::WAND, "Style tout prêt", "", presets::style_now(v.now).map_or("À ma façon", |s| s.1), true);
+                if h.focused {
+                    r.inside = ["video.scale", "video.aspect", "bezel.mode"].iter().filter_map(|k| crate::options::OPTIONS.iter().find(|d| d.key == *k)).collect();
+                }
+                if h.ok {
                     return self.open(Sub::Styles, 0);
                 }
                 let shader = if v.now.bool("shader.enabled") { presets::name(v.now.text("shader.preset")) } else { "" };
@@ -865,7 +885,7 @@ impl Menu {
                 r.title("Vitesse");
                 self.front(r, v, out);
                 if v.game.is_none() {
-                    r.note("Les réglages propres à une console se trouvent ici quand un de ses jeux tourne, ou depuis les options d'un jeu, sur l'accueil.");
+                    r.note("« Pour », en haut, choisit une console : ses propres réglages apparaissent alors ici.");
                 }
             }
             Page::General => {
@@ -1696,6 +1716,19 @@ impl Menu {
             let h = r.button("", name, under, "", have);
             if now == Some(*name) && let Some(b) = h.rect {
                 r.ui.painter().text(pos2(b.right() - 24.0, b.center().y), Align2::CENTER_CENTER, icon::CHECK, icons(18.0), r.look.accent);
+            }
+            if h.focused {
+                r.cards = list.iter().filter(|x| !matches!(**x, ("shader.enabled", "true") | ("shader.area", _))).filter_map(|(k, x)| {
+                    let d = crate::options::OPTIONS.iter().find(|d| d.key == *k)?;
+                    let to = presets::style_value(x);
+                    let new = v.now.0.get(*k) != Some(&to);
+                    let text = match *k {
+                        "shader.enabled" => "Aucun".into(),
+                        "shader.preset" => presets::name(x).into(),
+                        _ => words::spell(d, &Settings([(k.to_string(), to)].into())),
+                    };
+                    Some((if d.group == "Shader" { "Shader".into() } else { words::name(d).to_string() }, text, new))
+                }).collect();
             }
             if h.ok {
                 out.extend(list.iter().map(|(k, x)| Action::Set(self.scope, k.to_string(), Some(presets::style_value(x)))));

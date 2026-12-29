@@ -49,6 +49,11 @@ pub fn show(ui: &mut Ui, f: &Focus, v: &View, last: Option<&std::sync::Arc<compa
         match (f.def, f.slot) {
             (Some(d), _) => setting(ui, f, d, v, &look, &mut out),
             (_, Some(i)) => slot(ui, i, v, &look, images),
+            _ if !f.cards.is_empty() => {
+                head(ui, &look, "Ce que ce style règle");
+                row(ui, &look, &f.cards);
+                text(ui, "Entouré : ce qui changerait.", 13.0, look.dim);
+            }
             _ if !f.inside.is_empty() => {
                 head(ui, &look, if f.page == Page::General { "Ce que vous avez changé" } else { "Ce qu'on y règle" });
                 let cards: Vec<_> = f.inside.iter().map(|d| (words::name(d).to_string(), words::spell(d, v.now), v.now.0.get(d.key).is_some_and(|x| *x != d.default()))).collect();
@@ -134,7 +139,7 @@ fn setting(ui: &mut Ui, f: &Focus, d: &'static SettingDef, v: &View, look: &Look
         // Au niveau d'au-dessus, une autre valeur peut encore s'appliquer.
         let back = if told.len() > 1 { "Oublier ce changement".to_string() } else { format!("Remettre d'origine : {}", words::spell(d, &base)) };
         let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
-        let b = Rect::from_min_size(q.min, vec2(q.width().min(330.0), 42.0));
+        let b = Rect::from_min_size(q.min, vec2(q.width().min(450.0), 42.0));
         if tile(ui, b, look, Tile { icon: icon::RESET, text: &back, on: false, enabled: true, hold: false }).clicked() {
             set(None);
         }

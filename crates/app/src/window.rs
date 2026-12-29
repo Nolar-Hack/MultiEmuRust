@@ -702,6 +702,17 @@ impl App {
                 None => self.covers.start(self.covers.missing(&self.library)),
             },
             Action::Letter(c) => self.menu.home().jump(&self.library, c),
+            Action::Console(id) => {
+                (self.shown, self.picked) = (None, None);
+                let system = id.and_then(|id| crate::game::systems().find(|s| s.info.id == id));
+                let r = match system {
+                    Some(s) => self.cfg.open_game(s.info.id, "", None, s.info.settings),
+                    None => self.cfg.leave(),
+                };
+                self.target = system.map(|s| ("Tous ses jeux".to_string(), s));
+                self.check(r);
+                self.apply();
+            }
             Action::Untarget => if self.target.take().is_some() {
                 (self.shown, self.picked) = (None, None);
                 let r = self.cfg.leave();

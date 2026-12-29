@@ -59,6 +59,8 @@ pub enum Action {
     /// Saute à cette lettre dans la liste.
     Letter(char),
     /// Fin des réglages d'un jeu qui ne tourne pas.
+    /// Sans jeu : régler toute une console, ou de nouveau tous les jeux.
+    Console(Option<&'static str>),
     Untarget,
     /// Rouvre un des derniers jeux ; `false` : l'oublie.
     Recent(usize, bool),
