@@ -4,7 +4,8 @@ use super::menu::cover;
 use super::{Action, BAD, GOOD, Images, Look, Tile, WARN, ago, bar, body, bold, icon, icons, label, mix, picture, picture_rounded, presets, slid, tile, title};
 use crate::keys::{self, Key, Mode};
 use crate::{game::Slot, pins::Pin};
-use companion::{World, Icon, Map, MarkKind, Monster, Move, Order, Species, Status, Type};
+use super::chart::{Chart, Frame, Style};
+use companion::{Shelf, Thing, World, Icon, Map, MarkKind, Monster, Move, Order, Species, Status, Type};
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use emu_core::{Button, Settings, Value};
 
@@ -74,6 +75,11 @@ pub struct Dash {
     spot: Option<usize>,
     /// Joueur affiché : il glisse d'une case à l'autre. Lieu, position, instant.
     glide: Option<(u64, Pos2, f64)>,
+    chart: Chart,
+    /// Inventaire : rayon choisi, choses à trouver montrées, chose touchée.
+    shelf: Option<&'static str>,
+    missing: bool,
+    thing: Option<(&'static str, usize)>,
 }
 
 pub struct View<'a> {
@@ -125,7 +131,7 @@ fn times(q: u8) -> &'static str {
 
 impl Default for Dash {
     fn default() -> Self {
-        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None }
+        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, chart: Chart::default(), shelf: None, missing: false, thing: None }
     }
 }
 
@@ -148,8 +154,8 @@ impl Dash {
             if s.is_some_and(|s| !s.team.is_empty()) {
                 t.push((Tab::Team, icon::TEAM, "Équipe"));
             }
-            if s.is_some_and(|s| !s.team.is_empty() || !s.bag.is_empty() || !s.picks.is_empty()) {
-                t.push((Tab::Bag, icon::BAG, "Sac"));
+            if s.is_some_and(|s| !s.stock.is_empty() || !s.picks.is_empty() || s.facts.iter().any(|f| carried(f.icon))) {
+                t.push((Tab::Bag, icon::BAG, "Inventaire"));
             }
             if s.is_some_and(|s| !s.dex.is_empty()) {
                 t.push((Tab::Dex, icon::BOOK, "Pokédex"));
@@ -189,7 +195,7 @@ impl Dash {
             Tab::Team => self.team(&mut child, page, v, images),
             Tab::Home => self.home(&mut child, page, v, images, &mut held, &mut out),
             Tab::Battle => self.battle(&mut child, page, v, images, &mut held, &mut out),
-            Tab::Bag => self.bag(&mut child, page, v, &mut out),
+            Tab::Bag => self.bag(&mut child, page, v, images, &mut out),
             Tab::Dex => self.dex(&mut child, page, v, images),
             Tab::Actions => self.actions(&mut child, page, v, images, &mut out),
             Tab::Picture => self.look(&mut child, page, v, &mut out),
@@ -245,8 +251,7 @@ impl Dash {
             p.galley(pos2(r.center().x - g.size().x / 2.0, r.center().y + 10.0), g, look.dim);
             return;
         };
-        let t = images.get(ui.ctx(), "carte", m.version, true, || (m.image.width, m.image.height, m.image.rgba.clone()));
-        let size = t.resolution_vec2();
+        let size = vec2(m.image.width as f32, m.image.height as f32);
         let resp = ui.interact(r, ui.scope_id().with("carte"), Sense::click_and_drag());
 
         let target = self.follow(ui, m, size);
@@ -297,7 +302,7 @@ impl Dash {
 
         let at = |x: f32, y: f32| r.center() + (pos2(x, y) - now) * zoom;
         let p = ui.painter_at(r);
-        picture(&p, &t, Rect::from_two_pos(at(0.0, 0.0), at(size.x, size.y)));
+        self.chart.show(ui, Frame { area: r, center: now, zoom }, m, target, Style::of(v.now.text("map.style")), &look, images, 0);
         if let Some([x, y, w, h]) = m.view {
             let q = Rect::from_two_pos(at(x + shift.x, y + shift.y), at(x + w + shift.x, y + h + shift.y));
             p.rect_stroke(q, 4.0, Stroke::new(4.0, Color32::from_black_alpha(110)), StrokeKind::Outside);
@@ -423,6 +428,11 @@ impl Dash {
             self.places = v.guide.map(|g| g.places());
             self.opened += 1;
         }
+        let row = if m.place < 1 << 32 { 2.0 } else { 1.0 };
+        if button(row, icon::WAND, false) {
+            let next = match v.now.text("map.style") { "glow" => "paper", "paper" => "plain", _ => "glow" };
+            out.push(Action::Set(crate::config::Scope::Global, "map.style".into(), Some(Value::Text(next.into()))));
+        }
         if self.away {
             let w = 230.0f32.min(r.width() - 140.0);
             let q = Rect::from_center_size(pos2(r.center().x, r.top() + 72.0), vec2(w, 42.0));
@@ -474,8 +484,7 @@ impl Dash {
             p.galley(pos2(r.center().x - g.size().x / 2.0, r.center().y + 12.0), g, look.dim);
             return;
         };
-        let t = images.get(ui.ctx(), "carte", m.version, true, || (m.image.width, m.image.height, m.image.rgba.clone()));
-        let size = t.resolution_vec2();
+        let size = vec2(m.image.width as f32, m.image.height as f32);
         let zoom = (r.width() / size.x).max(r.height() / size.y).clamp(0.75, 1.5);
         let half = r.size() / zoom / 2.0;
         let mid = |c: f32, half: f32, all: f32| if half * 2.0 >= all { all / 2.0 } else { c.clamp(half, all - half) };
@@ -483,11 +492,7 @@ impl Dash {
         let shift = c - Self::aim(m, size);
         let c = pos2(mid(c.x, half.x, size.x), mid(c.y, half.y, size.y));
         let at = |x: f32, y: f32| r.center() + (pos2(x, y) - c) * zoom;
-        // Seule la partie visible est dessinée, pour garder les coins ronds.
-        let whole = Rect::from_two_pos(at(0.0, 0.0), at(size.x, size.y));
-        let seen = whole.intersect(r);
-        let uv = |q: Pos2| pos2((q.x - whole.left()) / whole.width(), (q.y - whole.top()) / whole.height());
-        picture_rounded(ui.painter(), &t, seen, Rect::from_min_max(uv(seen.min), uv(seen.max)), 16);
+        self.chart.show(ui, Frame { area: r, center: c, zoom }, m, c, Style::of(v.now.text("map.style")), &look, images, 16);
         let p = ui.painter_at(r);
         if let Some([x, y, w, h]) = m.view {
             p.rect_stroke(Rect::from_two_pos(at(x + shift.x, y + shift.y), at(x + w + shift.x, y + h + shift.y)), 3.0, Stroke::new(2.0, look.accent), StrokeKind::Outside);
@@ -604,44 +609,119 @@ impl Dash {
         });
     }
 
-    /// Tout ce que le joueur porte, rangé par sorte.
-    fn bag(&mut self, ui: &mut Ui, r: Rect, v: &View, out: &mut Vec<Action>) {
+    /// Tout ce que le joueur possède, rangé par rayon.
+    fn bag(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Action>) {
         let look = v.look;
         let Some(s) = v.status else { return };
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(10.0)).id_salt("sac"));
-        scroll().id_salt("sac").show(&mut child, |ui| {
-            self.picks(ui, &look, s, out);
-            if s.bag.is_empty() && s.picks.is_empty() {
-                head(ui, &look, "Sac");
-                note(ui, &look, "Le sac est vide pour l'instant.");
+        let ui = &mut child;
+        // Un rayon vide n'apparaît que si l'on demande ce qui manque.
+        let full: Vec<&Shelf> = s.stock.iter().filter(|x| x.things.iter().any(|t| t.have)).collect();
+        if full.len() > 1 {
+            let mut names = vec![("Tout", self.shelf.is_none())];
+            names.extend(full.iter().map(|x| (x.title, self.shelf == Some(x.title))));
+            if let Some(i) = chips(ui, &look, "rayons", &names) {
+                (self.shelf, self.thing) = (i.checked_sub(1).map(|i| full[i].title), None);
             }
-            let sort = |name: &str| {
-                let n = name.to_uppercase();
-                let disc = ["TM", "HM", "CT", "CS"].iter().any(|k| n.strip_prefix(k).is_some_and(|x| x.starts_with(|c: char| c.is_ascii_digit())));
-                if s.team.is_empty() { 0 } else if disc { 2 } else if n.contains("BALL") { 1 } else { 0 }
-            };
-            for (kind, title) in ["Objets", "Balls", "Capsules"].into_iter().enumerate() {
-                let list: Vec<_> = s.bag.iter().filter(|x| sort(&x.0) == kind).collect();
-                if list.is_empty() {
+        }
+        if self.shelf.is_some_and(|n| !full.iter().any(|x| x.title == n)) {
+            self.shelf = None;
+        }
+        scroll().id_salt("sac").show(ui, |ui| {
+            if self.shelf.is_none() {
+                let purse: Vec<_> = s.facts.iter().filter(|f| carried(f.icon)).collect();
+                let cols = if ui.available_width() > 460.0 { 4 } else { 2 };
+                let w = (ui.available_width() + 7.0) / cols as f32 - 7.0;
+                for row in purse.chunks(cols) {
+                    let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
+                    for (i, f) in row.iter().enumerate() {
+                        let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 7.0), 4.0), vec2(w, 50.0));
+                        let p = ui.painter();
+                        p.rect_filled(b, 14.0, mix(look.card, look.accent, 0.14));
+                        p.text(pos2(b.left() + 22.0, b.center().y), Align2::CENTER_CENTER, fact_icon(f.icon), icons(22.0), look.accent);
+                        label(p, pos2(b.left() + 42.0, b.center().y - 9.0), Align2::LEFT_CENTER, f.label, body(12.0), look.dim, w - 50.0);
+                        label(p, pos2(b.left() + 42.0, b.center().y + 9.0), Align2::LEFT_CENTER, &f.value, bold(15.0), look.text, w - 50.0);
+                    }
+                }
+                self.picks(ui, &look, s, out);
+            }
+            let only = self.shelf;
+            for x in s.stock.iter().filter(|x| only.is_none_or(|n| n == x.title)) {
+                let have = x.things.iter().filter(|t| t.have).count();
+                if have == 0 && !self.missing {
                     continue;
                 }
-                head(ui, &look, title);
+                let closed = x.things.iter().any(|t| !t.have);
+                head(ui, &look, &if closed || x.icon == Icon::Badge { format!("{}  ·  {have} / {}", x.title, x.things.len()) } else { x.title.into() });
+                let list: Vec<(usize, &Thing)> = x.things.iter().enumerate().filter(|(_, t)| t.have || self.missing).collect();
+                if list.is_empty() {
+                    note(ui, &look, "Rien ici pour l'instant.");
+                }
                 let cols = if ui.available_width() > 460.0 { 3 } else { 2 };
                 let w = (ui.available_width() + 7.0) / cols as f32 - 7.0;
                 for row in list.chunks(cols) {
-                    let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
-                    for (i, (name, n)) in row.iter().enumerate() {
-                        let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 7.0), 0.0), vec2(w, 44.0));
-                        let p = ui.painter();
-                        p.rect_filled(b, 13.0, look.card);
-                        label(p, b.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, &nice(name), bold(14.0), look.text, w - if *n > 1 { 62.0 } else { 22.0 });
-                        if *n > 1 {
-                            label(p, b.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, &format!("×{n}"), bold(14.0), look.accent, 44.0);
+                    let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 57.0), Sense::hover());
+                    for (i, (n, t)) in row.iter().enumerate() {
+                        let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 7.0), 0.0), vec2(w, 50.0));
+                        if self.thing_card(ui, b, &look, x, *n, t, images) {
+                            let this = Some((x.title, *n));
+                            self.thing = if self.thing == this { None } else { this };
                         }
+                    }
+                    // La description s'ouvre sous la rangée touchée.
+                    if let Some((_, t)) = row.iter().find(|(n, _)| self.thing == Some((x.title, *n))) {
+                        let text = if t.about.trim().is_empty() { "Le jeu n'en dit pas plus.".to_string() } else { t.about.split_whitespace().collect::<Vec<_>>().join(" ") };
+                        let g = ui.painter().layout(text, body(14.5), look.text, ui.available_width() - 28.0);
+                        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y + 26.0), Sense::hover());
+                        let q = Rect::from_min_max(q.min, q.max - vec2(0.0, 6.0));
+                        ui.painter().rect_filled(q, 13.0, mix(look.card, look.accent, 0.22));
+                        ui.painter().galley(q.min + vec2(14.0, 10.0), g, look.text);
                     }
                 }
             }
+            if s.stock.is_empty() && s.picks.is_empty() {
+                note(ui, &look, "Pour ce jeu, seules les réserves ci-dessus sont connues.");
+            } else if s.stock.iter().any(|x| x.things.iter().any(|t| !t.have)) {
+                ui.add_space(6.0);
+                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+                let text = if self.missing { "Cacher ce qui manque" } else { "Voir ce qui reste à trouver" };
+                if tile(ui, q, &look, Tile { icon: icon::SEARCH, text, on: self.missing, enabled: true, hold: false }).clicked() {
+                    self.missing = !self.missing;
+                }
+            }
         });
+    }
+
+    /// Une chose de l'inventaire ; vrai si on la touche.
+    fn thing_card(&mut self, ui: &mut Ui, b: Rect, look: &Look, x: &Shelf, n: usize, t: &Thing, images: &mut Images) -> bool {
+        let resp = ui.interact(b, ui.scope_id().with(("chose", x.title, n)), Sense::click());
+        let pic = t.picture.as_ref().map(|p| images.picture(ui.ctx(), &format!("objet {}", t.name), p));
+        let open = self.thing == Some((x.title, n));
+        let p = ui.painter();
+        p.rect_filled(b, 14.0, if resp.is_pointer_button_down_on() { look.raised } else if t.have { look.card } else { look.card.gamma_multiply(0.45) });
+        if open {
+            p.rect_stroke(b, 14.0, Stroke::new(2.0, look.accent), StrokeKind::Inside);
+        }
+        let c = pos2(b.left() + 25.0, b.center().y);
+        match pic {
+            Some(pic) => picture(p, &pic, Rect::from_center_size(c, vec2(36.0, 36.0))),
+            None if x.icon == Icon::Ball => ball(p, c, 10.0, look, true),
+            None => { p.text(c, Align2::CENTER_CENTER, fact_icon(x.icon), icons(21.0), if t.have { look.accent } else { look.dim }); }
+        }
+        let count = if t.count > 1 { format!("×{}", t.count) } else { String::new() };
+        let room = b.width() - 58.0 - if count.is_empty() { 0.0 } else { 38.0 };
+        let ink = if t.have { look.text } else { look.dim };
+        if t.note.is_empty() {
+            label(p, pos2(b.left() + 48.0, b.center().y), Align2::LEFT_CENTER, &nice(&t.name), bold(14.0), ink, room);
+        } else {
+            label(p, pos2(b.left() + 48.0, b.center().y - 9.0), Align2::LEFT_CENTER, &nice(&t.name), bold(14.0), ink, room);
+            label(p, pos2(b.left() + 48.0, b.center().y + 9.0), Align2::LEFT_CENTER, &t.note, body(12.0), look.dim, room);
+        }
+        if !count.is_empty() {
+            label(p, b.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, &count, bold(14.0), look.accent, 40.0);
+        }
+        // Seul ce qu'on a et qui a une description s'ouvre.
+        resp.clicked() && t.have && !t.about.trim().is_empty()
     }
 
     /// Armes et objets à prendre en main d'un doigt.
@@ -1559,7 +1639,12 @@ fn fact_icon(i: Icon) -> &'static str {
         Icon::Heart => icon::HEART, Icon::Money => icon::MONEY, Icon::Time => icon::CLOCK, Icon::Badge => icon::BADGE,
         Icon::Book => icon::BOOK, Icon::Key => icon::KEY, Icon::Star => icon::STAR, Icon::Place => icon::PLACE,
         Icon::Life => icon::LIFE, Icon::Energy => icon::ENERGY, Icon::Ammo => icon::AMMO, Icon::Bomb => icon::BOMB, Icon::Coin => icon::COIN, Icon::Ring => icon::RING,
+        Icon::Bag => icon::BAG, Icon::Ball => icon::RING, Icon::Disc => icon::DISC, Icon::Leaf => icon::LEAF, Icon::Shield => icon::SHIELD, Icon::Flask => icon::FLASK, Icon::Pc => icon::PC,
     }
+}
+/// Ce qui se dépense ou se ramasse, par opposition à la vie ou au lieu.
+fn carried(i: Icon) -> bool {
+    matches!(i, Icon::Money | Icon::Ammo | Icon::Bomb | Icon::Key | Icon::Coin | Icon::Ring)
 }
 
 /// Les vieux jeux écrivent tout en capitales : « PALLET TOWN » devient « Pallet Town ».

@@ -97,6 +97,8 @@ pub static OPTIONS: &[SettingDef] = &[
     pct("second.light", "Compagnon", "Luminosité (%)", "Pour que le second écran ne distraie pas.", 100, 20, 100),
     def("map.zoom", "Carte", "Zoom", "Deux doigts zooment aussi, un double appui revient au joueur.",
         Kind::Choice(&[("2", "×2"), ("1", "×1"), ("3", "×3"), ("4", "×4"), ("fit", "Carte entière")])),
+    def("map.style", "Carte", "Style", "Lumineux : bords qui se dissolvent, halo, et découvertes qui s'allument. Parchemin : la même chose à l'encre.",
+        Kind::Choice(&[("glow", "Lumineux"), ("paper", "Parchemin"), ("plain", "Simple")])),
     yes("map.people", "Carte", "Montrer les personnages", "Quand le jeu donne leur position.", true),
     yes("map.facts", "Carte", "Argent, badges, cœurs…", "Affichés par-dessus la carte.", true),
     SettingDef { restart: true, ..yes("map.guess", "Carte", "Deviner les vies, l'énergie…", "Pour les jeux sans fiche : leur place en mémoire est déduite des codes de triche connus. À couper si une valeur est fausse.", true) },

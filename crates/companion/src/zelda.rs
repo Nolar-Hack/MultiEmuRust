@@ -4,7 +4,8 @@
 //! la couleur la plus fréquente, ce qui lisse les décors animés. Le cœur fournit
 //! le décor sans Link ni les ennemis.
 
-use crate::{Fact, Gb, Guide, Icon, Map, Mark, MarkKind, Order, Pick, Picture, Status};
+use crate::stock::tally;
+use crate::{Fact, Gb, Guide, Icon, Map, Mark, MarkKind, Order, Pick, Picture, Status, Shelf, Thing,};
 use emu_core::{Button, Core, Frame, Pad, Scenery};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -249,6 +250,60 @@ impl Zelda {
         }
     }
 
+    fn stock(&mut self, gb: Gb) {
+        let r = |a: u16| gb.ram(a);
+        let bcd = |a: u16| { let v = r(a); (v >> 4) as u32 * 10 + (v & 15) as u32 };
+        let level = |names: &[&str], v: u8| Thing::found(names[(v.max(1) as usize - 1).min(names.len() - 1)], v > 0 && v as usize <= names.len());
+        let some = |name: &str, n: u32| Thing { count: n, ..Thing::found(name, n > 0) };
+        let shelf = |title, icon, things| Shelf { title, icon, things };
+        let all = if self.title == Title::Awakening {
+            const TRADE: [&str; 14] = ["Poupée Yoshi", "Ruban", "Pâtée pour chien", "Bananes", "Bâton", "Rayon de miel", "Ananas", "Hibiscus", "Lettre", "Balai", "Hameçon", "Collier", "Écaille", "Loupe"];
+            const MUSIC: [&str; 8] = ["Violoncelle", "Conque", "Cloche", "Harpe", "Marimba", "Triangle", "Orgue", "Tambour"];
+            let mut quest: Vec<Thing> = [("Clé de la Queue", 0xDB11), ("Clé de l'Ange de mer", 0xDB12), ("Clé du Visage", 0xDB13), ("Clé de l'Oiseau", 0xDB14)].iter().map(|(n, a)| Thing::found(n, r(*a) != 0)).collect();
+            quest.push(tally("Feuilles d'or", r(0xDB15).min(5) as u32, 5));
+            quest.push(tally("Quarts de cœur", r(0xDB5C) as u32, 4));
+            quest.push(Thing { note: "troc en cours".into(), ..level(&TRADE, r(0xDB0E)) });
+            let mut parts = vec![];
+            for d in 0..8u16 {
+                let at = 0xDB16 + d * 5;
+                let mut has: Vec<String> = [("carte", 0), ("boussole", 1), ("bec", 2), ("clé du boss", 3)].iter().filter(|(_, i)| r(at + i) != 0).map(|x| x.0.to_string()).collect();
+                if (1..10).contains(&r(at + 4)) { has.push(format!("{} petite(s) clé(s)", r(at + 4))) }
+                parts.push(Thing { note: has.join(", "), ..Thing::found(&format!("Donjon {}", d + 1), !has.is_empty()) });
+            }
+            vec![
+                shelf("Équipement", Icon::Shield, vec![
+                    level(&["Épée", "Épée légendaire"], r(0xDB4E)), level(&["Bouclier", "Bouclier miroir"], r(0xDB44)), level(&["Bracelet de force", "Super bracelet"], r(0xDB43)),
+                    level(&["Tunique rouge", "Tunique bleue"], r(0xDC0F)), Thing::found("Palmes", r(0xDB0C) != 0),
+                ]),
+                shelf("Réserves", Icon::Bag, vec![some("Bombes", bcd(0xDB4D)), some("Flèches", bcd(0xDB45)), some("Poudre magique", bcd(0xDB4C)), some("Fiole de secours", r(0xDB0D) as u32)]),
+                shelf("Quête", Icon::Key, quest),
+                shelf("Instruments", Icon::Star, MUSIC.iter().enumerate().map(|(i, n)| Thing::found(n, r(0xDB65 + i as u16) & 2 != 0)).collect()),
+                shelf("Donjons", Icon::Place, parts),
+            ]
+        } else {
+            let ages = self.title == Title::Ages;
+            let at = |a, s| if ages { a } else { s };
+            let carried: Vec<u8> = (0..18).map(|i| r(at(0xC688, 0xC680) + i)).collect();
+            let names: &[(u8, &str)] = if ages {
+                &[(3, "Bombes"), (4, "Canne de Somaria"), (10, "Grappin échangeur"), (13, "Bombchus"), (14, "Flûte"), (15, "Lance-graines"), (17, "Harpe des Âges"), (21, "Pelle"), (22, "Bracelet de force"), (23, "Plume de Roc"), (25, "Sacoche à graines")]
+            } else {
+                &[(3, "Bombes"), (6, "Boomerang"), (7, "Baguette des Saisons"), (8, "Gants magnétiques"), (13, "Bombchus"), (14, "Flûte"), (19, "Lance-pierres"), (21, "Pelle"), (22, "Bracelet de force"), (23, "Plume de Roc"), (25, "Sacoche à graines")]
+            };
+            let seeds = at(0xC6B9, 0xC6B5);
+            let mut stock: Vec<Thing> = ["Graines Braise", "Graines Senteur", "Graines Pégase", "Graines Tornade", "Graines Mystère"].iter().enumerate().map(|(i, n)| some(n, bcd(seeds + i as u16))).collect();
+            stock.push(some("Graines Gasha", bcd(at(0xC6BE, 0xC6BA))));
+            stock.push(some("Bombes", bcd(at(0xC6B0, 0xC6AA))));
+            stock.push(some("Bombchus", bcd(at(0xC6B3, 0xC6AD))));
+            vec![
+                shelf("Équipement", Icon::Shield, vec![level(&["Épée en bois", "Épée noble", "Épée de légende"], r(at(0xC6B2, 0xC6AC))), level(&["Bouclier en bois", "Bouclier de fer", "Bouclier miroir"], r(at(0xC6AF, 0xC6A9)))]),
+                shelf("Objets", Icon::Bag, names.iter().map(|(id, n)| Thing::found(n, carried.contains(id))).collect()),
+                shelf("Réserves", Icon::Leaf, stock),
+                shelf("Quête", Icon::Star, vec![tally("Essences", r(at(0xC6BF, 0xC6BB)).count_ones(), 8), tally("Quarts de cœur", r(at(0xC6AC, 0xC6A4)) as u32, 4)]),
+            ]
+        };
+        self.status.stock = Arc::new(all);
+    }
+
     fn facts(&mut self, gb: Gb) {
         let fact = |icon, label, value: String| Fact { icon, label, value };
         let bcd = |hi: u8, lo: u8| format!("{}", (hi & 15) as u32 * 100 + (lo >> 4) as u32 * 10 + (lo & 15) as u32);
@@ -304,6 +359,7 @@ impl Guide for Zelda {
             return;
         };
         self.facts(gb);
+        self.stock(gb);
         if !n.clear {
             self.stable = 0;
             return;

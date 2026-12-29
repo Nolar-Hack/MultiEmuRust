@@ -9,6 +9,7 @@ mod pokemon;
 mod pokemon3;
 mod pokemon_gfx;
 mod region;
+mod stock;
 mod walk;
 mod zelda;
 
@@ -142,7 +143,7 @@ pub struct Pick {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Fact { pub icon: Icon, pub label: &'static str, pub value: String }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Icon { Heart, Money, Time, Badge, Book, Key, Star, Place, Life, Energy, Ammo, Bomb, Coin, Ring }
+pub enum Icon { Heart, Money, Time, Badge, Book, Key, Star, Place, Life, Energy, Ammo, Bomb, Coin, Ring, Bag, Ball, Disc, Leaf, Shield, Flask, Pc }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Order {
@@ -171,6 +172,28 @@ pub struct World {
     pub spots: Arc<Vec<(String, [f32; 2])>>,
 }
 
+/// Une chose possédée, ou qui reste à trouver.
+#[derive(Clone, Default)]
+pub struct Thing {
+    pub name: String,
+    /// Quantité ; 0 ou 1 ne s'affiche pas.
+    pub count: u32,
+    pub have: bool,
+    /// Précision courte : attaque d'une capsule, total…
+    pub note: String,
+    /// Ce qu'en dit le jeu.
+    pub about: String,
+    pub picture: Option<Arc<Picture>>,
+}
+impl Thing {
+    pub fn found(name: &str, have: bool) -> Self {
+        Self { name: name.into(), have, ..Self::default() }
+    }
+}
+/// Rayon de l'inventaire.
+#[derive(Clone)]
+pub struct Shelf { pub title: &'static str, pub icon: Icon, pub things: Vec<Thing> }
+
 #[derive(Default, Clone)]
 pub struct Status {
     pub map: Option<Map>,
@@ -180,6 +203,8 @@ pub struct Status {
     pub facts: Vec<Fact>,
     /// Contenu du sac : nom et quantité.
     pub bag: Vec<(String, u32)>,
+    /// Inventaire complet, rangé.
+    pub stock: Arc<Vec<Shelf>>,
     pub dex: Arc<Vec<Entry>>,
     /// Pokémon sauvages du lieu où l'on est.
     pub wild: Vec<Wild>,

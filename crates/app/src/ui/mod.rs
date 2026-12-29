@@ -1,6 +1,7 @@
 //! Ce qui est commun aux deux écrans : polices, couleurs, icônes, et le
 //! passage d'egui à la carte graphique.
 
+mod chart;
 pub mod dash;
 pub mod menu;
 pub mod plan;
@@ -96,6 +97,11 @@ pub mod icon {
     pub const CROSS: &str = "\u{e4f6}";
     pub const MAP: &str = "\u{e31a}";
     pub const GLOBE: &str = "\u{e288}";
+    pub const DISC: &str = "\u{e564}";
+    pub const LEAF: &str = "\u{e2da}";
+    pub const SHIELD: &str = "\u{e40a}";
+    pub const FLASK: &str = "\u{e79e}";
+    pub const PC: &str = "\u{e560}";
     pub const TEAM: &str = "\u{e68e}";
     pub const SWORD: &str = "\u{e5ba}";
     pub const BAG: &str = "\u{e922}";

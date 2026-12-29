@@ -1392,6 +1392,7 @@ impl Rehearsal {
             "wait" => std::thread::sleep(Duration::from_millis(number as u64)),
             "say" => self.app.tell(v),
             "save" => self.app.save_settings(),
+            "cheat" => self.app.act(Action::Cheat(crate::cheats::Do::Write(v.into()))),
             "code" => { self.app.menu.answered(TextFor::Code, v.into()); }
             "tap" | "tap2" => {
                 let at = v.split_once('x').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))).ok_or("tap=XxY")?;

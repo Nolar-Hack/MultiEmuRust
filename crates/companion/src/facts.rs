@@ -2,7 +2,8 @@
 //! Les grands classiques ont leur fiche ; pour les autres jeux, l'adresse est
 //! déduite des codes de triche connus : « Infinite Lives » dit où sont les vies.
 
-use crate::{Fact, Guide, Icon, Order, Pick, Status};
+use crate::{Fact, Guide, Icon, Order, Pick, Shelf, Status, Thing, stock};
+use std::sync::Arc;
 use emu_core::cheat::Patch;
 use emu_core::{Button, Core, Frame, Pad, Region};
 
@@ -159,14 +160,12 @@ static SHEETS: &[Sheet] = &[
         w(Place, "Lieu", 0x7E079F, Name(&["Crateria", "Brinstar", "Norfair", "Épave", "Maridia", "Tourian", "Colonie Ceres"])),
     ] },
     Sheet { system: &["snes"], title: &["legendofzeldaalinktopast", "zeldanodensetsukamigaminotriforce"], items: &[
-        (0x7EF359, &["Épée de combat", "Excalibur", "Épée trempée", "Épée d'or"]), (0x7EF35A, &["Bouclier", "Bouclier de feu", "Bouclier miroir"]),
-        (0x7EF35B, &["Tunique bleue", "Tunique rouge"]), (0x7EF340, &["Arc", "Arc", "Arc et flèches d'argent", "Arc et flèches d'argent"]),
-        (0x7EF341, &["Boomerang", "Boomerang magique"]), (0x7EF342, &["Grappin"]), (0x7EF344, &["Champignon", "Poudre magique"]),
+        (0x7EF340, &["Arc", "Arc", "Arc et flèches d'argent", "Arc et flèches d'argent"]),
+        (0x7EF341, &["Boomerang", "Boomerang magique"]), (0x7EF342, &["Grappin"]), (0x7EF343, &["Bombes"]), (0x7EF344, &["Champignon", "Poudre magique"]),
         (0x7EF345, &["Baguette de feu"]), (0x7EF346, &["Baguette de glace"]), (0x7EF347, &["Médaillon Bombos"]), (0x7EF348, &["Médaillon Éther"]),
         (0x7EF349, &["Médaillon Quake"]), (0x7EF34A, &["Lanterne"]), (0x7EF34B, &["Marteau"]), (0x7EF34C, &["Pelle", "Flûte", "Flûte"]),
         (0x7EF34D, &["Filet"]), (0x7EF34E, &["Livre de Mudora"]), (0x7EF350, &["Canne de Somaria"]), (0x7EF351, &["Canne de Byrna"]),
-        (0x7EF352, &["Cape magique"]), (0x7EF353, &["Miroir", "Miroir magique"]), (0x7EF354, &["Gants de puissance", "Gants du titan"]),
-        (0x7EF355, &["Bottes de Pégase"]), (0x7EF356, &["Palmes"]), (0x7EF357, &["Perle de lune"]),
+        (0x7EF352, &["Cape magique"]), (0x7EF353, &["Miroir", "Miroir magique"]),
     ], list: &[
         w(Heart, "Cœurs", 0x7EF36D, Part(8)).max(0x7EF36C).limit(160), w(Money, "Rubis", 0x7EF362, Num(2)).limit(999),
         w(Bomb, "Bombes", 0x7EF343, Num(1)).limit(50), w(Ammo, "Flèches", 0x7EF377, Num(1)).limit(70),
@@ -327,6 +326,9 @@ pub struct Known {
     inner: Box<dyn Guide>,
     list: Vec<Watch>,
     items: &'static [(u32, &'static [&'static str])],
+    gear: &'static [(&'static str, Icon, &'static [stock::Own])],
+    tick: u32,
+    stock: Arc<Vec<Shelf>>,
     /// Plus haute valeur vue de chaque jauge.
     top: Vec<u32>,
     /// Dernières valeurs des vies et de l'énergie.
@@ -347,10 +349,11 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
         None if name.contains(" + ") => (vec![], &[][..]),
         None => (guess(id, hints), &[][..]),
     };
-    if list.is_empty() {
+    let gear = stock::GEARS.iter().find(|g| g.system.contains(&id) && g.title.contains(&title.as_str())).map_or(&[][..], |g| g.shelves);
+    if list.is_empty() && gear.is_empty() {
         return inner;
     }
-    Box::new(Known { inner, top: vec![0; list.len()], last: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
+    Box::new(Known { gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], last: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
         arsenal: ARSENALS.iter().find(|a| a.system == id && a.title.contains(&title.as_str())) })
 }
 
@@ -397,10 +400,26 @@ impl Guide for Known {
         if let Some(f) = self.status.facts.iter().find(|f| f.icon == Icon::Place) && let Some(m) = self.status.map.as_mut().filter(|m| m.view.is_some()) {
             m.title = f.value.clone();
         }
-        self.status.bag = self.items.iter().filter_map(|(a, names)| {
-            let v = byte(core, *a)? as usize;
-            Some((names.get(v.checked_sub(1)?)?.to_string(), 1))
-        }).collect();
+        // Deux fois par seconde suffisent.
+        if self.tick % 8 == 0 {
+            let read = |a| byte(core, a).unwrap_or(0);
+            let mut all = stock::fill(self.gear, read);
+            if !self.items.is_empty() {
+                all.insert(all.len().min(1), Shelf { title: "Objets", icon: Icon::Bag, things: self.items.iter().map(|(a, names)| {
+                    let v = read(*a) as usize;
+                    // Une valeur de plus que les noms : une quantité.
+                    let name = v.checked_sub(1).map_or(names[0], |v| names[v.min(names.len() - 1)]);
+                    Thing::found(name, v > 0 && v != 0xFF)
+                }).collect() });
+            }
+            // Rien du tout : écran titre, ou partie pas encore chargée.
+            if !all.iter().any(|s| s.things.iter().any(|t| t.have)) || (self.status.facts.is_empty() && !self.list.is_empty()) {
+                all.clear();
+            }
+            self.stock = Arc::new(all);
+        }
+        self.tick = self.tick.wrapping_add(1);
+        self.status.stock = self.stock.clone();
         if let Some(a) = self.arsenal {
             let read = |at| byte(core, at).unwrap_or(0);
             self.owned = if self.status.facts.is_empty() { vec![] } else { (0..a.list.len()).filter(|i| a.list[*i].3 == 0 || read(a.list[*i].2) & a.list[*i].3 != 0).collect() };

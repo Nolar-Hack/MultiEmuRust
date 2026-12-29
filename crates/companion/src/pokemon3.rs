@@ -7,7 +7,7 @@ use crate::automap::Automap;
 use crate::pokemon::kind;
 use crate::region::Third;
 use crate::walk::{Cell, Walk};
-use crate::{Battle, Entry, Fact, Guide, Icon, Map, Mark, MarkKind, Monster, Move, Order, Picture, Species, Status, Type, Wild, meet, rgb15};
+use crate::{Battle, Entry, Fact, Guide, Icon, Map, Mark, MarkKind, Monster, Move, Order, Picture, Species, Status, Shelf, Thing, Type, Wild, meet, rgb15};
 use emu_core::{Button, Core, Frame, Pad, Region};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -107,6 +107,9 @@ struct Tables { species: u32, moves: u32, move_data: u32, stats: u32, items: u32
     national: u32,
     evolutions: u32,
     wild: u32,
+    /// Attaque de chaque capsule ; dessins des objets, absents de Rubis et Saphir.
+    discs: u32,
+    icons: u32,
 }
 
 fn encode(s: &str) -> Vec<u8> {
@@ -203,6 +206,13 @@ impl Tables {
                 p + 8 <= rom.len() && rom[p] <= 100 && rom[p + 1..p + 4] == [0; 3] && word(p + 4) >> 24 == 8
             }
         }).map_or(0, |i| base + i as u32);
+        // Mitra-Poing, Dracogriffe, Vibraqua, Plénitude : les quatre premières capsules.
+        let first: Vec<u8> = [264u16, 337, 352, 347].iter().flat_map(|v| v.to_le_bytes()).collect();
+        t.discs = find(rom, &first).map_or(0, |a| base + a as u32);
+        // Une longue suite de couples : dessin de 24 pixels de côté, puis ses couleurs.
+        let packed = |i: usize, size: [u8; 4]| i + 4 <= rom.len() && matches!(word(i) >> 24, 8 | 9) && rom.get((word(i) & 0x1FF_FFFF) as usize..).is_some_and(|d| d.starts_with(&size));
+        let icon = |i: usize| packed(i, [0x10, 0x20, 1, 0]) && packed(i + 4, [0x10, 0x20, 0, 0]);
+        t.icons = (0..rom.len() - 3000).step_by(4).find(|i| icon(*i) && (1..200).all(|k| icon(i + k * 8))).map_or(0, |i| base + i as u32);
         (t.fronts != 0 && t.palettes != 0).then_some(t)
     }
 }
@@ -231,6 +241,9 @@ struct Game {
     /// Fonction qui attend le joueur, curseurs du menu et des attaques.
     waits: u32,
     cursors: [u32; 2],
+    /// Objets rangés au PC, et leur nombre ; jetons.
+    pc: (u32, u32),
+    coins: u32,
     /// Écran de l'équipe, où se lit le membre pointé ; 0 : inconnu.
     party_menu: u32,
 }
@@ -240,6 +253,7 @@ const EMERALD: Game = Game {
     money: 0x490, badges: 0x1270 * 8 + 0x867, key: 0xAC,
     pockets: [(0x560, 30), (0x650, 16), (0x790, 46), (0x690, 64), (0x5D8, 30)],
     waits: 0x0300_5D60, cursors: [0x0202_44AC, 0x0202_44B0], party_menu: 0x0203_CEC8,
+    pc: (0x498, 50), coins: 0x494,
 };
 const RUBY: Game = Game {
     party: 0x0300_4360, fighters: 0x0202_4A80, battle_kind: 0x0202_39F8, in_battle: 0x0300_1770 + 0x43D, keys: 0x0300_1770,
@@ -255,6 +269,7 @@ const FIRE: Game = Game {
     money: 0x290, badges: 0xEE0 * 8 + 0x820, key: 0xF20,
     pockets: [(0x310, 42), (0x430, 13), (0x54C, 43), (0x464, 58), (0x3B8, 30)],
     waits: 0x0300_4FE0, cursors: [0x0202_3FF8, 0x0202_3FFC], party_menu: 0x0203_B0A0,
+    pc: (0x298, 30), coins: 0x294,
 };
 
 pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
@@ -270,7 +285,7 @@ pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
     };
     let tables = Tables::new(m.rom, game.hoenn)?;
     Some(Box::new(Pokemon {
-        game, tables, status: Status::default(), auto: Automap::default(), tiles: HashMap::new(), pictures: HashMap::new(), key: 0, calm: 0, corner: (0, 0), waits: HashMap::new(), chooses: false, pilot: None, go: None, walk: None, flags: vec![], groups: None, wild_at: None, world: None, seen: None,
+        game, tables, status: Status::default(), auto: Automap::default(), tiles: HashMap::new(), pictures: HashMap::new(), key: 0, calm: 0, corner: (0, 0), waits: HashMap::new(), chooses: false, pilot: None, go: None, walk: None, flags: vec![], groups: None, wild_at: None, world: None, seen: None, icons: HashMap::new(), ticks: 0,
     }))
 }
 
@@ -301,6 +316,8 @@ struct Pokemon {
     /// Cartes de région, et la dernière position connue ; `None` : pas encore cherchées.
     world: Option<Option<Third>>,
     seen: Option<(usize, [f32; 2])>,
+    icons: HashMap<u16, Option<Arc<Picture>>>,
+    ticks: u32,
 }
 
 struct Raw { species: u16, level: u8, hp: u16, hp_max: u16, status: u32, types: [u8; 2], moves: [u16; 4], pp: [u8; 4], bonus: u8 }
@@ -669,6 +686,56 @@ impl Pokemon {
         }
     }
 
+    fn icon(&mut self, m: Mem, id: u32) -> Option<Arc<Picture>> {
+        let t = self.tables.icons;
+        if t == 0 {
+            return None;
+        }
+        self.icons.entry(id as u16).or_insert_with(|| {
+            let (data, colors) = (m.unpack(m.w(t + id * 8))?, m.unpack(m.w(t + id * 8 + 4))?);
+            if data.len() < 0x120 || colors.len() < 32 {
+                return None;
+            }
+            let rgba = (0..24 * 24).flat_map(|i| {
+                let (x, y) = (i % 24, i / 24);
+                let c = (data[(y / 8 * 3 + x / 8) * 32 + y % 8 * 4 + x % 8 / 2] >> (x % 2 * 4) & 15) as usize;
+                if c == 0 { [0; 4] } else { rgb15(u16::from_le_bytes([colors[c * 2], colors[c * 2 + 1]])) }
+            }).collect();
+            Some(Arc::new(Picture { width: 24, height: 24, rgba }))
+        }).clone()
+    }
+
+    fn update_stock(&mut self, m: Mem) {
+        let [one, two] = self.saves(m);
+        let (items, discs, names) = (self.tables.items, self.tables.discs, self.tables.moves);
+        let key = if self.game.key != 0 { m.w(two + self.game.key) as u16 } else { 0 };
+        let mut all = vec![];
+        let [bag, balls, berries, tms, keys] = self.game.pockets;
+        for (title, icon, (at, n), key) in [
+            ("Objets", Icon::Bag, bag, key), ("Balls", Icon::Ball, balls, key), ("Objets clés", Icon::Key, keys, key), ("CT et CS", Icon::Disc, tms, key),
+            ("Baies", Icon::Leaf, berries, key), ("Rangés au PC", Icon::Pc, self.game.pc, 0),
+        ] {
+            let things = (0..n).map(|i| one + at + i * 4).map(|p| (m.h(p) as u32, (m.h(p + 2) ^ key) as u32)).filter(|(id, _)| (1..=376).contains(id)).map(|(id, count)| {
+                let about = m.text(m.w(items + id * 44 + 20), 120);
+                let mut t = Thing { name: m.text(items + id * 44, 14), have: true, count: if icon == Icon::Key { 1 } else { count }, note: String::new(), about, picture: self.icon(m, id) };
+                if (289..=346).contains(&id) && discs != 0 {
+                    t.note = if id > 338 { format!("CS{:02}", id - 338) } else { format!("CT{:02}", id - 288) };
+                    t.name = m.text(names + m.h(discs + (id - 289) * 2) as u32 * 13, 13);
+                }
+                t
+            }).collect();
+            all.push(Shelf { title, icon, things });
+        }
+        const HOENN: [&str; 8] = ["Roche", "Poing", "Dynamo", "Chaleur", "Balancier", "Plume", "Esprit", "Pluie"];
+        const KANTO: [&str; 8] = ["Roche", "Cascade", "Foudre", "Prisme", "Âme", "Marais", "Volcan", "Terre"];
+        let first = self.game.badges;
+        all.push(Shelf { title: "Badges", icon: Icon::Badge, things: (0..8u32).map(|i| {
+            let bit = first + i;
+            Thing::found(&format!("Badge {}", if self.game.hoenn { HOENN } else { KANTO }[i as usize]), m.b(one + bit / 8) >> (bit % 8) & 1 != 0)
+        }).collect() });
+        self.status.stock = Arc::new(all);
+    }
+
     fn update_world(&mut self, m: Mem) {
         if self.world.is_none() {
             let places = (self.tables.places & 0x1FF_FFFF) as usize;
@@ -796,6 +863,10 @@ impl Pokemon {
             fact(Icon::Book, "Pokédex", format!("{caught} / 386")),
             fact(Icon::Time, "Temps de jeu", format!("{} h {:02}", m.h(two + 0xE), m.b(two + 0x10))),
         ];
+        let coins = m.h(one + g.coins) ^ key as u16;
+        if (1..=9999).contains(&coins) {
+            self.status.facts.push(fact(Icon::Coin, "Jetons", coins.to_string()));
+        }
         self.status.bag = g.pockets.iter().flat_map(|(at, n)| (0..*n).map(move |i| one + at + i * 4)).filter_map(|p| {
             let id = m.h(p);
             (1..=376).contains(&id).then(|| (m.text(self.tables.items + id as u32 * 44, 14), (m.h(p + 2) ^ key as u16) as u32))
@@ -816,6 +887,10 @@ impl Guide for Pokemon {
             self.update_facts(m);
             self.update_dex(m);
             self.update_world(m);
+            if self.ticks % 8 == 0 {
+                self.update_stock(m);
+            }
+            self.ticks = self.ticks.wrapping_add(1);
         }
         self.status.walks = self.key != 0;
     }
