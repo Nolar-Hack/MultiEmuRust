@@ -2,6 +2,7 @@
 //! passage d'egui à la carte graphique.
 
 mod chart;
+mod stage;
 pub mod dash;
 pub mod menu;
 pub mod plan;
@@ -31,6 +32,8 @@ pub enum Action {
     Erase(u32),
     Slot(u32),
     LoadBackup(usize),
+    /// Revient à un moment gardé tout seul.
+    Moment(u64),
     /// Pose un repère sur la carte ; `false` : l'enlève.
     Pin(crate::pins::Pin, bool),
     Keys(Vec<crate::keys::Key>),

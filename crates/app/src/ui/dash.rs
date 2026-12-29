@@ -5,12 +5,15 @@ use super::{Action, BAD, GOOD, Images, Look, Tile, WARN, ago, bar, body, bold, i
 use crate::keys::{self, Key, Mode};
 use crate::{game::Slot, pins::Pin};
 use super::chart::{Chart, Frame, Style};
+use super::stage::Stage;
+use std::collections::HashMap;
+use crate::moments::Moment;
 use companion::{Shelf, Thing, World, Icon, Map, MarkKind, Monster, Move, Order, Species, Status, Type};
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use emu_core::{Button, Settings, Value};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Tab { Home, Map, Team, Battle, Bag, Dex, Actions, Picture }
+pub enum Tab { Home, Map, Team, Battle, Bag, Dex, Actions, Picture, Moments }
 
 /// Choix ouvert par-dessus le combat.
 #[derive(Clone, Copy, PartialEq)]
@@ -76,6 +79,10 @@ pub struct Dash {
     /// Joueur affiché : il glisse d'une case à l'autre. Lieu, position, instant.
     glide: Option<(u64, Pos2, f64)>,
     chart: Chart,
+    stage: Stage,
+    seen: HashMap<&'static str, Seen>,
+    /// Instant du dernier coup reçu.
+    hurt: f64,
     /// Inventaire : rayon choisi, choses à trouver montrées, chose touchée.
     shelf: Option<&'static str>,
     missing: bool,
@@ -96,8 +103,13 @@ pub struct View<'a> {
     pub status: Option<&'a Status>,
     pub slots: &'a [Option<Slot>],
     pub slot: u32,
+    pub moments: &'a [Moment],
     pub fast: bool,
     pub paused: bool,
+    /// Image et son du jeu, numéro de l'image, fréquence du son.
+    pub frame: Option<(&'a emu_core::Frame, u32, f64)>,
+    /// Secondes jouées depuis l'ouverture.
+    pub session: u64,
     pub muted: bool,
     /// Temps passé sur ce jeu, en secondes.
     pub played: u64,
@@ -131,7 +143,7 @@ fn times(q: u8) -> &'static str {
 
 impl Default for Dash {
     fn default() -> Self {
-        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, chart: Chart::default(), shelf: None, missing: false, thing: None }
+        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, chart: Chart::default(), stage: Stage::default(), seen: HashMap::new(), hurt: -9.0, shelf: None, missing: false, thing: None }
     }
 }
 
@@ -161,6 +173,9 @@ impl Dash {
                 t.push((Tab::Dex, icon::BOOK, "Pokédex"));
             }
         }
+        if v.game.is_some() && v.now.bool("emu.moments") {
+            t.push((Tab::Moments, icon::CLOCK, "Moments"));
+        }
         t.push((Tab::Actions, icon::BOLT, "Actions"));
         t.push((Tab::Picture, icon::WAND, "Image"));
         t
@@ -170,6 +185,13 @@ impl Dash {
         let mut out = vec![];
         let look = v.look;
         ui.painter().rect_filled(area, 0.0, look.panel);
+        if v.now.bool("second.ambient") && let Some((f, tick, rate)) = v.frame {
+            self.stage.follow(f, tick, rate);
+            self.stage.light(ui, area, &look, images);
+        }
+        if let Some(s) = v.status {
+            self.notice(s, ui.input(|i| i.time));
+        }
         self.budget = 3;
         let mut held = (self.kept, 0);
         let battle = v.status.is_some_and(|s| s.battle.is_some());
@@ -197,6 +219,7 @@ impl Dash {
             Tab::Battle => self.battle(&mut child, page, v, images, &mut held, &mut out),
             Tab::Bag => self.bag(&mut child, page, v, images, &mut out),
             Tab::Dex => self.dex(&mut child, page, v, images),
+            Tab::Moments => moments(&mut child, page, v, images, &mut out),
             Tab::Actions => self.actions(&mut child, page, v, images, &mut out),
             Tab::Picture => self.look(&mut child, page, v, &mut out),
         }
@@ -548,35 +571,137 @@ impl Dash {
         }
     }
 
+    /// Page principale : la carte et les moments d'un côté, ce qu'on lit et ce
+    /// qu'on touche de l'autre. Elle se réorganise selon ce que l'on sait du jeu.
     fn home(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images, held: &mut (u16, u16), out: &mut Vec<Action>) {
-        let look = v.look;
+        // Les cartes laissent passer un peu de la lueur du jeu.
+        let look = Look { card: if v.now.bool("second.ambient") { v.look.card.gamma_multiply(0.78) } else { v.look.card }, ..v.look };
         let r = r.shrink(10.0);
         if self.editing {
             return self.edit_keys(ui, r, v, out);
         }
+        let gap = 8.0;
         let wide = r.width() > r.height() * 1.1;
-        let shown = v.keys.len().min(7) + 1;
-        let (cols, h) = if wide { (4, 46.0) } else { (shown.min(5), 46.0) };
-        let lines = shown.div_ceil(cols);
-        // Sans rien à lire dans le jeu, la carte prend la place.
         let bare = v.status.is_none_or(|s| s.facts.is_empty() && s.picks.is_empty() && s.wild.is_empty());
-        let (map, keys, rest) = if wide {
-            let w = r.width() * if bare { 0.68 } else { 0.52 };
-            let y = r.bottom() - lines as f32 * (h + 7.0) + 7.0;
-            (Rect::from_min_max(r.min, pos2(r.left() + w, y - 8.0)), Rect::from_min_max(pos2(r.left(), y), pos2(r.left() + w, r.bottom())), Rect::from_min_max(pos2(r.left() + w + 10.0, r.top()), r.max))
+        let moments = if v.now.bool("emu.moments") { v.moments } else { &[] };
+        let shown = v.keys.len().min(7) + 1;
+        let cols = if wide { 4 } else { shown.min(5) };
+        // Boutons, toujours au même endroit : sous le pouce.
+        let (quick_h, key_h) = (54.0, 44.0);
+        let lines = shown.div_ceil(cols);
+        let hands = quick_h + gap + lines as f32 * (key_h + 7.0) - 7.0;
+        let strip_h = if moments.is_empty() { 0.0 } else if wide { 84.0 } else { 76.0 };
+        let (left, right) = if wide {
+            let w = r.width() * 0.56;
+            (Rect::from_min_size(r.min, vec2(w, r.height())), Rect::from_min_max(pos2(r.left() + w + 10.0, r.top()), r.max))
         } else {
-            let y = r.top() + (r.height() * if bare { 0.5 } else { 0.40 }).min(r.width() * 0.9);
-            let z = y + 8.0 + lines as f32 * (h + 7.0);
-            (Rect::from_min_max(r.min, pos2(r.right(), y)), Rect::from_min_max(pos2(r.left(), y + 8.0), pos2(r.right(), z)), Rect::from_min_max(pos2(r.left(), z + 2.0), r.max))
+            let h = r.height() * if bare { 0.52 } else { 0.47 };
+            (Rect::from_min_size(r.min, vec2(r.width(), h)), Rect::from_min_max(pos2(r.left(), r.top() + h + gap), r.max))
         };
+        let map = Rect::from_min_max(left.min, pos2(left.right(), left.bottom() - if strip_h > 0.0 { strip_h + gap } else { 0.0 }));
         self.mini(ui, map, v, images, out);
+        // Un coup reçu se voit aussi en bas.
+        let clock = ui.input(|i| i.time);
+        let hurt = 1.0 - ((clock - self.hurt) / 0.7).clamp(0.0, 1.0) as f32;
+        if hurt > 0.0 {
+            ui.painter().rect_stroke(map, 16.0, Stroke::new(2.0 + 6.0 * hurt, BAD.gamma_multiply(hurt)), StrokeKind::Inside);
+        }
+        if strip_h > 0.0 {
+            self.strip(ui, Rect::from_min_max(pos2(left.left(), left.bottom() - strip_h), left.max), v, &look, images, out);
+        }
 
-        // Touches du joueur.
-        let w = (keys.width() + 7.0) / cols as f32 - 7.0;
+        // Titre, avec le son du jeu à côté du temps passé.
+        let top = Rect::from_min_size(right.min, vec2(right.width(), 30.0));
+        let music = v.now.bool("second.ambient");
+        let side = if music { 72.0 } else { 62.0 };
+        label(ui.painter(), top.left_center() + vec2(2.0, 0.0), Align2::LEFT_CENTER, v.game.unwrap_or(""), title(17.0), look.text, top.width() - side);
+        if music {
+            self.stage.sound(ui, Rect::from_min_max(pos2(top.right() - 64.0, top.top() + 5.0), pos2(top.right(), top.bottom() - 5.0)), &look);
+        } else {
+            label(ui.painter(), top.right_center() - vec2(2.0, 0.0), Align2::RIGHT_CENTER, &super::span(v.played), bold(13.0), look.dim, 60.0);
+        }
+
+        let y = right.bottom() - hands;
+        self.quick(ui, Rect::from_min_size(pos2(right.left(), y), vec2(right.width(), quick_h)), v, &look, out);
+        self.pads(ui, Rect::from_min_max(pos2(right.left(), y + quick_h + gap), right.max), v, &look, (cols, shown, key_h), held);
+
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(right.left(), top.bottom() + 6.0), pos2(right.right(), y - gap))).id_salt("infos"));
+        scroll().id_salt("infos").show(&mut child, |ui| {
+            if let Some(s) = v.status {
+                self.facts(ui, &look, s);
+                self.picks(ui, &look, s, out);
+                self.nearby(ui, v, s, images);
+            }
+            if bare || v.status.is_some_and(|s| s.facts.len() < 3 && s.wild.is_empty()) {
+                let w = (ui.available_width() - 8.0) / 2.0;
+                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 66.0), Sense::hover());
+                for (i, (ico, name, t)) in [(icon::CLOCK, "Cette partie", super::span(v.session)), (icon::PAD, "Au total", super::span(v.played))].into_iter().enumerate() {
+                    let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 62.0));
+                    let p = ui.painter();
+                    p.rect_filled(b, 14.0, look.card);
+                    p.text(pos2(b.left() + 25.0, b.center().y), Align2::CENTER_CENTER, ico, icons(24.0), look.accent);
+                    label(p, pos2(b.left() + 46.0, b.center().y - 10.0), Align2::LEFT_CENTER, name, body(12.5), look.dim, w - 52.0);
+                    label(p, pos2(b.left() + 46.0, b.center().y + 10.0), Align2::LEFT_CENTER, &t, bold(16.0), look.text, w - 52.0);
+                }
+            }
+            boosts(ui, v, &look, out);
+        });
+    }
+
+    /// Derniers moments, sur une ligne ; le dernier carré ouvre toute la liste.
+    fn strip(&mut self, ui: &mut Ui, r: Rect, v: &View, look: &Look, images: &mut Images, out: &mut Vec<Action>) {
+        let more = 40.0;
+        let n = ((r.width() - more) / (r.height() * 1.25)).floor().max(1.0);
+        let w = (r.width() - more - 7.0) / n - 7.0;
+        for (i, m) in v.moments.iter().rev().take(n as usize).enumerate() {
+            let b = Rect::from_min_size(r.min + vec2(i as f32 * (w + 7.0), 0.0), vec2(w, r.height()));
+            let resp = ui.interact(b, ui.scope_id().with(("vite", m.id)), Sense::click());
+            let t = images.picture(ui.ctx(), &format!("moment {}", m.id), &m.picture);
+            let p = ui.painter();
+            picture_rounded(p, &t, b, cover(t.resolution_vec2(), b.size()), 13);
+            let foot = Rect::from_min_max(pos2(b.left(), b.bottom() - 21.0), b.max);
+            p.rect_filled(foot, CornerRadius { sw: 13, se: 13, ..Default::default() }, v.look.panel.gamma_multiply(0.84));
+            let lost = m.label.starts_with("Avant");
+            label(p, foot.center(), Align2::CENTER_CENTER, &if lost { "Avant la chute".into() } else { ago(m.age()) }, bold(11.5), if lost { WARN } else { look.text }, w - 8.0);
+            if resp.is_pointer_button_down_on() {
+                p.rect_stroke(b, 13.0, Stroke::new(3.0, look.accent), StrokeKind::Inside);
+            }
+            if resp.clicked() {
+                out.push(Action::Moment(m.id));
+            }
+        }
+        let b = Rect::from_min_max(pos2(r.right() - more, r.top()), r.max);
+        if tile(ui, b, look, Tile { icon: icon::RIGHT, text: "", on: false, enabled: true, hold: false }).clicked() {
+            self.tab = Tab::Moments;
+        }
+    }
+
+    /// Ce qui sert dans n'importe quel jeu, même sans rien savoir de lui.
+    fn quick(&mut self, ui: &mut Ui, r: Rect, v: &View, look: &Look, out: &mut Vec<Action>) {
+        let on = v.game.is_some();
+        let used = v.slots.get(v.slot as usize).is_some_and(|s| s.is_some());
+        let w = (r.width() + 7.0) / 4.0 - 7.0;
+        for (i, (icon, text, lit, enabled, hold, a)) in [
+            (icon::BACK, "Reculer", false, on && v.now.bool("emu.rewind"), true, Action::Rewind),
+            (icon::FAST, "Vite", v.fast, on, false, Action::Fast),
+            (icon::SAVE, "Garder", false, on, false, Action::Save(v.slot)),
+            (icon::LOAD, "Charger", false, used, false, Action::Load(v.slot)),
+        ].into_iter().enumerate() {
+            let b = Rect::from_min_size(r.min + vec2(i as f32 * (w + 7.0), 0.0), vec2(w, r.height()));
+            let resp = tile(ui, b, look, Tile { icon, text, on: lit, enabled, hold });
+            if if hold { resp.is_pointer_button_down_on() } else { resp.clicked() } {
+                out.push(a);
+            }
+        }
+    }
+
+    /// Touches choisies par le joueur.
+    fn pads(&mut self, ui: &mut Ui, r: Rect, v: &View, look: &Look, (cols, shown, h): (usize, usize, f32), held: &mut (u16, u16)) {
+        let w = (r.width() + 7.0) / cols as f32 - 7.0;
         for i in 0..shown {
-            let q = Rect::from_min_size(keys.min + vec2((i % cols) as f32 * (w + 7.0), (i / cols) as f32 * (h + 7.0)), vec2(w, h));
+            let q = Rect::from_min_size(r.min + vec2((i % cols) as f32 * (w + 7.0), (i / cols) as f32 * (h + 7.0)), vec2(w, h));
             let Some(k) = v.keys.get(i).filter(|_| i + 1 < shown) else {
-                if tile(ui, q, &look, Tile { icon: icon::SLIDERS, text: "", on: false, enabled: true, hold: false }).clicked() {
+                if tile(ui, q, look, Tile { icon: icon::SLIDERS, text: "", on: false, enabled: true, hold: false }).clicked() {
                     self.editing = true;
                 }
                 continue;
@@ -598,19 +723,82 @@ impl Dash {
                 _ => {}
             }
         }
+    }
 
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rest).id_salt("infos"));
-        scroll().id_salt("infos").show(&mut child, |ui| {
-            let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-            label(ui.painter(), q.left_center() + vec2(2.0, 0.0), Align2::LEFT_CENTER, v.game.unwrap_or(""), title(16.0), look.text, q.width() - 70.0);
-            label(ui.painter(), q.right_center() - vec2(2.0, 0.0), Align2::RIGHT_CENTER, &super::span(v.played), bold(13.0), look.dim, 70.0);
-            if let Some(s) = v.status {
-                facts(ui, &look, s);
-                self.picks(ui, &look, s, out);
-                self.nearby(ui, v, s, images);
+    /// Suit les valeurs : ce qui vient de changer s'allume, avec la différence.
+    fn notice(&mut self, s: &Status, clock: f64) {
+        for f in &s.facts {
+            let old = self.seen.entry(f.label).or_insert_with(|| Seen { value: f.value.clone(), at: -9.0, delta: 0 });
+            if old.value == f.value {
+                continue;
             }
-            quick(ui, v, out);
-        });
+            let delta = match (amount(&old.value), amount(&f.value)) { (Some(a), Some(b)) => b - a, _ => 0 };
+            // Le temps bouge sans cesse : l'allumer fatiguerait.
+            if f.icon != Icon::Time {
+                (old.at, old.delta) = (clock, delta);
+                if delta < 0 && matches!(f.icon, Icon::Life | Icon::Heart | Icon::Energy) && f.label != "Magie" {
+                    self.hurt = clock;
+                }
+            }
+            old.value.clone_from(&f.value);
+        }
+    }
+
+    fn facts(&mut self, ui: &mut Ui, look: &Look, s: &Status) {
+        let clock = ui.input(|i| i.time);
+        let glow = |d: &Self, f: &companion::Fact| {
+            let Some(x) = d.seen.get(f.label) else { return (0.0, look.accent, 0) };
+            let t = 1.0 - ((clock - x.at) / 1.3).clamp(0.0, 1.0) as f32;
+            (t, match x.delta { d if d > 0 => GOOD, d if d < 0 => BAD, _ => look.accent }, x.delta)
+        };
+        // La différence s'envole en s'effaçant.
+        let rise = |p: &egui::Painter, b: Rect, (t, ink, delta): (f32, Color32, i64)| if t > 0.0 && delta != 0 {
+            p.text(pos2(b.right() - 10.0, b.top() + 14.0 - (1.0 - t) * 8.0), Align2::RIGHT_CENTER, format!("{delta:+}"), bold(15.0), ink.gamma_multiply(t.min(0.5) * 2.0));
+        };
+        // Ce qui a un maximum mérite toute la largeur et une jauge.
+        for (f, now, max) in s.facts.iter().filter_map(|f| gauge(&f.value).map(|g| (f, g.0, g.1))) {
+            let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
+            let lit = glow(self, f);
+            // La jauge glisse vers sa nouvelle valeur.
+            let part = ui.ctx().animate_value_with_time(ui.scope_id().with(("jauge", f.label)), now / max, 0.25);
+            let p = ui.painter();
+            let b = Rect::from_min_size(q.min, vec2(q.width(), 55.0));
+            p.rect_filled(b, 16.0, mix(look.card, lit.1, lit.0 * 0.4));
+            let ink = if matches!(f.icon, Icon::Heart | Icon::Energy | Icon::Life) { life(now / max) } else { look.accent };
+            p.text(pos2(b.left() + 24.0, b.center().y), Align2::CENTER_CENTER, fact_icon(f.icon), icons(24.0 + lit.0 * 5.0), ink);
+            label(p, pos2(b.left() + 46.0, b.top() + 17.0), Align2::LEFT_CENTER, f.label, body(13.5), look.dim, b.width() * 0.5);
+            label(p, pos2(b.right() - 16.0, b.top() + 17.0), Align2::RIGHT_CENTER, &f.value, bold(16.0), look.text, b.width() * 0.4);
+            let line = Rect::from_min_max(pos2(b.left() + 46.0, b.bottom() - 21.0), pos2(b.right() - 16.0, b.bottom() - 12.0));
+            if f.icon == Icon::Heart && max <= 20.0 {
+                let step = (line.width() / max).min(24.0);
+                for i in 0..max as usize {
+                    let c = pos2(line.left() + step * (i as f32 + 0.5), line.center().y);
+                    p.text(c, Align2::CENTER_CENTER, icon::HEART, icons(step * 0.9), look.raised);
+                    let part = (now - i as f32).clamp(0.0, 1.0);
+                    let clip = Rect::from_min_size(pos2(c.x - step / 2.0, c.y - step), vec2(step * part, step * 2.0));
+                    p.with_clip_rect(clip.intersect(p.clip_rect())).text(c, Align2::CENTER_CENTER, icon::HEART, icons(step * 0.9), BAD);
+                }
+            } else {
+                bar(p, line, part, look.raised, ink);
+            }
+        }
+        let rest: Vec<_> = s.facts.iter().filter(|f| gauge(&f.value).is_none()).collect();
+        let cols = if ui.available_width() > 460.0 { 3 } else { 2 };
+        for pair in rest.chunks(cols) {
+            // Une valeur seule prend toute la ligne.
+            let w = (ui.available_width() + 8.0) / pair.len() as f32 - 8.0;
+            let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 66.0), Sense::hover());
+            for (i, f) in pair.iter().enumerate() {
+                let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 62.0));
+                let lit = glow(self, f);
+                let p = ui.painter();
+                p.rect_filled(b, 14.0, mix(look.card, lit.1, lit.0 * 0.45));
+                p.text(pos2(b.left() + 25.0, b.center().y), Align2::CENTER_CENTER, fact_icon(f.icon), icons(25.0 + lit.0 * 6.0), mix(look.accent, lit.1, lit.0));
+                label(p, pos2(b.left() + 48.0, b.center().y - 10.0), Align2::LEFT_CENTER, f.label, body(12.5), look.dim, w - 54.0);
+                label(p, pos2(b.left() + 48.0, b.center().y + 10.0), Align2::LEFT_CENTER, &f.value, bold(17.0), look.text, w - 54.0);
+                rise(p, b, lit);
+            }
+        }
     }
 
     /// Tout ce que le joueur possède, rangé par rayon.
@@ -1729,73 +1917,75 @@ fn attack(ui: &Ui, r: Rect, look: &Look, a: &Move, on: bool, hints: bool) {
 
 
 /// Relevés du jeu : jauges pour ce qui a un maximum, puis petites cartes.
-fn facts(ui: &mut Ui, look: &Look, s: &Status) {
-    // Ce qui a un maximum mérite toute la largeur et une jauge.
-    for (f, now, max) in s.facts.iter().filter_map(|f| gauge(&f.value).map(|g| (f, g.0, g.1))) {
-        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
-        let p = ui.painter();
-        let b = Rect::from_min_size(q.min, vec2(q.width(), 55.0));
-        p.rect_filled(b, 16.0, look.card);
-        let ink = if matches!(f.icon, Icon::Heart | Icon::Energy | Icon::Life) { life(now / max) } else { look.accent };
-        p.text(pos2(b.left() + 24.0, b.center().y), Align2::CENTER_CENTER, fact_icon(f.icon), icons(24.0), ink);
-        label(p, pos2(b.left() + 46.0, b.top() + 17.0), Align2::LEFT_CENTER, f.label, body(13.5), look.dim, b.width() * 0.5);
-        label(p, pos2(b.right() - 16.0, b.top() + 17.0), Align2::RIGHT_CENTER, &f.value, bold(16.0), look.text, b.width() * 0.4);
-        let line = Rect::from_min_max(pos2(b.left() + 46.0, b.bottom() - 21.0), pos2(b.right() - 16.0, b.bottom() - 12.0));
-        if f.icon == Icon::Heart && max <= 20.0 {
-            let step = (line.width() / max).min(24.0);
-            for i in 0..max as usize {
-                let c = pos2(line.left() + step * (i as f32 + 0.5), line.center().y);
-                p.text(c, Align2::CENTER_CENTER, icon::HEART, icons(step * 0.9), look.raised);
-                let part = (now - i as f32).clamp(0.0, 1.0);
-                let clip = Rect::from_min_size(pos2(c.x - step / 2.0, c.y - step), vec2(step * part, step * 2.0));
-                p.with_clip_rect(clip.intersect(p.clip_rect())).text(c, Align2::CENTER_CENTER, icon::HEART, icons(step * 0.9), BAD);
-            }
+/// Points de retour gardés tout seuls, le plus récent d'abord.
+fn moments(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Action>) {
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(10.0)).id_salt("moments"));
+    scroll().id_salt("moments").show(&mut child, |ui| {
+        head(ui, &v.look, "Moments");
+        note(ui, &v.look, if v.moments.is_empty() {
+            "Jouez : des points de retour se gardent tout seuls ici, à chaque nouveau lieu et toutes les deux minutes."
         } else {
-            bar(p, line, now / max, look.raised, ink);
+            "Touchez une image pour y revenir. « Annuler le chargement », dans Actions, vous ramène où vous étiez."
+        });
+        let cols = if ui.available_width() > 460.0 { 3 } else { 2 };
+        for row in v.moments.iter().rev().collect::<Vec<_>>().chunks(cols) {
+            moment_row(ui, v, images, out, row, cols);
         }
-    }
-    let rest: Vec<_> = s.facts.iter().filter(|f| gauge(&f.value).is_none()).collect();
-    let cols = if ui.available_width() > 460.0 { 3 } else { 2 };
-    let w = (ui.available_width() - 8.0 * (cols - 1) as f32) / cols as f32;
-    for pair in rest.chunks(cols) {
-        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 66.0), Sense::hover());
-        for (i, f) in pair.iter().enumerate() {
-            let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 62.0));
-            let p = ui.painter();
-            p.rect_filled(b, 14.0, look.card);
-            p.text(pos2(b.left() + 27.0, b.center().y), Align2::CENTER_CENTER, fact_icon(f.icon), icons(26.0), look.accent);
-            label(p, pos2(b.left() + 52.0, b.center().y - 10.0), Align2::LEFT_CENTER, f.label, body(12.5), look.dim, w - 60.0);
-            label(p, pos2(b.left() + 52.0, b.center().y + 10.0), Align2::LEFT_CENTER, &f.value, bold(17.0), look.text, w - 60.0);
+    });
+}
+
+fn moment_row(ui: &mut Ui, v: &View, images: &mut Images, out: &mut Vec<Action>, row: &[&Moment], cols: usize) {
+    let look = v.look;
+    let w = (ui.available_width() + 8.0) / cols as f32 - 8.0;
+    let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), w * 0.66 + 46.0), Sense::hover());
+    for (i, m) in row.iter().enumerate() {
+        let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, w * 0.66 + 38.0));
+        let resp = ui.interact(b, ui.scope_id().with(("moment", m.id)), Sense::click());
+        let t = images.picture(ui.ctx(), &format!("moment {}", m.id), &m.picture);
+        let p = ui.painter();
+        p.rect_filled(b, 14.0, if resp.is_pointer_button_down_on() { look.raised } else { look.card });
+        let top = Rect::from_min_size(b.min + vec2(4.0, 4.0), vec2(w - 8.0, w * 0.66 - 4.0));
+        picture_rounded(p, &t, top, cover(t.resolution_vec2(), top.size()), 11);
+        label(p, pos2(b.left() + 10.0, b.bottom() - 25.0), Align2::LEFT_CENTER, &nice(&m.label), bold(12.5), look.text, w - 18.0);
+        label(p, pos2(b.left() + 10.0, b.bottom() - 10.0), Align2::LEFT_CENTER, &ago(m.age()), body(11.5), look.dim, w - 18.0);
+        if resp.clicked() {
+            out.push(Action::Moment(m.id));
         }
     }
 }
 
-/// Ce qui sert dans n'importe quel jeu, même sans rien savoir de lui.
-fn quick(ui: &mut Ui, v: &View, out: &mut Vec<Action>) {
-    let look = v.look;
-    if v.game.is_none() {
-        return;
-    }
-    head(ui, &look, "Raccourcis");
-    let used = v.slots.get(v.slot as usize).and_then(|s| s.as_ref());
-    let list = [
-        (Tile { icon: icon::BACK, text: "Reculer", on: false, enabled: v.now.bool("emu.rewind"), hold: true }, Action::Rewind),
-        (Tile { icon: icon::FAST, text: "Accélérer", on: v.fast, enabled: true, hold: false }, Action::Fast),
-        (Tile { icon: icon::SAVE, text: "Sauvegarder", on: false, enabled: true, hold: false }, Action::Save(v.slot)),
-        (Tile { icon: icon::LOAD, text: "Charger", on: false, enabled: used.is_some(), hold: false }, Action::Load(v.slot)),
-    ];
+/// Interrupteurs : vies, énergie ou temps illimités, quand un code connu colle au jeu.
+fn boosts(ui: &mut Ui, v: &View, look: &Look, out: &mut Vec<Action>) {
+    let Some(c) = v.cheats.filter(|c| !c.boosts.is_empty() && v.now.bool("second.boosts")) else { return };
+    head(ui, look, "Illimité");
     let w = (ui.available_width() - 7.0) / 2.0;
-    let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 125.0), Sense::hover());
-    for (i, (t, a)) in list.into_iter().enumerate() {
-        let b = Rect::from_min_size(q.min + vec2((i % 2) as f32 * (w + 7.0), (i / 2) as f32 * 62.0), vec2(w, 55.0));
-        let hold = t.hold;
-        let resp = tile(ui, b, &look, t);
-        if if hold { resp.is_pointer_button_down_on() } else { resp.clicked() } {
-            out.push(a);
+    for (row, pair) in c.boosts.chunks(2).enumerate() {
+        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 47.0), Sense::hover());
+        for (i, b) in pair.iter().enumerate() {
+            let r = Rect::from_min_size(q.min + vec2(i as f32 * (w + 7.0), 0.0), vec2(w, 40.0));
+            let resp = ui.interact(r, ui.scope_id().with(("illimité", row * 2 + i)), Sense::click());
+            let on = c.boosted(b);
+            let slide = ui.ctx().animate_bool_with_time(resp.id, on, 0.12);
+            let p = ui.painter();
+            p.rect_filled(r, 13.0, mix(look.card, look.accent, 0.3 * slide));
+            p.text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, fact_icon(b.icon), icons(17.0), look.accent);
+            label(p, pos2(r.left() + 33.0, r.center().y), Align2::LEFT_CENTER, b.name, bold(13.0), look.text, w - 72.0);
+            let s = Rect::from_center_size(pos2(r.right() - 21.0, r.center().y), vec2(28.0, 16.0));
+            p.rect_filled(s, 8.0, mix(look.raised, look.accent, slide));
+            p.circle_filled(pos2(s.left() + 8.0 + 12.0 * slide, s.center().y), 6.0, Color32::WHITE);
+            if resp.clicked() {
+                out.push(Action::Cheat(crate::cheats::Do::Known(b.at.0, b.at.1)));
+            }
         }
     }
-    let under = format!("Emplacement {} : {}", v.slot, used.map_or("vide".into(), |s| ago(s.age())));
-    note(ui, &look, &under);
+}
+
+/// Dernière valeur connue d'un relevé, et son dernier changement.
+struct Seen { value: String, at: f64, delta: i64 }
+
+/// Nombre par lequel commence une valeur : « 3 / 5 », « 3300 ¥ », « 80 % ».
+fn amount(t: &str) -> Option<i64> {
+    t.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 
 /// Ball pleine si le Pokémon est capturé, vide sinon.

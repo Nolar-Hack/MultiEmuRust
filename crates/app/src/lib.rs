@@ -13,6 +13,7 @@ mod game;
 mod input;
 mod keys;
 mod launch;
+mod moments;
 mod options;
 mod patch;
 mod pins;

@@ -27,6 +27,8 @@ La carte garde les lieux visités et accepte des repères (trésor, porte fermé
 - **Jeu** : petite carte centrée sur le héros, relevés, objets et touches à composer soi-même
   (un ou plusieurs boutons, gardés enfoncés ou en rafale), pour tous les jeux.
 - **Inventaire** : objets, objets clés, capsules et leur attaque, badges, équipement, réserves ; toucher un objet Pokémon donne sa description, un bouton montre ce qui reste à trouver.
+- **Page Jeu** : carte, derniers moments, valeurs qui s'allument quand elles changent, interrupteurs « Illimité » quand un code connu correspond au jeu, couleurs et son du jeu en fond.
+- **Moments** : dans tous les jeux, points de retour en images gardés tout seuls (nouveau lieu, toutes les deux minutes, avant une vie perdue) ; un doigt y ramène.
 - **Style de carte** : lumineux, parchemin ou simple ; les endroits découverts s'allument.
 - **Carte de région** (Pokémon) : Kanto, Johto, Hoenn et les îles Sevii d'un doigt, sans ouvrir de menu ; toucher un lieu donne son nom.
 - **Pokémon** : Pokédex complet (capturés, vus, manquants, où les trouver, évolutions), espèces

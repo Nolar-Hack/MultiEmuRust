@@ -14,7 +14,7 @@ mod stock;
 mod walk;
 mod zelda;
 
-pub use facts::{Hint, key};
+pub use facts::{Hint, boosts, key};
 
 use emu_core::{Button, Core, Frame, Pad};
 use std::sync::Arc;

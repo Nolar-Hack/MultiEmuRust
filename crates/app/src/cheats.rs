@@ -32,7 +32,11 @@ pub struct Known {
     pub list: Vec<(String, String)>,
 }
 
+/// Code connu proposé en un geste : liste et ligne, ce qu'il rend illimité.
+pub struct Boost { pub at: (usize, usize), pub name: &'static str, pub icon: companion::Icon }
+
 pub struct Cheats {
+    pub boosts: Vec<Boost>,
     system: &'static str,
     path: PathBuf,
     pub list: Vec<Cheat>,
@@ -115,7 +119,7 @@ fn known(system: &str, name: &str) -> Vec<Known> {
 impl Cheats {
     pub fn load(path: PathBuf, system: &'static str, extra: Vec<String>, name: &str) -> Self {
         let list = std::fs::read(&path).map(|d| read(&String::from_utf8_lossy(&d))).unwrap_or_default();
-        Self { system, path, list, extra, known: known(system, name) }
+        Self { boosts: vec![], system, path, list, extra, known: known(system, name) }
     }
 
     /// De quoi apprendre au compagnon où sont les vies, l'énergie, l'argent.
@@ -131,6 +135,23 @@ impl Cheats {
 
     pub fn active(&self) -> usize {
         self.list.iter().filter(|c| c.on).count() + self.extra.len()
+    }
+
+    /// Retient les codes utiles qui correspondent vraiment à ce jeu.
+    pub fn find_boosts(&mut self, core: &dyn emu_core::Core, title: &str) {
+        let (mut at, mut hints) = (vec![], vec![]);
+        for (i, k) in self.known.iter().enumerate() {
+            for (j, (n, c)) in k.list.iter().enumerate() {
+                if let Ok(patches) = parse(self.system, c) {
+                    at.push((i, j));
+                    hints.push(Hint { name: n.clone(), patches });
+                }
+            }
+        }
+        self.boosts = companion::boosts(core, title, &hints).into_iter().map(|(n, name, icon)| Boost { at: at[n], name, icon }).collect();
+    }
+    pub fn boosted(&self, b: &Boost) -> bool {
+        self.known.get(b.at.0).and_then(|k| k.list.get(b.at.1)).is_some_and(|(n, c)| self.uses(n, c))
     }
 
     /// Vrai si ce code de la base est actif.

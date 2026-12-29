@@ -547,10 +547,11 @@ impl App {
                     self.keep_recents();
                 }
             }
-            Action::LoadBackup(_) | Action::UndoLoad | Action::UndoSave => {
+            Action::LoadBackup(_) | Action::Moment(_) | Action::UndoLoad | Action::UndoSave => {
                 let Some(g) = &mut self.game else { return };
                 let (r, text) = match a {
                     Action::LoadBackup(i) => (g.load_state(crate::game::BACKUPS[i]), "Sauvegarde de secours chargée"),
+                    Action::Moment(id) => (g.load_moment(id), "Retour à ce moment"),
                     Action::UndoLoad => (g.undo_load(), "Retour avant le chargement"),
                     _ => (g.undo_save(), "Ancien état remis en place"),
                 };
@@ -867,6 +868,9 @@ impl App {
             self.backup_at = g.tick;
             g.keep_backup();
         }
+        if fresh && s.bool("emu.moments") {
+            g.remember();
+        }
         if fresh {
             g.played += dt;
         }
@@ -1153,6 +1157,7 @@ impl App {
                 actions.extend(dash.show(ui, area, &dash::View {
                     look, now: s, core: game.map(|g| g.core.as_ref()), buttons: game.map_or(&[], |g| g.system.info.buttons), keys: game.map_or(&[], |g| &g.keys.list), system: game.map_or("", |g| g.system.info.id), guide: game.map(|g| g.guide.as_ref()), pins: game.map_or(&[], |g| &g.pins.list), game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), fast: self.fast, paused: self.paused, muted,
+                    moments: game.map_or(&[], |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
                     played: game.map_or(0, |g| g.played as u64), cheats: game.map(|g| &g.cheats), undo: game.is_some_and(|g| g.can_undo().0), favorites: &self.favorites, presets: &menu.presets,
                 }, &mut images));
                 let dark = 1.0 - s.int("second.light") as f32 / 100.0;
@@ -1373,6 +1378,7 @@ impl Rehearsal {
                 let s = &self.app.settings;
                 if let Some(g) = &mut self.app.game {
                     g.run(&Default::default(), s, false);
+                    if s.bool("emu.moments") { g.remember() }
                 }
             },
             // `a*5` : cinq appuis sur A, espacés.
@@ -1385,6 +1391,7 @@ impl Rehearsal {
                     let mut input = emu_core::Input::default();
                     input.pads[0].set(button, i % 40 < 8);
                     g.run(&input, s, false);
+                    if s.bool("emu.moments") { g.remember() }
                 }
             }
             // État brut d'un cœur, hors des emplacements.

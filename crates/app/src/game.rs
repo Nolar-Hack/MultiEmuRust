@@ -156,6 +156,7 @@ pub struct Game {
     pub backups: [Option<Slot>; 3],
     /// Celle de cette partie est faite : les autres ont déjà été décalées.
     backed: bool,
+    pub moments: crate::moments::Moments,
     /// Nom du jeu d'origine.
     title: String,
     /// Les relevés déduits des codes sont voulus.
@@ -208,11 +209,12 @@ impl Game {
             // Continuer écraserait plus tard une sauvegarde existante mais illisible.
             Err(e) => return Err(format!("sauvegarde illisible, {} : {e}", save_path.display())),
         }
-        let cheats = Cheats::load(dirs.sub("cheats").join(id).join(format!("{name}.cht")), id, launch.cheats.clone(), &title);
+        let mut cheats = Cheats::load(dirs.sub("cheats").join(id).join(format!("{name}.cht")), id, launch.cheats.clone(), &title);
         for c in &cheats.extra {
             emu_core::cheat::parse(id, c)?;
         }
         core.set_cheats(&cheats.patches());
+        cheats.find_boosts(core.as_ref(), &title);
         let mut guide = companion::detect(core.as_ref(), &title, &if s.bool("map.guess") { cheats.hints() } else { vec![] });
         let map_path = dirs.sub("maps").join(id).join(format!("{name}.map"));
         if s.bool("map.keep") && let Some(d) = std::fs::read(&map_path).ok().and_then(|d| unpack(&d)) {
@@ -227,6 +229,7 @@ impl Game {
             shake: [false; 2], before_load: None, before_save: None, backups: [None, None, None], backed: false, guess: s.bool("map.guess"), cheats, patched, title, guide, map_path, slots: vec![],
             system, core, frame: Frame::default(), raw: Frame::default(), ahead: Frame::default(),
             picture: Picture::new(&s), slot: 0, save_path, save_dirty: false,
+            moments: crate::moments::Moments::load(place("dir.states", "states").join(id).join(format!("{name}.moments"))),
             state_dir: place("dir.states", "states").join(id), screenshot_dir: place("dir.screenshots", "screenshots"), name,
             rewind: VecDeque::new(), rewind_bytes: 0, tick: 0,
         };
@@ -266,6 +269,7 @@ impl Game {
             }
         }
         self.tick = self.tick.wrapping_add(1);
+        self.moments.played |= input.pads[0].0 != 0;
         self.core.run_frame(input, &mut self.raw);
         self.shake[0] |= self.core.take_shake();
         if self.tick % 4 == 0 && set.bool("input.rumble_hit") {
@@ -312,6 +316,7 @@ impl Game {
     pub fn step_back(&mut self) -> bool {
         let Some(s) = self.rewind.pop_back() else { return false };
         self.rewind_bytes -= s.len();
+        self.moments.jumped();
         if self.core.load_state(&s).is_err() {
             return false;
         }
@@ -404,13 +409,29 @@ impl Game {
         let now = self.core.save_state();
         self.core.load_state(&d)?;
         self.before_load = Some(now);
+        self.moments.jumped();
         Ok(())
+    }
+    /// Revient à un moment gardé automatiquement.
+    pub fn load_moment(&mut self, id: u64) -> Result<(), String> {
+        let d = self.moments.state(id)?;
+        let now = self.core.save_state();
+        self.core.load_state(&d)?;
+        self.before_load = Some(now);
+        self.moments.jumped();
+        Ok(())
+    }
+    /// Garde un point de retour si c'est le moment.
+    pub fn remember(&mut self) {
+        let core = &mut self.core;
+        self.moments.watch(self.tick, self.system.info.fps.round() as u32, self.guide.status(), &self.frame, &mut || core.save_state());
     }
 
     /// Revient à la partie d'avant le dernier chargement. Une seconde fois : l'inverse.
     pub fn undo_load(&mut self) -> Result<(), String> {
         let Some(d) = self.before_load.take() else { return Ok(()) };
         self.before_load = Some(self.core.save_state());
+        self.moments.jumped();
         self.core.load_state(&d)
     }
     pub fn can_undo(&self) -> (bool, Option<u32>) {
@@ -462,13 +483,13 @@ impl Game {
     }
 }
 
-fn pack(d: &[u8]) -> Vec<u8> {
+pub fn pack(d: &[u8]) -> Vec<u8> {
     use std::io::Write;
     let mut z = flate2::write::DeflateEncoder::new(vec![], flate2::Compression::fast());
     // Écrire en mémoire n'échoue pas.
     z.write_all(d).and_then(|_| z.finish()).unwrap_or_default()
 }
-fn unpack(d: &[u8]) -> Option<Vec<u8>> {
+pub fn unpack(d: &[u8]) -> Option<Vec<u8>> {
     let mut v = vec![];
     flate2::read::DeflateDecoder::new(d).take(256 << 20).read_to_end(&mut v).ok()?;
     Some(v)

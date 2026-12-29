@@ -355,6 +355,23 @@ fn guess(system: &str, hints: &[Hint], rom: &[u8]) -> Vec<Watch> {
     out
 }
 
+/// Codes qui rendent une valeur illimitée et qui collent vraiment à ce jeu :
+/// chacun agit à l'endroit même où la valeur est lue. Rang du code, nom, icône.
+pub fn boosts(core: &dyn Core, name: &str, hints: &[Hint]) -> Vec<(usize, &'static str, Icon)> {
+    let (id, rom) = (core.info().id, core.memory(Region::Rom));
+    if name.contains(" + ") {
+        return vec![];
+    }
+    guess(id, hints, rom).iter().filter_map(|w| {
+        let words = WORDS.iter().find(|x| x.2 == w.label)?.0;
+        let there = |a: u32| a == w.at || id == "md" && a & !1 == w.at & !1;
+        hints.iter().position(|h| {
+            learn::topic(&h.name).is_some_and(|t| t.1 && words.contains(&t.0.as_str())) && !h.patches.is_empty() && h.patches.len() <= 4
+                && h.patches.iter().any(|p| there(p.addr) || learn::trace(id, rom, p.addr, p.value, p.compare).is_some_and(|f| there(f.0)))
+        }).map(|i| (i, w.label, w.icon))
+    }).collect()
+}
+
 /// Un chrono deviné n'est montré qu'après avoir avancé d'une unité par seconde
 /// environ : les compteurs internes, eux, courent bien plus vite.
 #[derive(Clone, Copy, Default)]
@@ -460,7 +477,8 @@ impl Guide for Known {
         }
         // Le vrai nom du lieu, quand on le connaît, vaut mieux qu'un numéro.
         if let Some(f) = self.status.facts.iter().find(|f| f.icon == Icon::Place) && let Some(m) = self.status.map.as_mut().filter(|m| m.view.is_some()) {
-            m.title = f.value.clone();
+            // « 1 » seul ne dirait rien : « Monde 1 ».
+            m.title = if f.value.bytes().all(|b| b.is_ascii_digit()) { format!("{} {}", f.label, f.value) } else { f.value.clone() };
         }
         // Deux fois par seconde suffisent.
         if self.tick % 8 == 0 {
