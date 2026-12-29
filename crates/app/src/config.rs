@@ -55,13 +55,24 @@ pub fn folder_of(rom: &Path) -> Option<PathBuf> {
     if d.as_os_str().is_empty() {
         return None;
     }
-    // Sous Android, `/sdcard` et `/storage/emulated/0` sont le même endroit.
-    #[cfg(unix)]
-    let d = std::fs::canonicalize(&d).unwrap_or(d);
-    Some(d)
+    Some(real(d))
+}
+
+/// Sous Android, `/sdcard` et `/storage/emulated/0` sont le même endroit.
+pub fn real(d: PathBuf) -> PathBuf {
+    if cfg!(unix) { std::fs::canonicalize(&d).unwrap_or(d) } else { d }
 }
 
 /// Fichier de réglages d'un dossier : son nom, puis une empreinte de son chemin complet.
+/// Nombre de réglages propres à un jeu, à son dossier, à sa console.
+pub fn own(root: &Path, system: &str, game: &str, folder: Option<&Path>) -> [Option<usize>; 3] {
+    let count = |p: PathBuf| Layer::load(p, &mut vec![]).map_or(0, |l| l.values.len());
+    if system.is_empty() {
+        return [None; 3];
+    }
+    [Some(count(root.join("games").join(system).join(format!("{game}.toml")))), folder.map(|d| count(root.join("folders").join(folder_file(d)))), Some(count(root.join("systems").join(format!("{system}.toml"))))]
+}
+
 fn folder_file(d: &Path) -> String {
     let full = d.to_string_lossy();
     let full = if cfg!(windows) { full.to_lowercase().replace('/', "\\") } else { full.into_owned() };
@@ -198,9 +209,18 @@ impl Config {
             None => Layer::default(),
         };
         self.folder = folder.map(folder_name).unwrap_or_default();
-        self.layers[3] = Layer::load(self.dirs_root.join("games").join(system).join(format!("{game}.toml")), w)?;
+        self.layers[3] = if game.is_empty() { Layer::default() } else { Layer::load(self.dirs_root.join("games").join(system).join(format!("{game}.toml")), w)? };
         self.defs = crate::options::OPTIONS.iter().chain(core).collect();
         Ok(())
+    }
+
+    /// Plus de jeu ni de dossier : seuls restent les réglages de tous les jeux.
+    pub fn leave(&mut self) -> Result<(), String> {
+        let r = self.flush();
+        self.layers[1..].iter_mut().for_each(|l| *l = Layer::default());
+        self.folder.clear();
+        self.defs = crate::options::OPTIONS.iter().collect();
+        r
     }
 
     pub fn def(&self, key: &str) -> Option<&'static SettingDef> {

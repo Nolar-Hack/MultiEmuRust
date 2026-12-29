@@ -125,6 +125,12 @@ pub struct App {
     /// Les mêmes, avec leur image, pour l'accueil. `None` : à relire.
     shown: Option<Vec<crate::recents::Recent>>,
     /// Moments du jeu mis en avant sur l'accueil.
+    library: crate::library::Library,
+    covers: crate::covers::Covers,
+    /// Jeu qu'on règle sans le lancer : son titre et sa console.
+    target: Option<(String, &'static emu_core::System)>,
+    /// Jeu montré en bas : source, depuis quand, puis ce qu'on en sait.
+    picked: Option<(String, Instant, Option<crate::recents::Recent>)>,
     past: Option<(std::path::PathBuf, crate::moments::Moments)>,
     /// Images de chaque écran.
     images: [Images; 2],
@@ -186,6 +192,7 @@ impl App {
         let favorites = std::fs::read_to_string(dirs.sub("shaders-favoris.txt")).unwrap_or_default().lines().map(String::from).collect();
         let recents = std::fs::read_to_string(dirs.sub("derniers-jeux.txt")).unwrap_or_default().lines().map(std::path::PathBuf::from).filter(|p| p.is_file()).collect();
         Self {
+            library: crate::library::Library::load(&dirs.root), covers: crate::covers::Covers::load(&dirs.root), target: None, picked: None,
             recents, shown: None, past: None, settings: cfg.effective(), args, dirs, cfg, game: None, screen: None, blocked: HashSet::new(), inputs: Inputs::new(),
             touch: Touch::default(), pressed: (0, 0, now), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu: Menu::new(),
             menu_open: true, slide: 0.0, whole: (16, 9), repeat: None, dash: Dash::default(), favorites, images: Default::default(),
@@ -263,9 +270,70 @@ impl App {
         self.open_game(Launch { patch: Some(patch), state: None, ..self.launch.clone() });
     }
 
-    fn open_game(&mut self, launch: Launch) {
+    /// Lance un jeu de la bibliothèque. Sous Android, Java ouvre d'abord le fichier.
+    fn play(&mut self, source: String, options: Vec<(&'static str, String)>) {
+        let profile = self.cfg.profile().map(String::from);
+        #[cfg(target_os = "android")]
+        if source.starts_with("content:") {
+            let mut m = source;
+            for (k, v) in options.into_iter().map(|(k, v)| (k, v)).chain(profile.map(|p| ("profile", p))) {
+                m += &format!("\u{1f}{k}\u{1f}{v}");
+            }
+            return crate::android::ask("open", &m);
+        }
+        let mut l = Launch { rom: Some(source.into()), profile, ..Default::default() };
+        options.iter().for_each(|(k, v)| l.accept(k, v));
+        self.open_game(l);
+    }
+
+    /// Règle un jeu, son dossier ou sa console, sans le lancer.
+    fn configure(&mut self, launch: &Launch) -> Result<(), String> {
+        let path = launch.rom.as_deref().ok_or("aucun jeu à régler")?;
+        let (system, name) = crate::game::identify(path, launch.system.as_deref())?;
         self.close_game();
         self.save_settings();
+        let folder = crate::config::folder_of(path);
+        let level = launch.configure.as_deref().unwrap_or("game");
+        self.cfg.forced.clear();
+        self.cfg.open_game(system.info.id, if level == "game" { &name } else { "" }, folder.as_deref().filter(|_| level != "system"), system.info.settings)?;
+        let scope = match level { "system" => Scope::System, "folder" if self.cfg.has_scope(Scope::Folder) => Scope::Folder, "folder" => return Err("Dossier de ce jeu inconnu".into()), _ => Scope::Game };
+        let title = match scope { Scope::Game => name, Scope::Folder => format!("Dossier {}", self.cfg.folder()), _ => "Tous ses jeux".into() };
+        self.target = Some((title, system));
+        self.apply();
+        self.menu.opened();
+        self.menu.aim(scope);
+        self.show_menu(true);
+        Ok(())
+    }
+
+    /// Prend ce que la bibliothèque et les jaquettes ont trouvé en fond.
+    fn follow_library(&mut self) {
+        if let Some(r) = self.library.poll() {
+            self.told(r);
+        }
+        match self.covers.poll() {
+            Some(Ok(t)) => self.tell(t),
+            Some(Err(e)) => self.say(e),
+            None => {}
+        }
+    }
+    fn told(&mut self, r: Result<usize, String>) {
+        (self.picked, self.shown) = (None, None);
+        match r {
+            Ok(0) => self.say("Aucun jeu reconnu dans ce dossier"),
+            Ok(n) => self.tell(format!("{n} jeux dans la bibliothèque")),
+            Err(e) => self.say(e),
+        }
+    }
+
+    fn open_game(&mut self, launch: Launch) {
+        if launch.configure.is_some() {
+            let r = self.configure(&launch);
+            return self.check(r);
+        }
+        self.close_game();
+        self.save_settings();
+        self.target = None;
         let opened = guard(|| Game::open(&launch, &self.dirs, &mut self.cfg)).and_then(|r| r);
         match opened {
             Ok(mut g) => {
@@ -297,6 +365,10 @@ impl App {
                     self.recents.insert(0, p);
                     self.recents.truncate(crate::recents::MANY);
                     self.keep_recents();
+                }
+                if let Some(id) = launch.moment {
+                    let r = g.load_moment(id);
+                    self.check(r);
                 }
                 let menu = launch.menu;
                 self.dash.reset();
@@ -368,6 +440,18 @@ impl App {
     }
 
     #[cfg(target_os = "android")]
+    fn add_root(&mut self) {
+        crate::android::ask("tree", "");
+    }
+    #[cfg(not(target_os = "android"))]
+    fn add_root(&mut self) {
+        if let Some(d) = rfd::FileDialog::new().pick_folder() {
+            self.library.add(d.to_string_lossy().into());
+        }
+        self.clock = Instant::now();
+    }
+
+    #[cfg(target_os = "android")]
     fn browse(&mut self, _: &[&str], target: BrowseFor) {
         crate::android::ask("pick", if target == BrowseFor::Game { "rom" } else { "import" });
         self.picking = Some(target);
@@ -424,6 +508,12 @@ impl App {
                     Some(BrowseFor::Setting(k)) if !path.is_empty() => self.set(self.menu.scope, k, Some(Value::Text(path))),
                     _ => {}
                 },
+                Message::Tree(root) => self.library.add(root),
+                Message::Library(root, found) => {
+                    self.library.waiting = self.library.waiting.saturating_sub(1);
+                    let r = self.library.take(root, found);
+                    self.told(r);
+                }
                 Message::Text(t) => {
                     let a = self.menu.answered(self.writing, t);
                     a.into_iter().for_each(|a| self.act(a));
@@ -568,6 +658,9 @@ impl App {
             }
             Action::Home => {
                 self.close_game();
+                let r = self.cfg.leave();
+                self.check(r);
+                self.apply();
                 self.images.iter_mut().for_each(Images::clear);
                 self.fast = false;
                 if let Some(s) = &self.screen {
@@ -582,11 +675,32 @@ impl App {
                 // « Depuis le début » ne vaut que pour cette fois.
                 self.launch.state = None;
             },
-            Action::Relive(i, id) => if i < self.recents.len() {
-                self.act(Action::Recent(i, true));
-                if self.game.is_some() {
-                    self.act(Action::Moment(id));
-                }
+            Action::Play(source, options) => {
+                // Un moment ou un départ à neuf ne vaut que pour cette fois.
+                self.play(source, options);
+                (self.launch.state, self.launch.moment) = (None, None);
+            }
+            Action::Love(at) => {
+                let r = self.library.love(at);
+                self.check(r);
+            }
+            Action::AddRoot => self.add_root(),
+            Action::DropRoot(i) => {
+                let r = self.library.remove(i);
+                self.picked = None;
+                self.check(r);
+            }
+            Action::Rescan => self.library.scan(),
+            Action::Covers => match self.covers.progress() {
+                Some(_) => self.covers.stop(),
+                None => self.covers.start(self.covers.missing(&self.library)),
+            },
+            Action::Letter(c) => self.menu.home().jump(&self.library, c),
+            Action::Untarget => if self.target.take().is_some() {
+                self.shown = None;
+                let r = self.cfg.leave();
+                self.check(r);
+                self.apply();
             },
             Action::Frontends => {
                 let dir = self.dirs.sub("frontends");
@@ -964,6 +1078,7 @@ impl App {
     fn tick(&mut self, events: &ActiveEventLoop) {
         #[cfg(target_os = "android")]
         self.receive();
+        self.follow_library();
         self.inputs.poll();
         if !self.focused {
             self.inputs.release_all();
@@ -1180,7 +1295,17 @@ impl App {
     ) -> (Vec<Action>, ui::Drawn, Vec<wgpu::CommandBuffer>) {
         let mut keep = |r: Result<(), String>| errors.extend(r.err());
         if self.game.is_none() && role.main && self.shown.is_none() {
-            self.shown = Some(self.recents.iter().map(|p| crate::recents::look(p, &self.dirs, &self.settings)).collect());
+            self.shown = Some(self.recents.iter().map(|p| {
+                let r = crate::recents::look(p, &self.dirs, &self.settings);
+                // Pas encore de partie : la bibliothèque connaît peut-être sa console.
+                match r.system.is_none().then(|| self.library.system(&r.name)).flatten() {
+                    Some(id) => {
+                        let dir = crate::config::folder_of(p).unwrap_or_default();
+                        crate::recents::known(&p.to_string_lossy(), &r.name, id, &dir, &self.dirs, &self.settings)
+                    }
+                    None => r,
+                }
+            }).collect());
         }
         let (w, h) = (size.0 as f32, size.1 as f32);
         if role.main {
@@ -1188,7 +1313,8 @@ impl App {
         }
         let s = &self.settings;
         let game = self.game.as_ref();
-        let look = Look::new(s, game.map(|g| g.system.info.id));
+        let target = self.target.as_ref().filter(|_| game.is_none());
+        let look = Look::new(s, game.map(|g| g.system.info.id).or(target.map(|t| t.1.info.id)));
         let play = playfield(s, role, size);
         let scale = if role.main { (w.min(h) / 600.0).max(0.75) * s.int("ui.scale") as f32 / 100.0 } else { w.min(h) / 480.0 * s.int("second.scale") as f32 / 100.0 };
         let slide = if role.main { 1.0 - (1.0 - self.slide).powi(3) } else { 0.0 };
@@ -1228,14 +1354,29 @@ impl App {
         let mut images = std::mem::take(&mut self.images[if role.main { 0 } else { 1 }]);
         menu.presets.sync(&shader_dir);
         let muted = s.bool("audio.mute");
-        let next = self.shown.as_ref().filter(|_| game.is_none()).and_then(|l| Some((menu.chosen(), l.get(menu.chosen())?)));
+        // Le jeu mis en avant en haut, décrit en bas. On attend que le curseur se pose.
+        let seen = self.shown.as_deref().unwrap_or(&[]);
+        let choice = menu.home().choice(&self.library, seen).filter(|_| game.is_none() && role.dash.is_some());
+        match &choice {
+            Some(c) if c.rank.is_none() => {
+                if self.picked.as_ref().is_none_or(|p| p.0 != c.source) {
+                    self.picked = Some((c.source.into(), Instant::now(), None));
+                }
+                if let Some(p) = &mut self.picked && p.2.is_none() && p.1.elapsed() > Duration::from_millis(90) {
+                    p.2 = Some(crate::recents::known(c.source, c.name, c.system, Path::new(c.dir), &self.dirs, s));
+                }
+            }
+            _ => self.picked = None,
+        }
+        let next = choice.as_ref().and_then(|c| match c.rank { Some(i) => seen.get(i), None => self.picked.as_ref()?.2.as_ref() });
         match next {
-            Some((_, r)) if role.dash.is_some() => if self.past.as_ref().is_none_or(|p| p.0 != r.dir) {
+            Some(r) => if self.past.as_ref().is_none_or(|p| p.0 != r.dir) {
                 self.past = Some((r.dir.clone(), crate::moments::Moments::load(r.dir.clone())));
             },
             None => self.past = None,
-            _ => {}
         }
+        let letters = if role.dash.is_some() && game.is_none() { menu.home().letters(&self.library) } else { (vec![], '#') };
+        let (art, shelf) = (choice.as_ref().and_then(|c| self.covers.file(c.system, c.name)), choice.as_ref().map_or("", |c| c.shelf));
         let past = self.past.as_ref().map_or(&[][..], |p| &p.1.list);
         let drawn = canvas.run(gpu, size, scale, |ui| {
             let all = ui.ctx().content_rect();
@@ -1253,7 +1394,7 @@ impl App {
                 actions.extend(dash.show(ui, area, &dash::View {
                     look, now: s, core: game.map(|g| g.core.as_ref()), buttons: game.map_or(&[], |g| g.system.info.buttons), keys: game.map_or(&[], |g| &g.keys.list), system: game.map_or("", |g| g.system.info.id), guide: game.map(|g| g.guide.as_ref()), pins: game.map_or(&[], |g| &g.pins.list), game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), fast: self.fast, paused: self.paused, muted,
-                    next, moments: game.map_or(past, |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
+                    next, cover: art.clone(), shelf, letters: letters.clone(), moments: game.map_or(past, |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
                     played: game.map_or(0, |g| g.played as u64), cheats: game.map(|g| &g.cheats), journal: game.map(|g| &g.journal), resumed: game.is_some_and(|g| g.resumed), undo: game.is_some_and(|g| g.can_undo().0), favorites: &self.favorites, presets: &menu.presets,
                 }, &mut images));
                 let dark = 1.0 - s.int("second.light") as f32 / 100.0;
@@ -1261,9 +1402,9 @@ impl App {
                     ui.painter().rect_filled(area, 0.0, egui::Color32::from_black_alpha((dark * 235.0) as u8));
                 }
             }
-            let g = game.map(|g| (g.name.as_str(), g.system.info.name, g.system.info.id));
+            let g = game.map(|g| (g.name.as_str(), g.system.info.name, g.system.info.id)).or(target.map(|t| (t.0.as_str(), t.1.info.name, t.1.info.id)));
             let view = menu::View {
-                cfg: &self.cfg, now: s, look, game: g, core_defs: game.map_or(&[], |g| g.system.info.settings),
+                cfg: &self.cfg, now: s, look, game: g, core_defs: game.map(|g| g.system).or(target.map(|t| t.1)).map_or(&[], |s| s.info.settings), library: &self.library, covers: &self.covers, live: game.is_some(),
                 slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
                 shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: self.shown.as_deref().unwrap_or(&[]), undo: game.map_or((false, None), |g| g.can_undo()), backups: game.map(|g| &g.backups), launch: &self.launch, fast: self.fast,
                 frame: game.map(|g| (&g.frame, g.tick)), hole, helped: role.helped,
@@ -1522,6 +1663,21 @@ impl Rehearsal {
             },
             "menu" => self.app.show_menu(!self.app.menu_open),
             "home" => self.app.act(Action::Home),
+            // Relit les dossiers et attend la fin.
+            "scan" => {
+                self.app.library.scan();
+                while self.app.library.busy() {
+                    std::thread::sleep(Duration::from_millis(20));
+                    self.app.follow_library();
+                }
+            }
+            "covers" => {
+                self.app.act(Action::Covers);
+                while self.app.covers.progress().is_some() {
+                    std::thread::sleep(Duration::from_millis(50));
+                    self.app.follow_library();
+                }
+            }
             "wait" => std::thread::sleep(Duration::from_millis(number as u64)),
             "say" => self.app.tell(v),
             "save" => self.app.save_settings(),

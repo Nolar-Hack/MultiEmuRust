@@ -34,13 +34,14 @@ pub fn files(profiles: &[String]) -> Vec<(String, String)> {
         let regex = text(&format!("^(.*)\\.(?:{ext})$"));
         // Suffixe de l'identifiant, nom, description, options.
         let mut ways: Vec<(String, String, String, String)> = vec![
-            ("".into(), "MultiRust".into(), "MultiRust, avec ses propres réglages".into(), "".into()),
+            ("".into(), "MultiRust".into(), "Garde les réglages choisis dans MultiRust, par console, dossier ou jeu".into(), "".into()),
             if *tv { (".tele".into(), "MultiRust (télévision)".into(), "MultiRust : tube cathodique et meuble en bois".into(), "-e style tele\n".into()) }
             else { (".lcd".into(), "MultiRust (console de poche)".into(), "MultiRust : grille d'écran et coque de la console".into(), "-e style poche\n".into()) },
             (".pixels".into(), "MultiRust (pixels parfaits)".into(), "MultiRust : des pixels tous de la même taille".into(), "-e style pixels\n".into()),
             (".neuf".into(), "MultiRust (depuis le début)".into(), "MultiRust : sans reprendre la partie en cours".into(), "-e state none\n".into()),
             (".echange".into(), "MultiRust (écrans échangés)".into(), "MultiRust : le jeu en bas, le compagnon en haut".into(), "-e swap true\n".into()),
         ];
+        ways.push((".regler".into(), "MultiRust (régler ce jeu)".into(), "Ouvre les réglages de ce jeu dans MultiRust, sans le lancer".into(), "-e configure game\n".into()));
         for p in profiles {
             // L'identifiant ne garde que des lettres simples ; un nombre évite les doublons.
             let key: u32 = p.bytes().fold(5381, |h: u32, b| h.wrapping_mul(33) ^ b as u32);

@@ -3,6 +3,8 @@
     package="org.multirust.app" android:versionCode="1" android:versionName="0.1.0">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Seulement pour les jaquettes, quand le joueur les demande. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <uses-feature android:name="android.hardware.vulkan.level" android:version="0" android:required="true" />

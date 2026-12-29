@@ -26,6 +26,10 @@ pub enum Message {
     /// Fichier choisi dans le sélecteur d'Android ; vide si l'on a renoncé.
     File(String),
     Text(String),
+    /// Dossier de jeux choisi.
+    Tree(String),
+    /// Fichiers trouvés dans ce dossier.
+    Library(String, Vec<crate::library::Found>),
 }
 
 /// La fenêtre Java. `ndk_context` ne donne que l'application, qui n'a pas nos méthodes.
@@ -77,6 +81,14 @@ fn parse(text: &str) -> Option<Message> {
         },
         "file" => Message::File(next()?.into()),
         "text" => Message::Text(next()?.into()),
+        "tree" => Message::Tree(next()?.into()),
+        "library" => {
+            let (root, mut all) = (next()?.to_string(), vec![]);
+            while let (Some(d), Some(f), Some(s)) = (next(), next(), next()) {
+                all.push((d.into(), f.into(), s.into()));
+            }
+            Message::Library(root, all)
+        }
         _ => return None,
     })
 }
@@ -95,6 +107,27 @@ pub fn ask(command: &str, arg: &str) {
     });
     if let Err(e) = r {
         crate::log(&format!("appel Java {command} : {e}"));
+    }
+}
+
+/// Télécharge une adresse. Android n'offre le réseau chiffré qu'à Java.
+pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let file = std::env::temp_dir().join(format!("reseau-{}", COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let ctx = ndk_context::android_context();
+    // SAFETY : comme dans `ask`.
+    let r = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.attach_current_thread(|env| -> jni::errors::Result<bool> {
+        // SAFETY : idem ; l'objet est emprunté, jamais libéré ici.
+        let activity = unsafe { JObject::from_raw(env, ACTIVITY.load(std::sync::atomic::Ordering::Relaxed).cast()) };
+        let (u, f) = (env.new_string(url)?, env.new_string(file.to_string_lossy())?);
+        env.call_method(&activity, jni::jni_str!("fetch"), jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Z"), &[JValue::Object(&u), JValue::Object(&f)])?.z()
+    });
+    let data = std::fs::read(&file).map_err(|e| e.to_string());
+    let _ = std::fs::remove_file(&file);
+    match r {
+        Ok(true) => data,
+        Ok(false) => Err("pas de réponse du serveur".into()),
+        Err(e) => Err(e.to_string()),
     }
 }
 

@@ -20,6 +20,10 @@ pub struct Launch {
     pub tab: Option<String>,
     /// Ouvre le menu dès le lancement.
     pub menu: bool,
+    /// Moment gardé où reprendre.
+    pub moment: Option<u64>,
+    /// Ouvre les réglages de ce jeu au lieu de le lancer : `game`, `folder` ou `system`.
+    pub configure: Option<String>,
     /// Options écartées : le jeu se lance quand même, le joueur est prévenu.
     pub ignored: Vec<String>,
 }
@@ -107,6 +111,13 @@ impl Launch {
                     return Err(format!("onglet inconnu : {value}. Onglets : {}", TABS.join(", ")));
                 }
                 self.tab = Some(v);
+            }
+            "moment" => self.moment = value.parse().ok(),
+            "configure" => {
+                if !matches!(value, "game" | "folder" | "system") {
+                    return Err(format!("configure attend game, folder ou system, reçu {value}"));
+                }
+                self.configure = Some(value.into());
             }
             "menu" => self.menu = truth(value).unwrap_or(false),
             "shader" => match truth(value) {

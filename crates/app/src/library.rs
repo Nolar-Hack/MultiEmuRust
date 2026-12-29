@@ -1,0 +1,360 @@
+//! Les jeux rangés en dossiers, comme sur le disque : un dossier, une étagère.
+//! Un frontend qui lance un jeu du même dossier retrouve donc les mêmes réglages.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
+
+pub struct Entry {
+    pub name: String,
+    /// Chemin du fichier, ou adresse `content://` sous Android.
+    pub source: String,
+}
+
+pub struct Shelf {
+    /// Vrai chemin du dossier : c'est lui qui porte les réglages.
+    pub dir: String,
+    pub name: String,
+    pub system: &'static str,
+    pub games: Vec<Entry>,
+}
+
+/// Un fichier trouvé : dossier, nom, source.
+pub type Found = (String, String, String);
+
+#[derive(Default)]
+pub struct Library {
+    /// Dossiers choisis par le joueur.
+    pub roots: Vec<String>,
+    pub shelves: Vec<Shelf>,
+    /// Dossiers pleins d'archives dont le nom ne dit pas la console.
+    pub unknown: usize,
+    found: BTreeMap<String, Vec<Found>>,
+    loved: BTreeSet<String>,
+    place: PathBuf,
+    jobs: Vec<Receiver<(String, Vec<Found>)>>,
+    /// Recherches en cours dans Java.
+    pub waiting: usize,
+}
+
+/// Console d'après le nom d'un dossier, quelle que soit la façon de l'écrire.
+pub fn system_of(folder: &str) -> Option<&'static str> {
+    let n: String = folder.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
+    if n.contains("bios") {
+        return None;
+    }
+    // Du plus précis au plus vague : « Super Famicom » n'est pas « Famicom ».
+    const WORDS: [(&str, &str); 20] = [
+        ("supernintendo", "snes"), ("superfamicom", "snes"), ("supernes", "snes"), ("snes", "snes"), ("sfc", "snes"),
+        ("famicomdisk", "fds"), ("familycomputerdisk", "fds"), ("nintendoentertainment", "nes"), ("famicom", "nes"),
+        ("gameboyadvance", "gba"), ("gameboycolor", "gbc"), ("gameboycolour", "gbc"), ("gameboy", "gb"),
+        ("megadrive", "md"), ("genesis", "md"), ("mastersystem", "sms"), ("markiii", "sms"), ("gamegear", "gg"), ("gba", "gba"), ("gbc", "gbc"),
+    ];
+    if let Some(w) = WORDS.iter().find(|w| n.contains(w.0)) {
+        return Some(w.1);
+    }
+    // Les sigles trop courts doivent être le nom entier.
+    folder.to_lowercase().split(|c: char| !c.is_alphanumeric()).find_map(|w| match w {
+        "nes" | "fc" => Some("nes"), "gb" => Some("gb"), "gg" => Some("gg"), "md" | "smd" => Some("md"), "sms" => Some("sms"), "fds" => Some("fds"), _ => None,
+    })
+}
+
+/// « Nintendo - Super Nintendo Entertainment System - Hacks » devient « Super Nintendo · Hacks ».
+fn label(folder: &str, system: &str) -> String {
+    let base = crate::game::systems().find(|s| s.info.id == system).map_or(system, |s| s.info.name);
+    let (mut base, mut rest) = (base.to_string(), vec![]);
+    for part in folder.split(" - ") {
+        let n = part.trim().to_lowercase();
+        match n.as_str() {
+            "nintendo" | "sega" | "mark iii" | "genesis" => {}
+            "famicom" => base = "Famicom".into(),
+            "super famicom" => base = "Super Famicom".into(),
+            _ if system_of(part).is_some() => {}
+            _ => rest.push(part.trim()),
+        }
+    }
+    if !folder.contains(" - ") && system_of(folder).is_none() {
+        return folder.into();
+    }
+    if rest.is_empty() { base } else { format!("{base} · {}", rest.join(" · ")) }
+}
+
+pub fn tail(dir: &str) -> &str {
+    dir.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(dir)
+}
+
+fn stem(file: &str) -> (&str, String) {
+    file.rsplit_once('.').map_or((file, String::new()), |(a, b)| (a, b.to_lowercase()))
+}
+
+/// Extensions à chercher, archives comprises.
+pub fn extensions() -> Vec<&'static str> {
+    let mut e: Vec<_> = crate::game::systems().flat_map(|s| s.info.extensions).copied().collect();
+    e.push("zip");
+    e
+}
+
+/// Nom lisible d'un dossier choisi, même donné par une adresse Android.
+pub fn root_name(root: &str) -> String {
+    if !root.starts_with("content:") {
+        return root.into();
+    }
+    let t = root.rsplit("/tree/").next().unwrap_or(root).split("/document/").next().unwrap_or("");
+    let t = t.replace("%3A", ":").replace("%2F", "/").replace("%20", " ");
+    t.strip_prefix("primary:").map_or(t.clone(), String::from)
+}
+
+impl Library {
+    pub fn load(root: &Path) -> Self {
+        let mut l = Self { place: root.into(), ..Default::default() };
+        for line in std::fs::read_to_string(root.join("bibliotheque.txt")).unwrap_or_default().lines() {
+            let p: Vec<&str> = line.split('\t').collect();
+            match p[..] {
+                ["dossier", r] => l.roots.push(r.into()),
+                ["jeu", d, f, s] => if let Some(r) = l.roots.last() { l.found.entry(r.clone()).or_default().push((d.into(), f.into(), s.into())) },
+                _ => {}
+            }
+        }
+        l.loved = std::fs::read_to_string(root.join("jeux-favoris.txt")).unwrap_or_default().lines().map(String::from).collect();
+        l.build();
+        l
+    }
+
+    fn save(&self) -> Result<(), String> {
+        let mut t = String::new();
+        for r in &self.roots {
+            t += &format!("dossier\t{r}\n");
+            for (d, f, s) in self.found.get(r).into_iter().flatten() {
+                t += &format!("jeu\t{d}\t{f}\t{s}\n");
+            }
+        }
+        crate::config::write_atomic(&self.place.join("bibliotheque.txt"), t.as_bytes()).map_err(|e| format!("bibliothèque : {e}"))
+    }
+
+    fn build(&mut self) {
+        let mut by: BTreeMap<&str, Vec<&Found>> = BTreeMap::new();
+        for f in self.roots.iter().filter_map(|r| self.found.get(r)).flatten() {
+            by.entry(&f.0).or_default().push(f);
+        }
+        (self.shelves, self.unknown) = (vec![], 0);
+        for (dir, files) in by {
+            // Un rayon de bios n'est pas une console.
+            if dir.split(['/', '\\']).any(|p| p.to_lowercase().starts_with("bios")) {
+                continue;
+            }
+            // Le nom du dossier, sinon celui qui le contient : « Game Boy/A-M ».
+            let own = tail(dir);
+            let above = tail(dir.trim_end_matches(['/', '\\']).strip_suffix(own).unwrap_or(""));
+            let said = system_of(own).or_else(|| system_of(above));
+            let mut kinds: BTreeMap<&'static str, Vec<Entry>> = BTreeMap::new();
+            let mut lost = false;
+            for (_, file, source) in files {
+                let (name, ext) = stem(file);
+                let own = crate::game::system_for(&ext).map(|s| s.info.id);
+                let system = match ext.as_str() {
+                    "zip" => said,
+                    // Trop de fichiers portent ces extensions pour s'y fier seules.
+                    "bin" | "md" => own.filter(|_| said == Some("md") && !name.eq_ignore_ascii_case("readme")),
+                    _ => own,
+                };
+                match system {
+                    Some(s) => kinds.entry(s).or_default().push(Entry { name: name.into(), source: source.clone() }),
+                    None => lost |= ext == "zip",
+                }
+            }
+            self.unknown += (lost && kinds.is_empty()) as usize;
+            // Quelques jeux d'une console voisine restent avec les autres.
+            let main = said.filter(|s| kinds.contains_key(s)).or_else(|| kinds.iter().max_by_key(|k| k.1.len()).map(|k| *k.0));
+            let Some(main) = main else { continue };
+            let mut games: Vec<Entry> = kinds.into_values().flatten().collect();
+            games.sort_by_cached_key(|g| sort_key(&g.name));
+            games.dedup_by(|a, b| a.name == b.name);
+            let name = if system_of(own).is_some() { label(own, main) } else { format!("{} · {own}", label(above, main)) };
+            self.shelves.push(Shelf { dir: dir.into(), name: if system_of(own).is_none() && system_of(above).is_none() { own.into() } else { name }, system: main, games });
+        }
+        let rank = |s: &str| crate::game::systems().position(|x| x.info.id == s);
+        self.shelves.sort_by_cached_key(|s| (rank(s.system), s.name.clone()));
+    }
+
+    /// Relit tous les dossiers, sans bloquer.
+    pub fn scan(&mut self) {
+        for r in self.roots.clone() {
+            self.scan_one(r);
+        }
+    }
+
+    pub fn add(&mut self, root: String) {
+        if !self.roots.contains(&root) {
+            self.roots.push(root.clone());
+        }
+        self.scan_one(root);
+    }
+
+    pub fn remove(&mut self, i: usize) -> Result<(), String> {
+        if i < self.roots.len() {
+            let r = self.roots.remove(i);
+            self.found.remove(&r);
+            self.build();
+        }
+        self.save()
+    }
+
+    fn scan_one(&mut self, root: String) {
+        #[cfg(target_os = "android")]
+        if root.starts_with("content:") {
+            self.waiting += 1;
+            return crate::android::ask("scan", &format!("{root}\u{1f}{}", extensions().join(",")));
+        }
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let (mut out, ext) = (vec![], extensions());
+            walk(Path::new(&root), 0, &ext, &mut out);
+            let _ = tx.send((root, out));
+        });
+        self.jobs.push(rx);
+    }
+
+    pub fn busy(&self) -> bool {
+        self.waiting > 0 || !self.jobs.is_empty()
+    }
+
+    /// Prend ce que les recherches ont trouvé.
+    pub fn poll(&mut self) -> Option<Result<usize, String>> {
+        let mut done = vec![];
+        self.jobs.retain(|j| match j.try_recv() {
+            Ok(r) => { done.push(r); false }
+            Err(e) => e == std::sync::mpsc::TryRecvError::Empty,
+        });
+        let mut last = None;
+        for (r, f) in done {
+            last = Some(self.take(r, f));
+        }
+        last
+    }
+
+    /// Rend le nombre de jeux de la bibliothèque.
+    pub fn take(&mut self, root: String, found: Vec<Found>) -> Result<usize, String> {
+        // Une carte retirée ne doit pas vider la liste.
+        if found.is_empty() && self.found.get(&root).is_some_and(|f| !f.is_empty()) {
+            return Err(format!("Dossier introuvable pour l'instant : {}", root_name(&root)));
+        }
+        if self.roots.contains(&root) {
+            self.found.insert(root, found);
+            self.build();
+            self.save()?;
+        }
+        Ok(self.count())
+    }
+
+    pub fn count(&self) -> usize {
+        self.shelves.iter().map(|s| s.games.len()).sum()
+    }
+
+    /// Console d'un jeu dont on n'a que le nom.
+    pub fn system(&self, name: &str) -> Option<&'static str> {
+        self.shelves.iter().find(|s| s.games.iter().any(|g| g.name == name)).map(|s| s.system)
+    }
+
+    fn key(&self, (s, g): (usize, usize)) -> String {
+        format!("{}\t{}", self.shelves[s].dir, self.shelves[s].games[g].name)
+    }
+    pub fn loves(&self, at: (usize, usize)) -> bool {
+        self.loved.contains(&self.key(at))
+    }
+    pub fn love(&mut self, at: (usize, usize)) -> Result<(), String> {
+        let k = self.key(at);
+        if !self.loved.remove(&k) {
+            self.loved.insert(k);
+        }
+        let t: String = self.loved.iter().map(|l| format!("{l}\n")).collect();
+        crate::config::write_atomic(&self.place.join("jeux-favoris.txt"), t.as_bytes()).map_err(|e| format!("favoris : {e}"))
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.shelves.iter().enumerate().flat_map(|(i, s)| (0..s.games.len()).map(move |g| (i, g)))
+    }
+    pub fn favorites(&self) -> Vec<(usize, usize)> {
+        let mut l: Vec<_> = if self.loved.is_empty() { vec![] } else { self.all().filter(|a| self.loves(*a)).collect() };
+        l.sort_by_cached_key(|a| sort_key(&self.shelves[a.0].games[a.1].name));
+        l
+    }
+    /// Tous les mots doivent y être, sans se soucier des accents ni de la ponctuation.
+    pub fn search(&self, text: &str) -> Vec<(usize, usize)> {
+        let words: Vec<String> = text.split_whitespace().map(plain).filter(|w| !w.is_empty()).collect();
+        self.all().filter(|(s, g)| { let n = plain(&self.shelves[*s].games[*g].name); words.iter().all(|w| n.contains(w)) }).collect()
+    }
+}
+
+fn plain(t: &str) -> String {
+    t.to_lowercase().chars().filter_map(|c| match c {
+        'é' | 'è' | 'ê' | 'ë' => Some('e'), 'à' | 'â' | 'ä' => Some('a'), 'ô' | 'ö' | 'ō' => Some('o'), 'û' | 'ü' | 'ù' | 'ū' => Some('u'), 'î' | 'ï' => Some('i'), 'ç' => Some('c'),
+        c if c.is_alphanumeric() => Some(c), _ => None,
+    }).collect()
+}
+
+/// Ordre des titres : « The » ne compte pas, et 2 vient avant 10.
+fn sort_key(name: &str) -> String {
+    let n = name.to_lowercase();
+    let n = n.strip_prefix("the ").unwrap_or(&n);
+    let (mut out, mut digits) = (String::new(), String::new());
+    for c in n.chars().chain([' ']) {
+        if c.is_ascii_digit() { digits.push(c); continue }
+        if !digits.is_empty() { out += &format!("{digits:0>6}"); digits.clear() }
+        out.push(c);
+    }
+    out
+}
+
+/// Première lettre pour sauter dans la liste ; `#` pour les chiffres.
+pub fn letter(name: &str) -> char {
+    let n = name.strip_prefix("The ").unwrap_or(name);
+    n.chars().next().map(|c| c.to_ascii_uppercase()).filter(|c| c.is_ascii_uppercase()).unwrap_or('#')
+}
+
+fn walk(dir: &Path, depth: usize, ext: &[&str], out: &mut Vec<Found>) {
+    let Ok(list) = std::fs::read_dir(dir) else { return };
+    for e in list.flatten() {
+        let (p, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+        if name.starts_with('.') || name.contains('\t') {
+            continue;
+        }
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            if depth < 5 { walk(&p, depth + 1, ext, out) }
+        } else if ext.contains(&stem(&name).1.as_str()) {
+            out.push((dir.to_string_lossy().into(), name, p.to_string_lossy().into()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_names_tell_the_console() {
+        for (n, s, l) in [
+            ("Nintendo - Super Nintendo Entertainment System - Hacks", Some("snes"), "Super Nintendo · Hacks"),
+            ("Nintendo - Famicom - Classics", Some("nes"), "Famicom · Classics"), ("Nintendo - Super Famicom", Some("snes"), "Super Famicom"),
+            ("Nintendo - Famicom Disk System", Some("fds"), ""), ("Sega - Master System - Mark III", Some("sms"), "Master System"),
+            ("Sega - Mega Drive - Genesis - Sports", Some("md"), "Mega Drive · Sports"), ("gb", Some("gb"), "Game Boy"), ("gbc", Some("gbc"), "Game Boy Color"),
+            ("Nintendo - Nintendo 64", None, ""), ("Sega - Mega-CD", None, ""), ("BIOS - Game Boy", None, ""), ("SNK - Neo Geo Pocket Color", None, ""), ("Nintendo - GameCube", None, ""),
+        ] {
+            assert_eq!(system_of(n), s, "{n}");
+            if let Some(s) = s.filter(|_| !l.is_empty()) { assert_eq!(label(n, s), l) }
+        }
+    }
+
+    #[test]
+    fn a_folder_becomes_a_shelf() {
+        let dir = std::env::temp_dir().join(format!("multirust-bib-{}", std::process::id()));
+        let mut l = Library { place: dir.clone(), roots: vec!["r".into()], ..Default::default() };
+        let f = |d: &str, n: &str| (d.to_string(), n.to_string(), format!("{d}/{n}"));
+        l.take("r".into(), vec![f("/x/Game Boy", "Tetris 10.zip"), f("/x/Game Boy", "Tetris 2.gb"), f("/x/PSX", "jeu.bin"), f("/x/BIOS - RetroArch/system", "a.sms"), f("/x/divers", "a.zip"), f("/x/Mega Drive", "README.md"), f("/x/Mega Drive", "The Ooze.md")]).unwrap();
+        assert_eq!(l.shelves.iter().map(|s| (s.name.as_str(), s.games.len())).collect::<Vec<_>>(), [("Game Boy", 2), ("Mega Drive", 1)]);
+        assert_eq!((l.shelves[0].games[0].name.as_str(), l.unknown), ("Tetris 2", 1));
+        l.love((0, 1)).unwrap();
+        let l = Library::load(&dir);
+        assert_eq!((l.favorites(), l.search("TETRIS 1"), l.search("rien").len()), (vec![(0, 1)], vec![(0, 1)], 0));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

@@ -8,7 +8,7 @@ pub mod detail;
 pub mod menu;
 pub mod plan;
 pub mod presets;
-mod start;
+pub mod start;
 
 use crate::video::Gpu;
 use egui::{Align2, Color32, CornerRadius, Event, FontFamily, FontId, Pos2, Rect, Ui, Vec2, pos2, vec2};
@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum TextFor { Profile, Search, Setting, Cheat, Code }
+pub enum TextFor { Game, Profile, Search, Setting, Cheat, Code }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum BrowseFor { Game, /// Modification à appliquer au jeu en cours.
@@ -45,12 +45,24 @@ pub enum Action {
     Press(u16, u16),
     /// Lieu à montrer sur la carte ; `None` : celui du joueur.
     Look(Option<u64>),
+    /// Lance un jeu de la bibliothèque, avec des options comme celles d'un frontend.
+    Play(String, Vec<(&'static str, String)>),
+    /// Favori ou non.
+    Love((usize, usize)),
+    /// Choisit un dossier de jeux.
+    AddRoot,
+    DropRoot(usize),
+    Rescan,
+    /// Télécharge les jaquettes, ou arrête.
+    Covers,
+    /// Saute à cette lettre dans la liste.
+    Letter(char),
+    /// Fin des réglages d'un jeu qui ne tourne pas.
+    Untarget,
     /// Rouvre un des derniers jeux ; `false` : l'oublie.
     Recent(usize, bool),
     /// Le même, sans reprendre la partie quittée.
     Fresh(usize),
-    /// Ouvre un des derniers jeux à l'un de ses moments.
-    Relive(usize, u64),
     /// Ferme le jeu et revient à l'accueil.
     Home,
     UndoLoad,
@@ -496,6 +508,24 @@ impl Images {
     }
     pub fn picture(&mut self, ctx: &egui::Context, name: &str, p: &Arc<companion::Picture>) -> egui::TextureHandle {
         self.get(ctx, name, Arc::as_ptr(p) as u64, true, || (p.width, p.height, p.rgba.clone()))
+    }
+    /// Une jaquette.
+    pub fn art(&mut self, ctx: &egui::Context, name: &str, file: &std::path::Path) -> egui::TextureHandle {
+        self.get(ctx, name, 0, false, || image::open(file).map_or((0, 0, vec![]), |i| { let i = i.to_rgba8(); (i.width() as usize, i.height() as usize, i.into_raw()) }))
+    }
+    /// La même réduite à quelques taches, pour le fond.
+    pub fn haze(&mut self, ctx: &egui::Context, name: &str, file: &std::path::Path) -> egui::TextureHandle {
+        self.get(ctx, &format!("flou {name}"), 0, false, || image::open(file).map_or((0, 0, vec![]), |i| {
+            let i = i.to_rgba8();
+            let px = i.as_raw();
+            tiny((i.width() as usize, i.height() as usize), |k| [px[k * 4], px[k * 4 + 1], px[k * 4 + 2]], (12, 8))
+        }))
+    }
+    /// Au-delà de `max` images de cette sorte, ne garde que celles de `keep`.
+    pub fn trim(&mut self, kind: &str, keep: &[String], max: usize) {
+        if self.0.keys().filter(|k| k.starts_with(kind)).count() > max {
+            self.0.retain(|k, _| !k.starts_with(kind) || keep.contains(k));
+        }
     }
     pub fn clear(&mut self) {
         self.0.clear();

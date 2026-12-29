@@ -45,6 +45,8 @@ enum Sub {
     Group(&'static str),
     Family(usize),
     Styles,
+    /// Dossiers de jeux et jaquettes.
+    Library,
     Profiles,
     Frontend,
     /// Réglages trouvés par la recherche.
@@ -120,6 +122,10 @@ pub struct View<'a> {
     pub fast: bool,
     /// Image du jeu et son numéro, pour la couleur du fond.
     pub frame: Option<(&'a emu_core::Frame, u32)>,
+    pub library: &'a crate::library::Library,
+    pub covers: &'a crate::covers::Covers,
+    /// Un jeu tourne ; sinon `game` est seulement celui qu'on règle.
+    pub live: bool,
     /// Où le jeu reste visible, en points.
     pub hole: Option<Rect>,
     /// Un second écran donne le détail de la ligne choisie.
@@ -169,7 +175,7 @@ pub fn blur(ui: &Ui, v: &View, images: &mut Images, last: Option<&std::sync::Arc
 impl Menu {
     /// Image du jeu mis en avant sur l'accueil.
     pub fn picture<'a>(&self, v: &View<'a>) -> Option<&'a std::sync::Arc<companion::Picture>> {
-        v.recents.get(self.start.card).and_then(|r| r.picture.as_ref()).filter(|_| v.game.is_none())
+        v.recents.get(self.start.card()).and_then(|r| r.picture.as_ref()).filter(|_| v.game.is_none())
     }
 }
 
@@ -443,8 +449,13 @@ impl Menu {
     }
     /// Un champ de texte attend le clavier.
     /// Jeu mis en avant sur l'accueil.
-    pub fn chosen(&self) -> usize {
-        self.start.card
+    pub fn home(&mut self) -> &mut super::start::Start {
+        &mut self.start
+    }
+    /// Règle un jeu, son dossier ou sa console sans le lancer.
+    pub fn aim(&mut self, scope: Scope) {
+        self.go(Page::Image);
+        (self.scope, self.picked) = (scope, true);
     }
     pub fn typing(&self) -> bool {
         matches!(self.subs.last(), Some((Sub::Text(_), _)))
@@ -466,8 +477,8 @@ impl Menu {
     }
 
     fn pages(v: &View) -> impl Iterator<Item = (Page, &'static str, &'static str)> {
-        let game = v.game.is_some();
-        PAGES.into_iter().filter(move |p| game || !matches!(p.0, Page::States | Page::Core))
+        let (live, known) = (v.live, v.game.is_some());
+        PAGES.into_iter().filter(move |p| match p.0 { Page::States => live, Page::Core => known, _ => true })
     }
 
     /// Place de la grande image à droite, en points ; `None` sur un écran étroit.
@@ -493,13 +504,18 @@ impl Menu {
             self.scope = if console { Scope::System } else { Scope::Global };
         }
         let look = v.look;
-        if v.game.is_none() && self.page == Page::Game && self.subs.is_empty() {
-            match self.start.show(ui, v.recents, &look, v.helped, key, images, &mut out) {
+        if !v.live && self.page == Page::Game && self.subs.is_empty() {
+            if v.game.is_some() {
+                out.push(Action::Untarget);
+                self.picked = false;
+            }
+            match self.start.show(ui, v, key, images, &mut out) {
                 Some(super::start::Go::Settings) => self.go(Page::Image),
-                Some(super::start::Go::Cocoon) => {
-                    self.go(Page::Game);
-                    self.open(Sub::Frontend, 0);
+                Some(super::start::Go::Games) => {
+                    self.go(Page::General);
+                    self.open(Sub::Library, 0);
                 }
+                Some(super::start::Go::Ask(what)) => self.ask(what, &mut out),
                 None => {}
             }
             return out;
@@ -531,7 +547,7 @@ impl Menu {
         let gap = if area.width() < 640.0 { 5.0 } else { 8.0 };
         let tw = (area.width() + gap) / pages.len() as f32 - gap;
         for (i, (page, ico, name)) in pages.iter().enumerate() {
-            let (ico, name) = if *page == Page::Game && v.game.is_none() { (icon::HOME, "Accueil") } else { (*ico, *name) };
+            let (ico, name) = if *page == Page::Game && !v.live { (icon::HOME, "Accueil") } else { (*ico, *name) };
             let b = Rect::from_min_size(pos2(area.left() + i as f32 * (tw + gap), 66.0), vec2(tw, 58.0));
             if tile(ui, b, &look, Tile { icon: ico, text: name, on: i == at, enabled: true, hold: false }).clicked() {
                 self.go(*page);
@@ -552,6 +568,7 @@ impl Menu {
                 Sub::Family(i) => presets::FAMILIES[*i].name.into(),
                 Sub::Styles => "Styles tout prêts".into(),
                 Sub::Profiles => "Profils".into(),
+                Sub::Library => "Mes jeux".into(),
                 Sub::Frontend => "Cocoon".into(),
                 Sub::Search => format!("« {} »", self.wanted),
                 Sub::Cheats | Sub::Known(_) | Sub::Codes => "Codes de triche".into(),
@@ -595,7 +612,7 @@ impl Menu {
             Some(Key::Back) => {
                 self.armed = None;
                 if !self.back() {
-                    if v.game.is_none() { self.go(Page::Game) } else { out.push(Action::Resume) }
+                    if v.live { out.push(Action::Resume) } else { self.go(Page::Game) }
                 }
             }
             _ => {}
@@ -689,7 +706,7 @@ impl Menu {
         for (k, t) in (0..hints.len()).filter(|i| precise(*i)).map(|i| hints[i]) {
             hint(k, t);
         }
-        hint("B", match (self.subs.is_empty(), v.game.is_some()) { (false, _) => "Retour", (_, true) => "Reprendre", _ => "Accueil" });
+        hint("B", match (self.subs.is_empty(), v.live) { (false, _) => "Retour", (_, true) => "Reprendre", _ => "Accueil" });
         hint("L1 R1", "Rubrique");
         out
     }
@@ -711,6 +728,7 @@ impl Menu {
             Some(Sub::Family(i)) => return self.family(r, v, i, out),
             Some(Sub::Shader) => return self.shader(r, v, out),
             Some(Sub::Profiles) => return self.profiles(r, v, out),
+            Some(Sub::Library) => return self.library_page(r, v, out),
             Some(Sub::Frontend) => return self.frontend(r, v, out),
             Some(Sub::Search) => return self.found(r, v, out),
             Some(Sub::Cheats) => return self.cheats(r, v, out),
@@ -809,6 +827,9 @@ impl Menu {
                 if h.ok {
                     return self.open(Sub::Changed, 0);
                 }
+                if !v.live && r.button(icon::PAD, "Mes jeux", "", &match v.library.count() { 0 => "Aucun".into(), n => n.to_string() }, true).ok {
+                    return self.open(Sub::Library, 0);
+                }
                 if r.button(icon::USER, "Profils", "", v.cfg.profile().unwrap_or("Aucun"), true).ok {
                     return self.open(Sub::Profiles, 0);
                 }
@@ -820,7 +841,7 @@ impl Menu {
             _ => {
                 self.scope_row(r, v);
                 self.front(r, v, out);
-                if self.page == Page::Second && v.game.is_some() {
+                if self.page == Page::Second && v.live {
                     r.title("Ce jeu");
                     if self.confirm(r, icon::TRASH, "Oublier la carte assemblée", true) {
                         out.push(Action::ForgetMap);
@@ -1342,6 +1363,46 @@ impl Menu {
         }
     }
 
+    fn library_page(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        let l = v.library;
+        if r.button(icon::FOLDER, "Ajouter un dossier", "Chaque sous-dossier devient une étagère", "", true).ok {
+            out.push(Action::AddRoot);
+        }
+        let n = l.count();
+        if r.button(icon::RESET, "Chercher les nouveaux jeux", "", &if l.busy() { "En cours…".into() } else { format!("{n} jeux") }, !l.roots.is_empty() && !l.busy()).ok {
+            out.push(Action::Rescan);
+        }
+        let working = v.covers.progress();
+        let value = match working { Some((a, b)) => format!("{a} / {b}"), None => match v.covers.missing(l).len() { 0 if n > 0 => "Complet".into(), x => format!("{x} à trouver") } };
+        if r.button(icon::SCREEN, if working.is_some() { "Arrêter les jaquettes" } else { "Télécharger les jaquettes" }, "Depuis libretro.com ; seuls les titres sont envoyés", &value, n > 0).ok {
+            out.push(Action::Covers);
+        }
+        if !l.roots.is_empty() {
+            r.title("Dossiers choisis");
+            for (i, root) in l.roots.iter().enumerate().take(ROOTS.len()) {
+                let name = crate::library::root_name(root);
+                let armed = self.armed == Some(ROOTS[i]);
+                let h = r.button(icon::FOLDER, crate::library::tail(&name), if armed { "Appuyer encore : le dossier quitte la liste, rien n'est effacé" } else { &name }, if armed { "" } else { "Retirer" }, true);
+                if h.ok {
+                    self.armed = (!armed).then_some(ROOTS[i]);
+                    if armed {
+                        out.push(Action::DropRoot(i));
+                    }
+                }
+            }
+        }
+        if l.unknown > 0 {
+            r.note(&format!("{} dossiers d'archives laissés de côté : leur nom ne dit pas la console, ou elle n'est pas prise en charge.", l.unknown));
+        }
+        r.title("Autrement");
+        if r.button(icon::DISC, "Ouvrir un fichier…", "Un jeu seul, ou un bios à installer", "", true).ok {
+            out.push(super::start::by_hand());
+        }
+        if r.button(icon::GLOBE, "Cocoon", "Pour lancer les jeux depuis Cocoon avec les réglages d'ici", "", true).ok {
+            self.open(Sub::Frontend, 0);
+        }
+    }
+
     fn profiles(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
         r.note("Un profil garde un ensemble complet de réglages. Un frontend comme Cocoon peut lancer un jeu avec le profil de son choix.");
         let now = v.cfg.profile();
@@ -1425,6 +1486,7 @@ impl Menu {
 
     fn field(&mut self, what: TextFor) -> &mut String {
         match what {
+            TextFor::Game => &mut self.start.find,
             TextFor::Profile => &mut self.profile_name,
             TextFor::Search => &mut self.search,
             TextFor::Setting => &mut self.wanted,
@@ -1440,6 +1502,11 @@ impl Menu {
             self.code.clear();
             return some.then(|| Action::Cheat(cheats::Do::Write(text)));
         }
+        if what == TextFor::Game {
+            self.start.found(text.trim().into());
+            self.go(Page::Game);
+            return None;
+        }
         *self.field(what) = text;
         match what {
             TextFor::Search if some => self.open(Sub::Found, 0),
@@ -1452,6 +1519,7 @@ impl Menu {
 
     fn text(&mut self, r: &mut Rows, what: TextFor, out: &mut Vec<Action>) {
         let hint = match what {
+            TextFor::Game => "zelda, sonic, mario…",
             TextFor::Profile => "Nom du profil",
             TextFor::Search => "crt, lcd, scanline…",
             TextFor::Code => "lives, energy, money…",
@@ -1710,6 +1778,8 @@ fn changed(list: &[&'static SettingDef], s: &Settings) -> String {
         n => format!("{n} modifiés"),
     }
 }
+
+const ROOTS: [&str; 8] = ["dossier 1", "dossier 2", "dossier 3", "dossier 4", "dossier 5", "dossier 6", "dossier 7", "dossier 8"];
 
 /// Une confirmation par emplacement.
 const ERASE: [&str; 10] = ["e0", "e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8", "e9"];

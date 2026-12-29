@@ -39,7 +39,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
     static { System.loadLibrary("multirust"); }
 
     private static final char SEP = '\u001f';
-    private static final int PICK = 1;
+    private static final int PICK = 1, TREE = 2;
     /** Même ordre que dans `android.rs`. */
     private static final int[] AXES = {
         MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ,
@@ -296,6 +296,9 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         runOnUiThread(() -> {
             switch (command) {
                 case "pick": pick(arg); break;
+                case "tree": tree(); break;
+                case "scan": new Thread(() -> scan(arg.split(String.valueOf(SEP), 2))).start(); break;
+                case "open": openFor(arg); break;
                 case "text": write(arg); break;
                 case "second": wantBelow = arg.equals("1"); updateBelow(); break;
                 case "copy":
@@ -365,7 +368,91 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         }
     }
 
+    // --- Bibliothèque ---
+
+    private void tree() {
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), TREE);
+        } catch (android.content.ActivityNotFoundException e) {
+            send("error", "Aucun sélecteur de dossiers sur cet appareil");
+        }
+    }
+
+    /** Liste les jeux d'un dossier et de ses sous-dossiers : dossier, nom et adresse de chacun. */
+    private void scan(String[] a) {
+        Uri root = Uri.parse(a[0]);
+        java.util.Set<String> wanted = new java.util.HashSet<>(java.util.Arrays.asList(a[1].split(",")));
+        StringBuilder m = new StringBuilder("library").append(SEP).append(a[0]);
+        java.util.ArrayDeque<String[]> todo = new java.util.ArrayDeque<>();
+        try {
+            todo.add(new String[] { android.provider.DocumentsContract.getTreeDocumentId(root), "", "0" });
+            while (!todo.isEmpty()) {
+                String[] d = todo.poll();
+                int depth = Integer.parseInt(d[2]);
+                Uri list = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(root, d[0]);
+                try (Cursor c = getContentResolver().query(list, new String[] { "document_id", "_display_name", "mime_type" }, null, null, null)) {
+                    while (c != null && c.moveToNext()) {
+                        String id = c.getString(0), name = c.getString(1);
+                        if (name == null || name.startsWith(".") || name.indexOf('\t') >= 0) continue;
+                        if (android.provider.DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2))) {
+                            if (depth < 5) todo.add(new String[] { id, d[1] + "/" + name, "" + (depth + 1) });
+                            continue;
+                        }
+                        if (!wanted.contains(name.substring(name.lastIndexOf('.') + 1).toLowerCase(java.util.Locale.ROOT))) continue;
+                        Uri file = android.provider.DocumentsContract.buildDocumentUriUsingTree(root, id);
+                        String dir = folderOf(file);
+                        // Le même dossier que celui donné par un frontend : les réglages suivent.
+                        m.append(SEP).append(dir.isEmpty() ? d[1] : dir).append(SEP).append(name).append(SEP).append(file);
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            send("error", "Dossier illisible : " + e.getMessage());
+        }
+        send(m.toString());
+    }
+
+    /** Ouvre un jeu de la bibliothèque : adresse, puis options par paires, rendues telles quelles. */
+    private void openFor(String arg) {
+        int cut = arg.indexOf(SEP);
+        String source = cut < 0 ? arg : arg.substring(0, cut), options = cut < 0 ? "" : arg.substring(cut);
+        new Thread(() -> {
+            try {
+                send("launch" + options + SEP + "rom" + SEP + open(source, "rom"));
+            } catch (Exception e) {
+                send("error", "Jeu illisible : " + Uri.decode(Uri.parse(source).getLastPathSegment()));
+            }
+        }).start();
+    }
+
+    /** Appelée par Rust hors du fil principal. */
+    public boolean fetch(String url, String file) {
+        try {
+            javax.net.ssl.HttpsURLConnection c = (javax.net.ssl.HttpsURLConnection) new java.net.URL(url).openConnection();
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", "MultiRust");
+            try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(file)) {
+                byte[] b = new byte[1 << 16];
+                for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
+            } finally {
+                c.disconnect();
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request == TREE) {
+            Uri root = result == RESULT_OK && data != null ? data.getData() : null;
+            if (root == null) return;
+            // L'accès doit survivre au redémarrage.
+            getContentResolver().takePersistableUriPermission(root, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send("tree", root.toString());
+            return;
+        }
         if (request != PICK) return;
         Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
         if (uri == null) {

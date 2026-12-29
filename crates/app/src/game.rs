@@ -64,6 +64,12 @@ fn open_rom(path: &Path, forced: Option<&str>) -> Result<(&'static System, Vec<u
     Ok((sys, read(&mut f)?, name.clone()))
 }
 
+/// Console et nom d'un jeu, sans le lancer.
+pub fn identify(path: &Path, forced: Option<&str>) -> Result<(&'static System, String), String> {
+    let (s, ..) = open_rom(path, forced)?;
+    Ok((s, path.file_stem().unwrap_or_default().to_string_lossy().into_owned()))
+}
+
 /// Range un fichier de bios ouvert comme un jeu. Rend le nom de la console servie.
 /// Fichier de modification : celui du lancement, sinon celui qui porte le nom du jeu à côté de lui.
 fn find_patch(rom: &Path, asked: Option<&Path>) -> Result<Option<(PathBuf, Vec<u8>)>, String> {

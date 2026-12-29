@@ -125,7 +125,11 @@ pub struct View<'a> {
     pub favorites: &'a [String],
     pub presets: &'a presets::Presets,
     /// Sans jeu : le rang et le nom de celui mis en avant sur l'accueil.
-    pub next: Option<(usize, &'a crate::recents::Recent)>,
+    pub next: Option<&'a crate::recents::Recent>,
+    /// Sa jaquette, son étagère, puis les lettres de la liste et celle où l'on est.
+    pub cover: Option<std::path::PathBuf>,
+    pub shelf: &'a str,
+    pub letters: (Vec<char>, char),
 }
 
 fn rgb(c: [u8; 3]) -> Color32 {
@@ -2043,35 +2047,90 @@ fn spaced(n: u64) -> String {
 /// Aucun jeu ne tourne : les moments de celui choisi sur l'accueil.
 fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Action>) {
     let look = &v.look;
-    let blur = v.next.and_then(|n| n.1.picture.as_ref()).map(|img| super::blurred(images, ui.ctx(), img));
+    let art = v.cover.as_ref().zip(v.next).map(|(f, g)| {
+        let name = format!("{}/{}", g.system.map_or("", |s| s.0), g.name);
+        (images.art(ui.ctx(), &format!("jaquette {name}"), f), images.haze(ui.ctx(), &name, f))
+    });
+    images.trim("jaquette ", &[], 24);
+    images.trim("flou ", &[], 40);
+    let blur = v.next.and_then(|n| n.picture.as_ref()).map(|img| super::blurred(images, ui.ctx(), img)).or(art.as_ref().map(|a| a.1.clone()));
     super::backdrop(ui.painter(), r, None, look, blur.as_ref());
+    let r = letters(ui, r, v, out);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(16.0)).id_salt("ensuite"));
-    scroll().id_salt("ensuite").show(&mut child, |ui| {
+    scroll().id_salt(("ensuite", v.next.map(|n| &n.name))).show(&mut child, |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
-        let Some((rank, game)) = v.next else {
+        let Some(game) = v.next else {
             head(ui, look, "Le compagnon");
             note(ui, look, "Pendant le jeu, cet écran montre ce que l'autre ne montre pas.");
             return promise(ui, look);
         };
-        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
-        label(ui.painter(), q.left_center(), Align2::LEFT_CENTER, &super::start::clean(&game.name), title(22.0), look.text, q.width());
+        let high = if art.is_some() { 190.0 } else { 58.0 };
+        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::hover());
+        let mut x = q.left();
+        if let Some((t, _)) = &art {
+            let k = (high / t.resolution_vec2().y).min(q.width() * 0.44 / t.resolution_vec2().x);
+            let b = Rect::from_min_size(q.min, t.resolution_vec2() * k);
+            ui.painter().rect_filled(b.translate(vec2(0.0, 4.0)), 12.0, Color32::from_black_alpha(90));
+            super::picture_rounded(ui.painter(), t, b, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), 12);
+            x = b.right() + 18.0;
+        }
+        label(ui.painter(), pos2(x, q.top() + 10.0), Align2::LEFT_CENTER, v.shelf, bold(14.0), look.accent, q.right() - x);
+        let mut job = egui::text::LayoutJob::simple(super::start::clean(&game.name), title(if art.is_some() { 24.0 } else { 22.0 }), look.text, q.right() - x);
+        job.wrap.max_rows = if art.is_some() { 4 } else { 1 };
+        let g = ui.painter().layout_job(job);
+        ui.painter().galley(pos2(x, q.top() + 24.0), g, look.text);
         super::detail::row(ui, look, &[
             ("Temps de jeu".into(), if game.played < 60 { "—".into() } else { super::span(game.played) }, false),
-            ("Dernière partie".into(), game.age.map_or("—".into(), super::ago), false),
+            ("Dernière partie".into(), game.age.map_or("Jamais".into(), super::ago), false),
             ("Moments gardés".into(), v.moments.len().to_string(), false),
         ]);
-        if v.moments.is_empty() {
-            note(ui, look, "Pendant le jeu, des moments seront gardés tout seuls : ils apparaîtront ici, pour repartir de l'un d'eux.");
-            return promise(ui, look);
+        if !v.moments.is_empty() {
+            head(ui, look, "Repartir d'un moment");
         }
-        head(ui, look, "Repartir d'un moment");
         let cols = if ui.available_width() > 460.0 { 3 } else { 2 };
         let mut asked = vec![];
         for row in v.moments.iter().rev().collect::<Vec<_>>().chunks(cols) {
             moment_row(ui, v, images, &mut asked, row, cols);
         }
-        out.extend(asked.into_iter().filter_map(|a| if let Action::Moment(id) = a { Some(Action::Relive(rank, id)) } else { None }));
+        out.extend(asked.into_iter().filter_map(|a| if let Action::Moment(id) = a { Some(Action::Play(game.path.to_string_lossy().into(), vec![("moment", id.to_string())])) } else { None }));
+        // Ce qui changera au lancement, d'ici ou d'un frontend.
+        head(ui, look, "Réglages propres");
+        let own = |n: Option<usize>| match n { None => "—".into(), Some(0) => "Aucun".into(), Some(n) => format!("{n} réglage{}", if n > 1 { "s" } else { "" }) };
+        super::detail::row(ui, look, &[
+            ("De ce jeu".into(), own(game.own[0]), game.own[0].is_some_and(|n| n > 0)),
+            ("De son dossier".into(), own(game.own[1]), game.own[1].is_some_and(|n| n > 0)),
+            ("De sa console".into(), own(game.own[2]), game.own[2].is_some_and(|n| n > 0)),
+        ]);
+        if v.moments.is_empty() {
+            note(ui, look, "Les moments gardés pendant la partie apparaîtront ici, pour repartir de l'un d'eux.");
+        }
     });
+}
+
+/// Barre de lettres sous le pouce : on y glisse le doigt pour sauter dans la liste.
+fn letters(ui: &mut Ui, r: Rect, v: &View, out: &mut Vec<Action>) -> Rect {
+    let (list, now) = &v.letters;
+    if list.len() < 3 {
+        return r;
+    }
+    let bar = Rect::from_min_max(pos2(r.left() + 12.0, r.bottom() - 58.0), pos2(r.right() - 12.0, r.bottom() - 10.0));
+    let resp = ui.interact(bar, egui::Id::unique("lettres"), Sense::click_and_drag());
+    let (p, w) = (ui.painter(), bar.width() / list.len() as f32);
+    p.rect_filled(bar, 14.0, v.look.card);
+    for (i, c) in list.iter().enumerate() {
+        let b = Rect::from_min_size(bar.min + vec2(i as f32 * w, 0.0), vec2(w, bar.height()));
+        if c == now {
+            p.rect_filled(b.shrink2(vec2(0.0, 5.0)), 10.0, v.look.accent);
+        }
+        p.text(b.center(), Align2::CENTER_CENTER, c, bold(15.0), if c == now { v.look.over(v.look.accent) } else { v.look.text });
+    }
+    if let Some(at) = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.clicked()) {
+        let c = list[(((at.x - bar.left()) / w).max(0.0) as usize).min(list.len() - 1)];
+        if c != *now {
+            out.push(Action::Letter(c));
+        }
+    }
+    Rect::from_min_max(r.min, pos2(r.right(), bar.top() + 4.0))
 }
 
 /// Ce que cet écran apportera une fois le jeu lancé.

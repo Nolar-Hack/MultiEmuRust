@@ -59,7 +59,7 @@ pub fn show(ui: &mut Ui, f: &Focus, v: &View, last: Option<&std::sync::Arc<compa
                 let cards: Vec<_> = f.inside.iter().map(|d| (d.label.to_string(), spell(d, v.now), v.now.0.get(d.key).is_some_and(|x| *x != d.default()))).collect();
                 row(ui, &look, &cards);
             }
-            _ if f.page == Page::Game && v.game.is_some() => row(ui, &look, &[
+            _ if f.page == Page::Game && v.live => row(ui, &look, &[
                 ("Temps de jeu".into(), span(v.played.unwrap_or(0)), false),
                 ("Dernier état gardé".into(), v.slots.iter().flatten().map(|s| s.age()).min().map_or("Aucun".into(), ago), false),
                 ("Codes de triche".into(), match v.cheats.map_or(0, |c| c.active()) { 0 => "Aucun".into(), 1 => "1 actif".into(), n => format!("{n} actifs") }, false),
