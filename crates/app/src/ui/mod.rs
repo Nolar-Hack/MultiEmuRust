@@ -30,6 +30,8 @@ pub enum Action {
     Erase(u32),
     Slot(u32),
     LoadBackup,
+    /// Rouvre un des derniers jeux ; `false` : l'oublie.
+    Recent(usize, bool),
     UndoLoad,
     UndoSave,
     Set(crate::config::Scope, String, Option<emu_core::Value>),

@@ -85,6 +85,7 @@ sinon les données vont dans le dossier de l'utilisateur. Sur Android :
 - `config.toml` : réglages pour tous les jeux ; ceux d'une console ou d'un jeu les remplacent
 - `profiles/` : profils enregistrés
 - `saves/`, `states/` : sauvegardes des jeux et états, dont `secours`, refait toutes les cinq minutes
+- `derniers-jeux.txt` : jeux proposés au démarrage
 - `cheats/`, `maps/`, `temps/` : codes de triche, cartes dessinées et temps de jeu
 - `shaders/` : contenu de [slang-shaders](https://github.com/libretro/slang-shaders)
 - `plantage.txt` : détails du dernier plantage, à joindre si on signale un problème

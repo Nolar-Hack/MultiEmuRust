@@ -108,6 +108,7 @@ pub struct View<'a> {
     pub backup: Option<&'a Slot>,
     /// Temps passé sur ce jeu, en secondes.
     pub played: Option<u64>,
+    pub recents: &'a [std::path::PathBuf],
     pub launch: &'a crate::launch::Launch,
     pub fast: bool,
 }
@@ -914,6 +915,19 @@ impl Menu {
         }
         if on && r.button(icon::PLUS, "Appliquer une traduction ou un patch…", "", "", true).ok {
             out.push(Action::Browse(&["ips", "ups", "bps"], BrowseFor::Patch));
+        }
+        if !on && !v.recents.is_empty() {
+            r.title("Derniers jeux");
+            for (i, p) in v.recents.iter().enumerate() {
+                let text = |t: Option<&std::ffi::OsStr>| t.unwrap_or_default().to_string_lossy().into_owned();
+                let h = r.button(icon::PLAY, &text(p.file_stem()), &text(p.parent().and_then(|d| d.file_name())), "", true);
+                if h.focused {
+                    r.hints.push(("X", "Retirer"));
+                }
+                if h.ok || h.reset {
+                    out.push(Action::Recent(i, h.ok));
+                }
+            }
         }
         if !on && !cfg!(target_os = "android") {
             r.note("Vous pouvez aussi déposer un jeu sur la fenêtre.");

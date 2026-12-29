@@ -110,6 +110,8 @@ pub struct App {
     repeat: Option<Repeat>,
     dash: Dash,
     favorites: Vec<String>,
+    /// Derniers jeux ouverts, le plus récent d'abord.
+    recents: Vec<std::path::PathBuf>,
     /// Images de chaque écran.
     images: [Images; 2],
     /// Le bouton Rembobiner du compagnon est tenu.
@@ -168,8 +170,9 @@ impl App {
     pub fn new(args: Args, dirs: Dirs, cfg: Config) -> Self {
         let now = Instant::now();
         let favorites = std::fs::read_to_string(dirs.sub("shaders-favoris.txt")).unwrap_or_default().lines().map(String::from).collect();
+        let recents = std::fs::read_to_string(dirs.sub("derniers-jeux.txt")).unwrap_or_default().lines().map(std::path::PathBuf::from).filter(|p| p.is_file()).collect();
         Self {
-            settings: cfg.effective(), args, dirs, cfg, game: None, screen: None, blocked: HashSet::new(), inputs: Inputs::new(),
+            recents, settings: cfg.effective(), args, dirs, cfg, game: None, screen: None, blocked: HashSet::new(), inputs: Inputs::new(),
             touch: Touch::default(), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu: Menu::new(),
             menu_open: true, slide: 0.0, repeat: None, dash: Dash::default(), favorites, images: Default::default(),
             rewinding: false, last_map: now, backup_at: 0, fingers: HashSet::new(), paused: false, focused: true, message: None, clock: now,
@@ -219,6 +222,13 @@ impl App {
         }
     }
 
+    fn keep_recents(&mut self) {
+        let text: String = self.recents.iter().map(|p| format!("{}\n", p.display())).collect();
+        if let Err(e) = crate::config::write_atomic(&self.dirs.sub("derniers-jeux.txt"), text.as_bytes()) {
+            crate::log(&format!("derniers jeux : {e}"));
+        }
+    }
+
     /// Un autre jeu, ouvert à la main : le profil en cours reste actif.
     fn open_file(&mut self, path: &Path) {
         if let Some(system) = crate::game::install_firmware(path, &self.dirs.sub("bios")) {
@@ -254,6 +264,12 @@ impl App {
                     (Some(p), _) => self.tell(format!("Modification appliquée : {p}")),
                     (_, 0) => {}
                     (_, n) => self.tell(format!("Codes de triche actifs : {n}")),
+                }
+                if let Some(p) = launch.rom.as_ref().and_then(|p| std::path::absolute(p).ok()) {
+                    self.recents.retain(|r| *r != p);
+                    self.recents.insert(0, p);
+                    self.recents.truncate(8);
+                    self.keep_recents();
                 }
                 self.launch = launch;
                 self.dash.reset();
@@ -494,6 +510,18 @@ impl App {
                         self.show_menu(false);
                     }
                     Err(e) => self.say(e),
+                }
+            }
+            Action::Recent(i, open) => {
+                if i >= self.recents.len() {
+                    return;
+                }
+                if open {
+                    let p = self.recents[i].clone();
+                    self.open_file(&p);
+                } else {
+                    self.recents.remove(i);
+                    self.keep_recents();
                 }
             }
             Action::LoadBackup | Action::UndoLoad | Action::UndoSave => {
@@ -1127,7 +1155,7 @@ impl App {
                 actions.extend(menu.show(ui, &menu::View {
                     cfg: &self.cfg, now: s, look, game: g, core_defs: game.map_or(&[], |g| g.system.info.settings),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
-                    shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), undo: game.map_or((false, None), |g| g.can_undo()), backup: game.and_then(|g| g.backup.as_ref()), launch: &self.launch, fast: self.fast,
+                    shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: &self.recents, undo: game.map_or((false, None), |g| g.can_undo()), backup: game.and_then(|g| g.backup.as_ref()), launch: &self.launch, fast: self.fast,
                 }, &mut images, slide));
             }
             if let Some((text, since, error)) = &self.message {
