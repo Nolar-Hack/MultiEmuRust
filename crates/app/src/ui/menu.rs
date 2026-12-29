@@ -124,6 +124,8 @@ pub struct View<'a> {
     pub frame: Option<(&'a emu_core::Frame, u32)>,
     pub library: &'a crate::library::Library,
     pub covers: &'a crate::covers::Covers,
+    /// Dernier jeu joué de chaque étagère : son rang et ce qu'on en sait.
+    pub lasts: &'a [Option<(usize, crate::recents::Recent)>],
     /// Un jeu tourne ; sinon `game` est seulement celui qu'on règle.
     pub live: bool,
     /// Où le jeu reste visible, en points.

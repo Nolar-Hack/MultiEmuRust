@@ -255,6 +255,17 @@ impl Library {
         self.shelves.iter().find_map(|s| Some((s, s.games.iter().find(|g| g.name == name)?)))
     }
 
+    /// Dernier jeu joué de chaque étagère, d'après les temps de jeu.
+    pub fn lasts(&self, times: &Path) -> Vec<Option<usize>> {
+        self.shelves.iter().map(|s| {
+            let mut played: Vec<_> = std::fs::read_dir(times.join(s.system)).into_iter().flatten().flatten()
+                .filter(|f| f.path().extension().is_some_and(|e| e == "txt"))
+                .filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path().file_stem()?.to_string_lossy().into_owned()))).collect();
+            played.sort_by(|a, b| b.0.cmp(&a.0));
+            played.iter().find_map(|(_, n)| s.games.iter().position(|g| g.name == *n))
+        }).collect()
+    }
+
     /// Où trouver un jeu déjà joué : Android efface parfois la copie, l'original reste.
     pub fn source(&self, path: &Path) -> Option<String> {
         if path.is_file() {
@@ -362,6 +373,10 @@ mod tests {
         assert_eq!((l.shelves[0].games[0].name.as_str(), l.unknown), ("Tetris 2", 1));
         l.love((0, 1)).unwrap();
         let l = Library::load(&dir);
+        std::fs::create_dir_all(dir.join("temps/gb")).unwrap();
+        std::fs::write(dir.join("temps/gb/Tetris 10.txt"), "60").unwrap();
+        std::fs::write(dir.join("temps/gb/Ailleurs.txt"), "60").unwrap();
+        assert_eq!(l.lasts(&dir.join("temps")), [Some(1), None]);
         assert_eq!(l.source(Path::new("/cache/Tetris 2.zip")).as_deref(), Some("/x/Game Boy/Tetris 2.gb"));
         assert_eq!(l.source(Path::new("/cache/Absent.zip")), None);
         assert_eq!((l.favorites(), l.search("TETRIS 1"), l.search("rien").len()), (vec![(0, 1)], vec![(0, 1)], 0));

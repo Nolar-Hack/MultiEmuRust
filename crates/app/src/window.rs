@@ -124,6 +124,8 @@ pub struct App {
     recents: Vec<std::path::PathBuf>,
     /// Les mêmes, avec leur image, pour l'accueil. `None` : à relire.
     shown: Option<Vec<crate::recents::Recent>>,
+    /// Dernier jeu de chaque étagère, relu en même temps.
+    lasts: Vec<Option<(usize, crate::recents::Recent)>>,
     /// Moments du jeu mis en avant sur l'accueil.
     library: crate::library::Library,
     covers: crate::covers::Covers,
@@ -193,7 +195,7 @@ impl App {
         let library = crate::library::Library::load(&dirs.root);
         let recents = std::fs::read_to_string(dirs.sub("derniers-jeux.txt")).unwrap_or_default().lines().map(std::path::PathBuf::from).filter(|p| library.source(p).is_some()).collect();
         Self {
-            library, covers: crate::covers::Covers::load(&dirs.root), target: None, picked: None,
+            lasts: vec![], library, covers: crate::covers::Covers::load(&dirs.root), target: None, picked: None,
             recents, shown: None, past: None, settings: cfg.effective(), args, dirs, cfg, game: None, screen: None, blocked: HashSet::new(), inputs: Inputs::new(),
             touch: Touch::default(), pressed: (0, 0, now), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu: Menu::new(),
             menu_open: true, slide: 0.0, whole: (16, 9), repeat: None, dash: Dash::default(), favorites, images: Default::default(),
@@ -689,7 +691,7 @@ impl App {
             Action::AddRoot => self.add_root(),
             Action::DropRoot(i) => {
                 let r = self.library.remove(i);
-                self.picked = None;
+                (self.picked, self.shown) = (None, None);
                 self.check(r);
             }
             Action::Rescan => self.library.scan(),
@@ -1297,6 +1299,10 @@ impl App {
     ) -> (Vec<Action>, ui::Drawn, Vec<wgpu::CommandBuffer>) {
         let mut keep = |r: Result<(), String>| errors.extend(r.err());
         if self.game.is_none() && role.main && self.shown.is_none() {
+            self.lasts = self.library.lasts(&self.dirs.sub("temps")).into_iter().zip(&self.library.shelves).map(|(i, s)| {
+                let g = &s.games[i?];
+                Some((i?, crate::recents::known(&g.source, &g.name, s.system, Path::new(&s.dir), &self.dirs, &self.settings)))
+            }).collect();
             self.shown = Some(self.recents.iter().map(|p| {
                 let r = crate::recents::look(p, &self.dirs, &self.settings);
                 // Pas encore de partie : la bibliothèque connaît peut-être sa console.
@@ -1404,7 +1410,7 @@ impl App {
             }
             let g = game.map(|g| (g.name.as_str(), g.system.info.name, g.system.info.id)).or(target.map(|t| (t.0.as_str(), t.1.info.name, t.1.info.id)));
             let view = menu::View {
-                cfg: &self.cfg, now: s, look, game: g, core_defs: game.map(|g| g.system).or(target.map(|t| t.1)).map_or(&[], |s| s.info.settings), library: &self.library, covers: &self.covers, live: game.is_some(),
+                cfg: &self.cfg, now: s, look, game: g, core_defs: game.map(|g| g.system).or(target.map(|t| t.1)).map_or(&[], |s| s.info.settings), library: &self.library, covers: &self.covers, lasts: &self.lasts, live: game.is_some(),
                 slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
                 shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: self.shown.as_deref().unwrap_or(&[]), undo: game.map_or((false, None), |g| g.can_undo()), backups: game.map(|g| &g.backups), launch: &self.launch, fast: self.fast,
                 frame: game.map(|g| (&g.frame, g.tick)), hole, helped: role.helped,
