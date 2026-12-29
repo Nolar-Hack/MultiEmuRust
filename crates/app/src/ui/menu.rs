@@ -1369,7 +1369,7 @@ impl Menu {
             out.push(Action::AddRoot);
         }
         let n = l.count();
-        if r.button(icon::RESET, "Chercher les nouveaux jeux", "", &if l.busy() { "En cours…".into() } else { format!("{n} jeux") }, !l.roots.is_empty() && !l.busy()).ok {
+        if r.button(icon::RESET, "Chercher les nouveaux jeux", "", &if l.busy() { "En cours…".into() } else { format!("{n} jeu{}", if n > 1 { "x" } else { "" }) }, !l.roots.is_empty() && !l.busy()).ok {
             out.push(Action::Rescan);
         }
         let working = v.covers.progress();

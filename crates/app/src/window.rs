@@ -129,8 +129,8 @@ pub struct App {
     covers: crate::covers::Covers,
     /// Jeu qu'on règle sans le lancer : son titre et sa console.
     target: Option<(String, &'static emu_core::System)>,
-    /// Jeu montré en bas : source, depuis quand, puis ce qu'on en sait.
-    picked: Option<(String, Instant, Option<crate::recents::Recent>)>,
+    /// Jeu montré en bas : source, et ce qu'on en sait.
+    picked: Option<(String, crate::recents::Recent)>,
     past: Option<(std::path::PathBuf, crate::moments::Moments)>,
     /// Images de chaque écran.
     images: [Images; 2],
@@ -321,7 +321,7 @@ impl App {
         (self.picked, self.shown) = (None, None);
         match r {
             Ok(0) => self.say("Aucun jeu reconnu dans ce dossier"),
-            Ok(n) => self.tell(format!("{n} jeux dans la bibliothèque")),
+            Ok(n) => self.tell(format!("{n} jeu{} dans la bibliothèque", if n > 1 { "x" } else { "" })),
             Err(e) => self.say(e),
         }
     }
@@ -333,7 +333,7 @@ impl App {
         }
         self.close_game();
         self.save_settings();
-        self.target = None;
+        (self.target, self.picked) = (None, None);
         let opened = guard(|| Game::open(&launch, &self.dirs, &mut self.cfg)).and_then(|r| r);
         match opened {
             Ok(mut g) => {
@@ -697,7 +697,7 @@ impl App {
             },
             Action::Letter(c) => self.menu.home().jump(&self.library, c),
             Action::Untarget => if self.target.take().is_some() {
-                self.shown = None;
+                (self.shown, self.picked) = (None, None);
                 let r = self.cfg.leave();
                 self.check(r);
                 self.apply();
@@ -1354,21 +1354,19 @@ impl App {
         let mut images = std::mem::take(&mut self.images[if role.main { 0 } else { 1 }]);
         menu.presets.sync(&shader_dir);
         let muted = s.bool("audio.mute");
-        // Le jeu mis en avant en haut, décrit en bas. On attend que le curseur se pose.
+        // Le jeu mis en avant en haut, décrit en bas.
         let seen = self.shown.as_deref().unwrap_or(&[]);
-        let choice = menu.home().choice(&self.library, seen).filter(|_| game.is_none() && role.dash.is_some());
+        let choice = menu.home().choice(&self.library, seen).filter(|_| game.is_none());
         match &choice {
             Some(c) if c.rank.is_none() => {
                 if self.picked.as_ref().is_none_or(|p| p.0 != c.source) {
-                    self.picked = Some((c.source.into(), Instant::now(), None));
-                }
-                if let Some(p) = &mut self.picked && p.2.is_none() && p.1.elapsed() > Duration::from_millis(90) {
-                    p.2 = Some(crate::recents::known(c.source, c.name, c.system, Path::new(c.dir), &self.dirs, s));
+                    self.picked = Some((c.source.into(), crate::recents::known(c.source, c.name, c.system, Path::new(c.dir), &self.dirs, s)));
                 }
             }
-            _ => self.picked = None,
+            Some(_) => self.picked = None,
+            None => {}
         }
-        let next = choice.as_ref().and_then(|c| match c.rank { Some(i) => seen.get(i), None => self.picked.as_ref()?.2.as_ref() });
+        let next = choice.as_ref().and_then(|c| match c.rank { Some(i) => seen.get(i), None => self.picked.as_ref().map(|p| &p.1) });
         match next {
             Some(r) => if self.past.as_ref().is_none_or(|p| p.0 != r.dir) {
                 self.past = Some((r.dir.clone(), crate::moments::Moments::load(r.dir.clone())));

@@ -425,9 +425,11 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         }).start();
     }
 
-    /** Appelée par Rust hors du fil principal. */
-    public boolean fetch(String url, String file) {
+    /** Appelée par Rust hors du fil principal : rend le fichier reçu, ou « ! » et la raison. */
+    public String fetch(String url) {
+        File file = null;
         try {
+            file = File.createTempFile("reseau", null, getCacheDir());
             javax.net.ssl.HttpsURLConnection c = (javax.net.ssl.HttpsURLConnection) new java.net.URL(url).openConnection();
             c.setConnectTimeout(15000);
             c.setReadTimeout(30000);
@@ -438,9 +440,10 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
             } finally {
                 c.disconnect();
             }
-            return true;
+            return file.getPath();
         } catch (Exception e) {
-            return false;
+            if (file != null) file.delete();
+            return "!" + (e instanceof java.io.FileNotFoundException ? "image absente du serveur" : e instanceof java.net.UnknownHostException ? "pas de réseau. Vérifiez le Wi-Fi, et l'accès au réseau de MultiRust dans les paramètres d'Android" : "pas de réponse du serveur (" + e.getMessage() + ")");
         }
     }
 
