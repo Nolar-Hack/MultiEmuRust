@@ -90,6 +90,8 @@ pub enum Action {
     /// Android : saisie dans une boîte du système, avec son clavier.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     AskText(TextFor, String),
+    /// Revient de quelques secondes d'un coup.
+    Back(u32),
 }
 
 pub mod icon {

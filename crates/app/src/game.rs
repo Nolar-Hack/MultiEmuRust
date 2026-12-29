@@ -6,7 +6,6 @@ use crate::launch::Launch;
 use crate::picture::Picture;
 use companion::Guide;
 use emu_core::{Core, Frame, Input, Media, Settings, System};
-use std::collections::VecDeque;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -135,8 +134,7 @@ pub struct Game {
     save_dirty: bool,
     save_path: PathBuf,
     state_dir: PathBuf,
-    rewind: VecDeque<Vec<u8>>,
-    rewind_bytes: usize,
+    past: crate::past::Past,
     /// Images émulées depuis l'ouverture.
     pub tick: u32,
     pub slots: Vec<Option<Slot>>,
@@ -234,7 +232,7 @@ impl Game {
         let played_path = dirs.sub("temps").join(id).join(format!("{name}.txt"));
         let played = std::fs::read_to_string(&played_path).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0) as f64;
         let mut game = Self {
-            keys: crate::keys::Keys::load(dirs.sub("maps").join(id).join(format!("{name}.touches.txt")), system.info.buttons),
+            keys: crate::keys::Keys::load(dirs.sub("maps").join(id).join(format!("{name}.touches.txt"))),
             pins: crate::pins::Pins::load(dirs.sub("maps").join(id).join(format!("{name}.reperes.txt"))),
             played, played_path,
             shake: [false; 2], before_load: None, before_save: None, backups: [None, None, None], backed: false, guess: s.bool("map.guess"), cheats, patched, title, guide, map_path, slots: vec![],
@@ -243,7 +241,7 @@ impl Game {
             moments: crate::moments::Moments::load(place("dir.states", "states").join(id).join(format!("{name}.moments"))),
             journal: crate::journal::Journal::load(dirs.sub("temps").join(id).join(format!("{name}.journal"))), active: false, resumed: false,
             state_dir: place("dir.states", "states").join(id), screenshot_dir: place("dir.screenshots", "screenshots"), name,
-            rewind: VecDeque::new(), rewind_bytes: 0, tick: 0, ignored,
+            past: Default::default(), tick: 0, ignored,
         };
         game.slots = (0..10).map(|n| game.look(&n.to_string())).collect();
         game.backups = BACKUPS.map(|n| game.look(n));
@@ -272,13 +270,14 @@ impl Game {
             self.guide.drive(self.core.as_ref(), &mut input.pads[0]);
         }
         let input = &input;
+        // Des points plus ou moins serrés ne se mélangent pas : les durées seraient fausses.
+        let step = set.int("emu.rewind_step");
+        if std::mem::replace(&mut self.past.step, step) != step {
+            self.past.clear();
+            self.past.step = step;
+        }
         if record && self.tick % set.int("emu.rewind_step").max(1) as u32 == 0 {
-            let s = self.core.save_state();
-            self.rewind_bytes += s.len();
-            self.rewind.push_back(s);
-            while self.rewind_bytes > (set.int("emu.rewind_mb") as usize) << 20 {
-                self.rewind_bytes -= self.rewind.pop_front().map_or(0, |s| s.len());
-            }
+            self.past.push(self.core.save_state(), (set.int("emu.rewind_mb") as usize) << 20);
         }
         self.tick = self.tick.wrapping_add(1);
         self.moments.played |= input.pads[0].0 != 0;
@@ -325,10 +324,24 @@ impl Game {
         }
     }
 
+    /// Secondes qu'on peut encore remonter.
+    pub fn behind(&self, set: &Settings) -> f64 {
+        self.past.len() as f64 * set.int("emu.rewind_step").max(1) as f64 / self.system.info.fps
+    }
+
+    /// Recule d'un coup. Faux si la mémoire ne va pas si loin : on revient alors au plus ancien point.
+    pub fn jump_back(&mut self, seconds: u32, set: &Settings) -> bool {
+        let want = (seconds as f64 * self.system.info.fps / set.int("emu.rewind_step").max(1) as f64).round() as usize;
+        let far = want <= self.past.len();
+        for _ in 1..want.min(self.past.len()) {
+            self.past.pop();
+        }
+        self.step_back() && far
+    }
+
     /// Recule d'un point. Faux quand il n'y a plus rien à rembobiner.
     pub fn step_back(&mut self) -> bool {
-        let Some(s) = self.rewind.pop_back() else { return false };
-        self.rewind_bytes -= s.len();
+        let Some(s) = self.past.pop() else { return false };
         self.moments.jumped();
         self.journal.jumped();
         if self.core.load_state(&s).is_err() {
@@ -573,11 +586,17 @@ mod tests {
             g.run(&Input::default(), &s, true);
         }
         while let Some(want) = past.pop() {
-            let recorded = g.rewind.back().unwrap().clone();
-            assert!(recorded == want);
             assert!(g.step_back());
+            // `step_back` rejoue une image : on compare avec le même départ.
+            let shown = g.core.save_state();
+            g.core.load_state(&want).unwrap();
+            g.core.run_frame(&Input::default(), &mut g.raw);
+            assert!(shown == g.core.save_state());
         }
-        assert!(!g.step_back() && g.rewind_bytes == 0);
+        assert!(!g.step_back() && g.past.len() == 0);
+        (0..600).for_each(|_| g.run(&Input::default(), &s, true));
+        let full = g.behind(&s);
+        assert!((9.0..11.0).contains(&full) && g.jump_back(3, &s) && g.behind(&s) < full - 2.5 && !g.jump_back(60, &s) && g.behind(&s) == 0.0);
         std::fs::remove_dir_all(root).unwrap();
     }
 

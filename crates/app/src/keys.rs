@@ -15,16 +15,11 @@ pub struct Key { pub pad: u16, pub mode: Mode }
 pub struct Keys { path: PathBuf, pub list: Vec<Key> }
 
 impl Keys {
-    pub fn load(path: PathBuf, buttons: &[Button]) -> Self {
-        let list = match std::fs::read_to_string(&path) {
-            Ok(t) => t.lines().filter_map(|l| {
+    pub fn load(path: PathBuf) -> Self {
+        let list = std::fs::read_to_string(&path).unwrap_or_default().lines().filter_map(|l| {
                 let (mode, pad) = l.split_once(' ')?;
                 Some(Key { pad: pad.trim().parse().ok()?, mode: MODES.get(mode.parse::<usize>().ok()?)?.0 })
-            }).collect(),
-            // De quoi commencer : ce que la console possède, et une rafale.
-            Err(_) => [(Button::Select, Mode::Press), (Button::Start, Mode::Press), (Button::A, Mode::Turbo)].into_iter()
-                .filter(|k| buttons.contains(&k.0)).map(|(b, mode)| Key { pad: 1 << b as u16, mode }).collect(),
-        };
+            }).collect();
         Self { path, list }
     }
     pub fn set(&mut self, list: Vec<Key>) -> Result<(), String> {
@@ -50,13 +45,13 @@ pub fn label(b: Button) -> &'static str {
 #[test]
 fn keys_survive_a_restart() {
     let path = std::env::temp_dir().join(format!("multirust-touches-{}.txt", std::process::id()));
-    let mut a = Keys::load(path.clone(), &[Button::A, Button::Start]);
-    assert_eq!(a.list.len(), 2);
+    let mut a = Keys::load(path.clone());
+    assert!(a.list.is_empty());
     let list = vec![Key { pad: 1 << Button::A as u16 | 1 << Button::B as u16, mode: Mode::Keep }];
     a.set(list.clone()).unwrap();
-    assert_eq!(Keys::load(path.clone(), &[]).list, list);
+    assert_eq!(Keys::load(path.clone()).list, list);
     // Une liste vidée exprès le reste.
     a.set(vec![]).unwrap();
-    assert!(Keys::load(path.clone(), &[Button::A]).list.is_empty());
+    assert!(Keys::load(path.clone()).list.is_empty());
     std::fs::remove_file(path).unwrap();
 }

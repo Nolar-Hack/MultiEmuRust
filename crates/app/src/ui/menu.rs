@@ -3,7 +3,7 @@
 //! construites à partir des définitions : un nouveau réglage dans un cœur
 //! apparaît ici sans rien ajouter.
 
-use super::{Action, BAD, BrowseFor, Images, Look, TextFor, WARN, ago, body, bold, icon, icons, label, mix, picture_rounded, plan::{self, Section}, presets, slid, span, Tile, tile, title};
+use super::{Action, BAD, BrowseFor, Images, Look, TextFor, WARN, ago, body, bold, icon, icons, label, mix, picture_rounded, plan::{self, Section}, presets, slid, Tile, tile, title};
 use crate::cheats::{self, Cheats};
 use crate::config::{Config, SHADER_PARAM, Scope};
 use crate::game::Slot;
@@ -47,6 +47,8 @@ enum Sub {
     Styles,
     /// Dossiers de jeux et jaquettes.
     Library,
+    /// Ce qui sert moins souvent pendant une partie.
+    More,
     Profiles,
     Frontend,
     /// Réglages trouvés par la recherche.
@@ -246,7 +248,7 @@ fn tell(row: &str, p: Page) -> &'static str {
         "Reprendre" => "Revenir au jeu, là où il s'est arrêté.",
         "Sauvegarder l'état" => "Garde une copie de la partie à cet instant précis.",
         "Charger l'état" => "Revient à la copie gardée. Un chargement peut s'annuler.",
-        "Tous les états" => "Dix emplacements par jeu, avec leur image.",
+        "Autres actions" => "Avance rapide, capture d'écran, redémarrage, traduction, autre jeu.",
         "Avance rapide" => "Le jeu accélère jusqu'à ce qu'on la coupe.",
         "Capture d'écran" => "Enregistre l'image du jeu.",
         "Codes de triche" => "Des codes connus pour ce jeu, ou les vôtres.",
@@ -571,6 +573,7 @@ impl Menu {
                 Sub::Styles => "Styles tout prêts".into(),
                 Sub::Profiles => "Profils".into(),
                 Sub::Library => "Mes jeux".into(),
+                Sub::More => "Autres actions".into(),
                 Sub::Frontend => "Cocoon".into(),
                 Sub::Search => format!("« {} »", self.wanted),
                 Sub::Cheats | Sub::Known(_) | Sub::Codes => "Codes de triche".into(),
@@ -731,6 +734,7 @@ impl Menu {
             Some(Sub::Shader) => return self.shader(r, v, out),
             Some(Sub::Profiles) => return self.profiles(r, v, out),
             Some(Sub::Library) => return self.library_page(r, v, out),
+            Some(Sub::More) => return self.more(r, v, out),
             Some(Sub::Frontend) => return self.frontend(r, v, out),
             Some(Sub::Search) => return self.found(r, v, out),
             Some(Sub::Cheats) => return self.cheats(r, v, out),
@@ -1158,56 +1162,54 @@ impl Menu {
         h.ok && armed
     }
 
+    /// L'essentiel d'une partie ; le reste est derrière « Autres actions ».
     fn game(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
-        let on = v.game.is_some();
-        if on {
-            if r.button(icon::PLAY, "Reprendre", "", "", true).ok {
-                out.push(Action::Resume);
-            }
-            let used = v.slots.get(v.slot as usize).and_then(|s| s.as_ref());
-            if r.button(icon::SAVE, "Sauvegarder l'état", "", &format!("Emplacement {}", v.slot), true).ok {
-                out.push(Action::Save(v.slot));
-            }
-            if r.button(icon::LOAD, "Charger l'état", "", &used.map_or("Vide".into(), |s| ago(s.age())), used.is_some()).ok {
-                out.push(Action::Load(v.slot));
-            }
-            if v.undo.0 && r.button(icon::BACK, "Annuler le chargement", "", "", true).ok {
-                out.push(Action::UndoLoad);
-            }
-            if r.button(icon::STATES, "Tous les états", "", "", true).ok {
-                self.go(Page::States);
-                return;
-            }
-            r.title(&format!("Partie{}", v.played.filter(|s| *s >= 60).map_or(String::new(), |s| format!(" · {} de jeu", span(s)))));
-            let h = r.button(icon::FAST, "Avance rapide", "", "", true);
-            if let Some(b) = h.rect {
-                r.switch(b, v.fast, egui::Id::unique("avance"));
-            }
-            if h.ok {
-                out.push(Action::Fast);
-            }
-            if r.button(icon::CAMERA, "Capture d'écran", "", "", true).ok {
-                out.push(Action::Capture);
-            }
-            if let Some(c) = v.cheats && r.button(icon::WAND, "Codes de triche", "", &match c.active() { 0 => String::new(), 1 => "1 actif".into(), n => format!("{n} actifs") }, true).ok {
-                return self.open(Sub::Cheats, 0);
-            }
-            if self.confirm(r, icon::RESET, "Redémarrer la console", true) {
-                out.push(Action::Reset);
-            }
-            r.title("MultiRust");
+        if r.button(icon::PLAY, "Reprendre", "", "", true).ok {
+            out.push(Action::Resume);
         }
-        if r.button(icon::FOLDER, "Ouvrir un jeu…", "", "", true).ok {
-            out.push(Action::Browse(&[], BrowseFor::Game));
+        let used = v.slots.get(v.slot as usize).and_then(|s| s.as_ref());
+        if r.button(icon::SAVE, "Sauvegarder l'état", "", &format!("Emplacement {}", v.slot), true).ok {
+            out.push(Action::Save(v.slot));
         }
-        if on && r.button(icon::PLUS, "Appliquer une traduction ou un patch…", "", "", true).ok {
-            out.push(Action::Browse(&["ips", "ups", "bps"], BrowseFor::Patch));
+        if r.button(icon::LOAD, "Charger l'état", "", &used.map_or("Vide".into(), |s| ago(s.age())), used.is_some()).ok {
+            out.push(Action::Load(v.slot));
         }
-        if on && r.button(icon::HOME, "Retour à l'accueil", "", "", true).ok {
+        if v.undo.0 && r.button(icon::BACK, "Annuler le chargement", "", "", true).ok {
+            out.push(Action::UndoLoad);
+        }
+        if let Some(c) = v.cheats && r.button(icon::WAND, "Codes de triche", "", &match c.active() { 0 => String::new(), 1 => "1 actif".into(), n => format!("{n} actifs") }, true).ok {
+            return self.open(Sub::Cheats, 0);
+        }
+        if r.button(icon::PLUS, "Autres actions", "", "", true).ok {
+            return self.open(Sub::More, 0);
+        }
+        if r.button(icon::HOME, "Retour à l'accueil", "", "", true).ok {
             out.push(Action::Home);
         }
         if self.confirm(r, icon::QUIT, "Quitter", true) {
             out.push(Action::Quit);
+        }
+    }
+
+    fn more(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        let h = r.button(icon::FAST, "Avance rapide", "", "", true);
+        if let Some(b) = h.rect {
+            r.switch(b, v.fast, egui::Id::unique("avance"));
+        }
+        if h.ok {
+            out.push(Action::Fast);
+        }
+        if r.button(icon::CAMERA, "Capture d'écran", "", "", true).ok {
+            out.push(Action::Capture);
+        }
+        if self.confirm(r, icon::RESET, "Redémarrer la console", true) {
+            out.push(Action::Reset);
+        }
+        if r.button(icon::PLUS, "Appliquer une traduction ou un patch…", "", "", true).ok {
+            out.push(Action::Browse(&["ips", "ups", "bps"], BrowseFor::Patch));
+        }
+        if r.button(icon::FOLDER, "Ouvrir un jeu…", "", "", true).ok {
+            out.push(Action::Browse(&[], BrowseFor::Game));
         }
     }
 
@@ -1495,6 +1497,12 @@ impl Menu {
             TextFor::Cheat => &mut self.code,
             TextFor::Code => &mut self.wanted_code,
         }
+    }
+
+    /// Ouvre la saisie d'un texte demandé par le compagnon, sur un ordinateur.
+    #[cfg(not(target_os = "android"))]
+    pub fn write(&mut self, what: TextFor) {
+        self.open(Sub::Text(what), 0);
     }
 
     /// Le texte demandé par `ask` est arrivé.

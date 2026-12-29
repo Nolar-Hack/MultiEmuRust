@@ -24,7 +24,11 @@ const SORTS: [&str; 4] = ["Tous", "Capturés", "Vus", "Manquants"];
 
 /// Sous-menu de l'onglet Image.
 #[derive(Clone, Copy, PartialEq)]
-enum Pic { Home, Style, Shader, Frame }
+enum Pic { Home, Style, Shader, Library, Frame }
+
+/// Sous-menu de l'onglet Actions.
+#[derive(Clone, Copy, PartialEq)]
+enum Act { Home, Time, Speed, Cheats, Known(usize) }
 
 /// Repères à poser sur la carte. L'ordre est enregistré : n'ajouter qu'à la fin.
 pub const PINS: [(&str, &str, Color32); 6] = [
@@ -89,6 +93,13 @@ pub struct Dash {
     thing: Option<(&'static str, usize)>,
     /// Depuis quand l'énergie est basse, et le moment déjà proposé et pris.
     low: Option<f64>,
+    /// Bouton touché une première fois, pour demander confirmation.
+    armed: (&'static str, f64),
+    act: Act,
+    /// Tri des codes de triche connus.
+    sort_codes: usize,
+    /// Dossier ouvert dans la bibliothèque de shaders.
+    folder: String,
     used: u64,
 }
 
@@ -106,6 +117,9 @@ pub struct View<'a> {
     pub status: Option<&'a Status>,
     pub slots: &'a [Option<Slot>],
     pub slot: u32,
+    pub backups: Option<&'a [Option<Slot>; 3]>,
+    /// Secondes qu'on peut remonter.
+    pub behind: f64,
     pub moments: &'a [Moment],
     pub fast: bool,
     pub paused: bool,
@@ -155,7 +169,7 @@ fn times(q: u8) -> &'static str {
 
 impl Default for Dash {
     fn default() -> Self {
-        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, chart: Chart::default(), stage: Stage::default(), seen: HashMap::new(), hurt: -9.0, shelf: None, missing: false, thing: None, low: None, used: 0 }
+        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, chart: Chart::default(), stage: Stage::default(), seen: HashMap::new(), hurt: -9.0, shelf: None, missing: false, thing: None, low: None, used: 0, armed: ("", -9.0), act: Act::Home, sort_codes: 0, folder: String::new() }
     }
 }
 
@@ -198,7 +212,7 @@ impl Dash {
                 t.push((Tab::Dex, icon::BOOK, "Pokédex"));
             }
         }
-        if v.game.is_some() && v.now.bool("emu.moments") {
+        if v.game.is_some() {
             t.push((Tab::Moments, icon::CLOCK, "Moments"));
         }
         t.push((Tab::Actions, icon::BOLT, "Actions"));
@@ -245,8 +259,8 @@ impl Dash {
             Tab::Battle => self.battle(&mut child, page, v, images, &mut held, &mut out),
             Tab::Bag => self.bag(&mut child, page, v, images, &mut out),
             Tab::Dex => self.dex(&mut child, page, v, images),
-            Tab::Moments => moments(&mut child, page, v, images, &mut out),
-            Tab::Actions => self.actions(&mut child, page, v, images, &mut out),
+            Tab::Moments => self.moments(&mut child, page, v, images, &mut out),
+            Tab::Actions => self.actions(&mut child, page, v, &mut out),
             Tab::Picture => self.look(&mut child, page, v, &mut out),
         }
 
@@ -270,7 +284,7 @@ impl Dash {
             if ui.interact(c, egui::Id::unique(("onglet", *tab as u8)), Sense::click()).clicked() {
                 // Toucher l'onglet ouvert ramène à son début.
                 if self.tab == *tab {
-                    (self.pic, self.sheet, self.editing) = (Pic::Home, None, false);
+                    (self.pic, self.act, self.sheet, self.editing) = (Pic::Home, Act::Home, None, false);
                 }
                 (self.tab, self.chosen, self.places) = (*tab, None, None);
             }
@@ -600,8 +614,7 @@ impl Dash {
         }
     }
 
-    /// Page principale : la carte et les moments d'un côté, ce qu'on lit et ce
-    /// qu'on touche de l'autre. Elle se réorganise selon ce que l'on sait du jeu.
+    /// Page principale : la carte d'un côté, l'état de la partie de l'autre. Elle se réorganise selon ce que l'on sait du jeu.
     fn home(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images, held: &mut (u16, u16), out: &mut Vec<Action>) {
         // Les cartes laissent passer un peu de la lueur du jeu.
         let look = Look { card: if v.now.bool("second.ambient") { v.look.card.gamma_multiply(0.78) } else { v.look.card }, ..v.look };
@@ -612,14 +625,13 @@ impl Dash {
         let gap = 8.0;
         let wide = r.width() > r.height() * 1.1;
         let bare = v.status.is_none_or(|s| s.facts.is_empty() && s.picks.is_empty() && s.wild.is_empty());
-        let moments = if v.now.bool("emu.moments") { v.moments } else { &[] };
-        let shown = v.keys.len().min(7) + 1;
-        let cols = if wide { 4 } else { shown.min(5) };
+        // Les touches n'apparaissent que si le joueur en a composé.
+        let shown = if v.keys.is_empty() { 0 } else { v.keys.len().min(7) + 1 };
+        let cols = if wide { 4 } else { shown.clamp(1, 5) };
         // Boutons, toujours au même endroit : sous le pouce.
         let (quick_h, key_h) = (54.0, 44.0);
         let lines = shown.div_ceil(cols);
-        let hands = quick_h + gap + lines as f32 * (key_h + 7.0) - 7.0;
-        let strip_h = if moments.is_empty() { 0.0 } else if wide { 84.0 } else { 76.0 };
+        let hands = quick_h + if lines > 0 { gap + lines as f32 * (key_h + 7.0) - 7.0 } else { 0.0 };
         let (left, right) = if wide {
             let w = r.width() * 0.56;
             (Rect::from_min_size(r.min, vec2(w, r.height())), Rect::from_min_max(pos2(r.left() + w + 10.0, r.top()), r.max))
@@ -627,16 +639,13 @@ impl Dash {
             let h = r.height() * if bare { 0.52 } else { 0.47 };
             (Rect::from_min_size(r.min, vec2(r.width(), h)), Rect::from_min_max(pos2(r.left(), r.top() + h + gap), r.max))
         };
-        let map = Rect::from_min_max(left.min, pos2(left.right(), left.bottom() - if strip_h > 0.0 { strip_h + gap } else { 0.0 }));
+        let map = left;
         self.mini(ui, map, v, images, out);
         // Un coup reçu se voit aussi en bas.
         let clock = ui.input(|i| i.time);
         let hurt = 1.0 - ((clock - self.hurt) / 0.7).clamp(0.0, 1.0) as f32;
         if hurt > 0.0 {
             ui.painter().rect_stroke(map, 16.0, Stroke::new(2.0 + 6.0 * hurt, BAD.gamma_multiply(hurt)), StrokeKind::Inside);
-        }
-        if strip_h > 0.0 {
-            self.strip(ui, Rect::from_min_max(pos2(left.left(), left.bottom() - strip_h), left.max), v, &look, images, out);
         }
 
         // Titre, avec le son du jeu à côté du temps passé.
@@ -662,7 +671,10 @@ impl Dash {
                 self.picks(ui, &look, s, out);
                 self.nearby(ui, v, s, images);
             }
-            boosts(ui, v, &look, out);
+            // Ailleurs, ces interrupteurs sont dans « Actions ».
+            if bare {
+                boosts(ui, v, &look, out);
+            }
             tally(ui, v, &look);
         });
     }
@@ -719,49 +731,25 @@ impl Dash {
         }
     }
 
-    /// Derniers moments, sur une ligne ; le dernier carré ouvre toute la liste.
-    fn strip(&mut self, ui: &mut Ui, r: Rect, v: &View, look: &Look, images: &mut Images, out: &mut Vec<Action>) {
-        let more = 40.0;
-        let n = ((r.width() - more) / (r.height() * 1.25)).floor().max(1.0);
-        let w = (r.width() - more - 7.0) / n - 7.0;
-        for (i, m) in v.moments.iter().rev().take(n as usize).enumerate() {
-            let b = Rect::from_min_size(r.min + vec2(i as f32 * (w + 7.0), 0.0), vec2(w, r.height()));
-            let resp = ui.interact(b, ui.scope_id().with(("vite", m.id)), Sense::click());
-            let t = images.picture(ui.ctx(), &format!("moment {}", m.id), &m.picture);
-            let p = ui.painter();
-            picture_rounded(p, &t, b, cover(t.resolution_vec2(), b.size()), 13);
-            let foot = Rect::from_min_max(pos2(b.left(), b.bottom() - 21.0), b.max);
-            p.rect_filled(foot, CornerRadius { sw: 13, se: 13, ..Default::default() }, v.look.panel.gamma_multiply(0.84));
-            let lost = m.label.starts_with("Avant");
-            label(p, foot.center(), Align2::CENTER_CENTER, &if lost { "Avant la chute".into() } else { ago(m.age()) }, bold(11.5), if lost { WARN } else { look.text }, w - 8.0);
-            if resp.is_pointer_button_down_on() {
-                p.rect_stroke(b, 13.0, Stroke::new(3.0, look.accent), StrokeKind::Inside);
-            }
-            if resp.clicked() {
-                out.push(Action::Moment(m.id));
-            }
-        }
-        let b = Rect::from_min_max(pos2(r.right() - more, r.top()), r.max);
-        if tile(ui, b, look, Tile { icon: icon::RIGHT, text: "", on: false, enabled: true, hold: false }).clicked() {
-            self.tab = Tab::Moments;
-        }
-    }
-
     /// Ce qui sert dans n'importe quel jeu, même sans rien savoir de lui.
     fn quick(&mut self, ui: &mut Ui, r: Rect, v: &View, look: &Look, out: &mut Vec<Action>) {
         let on = v.game.is_some();
-        let used = v.slots.get(v.slot as usize).is_some_and(|s| s.is_some());
+        let clock = ui.input(|i| i.time);
+        let sure = self.sure("accueil", clock);
         let w = (r.width() + 7.0) / 4.0 - 7.0;
         for (i, (icon, text, lit, enabled, hold, a)) in [
             (icon::BACK, "Reculer", false, on && v.now.bool("emu.rewind"), true, Action::Rewind),
             (icon::FAST, "Vite", v.fast, on, false, Action::Fast),
             (icon::SAVE, "Garder", false, on, false, Action::Save(v.slot)),
-            (icon::LOAD, "Charger", false, used, false, Action::Load(v.slot)),
+            (icon::HOME, if sure { "Sûr ?" } else { "Accueil" }, sure, on, false, Action::Home),
         ].into_iter().enumerate() {
             let b = Rect::from_min_size(r.min + vec2(i as f32 * (w + 7.0), 0.0), vec2(w, r.height()));
             let resp = tile(ui, b, look, Tile { icon, text, on: lit, enabled, hold });
             if if hold { resp.is_pointer_button_down_on() } else { resp.clicked() } {
-                out.push(a);
+                // Quitter la partie d'un doigt qui glisse serait rageant : deux appuis.
+                if !matches!(a, Action::Home) || self.confirm("accueil", clock) {
+                    out.push(a);
+                }
             }
         }
     }
@@ -1066,7 +1054,7 @@ impl Dash {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).id_salt("touches"));
         scroll().id_salt("touches").show(&mut child, |ui| {
             if back(ui, &look, "Mes touches") {
-                self.editing = false;
+                (self.editing, self.tab) = (false, Tab::Actions);
             }
             if v.keys.len() < 7 {
                 head(ui, &look, "Nouvelle touche : choisissez un ou plusieurs boutons");
@@ -1592,108 +1580,279 @@ impl Dash {
 
     // --- Actions et image ---
 
-    fn actions(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Action>) {
+    fn sure(&self, what: &str, clock: f64) -> bool {
+        self.armed.0 == what && clock - self.armed.1 < 3.0
+    }
+    /// Vrai au second appui.
+    fn confirm(&mut self, what: &'static str, clock: f64) -> bool {
+        let yes = self.sure(what, clock);
+        self.armed = if yes { ("", -9.0) } else { (what, clock) };
+        yes
+    }
+
+    fn actions(&mut self, ui: &mut Ui, r: Rect, v: &View, out: &mut Vec<Action>) {
         let look = v.look;
-        let on = v.game.is_some();
         let r = r.shrink(10.0);
-        let mut y = r.top();
-        let gap = 8.0;
-        let p = ui.painter().clone();
-        label(&p, pos2(r.left() + 4.0, y + 14.0), Align2::LEFT_CENTER, v.game.unwrap_or("MultiRust"), title(18.0), look.text, r.width() - 100.0);
-        if on {
-            label(&p, pos2(r.right() - 4.0, y + 14.0), Align2::RIGHT_CENTER, &super::span(v.played), bold(14.0), look.dim, 90.0);
-        }
-        y += 36.0;
-        // Écran couché : la partie enregistrée à gauche, les commandes à droite.
-        let side = r.width() > r.height() * 1.1;
-        let half = (r.width() - gap) * 0.53;
-        let (left, right) = if side {
-            (Rect::from_min_size(r.min, vec2(half, r.height())), Rect::from_min_max(pos2(r.left() + half + gap, r.top()), r.max))
-        } else {
-            (r, r)
-        };
-        // Choix de l'emplacement, puis grande vignette.
-        let shot = Rect::from_min_size(pos2(r.left(), y), vec2(left.width(), if side { r.bottom() - y - 58.0 - gap } else { (r.height() * 0.30).min(r.width() * 0.5) }));
-        p.rect_filled(shot, 16.0, look.card);
-        let used = v.slots.get(v.slot as usize).and_then(|s| s.as_ref());
-        if let Some(s) = used && let Some(pic) = &s.picture {
-            let t = images.get(ui.ctx(), &format!("état {}", v.slot), s.stamp(), false, || (pic.width, pic.height, pic.rgba.clone()));
-            picture_rounded(&p, &t, shot, cover(t.resolution_vec2(), shot.size()), 16);
-        }
-        let strip = Rect::from_min_max(pos2(shot.left(), shot.bottom() - 34.0), shot.max);
-        p.rect_filled(strip, CornerRadius { sw: 16, se: 16, ..Default::default() }, look.panel.gamma_multiply(0.82));
-        label(&p, strip.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, &format!("Emplacement {}", v.slot), bold(14.5), look.text, 160.0);
-        label(&p, strip.right_center() - vec2(14.0, 0.0), Align2::RIGHT_CENTER, &used.map_or("Vide".into(), |s| ago(s.age())), body(13.5), look.dim, 160.0);
-        for (side, d) in [(icon::LEFT, 9), (icon::RIGHT, 1)] {
-            let q = Rect::from_center_size(pos2(if d == 9 { shot.left() + 26.0 } else { shot.right() - 26.0 }, shot.center().y - 14.0), vec2(48.0, 64.0));
-            p.circle_filled(q.center(), 18.0, look.panel.gamma_multiply(0.7));
-            p.text(q.center(), Align2::CENTER_CENTER, side, icons(20.0), look.text);
-            if ui.interact(q, ui.scope_id().with(side), Sense::click()).clicked() {
-                out.push(Action::Slot((v.slot + d) % 10));
-            }
-        }
-        y = shot.bottom() + gap;
-        let mut grid = |out: &mut Vec<Action>, r: Rect, y: &mut f32, cols: usize, h: f32, list: Vec<(Tile, Option<Action>)>| {
-            let w = (r.width() - gap * (cols - 1) as f32) / cols as f32;
-            for (i, (t, a)) in list.into_iter().enumerate() {
-                let q = Rect::from_min_size(pos2(r.left() + (i % cols) as f32 * (w + gap), *y + (i / cols) as f32 * (h + gap)), vec2(w, h));
-                let hold = t.hold;
-                let resp = tile(ui, q, &look, t);
-                if (if hold { resp.is_pointer_button_down_on() } else { resp.clicked() }) && let Some(a) = a {
+        let mut area = r;
+        if self.act == Act::Home {
+            // Les gestes de tous les instants, toujours visibles.
+            let wide = r.width() > r.height() * 1.1;
+            let (cols, box_) = if wide {
+                (2, Rect::from_min_size(r.min, vec2(r.width() * 0.42, r.height())))
+            } else {
+                (3, Rect::from_min_size(r.min, vec2(r.width(), 148.0)))
+            };
+            let gap = 8.0;
+            let rows = 6 / cols;
+            let s = vec2((box_.width() + gap) / cols as f32 - gap, (box_.height() + gap) / rows as f32 - gap);
+            for (i, (icon, text, on, enabled, hold, a)) in [
+                (icon::BACK, "Reculer", false, v.now.bool("emu.rewind"), true, Action::Rewind),
+                (icon::FAST, "Accélérer", v.fast, true, false, Action::Fast),
+                (if v.paused { icon::PLAY } else { icon::PAUSE }, "Pause", v.paused, true, false, Action::Pause),
+                (if v.muted { icon::MUTE } else { icon::SOUND }, "Son", v.muted, true, false, Action::Tune("audio.mute", Value::Bool(!v.muted))),
+                (icon::CAMERA, "Capture", false, true, false, Action::Capture),
+                (icon::GEAR, "Menu", false, true, false, Action::Menu),
+            ].into_iter().enumerate() {
+                let q = Rect::from_min_size(box_.min + vec2((i % cols) as f32 * (s.x + gap), (i / cols) as f32 * (s.y + gap)), s);
+                let resp = tile(ui, q, &look, Tile { icon, text, on, enabled: enabled && v.game.is_some(), hold });
+                if if hold { resp.is_pointer_button_down_on() } else { resp.clicked() } {
                     out.push(a);
                 }
             }
-            *y += h + gap;
-        };
-        let t = |icon, text, enabled| Tile { icon, text, on: false, enabled, hold: false };
-        grid(out, left, &mut y, 2, 58.0, vec![
-            (Tile { on: on, ..t(icon::SAVE, "Sauvegarder", on) }, Some(Action::Save(v.slot))),
-            (t(icon::LOAD, "Charger", used.is_some()), Some(Action::Load(v.slot))),
-        ]);
-        let (top, r) = (r.top() + 36.0, right);
-        if side {
-            y = top;
+            area = if wide { Rect::from_min_max(pos2(box_.right() + 12.0, r.top()), r.max) } else { Rect::from_min_max(pos2(r.left(), box_.bottom() + 12.0), r.max) };
         }
-        // Les codes de triche que le joueur a gardés, à couper ou remettre d'un doigt.
-        let list = v.cheats.map_or(&[][..], |c| &c.list);
-        let codes = if list.is_empty() { 0.0 } else { 32.0 + 56.0 * list.len().min(3) as f32 };
-        let rest = codes + if v.undo { 54.0 } else { 0.0 };
-        let h = ((r.bottom() - y - gap - rest) / 2.0).clamp(46.0, 96.0);
-        grid(out, r, &mut y, 3, h, vec![
-            (Tile { hold: true, ..t(icon::BACK, "Reculer", on && v.now.bool("emu.rewind")) }, Some(Action::Rewind)),
-            (Tile { on: v.paused, ..t(if v.paused { icon::PLAY } else { icon::PAUSE }, "Pause", on) }, Some(Action::Pause)),
-            (Tile { on: v.fast, ..t(icon::FAST, "Accélérer", on) }, Some(Action::Fast)),
-        ]);
-        grid(out, r, &mut y, 3, h, vec![
-            (t(icon::CAMERA, "Capture", on), Some(Action::Capture)),
-            (Tile { on: v.muted, ..t(if v.muted { icon::MUTE } else { icon::SOUND }, "Son", true) }, Some(Action::Tune("audio.mute", Value::Bool(!v.muted)))),
-            (t(icon::GEAR, "Menu", true), Some(Action::Menu)),
-        ]);
-        if v.undo {
-            grid(out, r, &mut y, 1, 46.0, vec![(t(icon::BACK, "Annuler le chargement", true), Some(Action::UndoLoad))]);
+        let page = match self.act { Act::Home => 0, Act::Time => 1, Act::Speed => 2, Act::Cheats => 3, Act::Known(i) => 4 + i };
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area).id_salt(("actions", page)));
+        scroll().id_salt(("actions", page)).show(&mut child, |ui| match self.act {
+            Act::Home => self.act_home(ui, v, out),
+            Act::Time => self.act_time(ui, v, out),
+            Act::Speed => self.act_speed(ui, v, out),
+            Act::Cheats => self.act_cheats(ui, v, out),
+            Act::Known(i) => self.act_known(ui, v, i, out),
+        });
+    }
+
+    fn act_home(&mut self, ui: &mut Ui, v: &View, out: &mut Vec<Action>) {
+        let look = v.look;
+        let clock = ui.input(|i| i.time);
+        let active = v.cheats.map_or(0, |c| c.active());
+        let known: usize = v.cheats.map_or(0, |c| c.known.iter().map(|k| k.list.len()).sum());
+        let cheats = match (active, known) { (0, 0) => String::new(), (0, n) => format!("{n} connus"), (1, _) => "1 actif".into(), (n, _) => format!("{n} actifs") };
+        let back = if v.now.bool("emu.rewind") { reach(v.now).1.to_string() } else { "Coupé".into() };
+        if entry(ui, &look, icon::WAND, "Codes de triche", &cheats) { self.act = Act::Cheats }
+        if entry(ui, &look, icon::BACK, "Retour en arrière", &back) { self.act = Act::Time }
+        if entry(ui, &look, icon::FAST, "Vitesse", &format!("{} %", v.now.int("emu.speed"))) { self.act = Act::Speed }
+        if entry(ui, &look, icon::SLIDERS, "Mes touches", &match v.keys.len() { 0 => "Aucune".into(), n => n.to_string() }) {
+            (self.tab, self.editing) = (Tab::Home, true);
         }
-        if list.is_empty() || r.bottom() - y < 80.0 {
-            return;
+        for (key, ico, name, a) in [("redémarrer", icon::RESET, "Redémarrer le jeu", Action::Reset), ("accueil", icon::HOME, "Retour à l'accueil", Action::Home)] {
+            let text = if self.sure(key, clock) { "Toucher encore pour confirmer" } else { name };
+            if entry(ui, &look, ico, text, "") && self.confirm(key, clock) {
+                out.push(a);
+            }
         }
-        label(&p, pos2(r.left() + 4.0, y + 16.0), Align2::LEFT_CENTER, "Codes de triche", title(16.0), look.text, r.width());
-        y += 32.0;
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(r.left(), y), r.max)));
-        scroll().show(&mut child, |ui| {
-            for (i, x) in list.iter().enumerate() {
-                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
-                let ico = if x.on { icon::CHECK } else { icon::WAND };
-                if ui.push_id(i, |ui| tile(ui, q, &look, Tile { icon: ico, text: &x.name, on: x.on, enabled: true, hold: false })).inner.clicked() {
-                    out.push(Action::Cheat(crate::cheats::Do::Switch(i)));
+    }
+
+    fn act_time(&mut self, ui: &mut Ui, v: &View, out: &mut Vec<Action>) {
+        let look = v.look;
+        if back(ui, &look, "Retour en arrière") { self.act = Act::Home }
+        let on = v.now.bool("emu.rewind");
+        if toggle(ui, &look, "remonter", icon::BACK, "Garder le passé en mémoire", on) {
+            out.push(Action::Tune("emu.rewind", Value::Bool(!on)));
+        }
+        if !on {
+            return note(ui, &look, "Activez-le pour pouvoir remonter le temps pendant le jeu.");
+        }
+        head(ui, &look, "Revenir d'un coup");
+        // Seulement ce que la mémoire contient vraiment.
+        const JUMPS: [(u32, &str); 7] = [(3, "3 s"), (5, "5 s"), (10, "10 s"), (20, "20 s"), (30, "30 s"), (60, "1 min"), (120, "2 min")];
+        let there: Vec<_> = JUMPS.iter().filter(|j| j.0 as f64 <= v.behind).collect();
+        if let Some(i) = chips(ui, &look, "sauts", &there.iter().map(|j| (j.1, false)).collect::<Vec<_>>()) {
+            out.push(Action::Back(there[i].0));
+        }
+        let far = v.behind as u64;
+        note(ui, &look, &if far < 60 { format!("En mémoire en ce moment : {far} s") } else { format!("En mémoire en ce moment : {} min {:02} s", far / 60, far % 60) });
+        head(ui, &look, "Jusqu'où remonter");
+        let now = reach(v.now).0;
+        if let Some(i) = chips(ui, &look, "portée", &REACH.each_ref().map(|x| (x.1, x.0 == now))) {
+            out.push(Action::Tune("emu.rewind_step", Value::Int(REACH[i].0)));
+        }
+        note(ui, &look, "Plus on remonte loin, plus le retour avance par grands pas. Le bouton « Reculer » marche tant qu'on le tient.");
+        head(ui, &look, "Mémoire réservée");
+        const ROOM: [(i64, &str); 4] = [(64, "64 Mo"), (128, "128 Mo"), (256, "256 Mo"), (512, "512 Mo")];
+        if let Some(i) = chips(ui, &look, "mémoire", &ROOM.map(|x| (x.1, x.0 == v.now.int("emu.rewind_mb")))) {
+            out.push(Action::Tune("emu.rewind_mb", Value::Int(ROOM[i].0)));
+        }
+    }
+
+    fn act_speed(&mut self, ui: &mut Ui, v: &View, out: &mut Vec<Action>) {
+        let look = v.look;
+        if back(ui, &look, "Vitesse") { self.act = Act::Home }
+        head(ui, &look, "Vitesse du jeu");
+        const PACE: [(i64, &str); 6] = [(50, "Ralenti"), (75, "75 %"), (100, "Normale"), (125, "125 %"), (150, "150 %"), (200, "Double")];
+        if let Some(i) = chips(ui, &look, "allure", &PACE.map(|x| (x.1, x.0 == v.now.int("emu.speed")))) {
+            out.push(Action::Tune("emu.speed", Value::Int(PACE[i].0)));
+        }
+        head(ui, &look, "Bouton « Accélérer »");
+        const FAST: [(i64, &str); 5] = [(2, "×2"), (3, "×3"), (4, "×4"), (8, "×8"), (16, "×16")];
+        if let Some(i) = chips(ui, &look, "rapide", &FAST.map(|x| (x.1, x.0 == v.now.int("emu.fast_speed")))) {
+            out.push(Action::Tune("emu.fast_speed", Value::Int(FAST[i].0)));
+        }
+        head(ui, &look, "Réactivité des boutons");
+        const AHEAD: [(i64, &str); 3] = [(0, "Normale"), (1, "Rapide"), (2, "Très rapide")];
+        if let Some(i) = chips(ui, &look, "réactivité", &AHEAD.map(|x| (x.1, x.0 == v.now.int("emu.run_ahead")))) {
+            out.push(Action::Tune("emu.run_ahead", Value::Int(AHEAD[i].0)));
+        }
+        note(ui, &look, "Une réactivité plus rapide demande plus de puissance. Si l'image saute, revenez à « Normale ».");
+    }
+
+    fn act_cheats(&mut self, ui: &mut Ui, v: &View, out: &mut Vec<Action>) {
+        use crate::cheats::Do;
+        let look = v.look;
+        if back(ui, &look, "Codes de triche") { self.act = Act::Home }
+        let Some(c) = v.cheats else { return };
+        if !c.boosts.is_empty() {
+            head(ui, &look, "Illimité");
+            for b in &c.boosts {
+                if toggle(ui, &look, b.name, fact_icon(b.icon), b.name, c.boosted(b)) {
+                    out.push(Action::Cheat(Do::Known(b.at.0, b.at.1)));
                 }
+            }
+        }
+        if !c.list.is_empty() {
+            head(ui, &look, "Mes codes");
+            for (i, x) in c.list.iter().enumerate() {
+                if ui.push_id(("mien", i), |ui| toggle(ui, &look, &x.name, icon::WAND, &x.name, x.on)).inner {
+                    out.push(Action::Cheat(Do::Switch(i)));
+                }
+            }
+            if c.active() > 0 && choice(ui, &look, icon::CROSS, "Tout couper", "", false) {
+                out.push(Action::Cheat(Do::AllOff));
+            }
+        }
+        head(ui, &look, "Codes connus pour ce jeu");
+        for (i, k) in c.known.iter().enumerate() {
+            if entry(ui, &look, icon::LIST, &k.title, &k.list.len().to_string()) {
+                (self.act, self.sort_codes) = (Act::Known(i), 0);
+            }
+        }
+        if c.known.is_empty() {
+            note(ui, &look, "Aucun code connu pour ce jeu.");
+        } else {
+            note(ui, &look, "Prenez la version de votre jeu : un code prévu pour une autre région peut ne rien faire, ou bloquer la partie.");
+        }
+        if choice(ui, &look, icon::PLUS, "Écrire un code…", "Game Genie, Action Replay, GameShark ou adresse:valeur", false) {
+            out.push(Action::AskText(super::TextFor::Cheat, String::new()));
+        }
+    }
+
+    fn act_known(&mut self, ui: &mut Ui, v: &View, i: usize, out: &mut Vec<Action>) {
+        let look = v.look;
+        let Some((c, k)) = v.cheats.and_then(|c| Some((c, c.known.get(i)?))) else { return self.act = Act::Cheats };
+        if back(ui, &look, &k.title) { self.act = Act::Cheats }
+        // Les codes sont écrits en anglais : on les trie par sujet.
+        const SORTS: [(&str, &[&str]); 8] = [
+            ("Tous", &[]), ("Vies", &["live", "life", "lives"]), ("Énergie", &["energy", "health", "hp", "heart", "invinc", "invulner", "damage"]),
+            ("Argent", &["money", "gold", "coin", "ring", "rupee", "cash", "gil"]), ("Armes", &["weapon", "ammo", "bomb", "missile", "sword", "gun", "shot", "beam"]),
+            ("Objets", &["item", "key", "have", "ball", "potion"]), ("Temps", &["time", "timer"]), ("Niveaux", &["level", "stage", "world", "exp"]),
+        ];
+        let has = |s: usize, n: &str| { let n = n.to_lowercase(); SORTS[s].1.is_empty() || SORTS[s].1.iter().any(|w| n.contains(w)) };
+        let sorts: Vec<usize> = (0..SORTS.len()).filter(|s| k.list.iter().any(|x| has(*s, &x.0))).collect();
+        if sorts.len() > 2 && let Some(n) = chips(ui, &look, "sujets", &sorts.iter().map(|s| (SORTS[*s].0, *s == self.sort_codes)).collect::<Vec<_>>()) {
+            self.sort_codes = sorts[n];
+        }
+        for (j, x) in k.list.iter().enumerate().filter(|(_, x)| has(self.sort_codes, &x.0)) {
+            if ui.push_id(j, |ui| toggle(ui, &look, &x.0, icon::WAND, &x.0, c.uses(&x.0, &x.1))).inner {
+                out.push(Action::Cheat(crate::cheats::Do::Known(i, j)));
+            }
+        }
+    }
+
+    // --- Parties gardées ---
+
+    /// Les dix emplacements du joueur, puis ce qui se garde tout seul.
+    fn moments(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Action>) {
+        let look = v.look;
+        let clock = ui.input(|i| i.time);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(10.0)).id_salt("moments"));
+        scroll().id_salt("moments").show(&mut child, |ui| {
+            head(ui, &look, "Mes sauvegardes");
+            let w = (ui.available_width() + 8.0) / 5.0 - 8.0;
+            let h = w * 0.72;
+            for (row, part) in v.slots.chunks(5).enumerate() {
+                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), h + 8.0), Sense::hover());
+                for (i, s) in part.iter().enumerate() {
+                    let n = row * 5 + i;
+                    let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, h));
+                    let resp = ui.interact(b, ui.scope_id().with(("emplacement", n)), Sense::click());
+                    let p = ui.painter();
+                    p.rect_filled(b, 13.0, look.card);
+                    let on = n as u32 == v.slot;
+                    if let Some(s) = s {
+                        if let Some(pic) = &s.picture {
+                            let t = images.get(ui.ctx(), &format!("état {n}"), s.stamp(), false, || (pic.width, pic.height, pic.rgba.clone()));
+                            picture_rounded(p, &t, b, cover(t.resolution_vec2(), b.size()), 13);
+                        }
+                        let foot = Rect::from_min_max(pos2(b.left(), b.bottom() - 19.0), b.max);
+                        p.rect_filled(foot, CornerRadius { sw: 13, se: 13, ..Default::default() }, look.panel.gamma_multiply(0.84));
+                        label(p, foot.center(), Align2::CENTER_CENTER, &ago(s.age()), bold(11.0), look.text, w - 8.0);
+                    } else {
+                        p.text(b.center(), Align2::CENTER_CENTER, n, bold(20.0), if on { look.text } else { look.dim });
+                    }
+                    if on {
+                        p.rect_stroke(b, 13.0, Stroke::new(3.0, look.accent), StrokeKind::Inside);
+                    }
+                    if resp.clicked() && !on {
+                        self.armed.1 = -9.0;
+                        out.push(Action::Slot(n as u32));
+                    }
+                }
+            }
+            // Ce qu'on fait de l'emplacement choisi.
+            let used = v.slots.get(v.slot as usize).is_some_and(|s| s.is_some());
+            let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
+            let w = (q.width() + 8.0) / 3.0 - 8.0;
+            for (i, (key, ico, text, ask, enabled, a)) in [
+                ("garder", icon::SAVE, "Sauvegarder", if used { "Remplacer ?" } else { "" }, true, Action::Save(v.slot)),
+                ("charger", icon::LOAD, "Charger", "", used, Action::Load(v.slot)),
+                ("effacer", icon::TRASH, "Effacer", "Effacer ?", used, Action::Erase(v.slot)),
+            ].into_iter().enumerate() {
+                let sure = !ask.is_empty() && self.sure(key, clock);
+                let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 2.0), vec2(w, 46.0));
+                if tile(ui, b, &look, Tile { icon: ico, text: if sure { ask } else { text }, on: sure || (i == 0 && !used) || (i == 1 && used), enabled, hold: false }).clicked()
+                    && (ask.is_empty() || self.confirm(key, clock)) {
+                    out.push(a);
+                }
+            }
+            if v.undo && choice(ui, &look, icon::BACK, "Annuler le chargement", "Revient où vous étiez juste avant", false) {
+                out.push(Action::UndoLoad);
+            }
+            let spare = v.backups.into_iter().flatten().zip(["Sauvegarde de secours", "Secours de la partie précédente", "Secours de la partie d'avant"]).enumerate();
+            for (i, (b, name)) in spare.filter_map(|(i, (b, n))| Some((i, (b.as_ref()?, n)))) {
+                if choice(ui, &look, icon::CLOCK, name, &ago(b.age()), false) {
+                    out.push(Action::LoadBackup(i));
+                }
+            }
+            head(ui, &look, "Gardés tout seuls");
+            if !v.now.bool("emu.moments") {
+                if choice(ui, &look, icon::CLOCK, "Activer les moments automatiques", "Un point de retour à chaque nouveau lieu", false) {
+                    out.push(Action::Tune("emu.moments", Value::Bool(true)));
+                }
+                return;
+            }
+            note(ui, &look, if v.moments.is_empty() { "Des points de retour se gardent ici pendant que vous jouez, à chaque nouveau lieu et toutes les deux minutes." } else { "Touchez une image pour y revenir." });
+            let cols = if ui.available_width() > 460.0 { 3 } else { 2 };
+            for row in v.moments.iter().rev().collect::<Vec<_>>().chunks(cols) {
+                moment_row(ui, v, images, out, row, cols);
             }
         });
     }
 
     fn look(&mut self, ui: &mut Ui, r: Rect, v: &View, out: &mut Vec<Action>) {
         let look = v.look;
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(10.0)).id_salt(("image", self.pic as u8, self.family)));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(10.0)).id_salt(("image", self.pic as u8, self.family, &self.folder)));
         // Chaque sous-menu a son propre défilement.
-        scroll().id_salt(("image", self.pic as u8, self.family)).show(&mut child, |ui| match self.pic {
+        scroll().id_salt(("image", self.pic as u8, self.family, &self.folder)).show(&mut child, |ui| match self.pic {
             Pic::Home => self.look_home(ui, v, out),
             Pic::Style => {
                 if back(ui, &look, "Style tout prêt") {
@@ -1706,6 +1865,7 @@ impl Dash {
                     }
                 }
             }
+            Pic::Library => self.look_library(ui, v, out),
             Pic::Frame => {
                 if back(ui, &look, "Bordure") {
                     self.pic = Pic::Home;
@@ -1787,8 +1947,12 @@ impl Dash {
         let family = self.family.unwrap_or_else(|| presets::family_of(v.system).unwrap_or(0));
         let group = presets::FAMILIES.get(family).map(|f| f.group);
         let mut top: Vec<_> = presets::GROUPS.iter().map(|g| (g.0, group == Some(g.0))).collect();
-        top.push(("Favoris", family == LOVED));
+        top.extend([("Favoris", family == LOVED), ("Tous", false)]);
         if let Some(i) = chips(ui, &look, "groupe", &top) {
+            if i == top.len() - 1 {
+                (self.pic, self.folder) = (Pic::Library, String::new());
+                return;
+            }
             let own = presets::family_of(v.system).filter(|f| presets::GROUPS.get(i).is_some_and(|g| g.0 == presets::FAMILIES[*f].group));
             self.family = Some(presets::GROUPS.get(i).map_or(LOVED, |g| own.or_else(|| presets::FAMILIES.iter().position(|f| f.group == g.0)).unwrap_or(0)));
         }
@@ -1809,16 +1973,123 @@ impl Dash {
             v.presets.picks(family).copied().collect()
         };
         if list.is_empty() {
-            note(ui, &look, if family == LOVED { "Les favoris se choisissent dans le menu, avec l'étoile." } else { "Ces shaders ne sont pas installés." });
+            note(ui, &look, if family == LOVED { "Touchez l'étoile d'un shader pour le garder ici." } else { "Ces shaders ne sont pas installés." });
         }
         for (path, name, under) in list {
-            let ico = if v.favorites.iter().any(|f| f == path) { icon::STAR } else { icon::BRUSH };
-            if choice(ui, &look, ico, name, under, now == path) {
-                out.push(Action::Tune("shader.enabled", Value::Bool(true)));
-                out.push(Action::Tune("shader.preset", Value::Text(path.into())));
+            shade(ui, v, path, name, under, out);
+        }
+        // Le reste de la même sorte d'écran, sans avoir à changer d'onglet.
+        if let Some(g) = group {
+            for (i, f) in presets::FAMILIES.iter().enumerate().filter(|(i, f)| f.group == g && *i != family) {
+                let more: Vec<_> = v.presets.picks(i).copied().collect();
+                if !more.is_empty() {
+                    head(ui, &look, f.name);
+                }
+                more.iter().for_each(|(path, name, under)| shade(ui, v, path, name, under, out));
             }
         }
     }
+
+    /// Tous les shaders installés, rangés comme sur le disque.
+    fn look_library(&mut self, ui: &mut Ui, v: &View, out: &mut Vec<Action>) {
+        let look = v.look;
+        let title = match self.folder.trim_end_matches('/') { "" => "Toute la bibliothèque".into(), f => f.replace('/', " › ").replace(['_', '-'], " ") };
+        if back(ui, &look, &title) {
+            match self.folder.trim_end_matches('/').rfind('/') {
+                Some(i) => self.folder.truncate(i + 1),
+                None if self.folder.is_empty() => self.pic = Pic::Shader,
+                None => self.folder.clear(),
+            }
+            return;
+        }
+        let (dirs, files) = v.presets.inside(&self.folder);
+        let mut to = None;
+        for (d, n) in dirs {
+            let name = d.replace(['_', '-'], " ");
+            if entry(ui, &look, icon::FOLDER, &name, &n.to_string()) {
+                to = Some(format!("{}{d}/", self.folder));
+            }
+        }
+        for f in files {
+            shade(ui, v, &format!("{}{f}", self.folder), f.trim_end_matches(".slangp"), "", out);
+        }
+        if let Some(d) = to {
+            self.folder = d;
+        }
+    }
+}
+
+/// Un shader à choisir ; son étoile le garde en favori.
+fn shade(ui: &mut Ui, v: &View, path: &str, name: &str, under: &str, out: &mut Vec<Action>) {
+    let look = v.look;
+    let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), if under.is_empty() { 46.0 } else { 54.0 }), Sense::hover());
+    if !ui.is_rect_visible(q) {
+        return;
+    }
+    let on = v.now.bool("shader.enabled") && v.now.text("shader.preset") == path;
+    let resp = ui.interact(q, ui.scope_id().with(("shader", path)), Sense::click());
+    let star = Rect::from_min_max(pos2(q.right() - 52.0, q.top()), q.max);
+    let liked = ui.interact(star, ui.scope_id().with(("étoile", path)), Sense::click());
+    let p = ui.painter();
+    p.rect_filled(q, 14.0, if on { mix(look.card, look.accent, 0.30) } else if resp.is_pointer_button_down_on() { look.raised } else { look.card });
+    if on {
+        p.rect_stroke(q, 14.0, Stroke::new(2.0, look.accent), StrokeKind::Inside);
+    }
+    p.text(pos2(q.left() + 26.0, q.center().y), Align2::CENTER_CENTER, if on { icon::CHECK } else { icon::BRUSH }, icons(19.0), look.accent);
+    let up = if under.is_empty() { 0.0 } else { 9.0 };
+    label(p, pos2(q.left() + 50.0, q.center().y - up), Align2::LEFT_CENTER, name, bold(15.0), look.text, q.width() - 106.0);
+    if !under.is_empty() {
+        label(p, pos2(q.left() + 50.0, q.center().y + 11.0), Align2::LEFT_CENTER, under, body(12.5), look.dim, q.width() - 106.0);
+    }
+    p.text(star.center(), Align2::CENTER_CENTER, icon::STAR, icons(19.0), if v.favorites.iter().any(|f| f == path) { WARN } else { mix(look.card, look.dim, 0.45) });
+    if liked.clicked() {
+        out.push(Action::Favorite(path.into()));
+    } else if resp.clicked() {
+        out.push(Action::Tune("shader.enabled", Value::Bool(true)));
+        out.push(Action::Tune("shader.preset", Value::Text(path.into())));
+    }
+}
+
+/// Portée du retour en arrière : images entre deux points gardés.
+const REACH: [(i64, &str); 4] = [(1, "Court et précis"), (3, "Normal"), (8, "Long"), (20, "Très long")];
+fn reach(s: &Settings) -> &'static (i64, &'static str) {
+    let n = s.int("emu.rewind_step");
+    REACH.iter().min_by_key(|x| (x.0 - n).abs()).unwrap_or(&REACH[1])
+}
+
+/// Ligne qui ouvre un sous-menu.
+fn entry(ui: &mut Ui, look: &Look, ico: &str, name: &str, now: &str) -> bool {
+    let (q, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::click());
+    if !ui.is_rect_visible(q) {
+        return false;
+    }
+    let p = ui.painter();
+    p.rect_filled(q, 14.0, if resp.is_pointer_button_down_on() { look.raised } else { look.card });
+    p.text(pos2(q.left() + 26.0, q.center().y), Align2::CENTER_CENTER, ico, icons(20.0), look.accent);
+    let g = p.layout_no_wrap(now.into(), body(13.5), look.dim);
+    let side = g.size().x.min(q.width() * 0.4);
+    label(p, pos2(q.left() + 52.0, q.center().y), Align2::LEFT_CENTER, name, bold(15.0), look.text, q.width() - 96.0 - side);
+    label(p, pos2(q.right() - 34.0, q.center().y), Align2::RIGHT_CENTER, now, body(13.5), look.dim, q.width() * 0.4);
+    p.text(pos2(q.right() - 19.0, q.center().y), Align2::CENTER_CENTER, icon::RIGHT, icons(14.0), look.dim);
+    resp.clicked()
+}
+
+/// Ligne avec un interrupteur.
+fn toggle(ui: &mut Ui, look: &Look, id: &str, ico: &str, name: &str, on: bool) -> bool {
+    let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+    if !ui.is_rect_visible(q) {
+        return false;
+    }
+    let resp = ui.interact(q, ui.scope_id().with(("interrupteur", id)), Sense::click());
+    let slide = ui.ctx().animate_bool_with_time(resp.id, on, 0.12);
+    let p = ui.painter();
+    p.rect_filled(q, 14.0, mix(look.card, look.accent, 0.25 * slide));
+    p.text(pos2(q.left() + 26.0, q.center().y), Align2::CENTER_CENTER, ico, icons(18.0), look.accent);
+    label(p, pos2(q.left() + 52.0, q.center().y), Align2::LEFT_CENTER, name, bold(14.5), look.text, q.width() - 116.0);
+    let s = Rect::from_center_size(pos2(q.right() - 32.0, q.center().y), vec2(38.0, 21.0));
+    p.rect_filled(s, 10.5, mix(look.raised, look.accent, slide));
+    p.circle_filled(pos2(s.left() + 10.5 + 17.0 * slide, s.center().y), 8.0, Color32::WHITE);
+    resp.clicked()
 }
 
 pub fn head(ui: &mut Ui, look: &Look, text: &str) {
@@ -2147,22 +2418,6 @@ fn promise(ui: &mut Ui, look: &Look) {
         label(p, pos2(q.left() + 56.0, q.center().y - 9.0), Align2::LEFT_CENTER, name, bold(15.5), look.text, q.width() - 66.0);
         label(p, pos2(q.left() + 56.0, q.center().y + 11.0), Align2::LEFT_CENTER, under, body(13.0), look.dim, q.width() - 66.0);
     }
-}
-
-fn moments(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Action>) {
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(10.0)).id_salt("moments"));
-    scroll().id_salt("moments").show(&mut child, |ui| {
-        head(ui, &v.look, "Moments");
-        note(ui, &v.look, if v.moments.is_empty() {
-            "Jouez : des points de retour se gardent tout seuls ici, à chaque nouveau lieu et toutes les deux minutes."
-        } else {
-            "Touchez une image pour y revenir. « Annuler le chargement », dans Actions, vous ramène où vous étiez."
-        });
-        let cols = if ui.available_width() > 460.0 { 3 } else { 2 };
-        for row in v.moments.iter().rev().collect::<Vec<_>>().chunks(cols) {
-            moment_row(ui, v, images, out, row, cols);
-        }
-    });
 }
 
 fn moment_row(ui: &mut Ui, v: &View, images: &mut Images, out: &mut Vec<Action>, row: &[&Moment], cols: usize) {

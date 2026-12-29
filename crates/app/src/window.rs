@@ -758,6 +758,10 @@ impl App {
                 self.show_menu(false);
             }
             Action::Rewind => self.rewinding = true,
+            Action::Back(seconds) => if let Some(g) = &mut self.game {
+                let far = g.jump_back(seconds, &self.settings);
+                self.tell(if far { format!("Retour de {seconds} secondes") } else { "Retour au plus loin gardé en mémoire".into() });
+            },
             Action::Capture => {
                 self.screenshot = true;
                 self.show_menu(false);
@@ -834,7 +838,11 @@ impl App {
                 #[cfg(target_os = "android")]
                 crate::android::ask("text", &now);
                 #[cfg(not(target_os = "android"))]
-                let _ = now;
+                {
+                    let _ = now;
+                    self.show_menu(true);
+                    self.menu.write(what);
+                }
             }
         }
     }
@@ -1399,7 +1407,7 @@ impl App {
                 };
                 actions.extend(dash.show(ui, area, &dash::View {
                     look, now: s, core: game.map(|g| g.core.as_ref()), buttons: game.map_or(&[], |g| g.system.info.buttons), keys: game.map_or(&[], |g| &g.keys.list), system: game.map_or("", |g| g.system.info.id), guide: game.map(|g| g.guide.as_ref()), pins: game.map_or(&[], |g| &g.pins.list), game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
-                    slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), fast: self.fast, paused: self.paused, muted,
+                    slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), backups: game.map(|g| &g.backups), behind: game.map_or(0.0, |g| g.behind(s)), fast: self.fast, paused: self.paused, muted,
                     next, cover: art.clone(), shelf, letters: letters.clone(), moments: game.map_or(past, |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
                     played: game.map_or(0, |g| g.played as u64), cheats: game.map(|g| &g.cheats), journal: game.map(|g| &g.journal), resumed: game.is_some_and(|g| g.resumed), undo: game.is_some_and(|g| g.can_undo().0), favorites: &self.favorites, presets: &menu.presets,
                 }, &mut images));
@@ -1644,7 +1652,7 @@ impl Rehearsal {
             "run" => for _ in 0..number {
                 let s = &self.app.settings;
                 if let Some(g) = &mut self.app.game {
-                    g.run(&Default::default(), s, false);
+                    g.run(&Default::default(), s, s.bool("emu.rewind"));
                     if s.bool("emu.moments") { g.remember() }
                     g.note();
                 }
