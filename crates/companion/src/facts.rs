@@ -39,6 +39,9 @@ enum As {
     /// Nombre, octet fort d'abord ; un chiffre par octet, unités d'abord.
     Big(u32),
     Slid(u32),
+    /// Deux chiffres par octet compté de 0 à 99, octet faible d'abord ; un dessin de chiffre par octet.
+    Cent(u32),
+    Tiles(u32),
     /// Fractions : tant d'unités par cœur.
     Part(u32),
     /// Nom choisi dans une liste.
@@ -138,6 +141,7 @@ static SHEETS: &[Sheet] = &[
     ] },
     Sheet { system: &["nes"], title: &["supermariobros3"], items: &[], list: &[
         w(Life, LIVES, 0x736, Num(1)).limit(99), w(Coin, "Pièces", 0x7DA2, Num(1)).limit(99), w(Place, "Monde", 0x727, Num(1)).add(1).limit(8),
+        w(Time, "Temps", 0x5EE, Digits(3)),
     ] },
     Sheet { system: &["nes", "fds"], title: &["legendofzelda", "zeldanodensetsu1hyrulefantasy", "zeldanodensetsuhyrulefantasy"], items: &[
         (0x657, &["Épée en bois", "Épée blanche", "Épée magique"]), (0x659, &["Flèche", "Flèche d'argent"]), (0x65A, &["Arc"]),
@@ -153,6 +157,7 @@ static SHEETS: &[Sheet] = &[
     ] },
     Sheet { system: &["nes"], title: &["castlevania"], items: &[], list: &[
         w(Life, LIVES, 0x2A, Num(1)).add(u32::MAX).limit(99), w(Heart, "Cœurs", 0x71, Num(1)).limit(99), w(Energy, "Énergie", 0x45, Gauge(1)),
+        w(Time, "Temps", 0x42, Bcd(2)),
     ] },
     Sheet { system: &["snes"], title: &["supercastlevaniaiv"], items: &[], list: &[
         w(Life, LIVES, 0x7C, Bcd(1)), w(Heart, "Cœurs", 0x13F2, Bcd(1)), w(Energy, "Énergie", 0x13F4, Gauge(1)),
@@ -254,7 +259,7 @@ fn place(spec: &str) -> Option<Watch> {
     let (form, by) = form.split_once('x').map_or((form, 1), |(f, b)| (f, b.parse().unwrap_or(1)));
     let cut = form.find(['+', '-']).unwrap_or(form.len());
     let (n, add) = (form.get(1..cut)?.parse().ok()?, form[cut..].parse::<i32>().unwrap_or(0));
-    let how = match form.as_bytes()[0] { b'n' => Num(n), b'N' => Big(n), b'b' => Bcd(n), b'p' => Pairs(n), b'd' => Digits(n), b'e' => Slid(n), b'g' => Gauge(n), _ => return None };
+    let how = match form.as_bytes()[0] { b'n' => Num(n), b'N' => Big(n), b'b' => Bcd(n), b'p' => Pairs(n), b'd' => Digits(n), b'e' => Slid(n), b'c' => Cent(n), b't' => Tiles(n), b'g' => Gauge(n), _ => return None };
     Some(Watch { by, ..w(Badge, "", u32::from_str_radix(at, 16).ok()?, how).add(add as u32) })
 }
 
@@ -289,6 +294,8 @@ fn number(core: &dyn Core, at: u32, how: As) -> Option<u32> {
         Pairs(n) => (0..n).try_fold(0, |x, i| byte(core, at + i).filter(|b| b & 15 < 10 && b >> 4 < 10).map(|b| x * 100 + (b >> 4) as u32 * 10 + (b & 15) as u32))?,
         Big(n) => (0..n).try_fold(0, |v, i| Some(v << 8 | byte(core, at + i)? as u32))?,
         Slid(n) => (0..n).rev().try_fold(0, |x, i| byte(core, at + i).filter(|d| *d < 10).map(|d| x * 10 + d as u32))?,
+        Cent(n) => (0..n).rev().try_fold(0, |x, i| byte(core, at + i).filter(|b| *b < 100).map(|b| x * 100 + b as u32))?,
+        Tiles(n) => (0..n).try_fold(0, |x, i| byte(core, at + i).filter(|b| b & 15 < 10).map(|b| x * 10 + (b & 15) as u32))?,
         Tens(n) => number(core, at, Bcd(n))? / 10,
         Digits(n) => (0..n).try_fold(0, |x, i| byte(core, at + i).filter(|d| *d < 10).map(|d| x * 10 + d as u32))?,
     })

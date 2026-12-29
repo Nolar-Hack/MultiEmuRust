@@ -68,3 +68,85 @@ sms|Speedball 2|Argent|DA0B n2
 gg|Streets of Rage II|Vies|C9A6 n1
 gg|Streets of Rage II|Temps|C738 e2
 gg|Puyo Puyo|Score|C440 b3
+nes|Moai-kun|Temps|6F e3
+nes|Devil World|Vies|=-1
+nes|Binary Land|Temps|5B n2
+nes|Clu Clu Land|Temps|2E p2
+nes|Donkey Kong 3|Temps|4E b1x100
+nes|Donkey Kong 3|Score|85 b3
+nes|F-1 Race|Temps|76 e2
+nes|Mighty Bomb Jack|Temps|A4 b1
+nes|Millipede|Score|25 p3
+nes|Kekkyoku Nankyoku Daibouken|Temps|A9 e2
+nes|Raid on Bungeling Bay|Bombes|=-35
+nes|M.U.S.C.L.E. - Tag Team Match|Temps|91 e2
+nes|Paperboy|Temps|-
+nes|Excitebike|Temps|-
+nes|Exerion|Munitions|3D n1
+nes|Spartan X|Temps|304 d4
+nes|Sqoon|Carburant|-
+nes|Urban Champion|Énergie|C9 p2
+nes|Urban Champion|Temps|80 d2
+nes|Adventure Island|Vies|=-1
+nes|Adventure Island|Temps|-
+nes|Adventures of Lolo 3|Munitions|-
+nes|Asterix|Temps|-
+nes|Bubble Bobble|Temps|-
+nes|Cabal|Vies|=-242
+nes|Cabal|Bombes|-
+nes|Cabal|Score|-
+nes|Castlevania III - Dracula's Curse|Temps|7E b2
+nes|Chip 'n Dale - Rescue Rangers|Vies|-
+nes|Chip 'n Dale - Rescue Rangers|Énergie|-
+nes|Cowboy Kid|Temps|-
+nes|Darkwing Duck|Vies|-
+nes|Die Hard|Temps|-
+nes|Double Dragon II - The Revenge|Vies|=-1
+nes|Double Dragon II - The Revenge|Score|486 b3x10
+nes|Defender of the Crown|Vies|-
+nes|DuckTales|Temps|-
+nes|DuckTales|Argent|326 d5
+nes|Felix the Cat|Vies|3A5 t2
+nes|Felix the Cat|Temps|3A9 t3
+nes|Fire 'n Ice|Temps|-
+nes|G.I. Joe - A Real American Hero|Munitions|727 c2
+nes|G.I. Joe - A Real American Hero|Temps|7AF c2
+nes|Heavy Barrel|Vies|=-1
+nes|Jackal|Vies|=-1
+nes|Karnov|Temps|-
+nes|KickMaster|Expérience|-
+nes|Kiwi Kraze - A Bird-Brained Adventure!|Temps|-
+nes|Mega Man 3|Temps|-
+nes|Mike Tyson's Punch-Out!!|Énergie|-
+nes|Mike Tyson's Punch-Out!!|Cœurs|323 d2
+nes|Mike Tyson's Punch-Out!!|Score|3EA d4
+nes|Punch-Out!!|Énergie|-
+nes|Punch-Out!!|Temps|-
+nes|Punch-Out!!|Cœurs|323 d2
+nes|Ninja Gaiden II - The Dark Sword of Chaos|Temps|B1 n1
+nes|Power Blade|Temps|95 p2
+nes|Power Blade 2|Temps|95 p2
+nes|Punisher, The|Munitions|314 e3
+nes|Rad Racer|Temps|585 b1
+nes|River City Ransom|Vies|-
+nes|Section-Z|Énergie|-
+nes|Smurfs, The|Temps|321 d2
+nes|Snake Rattle n Roll|Temps|CE d2
+nes|Snake's Revenge|Munitions|6C0 b1
+nes|Teenage Mutant Ninja Turtles - Tournament Fighters|Temps|672 d2
+nes|Teenage Mutant Ninja Turtles III - The Manhattan Project|Score|57E d5
+nes|Tetris|Vies|-
+nes|Tetris|Score|-
+nes|Tiny Toon Adventures|Temps|7E6 e3
+nes|Ultimate Stuntman, The|Temps|6AD d2
+nes|Wario's Woods|Temps|-
+nes|Wizardry - Knight of Diamonds - The Second Scenario|Points à répartir|-
+nes|Zanac|Temps|5E n1
+nes|Bio Miracle Baby Upa!!|Vies|34 n1
+nes|Bio Miracle Baby Upa!!|Temps|57 b2
+nes|BurgerTime|Vies|5A n1
+nes|Brush Roller|Temps|44 e3
+nes|Magic Jewelry|Score|77 e4
+nes|Puzznic|Temps|50E b1
+nes|Front Line|Score|3B4 b2x100
+nes|Kickle Cubicle|Temps|BD b2x10
