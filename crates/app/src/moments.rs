@@ -87,8 +87,10 @@ impl Moments {
         // Un écran uni ne dirait rien : on attend le suivant.
         let dull = |p: &[[u8; 4]]| {
             let mut n = std::collections::HashMap::new();
-            p.iter().step_by(7).for_each(|c| *n.entry(*c).or_insert(0usize) += 1);
-            n.values().max().is_none_or(|m| m * 100 >= p.len().div_ceil(7) * 93)
+            // Quelques milliers de points suffisent. Un niveau très sombre garde plus de 3 % d'autre chose.
+            let step = p.len() / 4000 + 1;
+            p.iter().step_by(step).for_each(|c| *n.entry(*c).or_insert(0usize) += 1);
+            n.values().max().is_none_or(|m| m * 100 >= p.len().div_ceil(step) * 97)
         };
         let (label, (d, picture)) = match take {
             Take::Now(_) if frame.pixels.is_empty() || dull(&frame.pixels) => return,
