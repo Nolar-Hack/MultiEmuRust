@@ -288,6 +288,13 @@ pub fn label(p: &egui::Painter, at: Pos2, align: Align2, text: &str, font: FontI
     w
 }
 
+/// Ce que les réglages doivent savoir de la console et du jeu en cours.
+pub fn aim(system: Option<&'static emu_core::SystemInfo>, status: Option<&companion::Status>) -> plan::Aim {
+    // Sans jeu lancé, on se fie aux consoles où de tels jeux existent.
+    let creatures = status.map_or(system.is_some_and(|s| matches!(s.id, "gb" | "gbc" | "gba")), |s| !s.dex.is_empty() || !s.team.is_empty() || s.battle.is_some());
+    plan::Aim { system, creatures }
+}
+
 /// Comme `label`, mais réduit un peu les lettres avant de couper.
 pub fn fit(p: &egui::Painter, at: Pos2, align: Align2, text: &str, font: FontId, color: Color32, width: f32) -> f32 {
     let w = p.layout_no_wrap(text.into(), font.clone(), color).size().x;

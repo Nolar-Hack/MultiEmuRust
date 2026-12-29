@@ -17,15 +17,16 @@ use std::path::Path;
 pub enum Key { Up, Down, Left, Right, Ok, Back, Prev, Next, Reset, Alt }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
-pub enum Page { Game, States, Image, Sound, Core, Controls, Second, General, /// Dossiers de jeux : fait partie de « Mes jeux », pas des réglages.
+pub enum Page { Speed, Game, States, Image, Sound, Core, Controls, Second, General, /// Dossiers de jeux : fait partie de « Mes jeux », pas des réglages.
     Library }
 
-pub const PAGES: [(Page, &str, &str); 8] = [
+pub const PAGES: [(Page, &str, &str); 9] = [
     (Page::Game, icon::PAD, "Jeu"),
     (Page::General, icon::SLIDERS, "Général"),
     (Page::States, icon::STATES, "Sauvegardes"),
     (Page::Image, icon::SCREEN, "Image"),
     (Page::Sound, icon::SOUND, "Son"),
+    (Page::Speed, icon::FAST, "Vitesse"),
     (Page::Controls, icon::KEYS, "Commandes"),
     (Page::Second, icon::TABLET, "Compagnon"),
     (Page::Core, icon::CHIP, "Console"),
@@ -115,6 +116,8 @@ pub struct View<'a> {
     /// Nom du jeu, nom et code de sa console.
     pub game: Option<(&'a str, &'a str, &'a str)>,
     pub core_defs: &'static [SettingDef],
+    /// Ce qui n'a de sens que pour cette console ou ce jeu.
+    pub aim: plan::Aim,
     pub slots: &'a [Option<Slot>],
     pub slot: u32,
     pub shader: Option<&'a Shader>,
@@ -310,7 +313,8 @@ fn about(p: Page) -> &'static str {
         Page::States => "Des copies de la partie, à reprendre quand on veut.",
         Page::Image => "Taille, couleurs, shaders et bordures.",
         Page::Sound => "Volume et rendu du son.",
-        Page::Core => "Vitesse, retour en arrière et matériel de la console.",
+        Page::Core => "Tout ce qui est propre à une console : matériel, accessoires, couleurs, son.",
+        Page::Speed => "Vitesse du jeu, avance rapide et retour en arrière.",
         Page::Controls => "Manette, clavier, raccourcis et écran tactile.",
         Page::Second => "Ce que montre le second écran.",
         Page::General => "Allure des menus, profils, et remise à zéro.",
@@ -509,9 +513,12 @@ impl Menu {
             _ => !matches!(self.page, Page::Game | Page::General | Page::Library),
         }
     }
+    fn layer(&self) -> bool {
+        matches!(self.subs.last(), Some((Sub::Core(plan::LAYER), _)))
+    }
     /// Y sert déjà à autre chose sur ces listes.
     fn alt_taken(&self) -> bool {
-        matches!(self.subs.last(), Some((Sub::Family(_) | Sub::Shaders(_) | Sub::Favorites | Sub::Found | Sub::Shader | Sub::Group(_), _)))
+        self.layer() || matches!(self.subs.last(), Some((Sub::Family(_) | Sub::Shaders(_) | Sub::Favorites | Sub::Found | Sub::Shader | Sub::Group(_), _)))
     }
     fn next_scope(&mut self, v: &View, step: i64) {
         let all: Vec<_> = Scope::ALL.into_iter().filter(|s| v.cfg.has_scope(*s)).collect();
@@ -561,11 +568,15 @@ impl Menu {
         if key.is_some() {
             self.follow = true;
         }
-        let scoped = self.scoped();
+        let scoped = self.scoped() && (self.page != Page::Core || v.game.is_some() || !self.subs.is_empty());
         // Une bordure ou un shader de Game Boy n'a rien à faire sur une autre console.
         let console = matches!(self.page, Page::Image | Page::Core) && v.game.is_some();
         self.scope = match self.picked.filter(|s| v.cfg.has_scope(*s)) {
             _ if !scoped => Scope::Global,
+            // Le bon décor change d'un jeu à l'autre.
+            _ if self.layer() && v.cfg.has_scope(Scope::Game) => Scope::Game,
+            // Un réglage de console ne regarde qu'elle, son dossier ou un jeu.
+            Some(Scope::Global) if console && self.page == Page::Core => Scope::System,
             Some(s) => s,
             None if console => Scope::System,
             None => Scope::Global,
@@ -649,9 +660,10 @@ impl Menu {
         // Troisième ligne : où l'on est, puis pour qui l'on règle.
         let name = match self.subs.last() {
             None if shelves => "Ajouter une console ou des jeux".to_string(),
+            None if self.page == Page::Core => v.game.map_or("Choisissez une console", |g| g.1).to_string(),
             None => pages[at].2.to_string(),
             Some((s, _)) => match s {
-                Sub::Choice(d) | Sub::Color(d) => words::name(d).into(),
+                Sub::Choice(d) | Sub::Color(d) => plan::title(d, v.aim),
                 Sub::Section(s) => s.name.into(),
                 Sub::Core(g) => words::group(g).0.into(),
                 Sub::Shader => "Shader".into(),
@@ -679,18 +691,20 @@ impl Menu {
         };
         let line = second.bottom() + 26.0;
         let mut x = area.left() + 2.0;
-        if !self.subs.is_empty() {
+        // Une console ouverte se referme comme une sous-page.
+        let one = self.page == Page::Core && !v.live && v.game.is_some() && self.subs.is_empty();
+        if !self.subs.is_empty() || one {
             let b = Rect::from_min_size(pos2(area.left(), line - 18.0), vec2(40.0, 36.0));
             let resp = ui.interact(b, egui::Id::unique("retour"), Sense::click());
             p.rect_filled(b, 12.0, if resp.hovered() { look.raised } else { look.card });
             p.text(b.center(), Align2::CENTER_CENTER, icon::LEFT, icons(18.0), look.accent);
-            if resp.clicked() {
-                self.back();
+            if resp.clicked() && !self.back() {
+                self.leave_console(&mut out);
             }
             x = b.right() + 12.0;
         }
         let mut right = area.right();
-        if scoped && !matches!(self.subs.last(), Some((Sub::Whom(_), _))) {
+        if scoped && !self.layer() && !matches!(self.subs.last(), Some((Sub::Whom(_), _))) && (self.page != Page::Core || v.game.is_some()) {
             right = self.whom(ui, v, &look, line, area, key);
         } else if self.page == Page::General && self.subs.is_empty() {
             let w = label(&p, pos2(right, line), Align2::RIGHT_CENTER, "Ces réglages valent partout", body(13.5), look.dim, area.width() * 0.5);
@@ -714,7 +728,7 @@ impl Menu {
             Some(Key::Back) => {
                 (self.armed, self.doomed) = (None, None);
                 if !self.back() {
-                    if v.live { out.push(Action::Resume) } else { self.start.go_home(); self.go(Page::Game) }
+                    if v.live { out.push(Action::Resume) } else if one { self.leave_console(&mut out) } else { self.start.go_home(); self.go(Page::Game) }
                 }
             }
             _ => {}
@@ -808,12 +822,18 @@ impl Menu {
         for (k, t) in (0..hints.len()).filter(|i| precise(*i)).map(|i| hints[i]) {
             hint(k, t);
         }
-        hint("B", match (self.subs.is_empty(), v.live) { (false, _) => "Retour", (_, true) => "Reprendre", _ => "Accueil" });
+        hint("B", match (self.subs.is_empty(), v.live) { (false, _) => "Retour", (_, true) => "Reprendre", _ if one => "Consoles", _ => "Accueil" });
         if scoped && !self.alt_taken() && (!v.live || v.cfg.has_scope(Scope::System)) {
             hint("Y", "Pour qui");
         }
         hint("L1 R1", if shelves { "Consoles" } else { "Rubrique" });
         out
+    }
+
+    /// Revient à la liste des consoles.
+    fn leave_console(&mut self, out: &mut Vec<Action>) {
+        (self.picked, self.owned, self.cursor, self.follow) = (None, None, 0, true);
+        out.push(Action::Aim(None, None));
     }
 
     /// Pour qui l'on règle : tous les niveaux côte à côte, celui qui compte allumé,
@@ -826,6 +846,7 @@ impl Menu {
         for s in Scope::ALL {
             match s {
                 _ if narrow && s != self.scope => {}
+                Scope::Global if self.page == Page::Core => {}
                 _ if have(s) => list.push((s, scope_name(s, v))),
                 Scope::System if !v.live => list.push((s, "Une console…".into())),
                 Scope::Folder if !v.live => list.push((s, "Un dossier…".into())),
@@ -1053,35 +1074,17 @@ impl Menu {
                 self.front(r, v, out);
                 r.title("Plus de réglages");
                 self.cards(r, v);
-                self.core_cards(r, v);
             }
-            Page::Sound => {
-                self.front(r, v, out);
-                self.core_cards(r, v);
-            }
+            Page::Sound | Page::Speed => self.front(r, v, out),
             Page::Controls => {
                 let all = plan::sections(Page::Controls).1;
-                let pad = |s: &&'static Section| s.name.contains("manette");
-                let (first, then): (Vec<_>, Vec<_>) = all.iter().partition(pad);
                 r.title("Manette");
-                self.card_list(r, v, &first);
-                self.core_cards(r, v);
-                r.title("Clavier");
-                self.card_list(r, v, &then);
-                r.title("Confort");
-                self.front(r, v, out);
+                self.card_list(r, v, &all[..4].iter().collect::<Vec<_>>());
+                r.title("Autres façons de jouer");
+                self.card_list(r, v, &all[4..].iter().collect::<Vec<_>>());
             }
-            Page::Core => {
-                self.core_rows(r, v, out);
-                r.title("Vitesse");
-                self.front(r, v, out);
-                if v.game.is_none() {
-                    r.title("Réglages propres à une console");
-                    if r.button(icon::CHIP, "Choisir une console…", "", "", true).ok {
-                        return self.open(Sub::Whom(Scope::System), 0);
-                    }
-                }
-            }
+            Page::Core if v.game.is_none() => self.consoles(r, v, out),
+            Page::Core => self.console(r, v, out),
             Page::General => {
                 let all: Vec<_> = self.changes(v).into_iter().map(|c| c.0).collect();
                 let h = r.button(icon::SEARCH, "Chercher un réglage…", "", "", true);
@@ -1110,12 +1113,22 @@ impl Menu {
             }
             Page::Second => {
                 self.front(r, v, out);
-                r.title("Ce qu'il montre");
+                r.title("Contenu");
                 self.cards(r, v);
-                self.core_rows(r, v, out);
                 if v.live {
                     r.title("Ce jeu");
-                    if self.confirm(r, icon::TRASH, "Oublier la carte assemblée", true) {
+                    // Les jeux à fiche complète ont leur propre carte.
+                    if !v.aim.creatures && let Some(d) = v.core_defs.iter().find(|d| d.group == plan::LAYER) {
+                        let (name, help) = words::group(plan::LAYER);
+                        let h = r.button(icon::MAP, name, "", shown(d, v.now), true);
+                        if h.focused {
+                            r.help = Some(help.into());
+                        }
+                        if h.ok {
+                            return self.open(Sub::Core(plan::LAYER), 0);
+                        }
+                    }
+                    if self.confirm(r, icon::TRASH, "Recommencer sa carte", true) {
                         out.push(Action::ForgetMap);
                     }
                 }
@@ -1134,7 +1147,7 @@ impl Menu {
     }
     fn card_list(&mut self, r: &mut Rows, v: &View, list: &[&'static Section]) {
         for s in list {
-            let list = within(s, |d| !plan::absent(d));
+            let list = within(s, |d| !plan::absent(d) && plan::fits(d.key, v.aim));
             if list.is_empty() {
                 continue;
             }
@@ -1149,37 +1162,56 @@ impl Menu {
         }
     }
 
-    /// Les mêmes, pour les réglages propres à la console en cours : chacun dans une seule rubrique.
-    fn core_groups(&self, v: &View) -> Vec<&'static str> {
-        let here = PAGES.iter().find(|p| p.0 == self.page).map_or("", |p| p.2);
-        plan::core_groups(v.core_defs).into_iter().filter(|g| plan::home(g) == here).collect()
-    }
-    fn core_cards(&mut self, r: &mut Rows, v: &View) {
-        let Some((_, sys, _)) = v.game else { return };
-        let list = self.core_groups(v);
-        if list.is_empty() {
-            return;
+    /// Une ligne par console : chacune a ses propres réglages, même sans jeu lancé.
+    fn consoles(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        let owned = self.owned.get_or_insert_with(|| v.cfg.owned()).clone();
+        let mine = |id: &str| v.library.shelves.iter().any(|s| s.system == id);
+        let (first, then): (Vec<_>, Vec<_>) = crate::game::systems().partition(|s| mine(s.info.id));
+        for (head, list) in [("Mes consoles", first), ("Les autres", then)] {
+            if !list.is_empty() { r.title(head) }
+            for s in list {
+                let many = s.info.settings.iter().filter(|d| d.group != plan::LAYER).count();
+                let n = owned.iter().find(|o| o.scope == Scope::System && o.system == s.info.id).map_or(0, |o| o.count);
+                let value = match n { 0 => format!("{} réglages", many), 1 => "1 changé".into(), n => format!("{n} changés") };
+                let h = r.button(icon::CHIP, s.info.name, "", &value, true);
+                if h.focused {
+                    let names: Vec<_> = plan::core_groups(s.info.settings).into_iter().filter(|g| *g != plan::LAYER).map(|g| words::group(g).0.to_lowercase()).collect();
+                    r.help = Some(format!("{} réglages propres à cette console : {}.", many, names.join(", ")));
+                }
+                if h.ok {
+                    self.picked = Some(Scope::System);
+                    (self.cursor, self.follow) = (0, true);
+                    out.push(Action::Aim(Some(s.info.id), None));
+                    return;
+                }
+            }
         }
-        r.title(sys);
-        for g in list {
+    }
+
+    /// Tout ce qui est propre à la console : le matériel d'abord, le reste en sous-rubriques.
+    fn console(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        for g in plan::core_groups(v.core_defs).into_iter().filter(|g| *g != plan::LAYER) {
             let list: Vec<_> = v.core_defs.iter().filter(|d| d.group == g).collect();
             let (name, help) = words::group(g);
-            let h = r.button(plan::core_icon(g), name, "", &changed(&list, v.now), true);
+            if g == "Console" {
+                r.title(name);
+                self.settings(r, v, &list, out);
+                r.title("Plus de réglages");
+                continue;
+            }
+            let h = r.button(plan::core_icon(g), name, "", &match changed(&list, v.now) { t if t.is_empty() => list.len().to_string(), t => t }, true);
             if h.ok {
-                self.open(Sub::Core(g), 0);
+                return self.open(Sub::Core(g), 0);
             }
             if h.focused {
                 r.help = Some(help.into());
                 r.inside = list;
             }
         }
-    }
-    /// Quand ils sont peu nombreux, directement sur la page.
-    fn core_rows(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
-        for g in self.core_groups(v) {
-            r.title(words::group(g).0);
-            let list = v.core_defs.iter().filter(|d| d.group == g).collect::<Vec<_>>();
-            self.settings(r, v, &list, out);
+        r.title("");
+        let list: Vec<_> = v.core_defs.iter().filter(|d| v.cfg.is_set(self.scope, d.key)).collect();
+        if !list.is_empty() && self.confirm(r, icon::RESET, "Remettre cette console d'origine", true) {
+            out.extend(list.iter().map(|d| Action::Set(self.scope, d.key.into(), None)));
         }
     }
 
@@ -1188,6 +1220,9 @@ impl Menu {
             r.note(if cfg!(target_os = "android") { "Pour une combinaison, tenez le premier bouton et appuyez sur le suivant." } else { "Échap efface. Pour une combinaison, tenez la première touche et appuyez sur la suivante." });
         }
         self.groups(r, v, s.groups, out);
+        if v.aim.system.is_none() && s.groups.iter().any(|g| g.starts_with("Joueur")) {
+            r.note("Les boutons propres à une console (X, Y, L, R, C, Z…) apparaissent quand on la choisit en haut.");
+        }
         let list: Vec<_> = crate::options::OPTIONS.iter().filter(|d| s.groups.contains(&d.group)).collect();
         self.restore(r, v, &list, out);
     }
@@ -1258,8 +1293,8 @@ impl Menu {
     fn groups(&mut self, r: &mut Rows, v: &View, wanted: &[&'static str], out: &mut Vec<Action>) {
         let s = v.cfg.view(self.scope);
         for (i, g) in wanted.iter().enumerate() {
-            let list: Vec<_> = crate::options::OPTIONS.iter().filter(|d| d.group == *g && !plan::absent(d)).collect();
-            if i > 0 && list.iter().any(|d| plan::useful(d.key, &s)) {
+            let list: Vec<_> = crate::options::OPTIONS.iter().filter(|d| d.group == *g && !plan::absent(d) && plan::fits(d.key, v.aim)).collect();
+            if (i > 0 || g.contains(", ") && wanted.len() > 1) && list.iter().any(|d| plan::useful(d.key, &s)) {
                 r.title(g);
             }
             self.settings(r, v, &list, out);
@@ -1311,14 +1346,14 @@ impl Menu {
         match d.kind {
             Kind::Bool(_) => {
                 let on = s.bool(d.key);
-                r.name(b, "", words::name(d), "", 70.0, false);
+                r.name(b, "", &plan::title(d, v.aim), "", 70.0, false);
                 r.switch(b, on, id);
                 if Rows::flipped(&h) || h.step != 0 {
                     set(Some(Value::Bool(if h.step != 0 { h.step > 0 } else { !on })));
                 }
             }
             Kind::Int { min, max, .. } => {
-                r.name(b, "", words::name(d), "", half, false);
+                r.name(b, "", &plan::title(d, v.aim), "", half, false);
                 let x = s.int(d.key);
                 let step = match max - min { 0..=40 => 1, 41..=120 => 1, 121..=400 => 5, _ => 16 };
                 if let Some(f) = self.slider(r, b, id, x as f64, min as f64, max as f64, 1.0, &words::number(d, x)) {
@@ -1329,7 +1364,7 @@ impl Menu {
                 if h.focused { r.hints.push(("◀ ▶", "Régler")); }
             }
             Kind::Float { min, max, .. } => {
-                r.name(b, "", words::name(d), "", half, false);
+                r.name(b, "", &plan::title(d, v.aim), "", half, false);
                 let x = s.float(d.key);
                 if let Some(f) = self.slider(r, b, id, x, min, max, 0.0, &format!("{x:.2}")) {
                     set(Some(Value::Float(f)));
@@ -1340,7 +1375,7 @@ impl Menu {
             }
             Kind::Choice(list) => {
                 let at = list.iter().position(|c| c.0 == s.text(d.key)).unwrap_or(0);
-                r.name(b, "", words::name(d), "", half + 30.0, false);
+                r.name(b, "", &plan::title(d, v.aim), "", half + 30.0, false);
                 let word = self.arrows(r, b, list[at].1, true, r.look.text);
                 // Au doigt : chaque flèche dans son sens, le mot ouvre la liste, le reste choisit la ligne.
                 let near = |x: f32| h.tap.is_some_and(|p| (p.x - x).abs() < 22.0);
@@ -1356,7 +1391,7 @@ impl Menu {
                 if h.focused { r.hints.extend([("◀ ▶", "Changer"), ("A", if v.helped { "Suivant" } else { "Liste" })]); }
             }
             Kind::Color(_) => {
-                r.name(b, "", words::name(d), "", 80.0, false);
+                r.name(b, "", &plan::title(d, v.aim), "", 80.0, false);
                 let c = parse_color(s.text(d.key)).unwrap_or_default();
                 let q = Rect::from_center_size(pos2(b.right() - 36.0, b.center().y), vec2(44.0, 24.0));
                 r.ui.painter().rect(q, 7.0, Color32::from_rgb(c[0], c[1], c[2]), Stroke::new(1.5, r.look.dim), StrokeKind::Inside);
@@ -1367,7 +1402,7 @@ impl Menu {
             Kind::Path(ext) => {
                 let t = s.text(d.key);
                 let name = if ext == ["slangp"] { presets::name(t).to_string() } else { Path::new(t).file_name().unwrap_or_default().to_string_lossy().into_owned() };
-                r.name(b, "", words::name(d), "", half, false);
+                r.name(b, "", &plan::title(d, v.aim), "", half, false);
                 let name = if name.is_empty() { "Choisir…".into() } else { name };
                 label(r.ui.painter(), pos2(b.right() - 14.0, b.center().y), Align2::RIGHT_CENTER, &name, body(14.0), r.look.dim, half);
                 if h.ok || h.tap.is_some_and(|p| p.x > b.center().x) {
@@ -1376,7 +1411,7 @@ impl Menu {
             }
             Kind::Bind(_) => {
                 let waiting = self.capture == Some(d.key);
-                r.name(b, "", words::name(d), "", half, false);
+                r.name(b, "", &plan::title(d, v.aim), "", half, false);
                 let t = s.text(d.key);
                 let text = if waiting { "Appuyez…".into() } else { readable(t) };
                 let ink = if waiting { r.look.accent } else if t.is_empty() { r.look.dim } else { r.look.text };

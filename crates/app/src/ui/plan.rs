@@ -3,7 +3,7 @@
 
 use super::icon;
 use super::menu::Page;
-use emu_core::{Kind, SettingDef, Settings};
+use emu_core::{Button, Kind, SettingDef, Settings, SystemInfo};
 
 /// Ligne d'une rubrique qui ouvre une liste de réglages.
 pub struct Section {
@@ -28,26 +28,27 @@ pub fn sections(p: Page) -> (&'static [&'static str], &'static [Section]) {
         s(icon::SUN, "Lumière et couleurs", "Luminosité, contraste et teinte de l'image, comme sur une télévision.", &["Couleurs"]),
         s(icon::FOCUS, "Position et bords", "Déplacer, agrandir, tourner l'image, ou cacher ses bords.", &["Position", "Bords coupés"]),
     ];
-    static CONTROLS: [Section; 5] = [
-        s(icon::PAD, "Boutons de la manette", "Quel bouton de votre manette joue quel bouton de la console.", &["Joueur 1, manette"]),
-        s(icon::BOLT, "Raccourcis de la manette", "Menu, avance rapide, retour en arrière… sans quitter le jeu.", &["Raccourcis, manette"]),
-        s(icon::KEYS, "Clavier du joueur 1", "Les touches du premier joueur, si vous jouez au clavier.", &["Joueur 1, clavier"]),
-        s(icon::KEYS, "Clavier du joueur 2", "Les touches du second joueur sur le même clavier.", &["Joueur 2, clavier"]),
-        s(icon::BOLT, "Raccourcis du clavier", "Menu, avance rapide, sauvegarde… au clavier.", &["Raccourcis, clavier"]),
+    static CONTROLS: [Section; 6] = [
+        s(icon::PAD, "Boutons", "Quel bouton de votre manette joue quel bouton de la console.", &["Joueur 1, manette"]),
+        s(icon::BOLT, "Raccourcis", "Menu, avance rapide, retour en arrière… sans quitter le jeu.", &["Raccourcis, manette"]),
+        s(icon::FOCUS, "Stick et turbo", "Se diriger au stick, sa sensibilité, et la vitesse des boutons turbo.", &["Manette"]),
+        s(icon::SOUND, "Vibrations", "Quand la manette vibre, et avec quelle force.", &["Vibrations"]),
+        s(icon::TABLET, "Écran tactile", "La manette dessinée sur le jeu.", &["Écran tactile"]),
+        s(icon::KEYS, "Clavier et souris", "Les touches des deux joueurs et les raccourcis, si vous jouez au clavier.", &["Joueur 1, clavier", "Joueur 2, clavier", "Raccourcis, clavier", "Souris"]),
     ];
     static COMPANION: [Section; 5] = [
         s(icon::LIST, "Onglets", "Lesquels montrer. Un onglet sans rien à dire dans un jeu se cache déjà tout seul.", &["Onglets"]),
-        s(icon::BOLT, "Ce qu'il fait tout seul", "Suivre un combat, proposer une action, deviner les vies et l'énergie.", &["Tout seul"]),
-        s(icon::INFO, "Aides pendant le jeu", "Conseils et boutons à portée de main.", &["Aides"]),
         s(icon::MAP, "Carte", "Son allure, et ce qu'elle montre.", &["Carte"]),
-        s(icon::BRUSH, "Allure", "Taille du texte, lumière, heure et ambiance.", &["Allure"]),
+        s(icon::SWORD, "Combats", "Ouvrir l'onglet Combat au bon moment, et donner des conseils.", &["Combats"]),
+        s(icon::INFO, "Aides", "Proposer la bonne action, et trouver les vies ou l'énergie.", &["Aides"]),
+        s(icon::BRUSH, "Présentation", "Taille du texte, lumière, heure et ambiance.", &["Allure"]),
     ];
     match p {
         Page::Image => (&["Image"], &IMAGE),
         Page::Sound => (&["Son", "Rendu du son"], &[]),
-        Page::Controls => (&["Manette", "Vibrations", "Écran tactile"], &CONTROLS),
+        Page::Controls => (&[], &CONTROLS),
         Page::Second => (&["Écran"], &COMPANION),
-        Page::Core => (&["Vitesse", "Retour en arrière"], &[]),
+        Page::Speed => (&["Vitesse", "Retour en arrière"], &[]),
         Page::States => (&["Reprise", "Emplacements", "Moments", "Secours"], &[]),
         Page::General => (&["Apparence", "Pendant le jeu"], &[]),
         _ => (&[], &[]),
@@ -77,21 +78,13 @@ pub fn core_groups(defs: &[SettingDef]) -> Vec<&'static str> {
     seen
 }
 
-/// La seule rubrique où ce groupe d'une console se trouve.
-pub fn home(group: &str) -> &'static str {
-    match group {
-        "Couleurs" | "Couleurs des sprites" | "Affichage" | "Calques" => "Image",
-        "Son" | "Volumes" => "Son",
-        "Commandes" => "Commandes",
-        "Carte automatique" => "Compagnon",
-        _ => "Console",
-    }
-}
-
 /// Chemin d'un réglage dans le menu, pour la recherche.
 pub fn place(d: &SettingDef, core: bool) -> String {
+    if core && d.group == LAYER {
+        return "Compagnon › Ce jeu".into();
+    }
     if core {
-        return format!("{} › {}", home(d.group), super::words::group(d.group).0);
+        return format!("Console › {}", super::words::group(d.group).0);
     }
     if d.group == "Shader" {
         return "Image › Shader".into();
@@ -112,6 +105,53 @@ pub fn place(d: &SettingDef, core: bool) -> String {
         }
     }
     d.group.into()
+}
+
+/// Le décor que dessine la carte : il se corrige jeu par jeu, dans le compagnon.
+pub const LAYER: &str = "Carte automatique";
+
+/// Ce qu'on sait de la console et du jeu qu'on règle.
+#[derive(Clone, Copy, Default)]
+pub struct Aim {
+    pub system: Option<&'static SystemInfo>,
+    /// Le jeu, ou un jeu de cette console, a une équipe et des combats qu'on sait lire.
+    pub creatures: bool,
+}
+
+/// Vrai si ce réglage a un sens ici. Ce qui n'appartient qu'à certaines consoles
+/// n'apparaît qu'une fois l'une d'elles choisie.
+pub fn fits(key: &str, a: Aim) -> bool {
+    if let Some(b) = button(key) {
+        return a.system.map_or(matches!(b, Button::Up | Button::Down | Button::Left | Button::Right | Button::A | Button::B | Button::Start | Button::Select), |s| s.buttons.contains(&b));
+    }
+    match key {
+        "input.rumble" => a.system.is_some_and(|s| matches!(s.id, "gb" | "gbc" | "gba")),
+        "second.battle" | "second.hints" | "tab.team" | "tab.battle" | "tab.dex" => a.creatures,
+        _ => true,
+    }
+}
+
+/// Bouton de console que joue ce réglage.
+pub fn button(key: &str) -> Option<Button> {
+    let (family, b) = key.split_once('.')?;
+    if !matches!(family, "pad" | "key" | "key2") {
+        return None;
+    }
+    let b = b.strip_prefix("turbo_").unwrap_or(b);
+    Button::ALL.into_iter().find(|x| format!("{x:?}").eq_ignore_ascii_case(b))
+}
+
+/// Nom du réglage, avec les mots de la console choisie.
+pub fn title(d: &SettingDef, a: Aim) -> String {
+    let name = super::words::name(d);
+    let own = match (a.system.map_or("", |s| s.id), button(d.key)) {
+        ("sms" | "gg", Some(Button::B)) => "Bouton 1",
+        ("sms" | "gg", Some(Button::A)) => "Bouton 2",
+        ("sms", Some(Button::Start)) => "Pause",
+        ("md", Some(Button::Select)) => "Mode",
+        _ => return name.into(),
+    };
+    if d.key.contains("turbo_") { format!("{own} turbo") } else { own.into() }
 }
 
 /// Faux quand un autre réglage le rend sans effet : le menu ne le montre pas.
@@ -192,6 +232,20 @@ mod tests {
             let p = place(d, false);
             assert!(p != d.group || super::super::menu::PAGES.iter().any(|x| x.2 == p), "{} n'est rangé nulle part", d.key);
         }
+    }
+
+    /// X et Y ne regardent que la Super Nintendo et la Mega Drive.
+    #[test]
+    fn a_console_only_sees_its_own() {
+        let aim = |id: &str| Aim { system: crate::game::systems().find(|s| s.info.id == id).map(|s| s.info), creatures: false };
+        for (id, x, l, c, select) in [("", false, false, false, true), ("snes", true, true, false, true), ("md", true, false, true, true), ("gba", false, true, false, true), ("nes", false, false, false, true), ("sms", false, false, false, false)] {
+            let a = aim(id);
+            assert_eq!(["pad.x", "pad.l", "key.c", "key2.select"].map(|k| fits(k, a)), [x, l, c, select], "{id}");
+            assert_eq!(fits("pad.turbo_x", a), x);
+            assert!(fits("audio.volume", a) && fits("hot.menu", a) && !fits("tab.dex", a));
+        }
+        let b = crate::options::OPTIONS.iter().find(|d| d.key == "pad.b").unwrap();
+        assert_eq!((title(b, aim("sms")), title(b, aim("snes"))), ("Bouton 1".into(), "B".into()));
     }
 
     #[test]

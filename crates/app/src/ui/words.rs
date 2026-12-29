@@ -107,6 +107,7 @@ pub fn also(key: &str) -> &'static str {
         "input.stick_dpad" => "joystick analogique",
         "second.where" | "second.mode" => "second écran échanger deux écrans",
         "second.battle" | "second.hints" | "tab.dex" | "tab.battle" => "pokémon pokédex",
+        "gba.map" | "md.map" | "snes.map" => "plan fond calque arrière-plan",
         "map.loot" => "objets cachés coffres pokémon trésors",
         "touch.controls" => "tactile manette virtuelle commandes à l'écran",
         _ => "",
@@ -161,6 +162,10 @@ pub fn choice(key: &str, id: &str) -> &'static str {
         ("gb.model", "dmg") => "La première, en quatre teintes.",
         ("gb.model", "cgb") => "Colorise aussi les jeux de la première Game Boy.",
         ("gb.model" | "gba.save" | "gba.rtc" | "nes.region" | "snes.region" | "md.region" | "sms.region" | "md.pad1" | "md.tap" | "nes.control" | "snes.port1" | "snes.port2" | "gba.map" | "md.map" | "snes.map" | "nes.disk", "auto") => "MultiRust choisit selon le jeu. Convient presque toujours.",
+        ("md.map" | "snes.map", "1") => "Le plus souvent, le sol et les murs.",
+        ("md.map" | "snes.map", "2") => "Le plus souvent, ce qu'on voit au loin : ciel, montagnes.",
+        ("snes.map", "3") => "Le plus souvent, les textes et les compteurs.",
+        ("gba.map", "1" | "2" | "3" | "4") => "Chaque jeu les range à sa façon : essayez-les l'un après l'autre.",
         ("snes.smooth", "gauss") => "Le son de la vraie console, un peu étouffé.",
         ("snes.smooth", "linear") => "Des aigus plus présents.",
         ("snes.smooth", "off") => "Le plus clair, mais il peut grésiller.",
@@ -185,7 +190,7 @@ pub fn group(g: &'static str) -> (&'static str, &'static str) {
         "Volumes" => ("Volume de chaque voix", "Baisse ou coupe une voix de la musique."),
         "Commandes" => ("Accessoires et capteurs", "Manettes, pistolets, souris et capteurs que la console acceptait."),
         "Console" => ("Matériel", ""),
-        "Carte automatique" => ("Carte du compagnon", ""),
+        "Carte automatique" => ("Décor de la carte", "À changer si la carte dessine le ciel ou des textes au lieu du niveau."),
         g => (g, ""),
     }
 }

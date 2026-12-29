@@ -1460,7 +1460,8 @@ impl App {
             }
             let g = game.map(|g| (g.name.as_str(), g.system.info.name, g.system.info.id)).or(target.map(|t| (t.0.as_str(), t.1.info.name, t.1.info.id)));
             let view = menu::View {
-                cfg: &self.cfg, now: s, look, game: g, core_defs: game.map(|g| g.system).or(target.map(|t| t.1)).map_or(&[], |s| s.info.settings), library: &self.library, covers: &self.covers, lasts: &self.lasts, live: game.is_some(),
+                cfg: &self.cfg, now: s, look, game: g, core_defs: game.map(|g| g.system).or(target.map(|t| t.1)).map_or(&[], |s| s.info.settings), aim: ui::aim(game.map(|g| g.system).or(target.map(|t| t.1)).map(|s| s.info), game.map(|g| g.guide.status())),
+                library: &self.library, covers: &self.covers, lasts: &self.lasts, live: game.is_some(),
                 slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
                 shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: self.shown.as_deref().unwrap_or(&[]), undo: game.map_or((false, None), |g| g.can_undo()), backups: game.map(|g| &g.backups), launch: &self.launch, fast: self.fast,
                 frame: game.map(|g| (&g.frame, g.tick)), hole, helped: role.helped, sheet: role.detail && role.dash.is_some(),

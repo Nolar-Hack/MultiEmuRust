@@ -56,7 +56,7 @@ pub fn show(ui: &mut Ui, f: &Focus, v: &View, last: Option<&std::sync::Arc<compa
             }
             _ if !f.inside.is_empty() => {
                 head(ui, &look, if f.page == Page::General { "Ce que vous avez changé pour tous les jeux" } else { "Ce qu'on y règle" });
-                let cards: Vec<_> = f.inside.iter().map(|d| (words::name(d).to_string(), words::spell(d, v.now), v.now.0.get(d.key).is_some_and(|x| *x != d.default()))).collect();
+                let cards: Vec<_> = f.inside.iter().map(|d| (super::plan::title(d, v.aim), words::spell(d, v.now), v.now.0.get(d.key).is_some_and(|x| *x != d.default()))).collect();
                 row(ui, &look, &cards);
             }
             _ if f.page == Page::Game && v.live => row(ui, &look, &[
