@@ -46,6 +46,7 @@ enum Sub {
     Family(usize),
     Styles,
     Profiles,
+    Frontend,
     /// Réglages trouvés par la recherche.
     Search,
     /// Réglages changés à ce niveau.
@@ -88,6 +89,7 @@ pub struct Menu {
     pub profile_name: String,
     /// Réglage en attente d'une touche.
     pub capture: Option<&'static str>,
+    start: super::start::Start,
     /// Commande tout juste attribuée, qui peut encore devenir une combinaison.
     pub last_capture: Option<&'static str>,
 }
@@ -112,7 +114,7 @@ pub struct View<'a> {
     pub backups: Option<&'a [Option<Slot>; 3]>,
     /// Temps passé sur ce jeu, en secondes.
     pub played: Option<u64>,
-    pub recents: &'a [std::path::PathBuf],
+    pub recents: &'a [crate::recents::Recent],
     pub launch: &'a crate::launch::Launch,
     pub fast: bool,
 }
@@ -253,7 +255,7 @@ impl Menu {
     pub fn new() -> Self {
         Self {
             page: Page::Game, scope: Scope::Global, picked: false, subs: vec![], cursor: 0, keys: vec![], boost: 1, follow: false, armed: None,
-            presets: Default::default(), search: String::new(), wanted: String::new(), code: String::new(), wanted_code: String::new(), profile_name: String::new(), capture: None, last_capture: None,
+            presets: Default::default(), search: String::new(), wanted: String::new(), code: String::new(), wanted_code: String::new(), profile_name: String::new(), capture: None, last_capture: None, start: Default::default(),
         }
     }
 
@@ -267,6 +269,10 @@ impl Menu {
         self.keys.push(k);
     }
     /// Un champ de texte attend le clavier.
+    /// Jeu mis en avant sur l'accueil.
+    pub fn chosen(&self) -> usize {
+        self.start.card
+    }
     pub fn typing(&self) -> bool {
         matches!(self.subs.last(), Some((Sub::Text(_), _)))
     }
@@ -309,6 +315,17 @@ impl Menu {
             self.scope = if console { Scope::System } else { Scope::Global };
         }
         let look = v.look;
+        if v.game.is_none() && self.page == Page::Game && self.subs.is_empty() {
+            match self.start.show(ui, v.recents, &look, key, images, &mut out) {
+                Some(super::start::Go::Settings) => self.go(Page::Image),
+                Some(super::start::Go::Cocoon) => {
+                    self.go(Page::Game);
+                    self.open(Sub::Frontend, 0);
+                }
+                None => {}
+            }
+            return out;
+        }
         let full = ui.ctx().content_rect();
         let w = Self::width(full.size());
         let r = Rect::from_min_size(pos2(-w * (1.0 - slide), 0.0), vec2(w, full.height()));
@@ -334,6 +351,7 @@ impl Menu {
         let cell = |i: f32| Rect::from_center_size(pos2(rail.center().x, 12.0 + step * (i + 0.5)), vec2(if named { RAIL - 10.0 } else { 44.0 }, (step - 5.0).min(if named { 56.0 } else { 44.0 })));
         p.rect_filled(cell(shown), 13.0, look.accent);
         for (i, (page, ico, name)) in pages.iter().enumerate() {
+            let (ico, name) = if *page == Page::Game && v.game.is_none() { (&icon::HOME, &"Accueil") } else { (ico, name) };
             let c = cell(i as f32);
             let resp = ui.interact(c.expand(4.0), egui::Id::unique(("rubrique", i)), Sense::click());
             if resp.clicked() {
@@ -365,6 +383,7 @@ impl Menu {
                 Sub::Family(i) => presets::FAMILIES[*i].name.into(),
                 Sub::Styles => "Styles tout prêts".into(),
                 Sub::Profiles => "Profils".into(),
+                Sub::Frontend => "Cocoon".into(),
                 Sub::Search => format!("« {} »", self.wanted),
                 Sub::Cheats | Sub::Known(_) | Sub::Codes => "Codes de triche".into(),
                 Sub::Changed => "Réglages modifiés".into(),
@@ -405,7 +424,7 @@ impl Menu {
             Some(Key::Back) => {
                 self.armed = None;
                 if !self.back() {
-                    out.push(Action::Resume);
+                    if v.game.is_none() { self.go(Page::Game) } else { out.push(Action::Resume) }
                 }
             }
             _ => {}
@@ -481,6 +500,7 @@ impl Menu {
             Some(Sub::Family(i)) => return self.family(r, v, i, out),
             Some(Sub::Shader) => return self.shader(r, v, out),
             Some(Sub::Profiles) => return self.profiles(r, v, out),
+            Some(Sub::Frontend) => return self.frontend(r, v, out),
             Some(Sub::Search) => return self.found(r, v, out),
             Some(Sub::Cheats) => return self.cheats(r, v, out),
             Some(Sub::Codes) => return self.codes(r, v, out),
@@ -927,21 +947,8 @@ impl Menu {
         if on && r.button(icon::PLUS, "Appliquer une traduction ou un patch…", "", "", true).ok {
             out.push(Action::Browse(&["ips", "ups", "bps"], BrowseFor::Patch));
         }
-        if !on && !v.recents.is_empty() {
-            r.title("Derniers jeux");
-            for (i, p) in v.recents.iter().enumerate() {
-                let text = |t: Option<&std::ffi::OsStr>| t.unwrap_or_default().to_string_lossy().into_owned();
-                let h = r.button(icon::PLAY, &text(p.file_stem()), &text(p.parent().and_then(|d| d.file_name())), "", true);
-                if h.focused {
-                    r.hints.push(("X", "Retirer"));
-                }
-                if h.ok || h.reset {
-                    out.push(Action::Recent(i, h.ok));
-                }
-            }
-        }
-        if !on && !cfg!(target_os = "android") {
-            r.note("Vous pouvez aussi déposer un jeu sur la fenêtre.");
+        if on && r.button(icon::HOME, "Retour à l'accueil", "", "", true).ok {
+            out.push(Action::Home);
         }
         if self.confirm(r, icon::QUIT, "Quitter", true) {
             out.push(Action::Quit);
@@ -1131,11 +1138,42 @@ impl Menu {
         if r.button(icon::SAVE, if known { "Remplacer ce profil" } else { "Créer ce profil" }, "", "", !name.is_empty()).ok {
             out.push(Action::SaveProfile(name));
         }
-        r.title("Pour un frontend");
-        let c = v.launch.command();
-        r.note(&c);
-        if r.button(icon::COPY, "Copier cette commande", "", "", true).ok {
+        if r.button(icon::FOLDER, "Lancer depuis Cocoon…", "", "", true).ok {
+            self.open(Sub::Frontend, 0);
+        }
+    }
+
+    /// Tout ce qu'il faut pour lancer un jeu depuis un autre programme.
+    fn frontend(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        r.title("Ajouter MultiRust à Cocoon ou Daijishō");
+        let n = v.cfg.profiles().len();
+        r.note(&format!("Un fichier par console, avec plusieurs façons de jouer{}. Dans Cocoon : Settings, Library & data, Platforms, Custom players, puis Select.",
+            match n { 0 => ". Chaque profil que vous enregistrez en ajoute une".into(), 1 => " et votre profil".into(), n => format!(" et vos {n} profils") }));
+        if r.button(icon::SAVE, "Créer les fichiers", if cfg!(target_os = "android") { "Dans Téléchargements, dossier MultiRust" } else { "À côté des réglages, dossier frontends" }, "", true).ok {
+            out.push(Action::Frontends);
+        }
+        r.title("Lancer avec les réglages de cette partie");
+        let (android, c) = (v.launch.extras(), v.launch.command());
+        if android.is_empty() {
+            r.note("Aucune option pour l'instant : les réglages enregistrés suffisent.");
+        } else {
+            r.note(&android);
+            if r.button(icon::COPY, "Copier pour Cocoon", "À ajouter aux arguments de lancement", "", true).ok {
+                out.push(Action::Copy(android));
+            }
+        }
+        if r.button(icon::COPY, "Copier la commande pour PC", "", "", true).ok {
             out.push(Action::Copy(c));
+        }
+        r.title("Mots simples");
+        r.note("À écrire « -e mot valeur » dans Cocoon, « --mot valeur » sur PC. Une option mal écrite est ignorée : le jeu se lance quand même.");
+        for (w, values, about) in [("style", "net, grand, tele, arcade, poche…", "image toute prête"), ("profile", "nom", "un de vos profils"), ("state", "0 à 9, auto, last, none", "où reprendre la partie"),
+            ("tab", "game, map, bag, moments…", "onglet du compagnon"), ("menu", "true, false", "ouvrir le menu d'abord"), ("cheat", "code;code", "codes de triche"), ("patch", "fichier", "traduction ou modification")]
+            .into_iter().chain(crate::launch::WORDS.iter().map(|w| (w.0, w.2, w.3))) {
+            let h = r.button("", w, about, values, true);
+            if h.ok {
+                out.push(Action::Copy(format!("-e {w} ")));
+            }
         }
     }
 
@@ -1464,24 +1502,6 @@ pub fn readable(t: &str) -> String {
             n => n.strip_prefix("Key").or(n.strip_prefix("Digit")).unwrap_or(n),
         }.to_string()
     }).collect::<Vec<_>>().join(" + ")
-}
-
-/// Fenêtre sans jeu : le nom de l'application et ce qu'elle sait lancer.
-pub fn welcome(p: &egui::Painter, r: Rect, look: &Look, time: f64) {
-    let t = time as f32;
-    for i in 0..5 {
-        let a = i as f32 * 1.26 + t * 0.12;
-        let at = r.center() + vec2(a.cos() * r.width() * 0.33, (a * 1.3).sin() * r.height() * 0.33);
-        for k in 0..8 {
-            p.circle_filled(at, r.height() * (0.10 + 0.035 * k as f32), look.accent.gamma_multiply(0.010));
-        }
-    }
-    let c = r.center();
-    p.text(c - vec2(0.0, 74.0), Align2::CENTER_CENTER, icon::PAD, icons(78.0), look.accent);
-    p.text(c - vec2(0.0, 6.0), Align2::CENTER_CENTER, "MultiRust", title(46.0), look.text);
-    let names: Vec<_> = crate::game::systems().map(|s| s.info.name).collect();
-    let g = p.layout(names.join("  ·  "), body(15.0), look.dim, r.width() - 40.0);
-    p.galley(pos2(c.x - g.size().x / 2.0, c.y + 34.0), g, look.dim);
 }
 
 /// Message bref, en haut de l'écran.

@@ -118,6 +118,8 @@ pub struct View<'a> {
     pub undo: bool,
     pub favorites: &'a [String],
     pub presets: &'a presets::Presets,
+    /// Sans jeu : le rang et le nom de celui mis en avant sur l'accueil.
+    pub next: Option<(usize, &'a str)>,
 }
 
 fn rgb(c: [u8; 3]) -> Color32 {
@@ -154,9 +156,21 @@ impl Dash {
         *self = Self { opened: self.opened, ..Self::default() };
     }
 
+    /// Onglet demandé au lancement, par son nom dans `launch::TABS`. S'il
+    /// n'existe pas pour ce jeu, le premier prend sa place.
+    pub fn open(&mut self, name: &str) {
+        self.tab = match name {
+            "map" => Tab::Map, "team" => Tab::Team, "battle" => Tab::Battle, "bag" => Tab::Bag, "dex" => Tab::Dex,
+            "actions" => Tab::Actions, "image" => Tab::Picture, "moments" => Tab::Moments, _ => Tab::Home,
+        };
+    }
+
     fn tabs(v: &View) -> Vec<(Tab, &'static str, &'static str)> {
         let s = v.status;
         let mut t = vec![];
+        if v.next.is_some() {
+            t.push((Tab::Home, icon::HOME, "Accueil"));
+        }
         if v.game.is_some() {
             t.push((Tab::Home, icon::PAD, "Jeu"));
             if s.is_some_and(|s| s.battle.is_some()) {
@@ -215,6 +229,7 @@ impl Dash {
         match self.tab {
             Tab::Map => self.map(&mut child, page, v, images, &mut out),
             Tab::Team => self.team(&mut child, page, v, images),
+            Tab::Home if v.game.is_none() => next(&mut child, page, v, images, &mut out),
             Tab::Home => self.home(&mut child, page, v, images, &mut held, &mut out),
             Tab::Battle => self.battle(&mut child, page, v, images, &mut held, &mut out),
             Tab::Bag => self.bag(&mut child, page, v, images, &mut out),
@@ -1919,6 +1934,30 @@ fn attack(ui: &Ui, r: Rect, look: &Look, a: &Move, on: bool, hints: bool) {
 
 /// Relevés du jeu : jauges pour ce qui a un maximum, puis petites cartes.
 /// Points de retour gardés tout seuls, le plus récent d'abord.
+/// Aucun jeu ne tourne : les moments de celui choisi sur l'accueil.
+fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Action>) {
+    let Some((rank, name)) = v.next else { return };
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(10.0)).id_salt("ensuite"));
+    scroll().id_salt("ensuite").show(&mut child, |ui| {
+        head(ui, &v.look, name);
+        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
+        let w = (q.width() - 8.0) / 2.0;
+        for (i, (ico, text)) in [(icon::PLAY, "Jouer"), (icon::RESET, "Depuis le début")].into_iter().enumerate() {
+            let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 56.0));
+            if tile(ui, b, &v.look, Tile { icon: ico, text, on: i == 0, enabled: true, hold: false }).clicked() {
+                out.push(if i == 0 { Action::Recent(rank, true) } else { Action::Fresh(rank) });
+            }
+        }
+        note(ui, &v.look, if v.moments.is_empty() { "Les moments gardés pendant la partie apparaîtront ici." } else { "Ou touchez un moment pour repartir de là." });
+        let cols = if ui.available_width() > 460.0 { 3 } else { 2 };
+        let mut asked = vec![];
+        for row in v.moments.iter().rev().collect::<Vec<_>>().chunks(cols) {
+            moment_row(ui, v, images, &mut asked, row, cols);
+        }
+        out.extend(asked.into_iter().filter_map(|a| if let Action::Moment(id) = a { Some(Action::Relive(rank, id)) } else { None }));
+    });
+}
+
 fn moments(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Action>) {
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(10.0)).id_salt("moments"));
     scroll().id_salt("moments").show(&mut child, |ui| {

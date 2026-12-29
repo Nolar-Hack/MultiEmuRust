@@ -273,6 +273,10 @@ impl Config {
     pub fn use_profile(&mut self, name: Option<&str>) -> Result<(), String> {
         self.profile = None;
         if let Some(n) = name {
+            // Un frontend ne permet pas toujours les espaces ni les majuscules.
+            let plain = |t: &str| t.to_lowercase().replace(['_', '-'], " ");
+            let same = (!self.profile_path(n)?.exists()).then(|| self.profiles().into_iter().find(|p| plain(p) == plain(n))).flatten();
+            let n = same.as_deref().unwrap_or(n);
             let path = self.profile_path(n)?;
             if !path.exists() {
                 return Err(format!("profil introuvable : {n}"));

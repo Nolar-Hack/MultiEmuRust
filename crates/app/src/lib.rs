@@ -9,6 +9,7 @@ mod bezel;
 mod clock;
 mod cheats;
 mod config;
+mod frontend;
 mod game;
 mod input;
 mod keys;
@@ -18,6 +19,7 @@ mod options;
 mod patch;
 mod pins;
 mod picture;
+mod recents;
 mod touch;
 mod ui;
 mod video;
@@ -33,7 +35,11 @@ const HELP: &str = r#"multirust [options] [JEU]
   --system ID          console du jeu (voir --list-systems)
   --fullscreen         plein écran
   --profile NOM        applique un profil enregistré depuis le menu
-  --state N            charge un état au lancement : 0 à 9, ou auto
+  --state N            au lancement : 0 à 9, auto (partie quittée), last (le point le
+                       plus récent) ou none (depuis le début)
+  --shader, --bezel, --companion, --volume…  mots simples (voir --list-options)
+  --tab NOM            onglet du compagnon : game, map, bag, moments, actions…
+  --menu true          ouvre le menu dès le lancement
   --CLÉ=VALEUR         change un réglage pour cette partie, par exemple
                        --gb.palette=pocket --shader.preset=crt/crt-geom.slangp
   --set "CLÉ=V;CLÉ=V"  la même chose, plusieurs réglages en un seul champ
@@ -46,6 +52,8 @@ const HELP: &str = r#"multirust [options] [JEU]
   --list-systems       consoles et extensions prises en charge
   --list-settings ID   réglages d'une console, avec valeurs possibles et d'origine
   --list-profiles      profils enregistrés
+  --list-options       mots simples, valeurs et réglage de chacun
+  --make-frontends DOSSIER  écrit les fichiers de consoles pour Cocoon et Daijishō
 
 Rendu sans fenêtre :
   --render FICHIER.png enregistre l'image finale, shader et bezel compris
@@ -56,6 +64,7 @@ Rendu sans fenêtre :
 pub struct Args {
     launch: Launch,
     list_profiles: bool,
+    frontends: Option<PathBuf>,
     data_dir: Option<PathBuf>,
     render: Option<PathBuf>,
     frames: u32,
@@ -81,6 +90,13 @@ fn parse() -> Result<Option<Args>, String> {
                 a.launch.set("fullscreen", "true")?;
             }
             "--list-profiles" => a.list_profiles = true,
+            "--make-frontends" => a.frontends = Some(next()?.into()),
+            "--list-options" => {
+                for (w, key, values, about) in launch::WORDS {
+                    println!("{w}\t{key}\t{values}\t{about}");
+                }
+                return Ok(None);
+            }
             "--data-dir" => a.data_dir = Some(next()?.into()),
             "--render" => a.render = Some(next()?.into()),
             "--frames" => a.frames = string(next()?).parse().map_err(|_| "--frames attend un nombre")?,
@@ -160,6 +176,10 @@ fn run() -> Result<(), String> {
     let mut cfg = Config::load(&dirs)?;
     if a.list_profiles {
         cfg.profiles().iter().for_each(|p| println!("{p}"));
+        return Ok(());
+    }
+    if let Some(dir) = &a.frontends {
+        println!("{} fichiers écrits dans {}", frontend::write(dir, &cfg.profiles())?, dir.display());
         return Ok(());
     }
     // Un profil peut servir même sans jeu : il règle alors la fenêtre et le menu.

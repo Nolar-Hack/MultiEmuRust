@@ -119,6 +119,10 @@ impl Moments {
         (self.played && since >= second * 120).then(|| Take::Now(REGULAR.into()))
     }
 
+    pub fn keep(&mut self, label: &str, state: Vec<u8>, picture: Picture) {
+        self.add(label.into(), state, picture);
+    }
+
     fn add(&mut self, label: String, state: Vec<u8>, picture: Picture) {
         let id = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64).max(self.list.last().map_or(0, |m| m.id + 1));
         let (path, picture) = (self.path(id), Arc::new(picture));
@@ -152,6 +156,11 @@ fn write(label: &str, p: &Picture, state: &[u8]) -> Vec<u8> {
     out.extend(small);
     out.extend(pack(state));
     out
+}
+
+/// L'image seule d'un fichier de moment.
+pub fn picture(d: &[u8]) -> Option<Picture> {
+    read(d, false).map(|m| m.1)
 }
 
 fn read(d: &[u8], whole: bool) -> Option<(String, Picture, Vec<u8>)> {

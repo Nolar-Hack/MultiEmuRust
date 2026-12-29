@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 pub use systems::all as systems;
 
-fn system_for(ext: &str) -> Option<&'static System> {
+pub fn system_for(ext: &str) -> Option<&'static System> {
     systems().find(|s| s.info.extensions.contains(&ext))
 }
 
@@ -30,10 +30,8 @@ const MAX_ROM: u64 = 64 << 20;
 /// Lit le jeu, au besoin dans une archive zip, et reconnaît sa console.
 /// Le nom rendu est celui du jeu dans l'archive.
 fn open_rom(path: &Path, forced: Option<&str>) -> Result<(&'static System, Vec<u8>, String), String> {
-    let forced = match forced {
-        Some(id) => Some(systems().find(|s| s.info.id == id).ok_or(format!("console inconnue : {id}"))?),
-        None => None,
-    };
+    // Un nom inconnu ne doit pas gêner : le fichier dit en général sa console.
+    let forced = forced.and_then(|id| systems().find(|s| s.info.id == id));
     let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
     if matches!(path.try_exists(), Ok(false)) {
         return Err(format!("Fichier introuvable : {name}"));
@@ -161,6 +159,8 @@ pub struct Game {
     title: String,
     /// Les relevés déduits des codes sont voulus.
     guess: bool,
+    /// Options de lancement écartées, à dire au joueur.
+    pub ignored: Vec<String>,
 }
 
 impl Drop for Game {
@@ -188,8 +188,10 @@ impl Game {
         }
         cfg.open_game(id, &name, crate::config::folder_of(path).as_deref(), system.info.settings)?;
         cfg.forced.clear();
-        cfg.use_profile(launch.profile.as_deref())?;
-        launch.set.iter().try_for_each(|t| cfg.force(t))?;
+        // Un profil effacé ou un réglage mal écrit n'empêche pas de jouer.
+        let mut ignored = launch.ignored.clone();
+        ignored.extend(cfg.use_profile(launch.profile.as_deref()).err());
+        ignored.extend(launch.set.iter().filter_map(|t| cfg.force(t).err()));
         let s = cfg.effective();
         let mut bios = vec![dirs.sub("bios")];
         if !s.text("emu.bios_dir").is_empty() {
@@ -210,9 +212,7 @@ impl Game {
             Err(e) => return Err(format!("sauvegarde illisible, {} : {e}", save_path.display())),
         }
         let mut cheats = Cheats::load(dirs.sub("cheats").join(id).join(format!("{name}.cht")), id, launch.cheats.clone(), &title);
-        for c in &cheats.extra {
-            emu_core::cheat::parse(id, c)?;
-        }
+        cheats.extra.retain(|c| emu_core::cheat::parse(id, c).map_err(|e| ignored.push(e)).is_ok());
         core.set_cheats(&cheats.patches());
         cheats.find_boosts(core.as_ref(), &title);
         let mut guide = companion::detect(core.as_ref(), &title, &if s.bool("map.guess") { cheats.hints() } else { vec![] });
@@ -231,7 +231,7 @@ impl Game {
             picture: Picture::new(&s), slot: 0, save_path, save_dirty: false,
             moments: crate::moments::Moments::load(place("dir.states", "states").join(id).join(format!("{name}.moments"))),
             state_dir: place("dir.states", "states").join(id), screenshot_dir: place("dir.screenshots", "screenshots"), name,
-            rewind: VecDeque::new(), rewind_bytes: 0, tick: 0,
+            rewind: VecDeque::new(), rewind_bytes: 0, tick: 0, ignored,
         };
         game.slots = (0..10).map(|n| game.look(&n.to_string())).collect();
         game.backups = BACKUPS.map(|n| game.look(n));
@@ -357,10 +357,12 @@ impl Game {
             self.before_save = Some((n, old, std::fs::read(path.with_extension("png")).ok()));
         }
         write_atomic(&path, &d).map_err(|e| e.to_string())?;
-        if let Ok(n) = slot.parse::<u32>() {
-            // Sans image, l'état reste bon : l'échec ne compte pas.
-            let f = &self.frame;
+        // Sans image, l'état reste bon : l'échec ne compte pas.
+        let f = &self.frame;
+        if slot == "auto" || slot.parse::<u32>().is_ok() {
             let _ = image::save_buffer(path.with_extension("png"), bytemuck::cast_slice(&f.pixels), f.width as u32, f.height as u32, image::ColorType::Rgba8);
+        }
+        if let Ok(n) = slot.parse::<u32>() {
             let seen = self.look(slot);
             if let Some(s) = self.slots.get_mut(n as usize) {
                 *s = seen;
@@ -411,6 +413,26 @@ impl Game {
         self.before_load = Some(now);
         self.moments.jumped();
         Ok(())
+    }
+    /// On repart de zéro : la partie quittée devient un moment, pour ne pas être perdue.
+    pub fn keep_left(&mut self) {
+        let path = self.state_path("auto");
+        let Ok(d) = std::fs::read(&path) else { return };
+        let Ok(i) = image::open(path.with_extension("png")).map(|i| i.to_rgba8()) else {
+            return self.moments.keep("Partie précédente", d, companion::Picture { width: 1, height: 1, rgba: vec![40, 40, 60, 255] });
+        };
+        self.moments.keep("Partie précédente", d, companion::Picture { width: i.width() as usize, height: i.height() as usize, rgba: i.into_raw() });
+    }
+    /// Reprend le point le plus récent, quelle que soit la façon dont il a été gardé.
+    pub fn load_last(&mut self) -> Result<(), String> {
+        let states = (0..10).map(|n| n.to_string()).chain(["auto".into()]).chain(BACKUPS.map(String::from));
+        let state = states.filter_map(|n| Some((std::fs::metadata(self.state_path(&n)).ok()?.modified().ok()?, n))).max();
+        let moment = self.moments.list.last().map(|m| (std::time::UNIX_EPOCH + std::time::Duration::from_millis(m.id), m.id));
+        match (state, moment) {
+            (Some((t, n)), m) if m.is_none_or(|m| m.0 <= t) => self.load_state(&n),
+            (_, Some(m)) => self.load_moment(m.1),
+            _ => Err("aucune partie à reprendre pour ce jeu".into()),
+        }
     }
     /// Revient à un moment gardé automatiquement.
     pub fn load_moment(&mut self, id: u64) -> Result<(), String> {

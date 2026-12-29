@@ -10,6 +10,7 @@ import android.database.Cursor;
 import android.hardware.display.DisplayManager;
 import android.hardware.input.InputManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.view.Display;
@@ -159,11 +160,9 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         name = new File(name == null ? "jeu" : name).getName();
         boolean rom = folder.equals("rom");
         File dir = rom ? new File(getCacheDir(), "rom") : new File(getExternalFilesDir(null), folder);
-        // Un seul jeu à la fois dans le cache.
-        File[] old = rom ? dir.listFiles() : null;
-        if (old != null) for (File f : old) f.delete();
         dir.mkdirs();
         File out = new File(dir, name);
+        if (rom) tidy(dir, out);
         try (InputStream in = getContentResolver().openInputStream(uri); OutputStream o = new FileOutputStream(out)) {
             if (in == null) throw new java.io.IOException("fichier vide");
             byte[] b = new byte[1 << 16];
@@ -174,6 +173,22 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
             o.write(folderOf(uri).getBytes("UTF-8"));
         }
         return out.getPath();
+    }
+
+    /** Garde les derniers jeux ouverts, pour les relancer depuis l'accueil, sans remplir l'appareil. */
+    private static void tidy(File dir, File next) {
+        File[] old = dir.listFiles((d, n) -> !n.endsWith(".dossier"));
+        if (old == null) return;
+        java.util.Arrays.sort(old, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        long room = 256L << 20;
+        int left = 11;
+        for (File f : old) {
+            if (f.equals(next)) continue;
+            room -= f.length();
+            if (left-- > 0 && room > 0) continue;
+            f.delete();
+            new File(f.getPath() + ".dossier").delete();
+        }
     }
 
     /** Dossier d'origine d'une adresse content://, ou vide si elle ne le dit pas. */
@@ -287,6 +302,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
                     getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("MultiRust", arg));
                     break;
                 case "buzz": buzz(arg); break;
+                case "export": new Thread(() -> export(new File(arg))).start(); break;
                 case "quit": finishAndRemoveTask(); exit(); break;
                 case "fail":
                     new AlertDialog.Builder(this).setTitle("MultiRust").setMessage(arg)
@@ -301,6 +317,42 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
     private void exit() {
         // Le relais s'en charge, une fois la nouvelle fenêtre prête à partir.
         if (!restarting) getWindow().getDecorView().postDelayed(() -> System.exit(0), 300);
+    }
+
+    /** Copie les fichiers d'un dossier dans Téléchargements/MultiRust, où les autres applications les voient. */
+    private void export(File dir) {
+        File[] files = dir.listFiles();
+        if (files == null) files = new File[0];
+        if (Build.VERSION.SDK_INT < 29) {
+            send("note", "Fichiers créés dans " + dir.getPath());
+            return;
+        }
+        Uri all = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+        String place = "Download/MultiRust/";
+        try {
+            for (File f : files) {
+                // On ne voit que nos propres fichiers : seuls ceux d'un précédent export sont remplacés.
+                Uri to = null;
+                try (Cursor c = getContentResolver().query(all, new String[] { "_id" }, "relative_path=? AND _display_name=?", new String[] { place, f.getName() }, null)) {
+                    if (c != null && c.moveToFirst()) to = android.content.ContentUris.withAppendedId(all, c.getLong(0));
+                }
+                if (to == null) {
+                    android.content.ContentValues v = new android.content.ContentValues();
+                    v.put("_display_name", f.getName());
+                    v.put("mime_type", "application/json");
+                    v.put("relative_path", place);
+                    to = getContentResolver().insert(all, v);
+                }
+                if (to == null) throw new java.io.IOException(f.getName());
+                try (InputStream in = new FileInputStream(f); OutputStream o = getContentResolver().openOutputStream(to, "wt")) {
+                    byte[] b = new byte[1 << 16];
+                    for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
+                }
+            }
+            send("note", files.length + " fichiers créés dans Téléchargements, dossier MultiRust");
+        } catch (Exception e) {
+            send("error", "Fichiers non créés : " + e.getMessage());
+        }
     }
 
     private void pick(String folder) {

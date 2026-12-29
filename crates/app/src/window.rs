@@ -116,6 +116,10 @@ pub struct App {
     favorites: Vec<String>,
     /// Derniers jeux ouverts, le plus récent d'abord.
     recents: Vec<std::path::PathBuf>,
+    /// Les mêmes, avec leur image, pour l'accueil. `None` : à relire.
+    shown: Option<Vec<crate::recents::Recent>>,
+    /// Moments du jeu mis en avant sur l'accueil.
+    past: Option<(std::path::PathBuf, crate::moments::Moments)>,
     /// Images de chaque écran.
     images: [Images; 2],
     /// Le bouton Rembobiner du compagnon est tenu.
@@ -176,7 +180,7 @@ impl App {
         let favorites = std::fs::read_to_string(dirs.sub("shaders-favoris.txt")).unwrap_or_default().lines().map(String::from).collect();
         let recents = std::fs::read_to_string(dirs.sub("derniers-jeux.txt")).unwrap_or_default().lines().map(std::path::PathBuf::from).filter(|p| p.is_file()).collect();
         Self {
-            recents, settings: cfg.effective(), args, dirs, cfg, game: None, screen: None, blocked: HashSet::new(), inputs: Inputs::new(),
+            recents, shown: None, past: None, settings: cfg.effective(), args, dirs, cfg, game: None, screen: None, blocked: HashSet::new(), inputs: Inputs::new(),
             touch: Touch::default(), pressed: (0, 0, now), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu: Menu::new(),
             menu_open: true, slide: 0.0, repeat: None, dash: Dash::default(), favorites, images: Default::default(),
             rewinding: false, last_map: now, backup_at: 0, fingers: HashSet::new(), paused: false, focused: true, message: None, clock: now,
@@ -223,10 +227,12 @@ impl App {
                 crate::log(&e);
             }
             self.check(r);
+            self.shown = None;
         }
     }
 
     fn keep_recents(&mut self) {
+        self.shown = None;
         let text: String = self.recents.iter().map(|p| format!("{}\n", p.display())).collect();
         if let Err(e) = crate::config::write_atomic(&self.dirs.sub("derniers-jeux.txt"), text.as_bytes()) {
             crate::log(&format!("derniers jeux : {e}"));
@@ -259,9 +265,12 @@ impl App {
             Ok(mut g) => {
                 self.settings = self.cfg.effective();
                 let auto = launch.state.is_none() && self.settings.bool("emu.auto_state") && g.can_resume();
-                if let Some(slot) = launch.state.as_deref().or(auto.then_some("auto")) {
+                if launch.state.as_deref() == Some("none") && self.settings.bool("emu.auto_state") && g.can_resume() {
+                    g.keep_left();
+                }
+                if let Some(slot) = launch.state.as_deref().or(auto.then_some("auto")).filter(|s| *s != "none") {
                     g.slot = slot.parse().unwrap_or(0);
-                    let r = g.load_state(slot);
+                    let r = if slot == "last" { g.load_last() } else { g.load_state(slot) };
                     if auto && r.is_ok() {
                         self.tell("Partie reprise où vous l'aviez laissée");
                     }
@@ -272,14 +281,22 @@ impl App {
                     (_, 0) => {}
                     (_, n) => self.tell(format!("Codes de triche actifs : {n}")),
                 }
+                if let Some(e) = g.ignored.first() {
+                    g.ignored.iter().for_each(|e| crate::log(e));
+                    self.say(format!("Option de lancement écartée : {e}"));
+                }
                 if let Some(p) = launch.rom.as_ref().and_then(|p| std::path::absolute(p).ok()) {
                     self.recents.retain(|r| *r != p);
                     self.recents.insert(0, p);
-                    self.recents.truncate(8);
+                    self.recents.truncate(crate::recents::MANY);
                     self.keep_recents();
                 }
-                self.launch = launch;
+                let menu = launch.menu;
                 self.dash.reset();
+                if let Some(t) = &launch.tab {
+                    self.dash.open(t);
+                }
+                self.launch = launch;
                 self.images.iter_mut().for_each(Images::clear);
                 self.fast = false;
                 self.backup_at = 0;
@@ -288,6 +305,9 @@ impl App {
                 }
                 self.game = Some(g);
                 (self.menu_open, self.paused, self.owed) = (false, false, 0.0);
+                if menu {
+                    self.show_menu(true);
+                }
             }
             Err(e) => {
                 self.failed = Some(launch);
@@ -361,9 +381,11 @@ impl App {
                     }
                     let r = l.set.iter().try_for_each(|t| self.cfg.force(t));
                     self.check(r);
+                    self.check(l.ignored.first().map_or(Ok(()), |e| Err(e.clone())));
                     self.apply();
                 }
                 Message::Error(e) => self.say(e),
+                Message::Note(t) => self.tell(t),
                 Message::Button { pad, code, down } => {
                     self.touch.last = false;
                     if let Some(n) = android::pad_name(code) {
@@ -535,6 +557,38 @@ impl App {
             Action::Look(place) => {
                 if let Some(g) = &mut self.game {
                     g.guide.look(place);
+                }
+            }
+            Action::Home => {
+                self.close_game();
+                self.images.iter_mut().for_each(Images::clear);
+                self.fast = false;
+                if let Some(s) = &self.screen {
+                    s.window().set_title("MultiRust");
+                }
+                self.show_menu(true);
+                self.menu.opened();
+            }
+            Action::Fresh(i) => if let Some(p) = self.recents.get(i).cloned() {
+                let profile = self.cfg.profile().map(String::from);
+                self.open_game(Launch { rom: Some(p), profile, state: Some("none".into()), ..Default::default() });
+                // « Depuis le début » ne vaut que pour cette fois.
+                self.launch.state = None;
+            },
+            Action::Relive(i, id) => if i < self.recents.len() {
+                self.act(Action::Recent(i, true));
+                if self.game.is_some() {
+                    self.act(Action::Moment(id));
+                }
+            },
+            Action::Frontends => {
+                let dir = self.dirs.sub("frontends");
+                match crate::frontend::write(&dir, &self.cfg.profiles()) {
+                    #[cfg(target_os = "android")]
+                    Ok(_) => crate::android::ask("export", &dir.to_string_lossy()),
+                    #[cfg(not(target_os = "android"))]
+                    Ok(n) => self.tell(format!("{n} fichiers créés dans {}", dir.display())),
+                    Err(e) => self.say(e),
                 }
             }
             Action::Recent(i, open) => {
@@ -1109,6 +1163,9 @@ impl App {
         size: (u32, u32), role: Role, fresh: bool, errors: &mut Vec<String>,
     ) -> (Vec<Action>, ui::Drawn, Vec<wgpu::CommandBuffer>) {
         let mut keep = |r: Result<(), String>| errors.extend(r.err());
+        if self.game.is_none() && role.main && self.shown.is_none() {
+            self.shown = Some(self.recents.iter().map(|p| crate::recents::look(p, &self.dirs, &self.settings)).collect());
+        }
         let (w, h) = (size.0 as f32, size.1 as f32);
         let s = &self.settings;
         let game = self.game.as_ref();
@@ -1143,6 +1200,15 @@ impl App {
         let mut images = std::mem::take(&mut self.images[if role.main { 0 } else { 1 }]);
         menu.presets.sync(&shader_dir);
         let muted = s.bool("audio.mute");
+        let next = self.shown.as_ref().filter(|_| game.is_none()).and_then(|l| Some((menu.chosen(), l.get(menu.chosen())?)));
+        match next {
+            Some((_, r)) if role.dash.is_some() => if self.past.as_ref().is_none_or(|p| p.0 != r.dir) {
+                self.past = Some((r.dir.clone(), crate::moments::Moments::load(r.dir.clone())));
+            },
+            None => self.past = None,
+            _ => {}
+        }
+        let past = self.past.as_ref().map_or(&[][..], |p| &p.1.list);
         let drawn = canvas.run(gpu, size, scale, |ui| {
             let all = ui.ctx().content_rect();
             if let Some(g) = game.filter(|_| role.main && role.game && !self.menu_open && self.touch.visible(s)) {
@@ -1159,7 +1225,7 @@ impl App {
                 actions.extend(dash.show(ui, area, &dash::View {
                     look, now: s, core: game.map(|g| g.core.as_ref()), buttons: game.map_or(&[], |g| g.system.info.buttons), keys: game.map_or(&[], |g| &g.keys.list), system: game.map_or("", |g| g.system.info.id), guide: game.map(|g| g.guide.as_ref()), pins: game.map_or(&[], |g| &g.pins.list), game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), fast: self.fast, paused: self.paused, muted,
-                    moments: game.map_or(&[], |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
+                    next: next.map(|(i, r)| (i, r.name.as_str())), moments: game.map_or(past, |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
                     played: game.map_or(0, |g| g.played as u64), cheats: game.map(|g| &g.cheats), undo: game.is_some_and(|g| g.can_undo().0), favorites: &self.favorites, presets: &menu.presets,
                 }, &mut images));
                 let dark = 1.0 - s.int("second.light") as f32 / 100.0;
@@ -1174,7 +1240,6 @@ impl App {
                 let left = if drawer < w * 0.75 { drawer * slide / scale } else { 0.0 };
                 let r = egui::Rect::from_min_max(egui::pos2(left, 0.0), all.max);
                 ui.painter().rect_filled(r, 0.0, ui::mix(look.panel, egui::Color32::BLACK, 0.25));
-                menu::welcome(ui.painter(), r, &look, ui.input(|i| i.time));
             }
             if s.bool("video.fps") && !self.menu_open {
                 ui.painter().text(egui::pos2(play.0 / scale - 14.0, 12.0), egui::Align2::RIGHT_TOP, format!("{:.0}", self.fps.2), ui::bold(17.0), look.accent);
@@ -1190,7 +1255,7 @@ impl App {
                 actions.extend(menu.show(ui, &menu::View {
                     cfg: &self.cfg, now: s, look, game: g, core_defs: game.map_or(&[], |g| g.system.info.settings),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
-                    shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: &self.recents, undo: game.map_or((false, None), |g| g.can_undo()), backups: game.map(|g| &g.backups), launch: &self.launch, fast: self.fast,
+                    shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: self.shown.as_deref().unwrap_or(&[]), undo: game.map_or((false, None), |g| g.can_undo()), backups: game.map(|g| &g.backups), launch: &self.launch, fast: self.fast,
                 }, &mut images, slide));
             }
             if let Some((text, since, error)) = &self.message {
@@ -1408,6 +1473,7 @@ impl Rehearsal {
                 g.core.load_state(&std::fs::read(v).map_err(|e| e.to_string())?)?;
             },
             "menu" => self.app.show_menu(!self.app.menu_open),
+            "home" => self.app.act(Action::Home),
             "wait" => std::thread::sleep(Duration::from_millis(number as u64)),
             "say" => self.app.tell(v),
             "save" => self.app.save_settings(),

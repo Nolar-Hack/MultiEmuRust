@@ -15,6 +15,7 @@ pub enum Message {
     Launch(Launch),
     /// Un frontend a demandé quelque chose d'impossible.
     Error(String),
+    Note(String),
     Button { pad: usize, code: i32, down: bool },
     Key { code: i32, down: bool },
     /// Sticks, croix et gâchettes, dans l'ordre de `MainActivity.AXES`.
@@ -47,19 +48,15 @@ fn parse(text: &str) -> Option<Message> {
     Some(match next()? {
         "launch" => {
             let mut l = Launch::default();
-            let mut wrong = None;
             while let (Some(k), Some(v)) = (next(), next()) {
                 // Les extras inconnus sont ignorés : Android et les frontends en ajoutent.
-                if let Err(e) = l.set(k, v) {
-                    wrong = Some(e);
-                }
+                // Une espace s'écrit aussi `%20`, sauf dans le chemin du jeu, qui peut contenir un vrai « % ».
+                if k == "rom" { l.accept(k, v) } else { l.accept(k, &v.replace("%20", " ")) }
             }
-            match wrong {
-                Some(e) => Message::Error(e),
-                None => Message::Launch(l),
-            }
+            Message::Launch(l)
         }
         "error" => Message::Error(next()?.into()),
+        "note" => Message::Note(next()?.into()),
         "button" => Message::Button { pad: next()?.parse().ok()?, code: next()?.parse().ok()?, down: next()? == "1" },
         "key" => Message::Key { code: next()?.parse().ok()?, down: next()? == "1" },
         "axes" => {
@@ -84,7 +81,7 @@ fn parse(text: &str) -> Option<Message> {
     })
 }
 
-/// Demande quelque chose à l'activité : `pick`, `text`, `copy`, `second`, `buzz`, `fail` ou `quit`.
+/// Demande quelque chose à l'activité : `pick`, `text`, `copy`, `export`, `second`, `buzz`, `fail` ou `quit`.
 pub fn ask(command: &str, arg: &str) {
     let ctx = ndk_context::android_context();
     // SAFETY : pointeurs fournis par Android, valables tant que l'activité existe.

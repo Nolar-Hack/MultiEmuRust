@@ -7,6 +7,7 @@ pub mod dash;
 pub mod menu;
 pub mod plan;
 pub mod presets;
+mod start;
 
 use crate::video::Gpu;
 use egui::{Align2, Color32, CornerRadius, Event, FontFamily, FontId, Pos2, Rect, Ui, Vec2, pos2, vec2};
@@ -43,6 +44,12 @@ pub enum Action {
     Look(Option<u64>),
     /// Rouvre un des derniers jeux ; `false` : l'oublie.
     Recent(usize, bool),
+    /// Le même, sans reprendre la partie quittée.
+    Fresh(usize),
+    /// Ouvre un des derniers jeux à l'un de ses moments.
+    Relive(usize, u64),
+    /// Ferme le jeu et revient à l'accueil.
+    Home,
     UndoLoad,
     UndoSave,
     Set(crate::config::Scope, String, Option<emu_core::Value>),
@@ -62,6 +69,8 @@ pub enum Action {
     ForgetMap,
     Favorite(String),
     Copy(String),
+    /// Écrit les fichiers de consoles pour Cocoon.
+    Frontends,
     Quit,
     /// Android : saisie dans une boîte du système, avec son clavier.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -69,6 +78,7 @@ pub enum Action {
 }
 
 pub mod icon {
+    pub const HOME: &str = "\u{e2c2}";
     pub const PAD: &str = "\u{e26e}";
     pub const STATES: &str = "\u{e466}";
     pub const SCREEN: &str = "\u{e32e}";
