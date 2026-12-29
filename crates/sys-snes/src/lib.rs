@@ -297,10 +297,13 @@ impl Core for Snes {
         let full = &self.colors[15 << 15..];
         out.pixels.clear();
         if p.modes[top..top + h].iter().filter(|m| **m == 7).count() * 2 > h {
-            // Mode 7 : tout le terrain tient dans la mémoire vidéo, autant le montrer en entier.
-            (out.width, out.height, out.wrap, out.scroll) = (1024, 1024, [1024; 2], [0; 2]);
-            out.pixels.reserve(1 << 20);
-            p.whole_map(|c| out.pixels.push(if c == HIDDEN { [0; 4] } else { full[c as usize & 0x7FFF] }));
+            // Mode 7 : le terrain autour du joueur, vu de dessus.
+            let [x, y] = [p.focus[0] - w as i32 / 2, p.focus[1] - h as i32 / 2];
+            (out.width, out.height, out.wrap, out.scroll) = (w, h, [1024; 2], [x & 1023, y & 1023]);
+            out.pixels.extend((0..h as i32).flat_map(|b| (0..w as i32).map(move |a| (x + a, y + b))).map(|(x, y)| {
+                let c = p.floor(x, y);
+                if c == HIDDEN { [0; 4] } else { full[c as usize & 0x7FFF] }
+            }));
             return true;
         }
         let i = self.ground();

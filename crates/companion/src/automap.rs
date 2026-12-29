@@ -117,6 +117,8 @@ pub struct Automap {
     scroll: Pos,
     /// Relevés de suite qui ne ressemblent pas à la carte.
     lost: u32,
+    /// Relevés de suite presque noirs.
+    dim: u32,
     /// Relevés depuis le dernier dessin.
     age: u32,
     dirty: bool,
@@ -202,7 +204,13 @@ impl Guide for Automap {
         let mean = lights.iter().sum::<f32>() / lights.len().max(1) as f32;
         let spread = lights.iter().map(|l| (l - mean).powi(2)).sum::<f32>() / lights.len().max(1) as f32;
         if lights.len() < 60 || spread < 25.0 {
-            return;
+            // Sauf s'il dure : une pièce plongée dans la nuit.
+            self.dim += 1;
+            if lights.len() < 60 || spread < 1.0 || self.dim < 40 {
+                return;
+            }
+        } else {
+            self.dim = 0;
         }
         if self.zones.is_empty() {
             self.relocate();

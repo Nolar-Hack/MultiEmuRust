@@ -137,6 +137,8 @@ pub struct Ppu {
     pub planes: [Vec<u16>; 4],
     pub scrolls: [Vec<[i32; 2]>; 4],
     pub modes: [u8; LINES],
+    /// Point du grand plan du mode 7 sous les pieds du joueur.
+    pub focus: [i32; 2],
 }
 persist!(Ppu { pal, h, v, field, latched, pio, vram, cgram, oam, mdr, brightness, blank, oam_base, oam_at, oam_rotate, oam_latch, first, mode,
     bg3_high, cg_at, cg_high, cg_latch, cg_current, interlace, overscan, pseudo, extbg, vram_at, vram_step, vram_map, vram_high, vram_latch,
@@ -150,6 +152,9 @@ fn bit(v: u8, n: u32) -> bool {
 fn sign13(v: u16) -> i32 {
     ((v << 3) as i16 >> 3) as i32
 }
+
+/// Ligne où se tient d'ordinaire le personnage ou le véhicule en mode 7.
+const FEET: u32 = 176;
 
 impl Ppu {
     pub fn new(pal: bool) -> Self {
@@ -166,7 +171,7 @@ impl Ppu {
             view: View { backgrounds: [true; 4], sprites: true, sprite_limit: true, color_math: true, windows: true, mosaic: true },
             objects: [(0, 0); 256], pixels: vec![0; 512 * LINES * 2], hires: [false; LINES],
             planes: std::array::from_fn(|_| vec![HIDDEN; 256 * LINES]), scrolls: std::array::from_fn(|_| vec![[-1; 2]; LINES]),
-            modes: [0; LINES],
+            modes: [0; LINES], focus: [0; 2],
         };
         p.set_mode();
         p
@@ -747,6 +752,10 @@ impl Ppu {
         let start = |p: i32, q: i32, c: i32| (p * clip(sx - cx) & !63) + (q * clip(sy - cy) & !63) + (q * y & !63) + (c << 8);
         let (ox, oy) = (start(pa, pb, cx), start(pc, pd, cy));
 
+        if self.v == FEET && from == 0 && i == 0 {
+            self.focus = [ox + pa * 128 >> 8, oy + pc * 128 >> 8];
+        }
+
         let mut left = 1;
         let (mut color, mut priority, mut rgb) = (0, 0, 0);
         for x in if mosaic { 0 } else { from }..to {
@@ -860,14 +869,11 @@ impl Ppu {
         ([8, 8, 8, 16, 16, 32, 16, 16][size], height)
     }
 
-    /// Le grand plan du mode 7 en entier, vu de dessus.
-    pub fn whole_map(&self, mut out: impl FnMut(u16)) {
-        for y in 0..1024usize {
-            for x in 0..1024usize {
-                let tile = self.vram[(y >> 3) << 7 | x >> 3] as usize & 0xFF;
-                let color = self.vram[tile << 6 | (y & 7) << 3 | x & 7] as usize >> 8;
-                out(if color == 0 { HIDDEN } else { self.cgram[color] });
-            }
-        }
+    /// Un point du grand plan du mode 7, vu de dessus.
+    pub fn floor(&self, x: i32, y: i32) -> u16 {
+        let (x, y) = (x as usize & 1023, y as usize & 1023);
+        let tile = self.vram[(y >> 3) << 7 | x >> 3] as usize & 0xFF;
+        let color = self.vram[tile << 6 | (y & 7) << 3 | x & 7] as usize >> 8;
+        if color == 0 { HIDDEN } else { self.cgram[color] }
     }
 }
