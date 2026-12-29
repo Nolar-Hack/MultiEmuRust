@@ -105,6 +105,8 @@ impl Cart {
         if rom.len() < 0x8000 {
             return Err("ce fichier est trop petit pour un jeu Super Nintendo".into());
         }
+        // Une copie incomplète se complète jusqu'à la page suivante.
+        rom.resize(rom.len().next_multiple_of(0x8000), 0);
         let at = [0x7FB0, 0xFFB0, 0x407FB0, 0x40FFB0].into_iter().rev().max_by_key(|a| score(&rom, *a)).unwrap();
         let h: Vec<u8> = (0..0x50).map(|i| rom.get(at + i).copied().unwrap_or(0)).collect();
         let title: String = h[0x10..0x25].iter().map(|c| if (0x20..0x7F).contains(c) { *c as char } else { ' ' }).collect::<String>().trim().into();

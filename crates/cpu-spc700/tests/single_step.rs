@@ -55,6 +55,12 @@ fn check(line: &str) -> Option<bool> {
         (!f[2].contains("wait")).then(|| (f[0].parse().unwrap(), f[1].parse().unwrap_or(0), f[2].contains("write")))
     }).collect();
     let r = [c.pc as u32, c.s as u32, c.p as u32, c.a as u32, c.x as u32, c.y as u32];
+    // Une valeur absente du fichier (« null ») n'engage à rien.
+    for (mine, line) in m.log.iter_mut().zip(cycles.split(']').filter(|t| t.matches(',').count() >= 2)) {
+        if let (Some(m), true) = (mine, line.contains("null")) {
+            m.1 = 0;
+        }
+    }
     let good = r == state(after) && m.log == want && ram(after).iter().all(|(a, v)| m.ram.get(a) == Some(v));
     if !good && std::env::var("MONTRE").is_ok() {
         println!("{}\nobtenu {r:?}\n{:?}\nvoulu {want:?}\n", line, m.log);

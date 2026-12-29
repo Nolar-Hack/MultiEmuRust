@@ -120,6 +120,15 @@ fn hash(f: &Frame) -> u64 {
     h.finish()
 }
 
+/// Les fichiers système que la console exige.
+fn firmware(system: &emu_core::System) -> Result<std::collections::BTreeMap<&'static str, Vec<u8>>, String> {
+    let bios = std::env::var("BIOS").unwrap_or("/mnt/d/05-Retro/Bios".into());
+    system.info.firmware.iter().filter(|f| f.required).map(|f| {
+        let data = f.names.iter().find_map(|n| std::fs::read(Path::new(&bios).join(n)).ok()).ok_or(format!("bios absent : {}", f.id))?;
+        Ok((f.id, data))
+    }).collect()
+}
+
 struct Report {
     problems: Vec<String>,
     shots: Vec<Frame>,
@@ -135,11 +144,7 @@ fn play(path: &Path, frames: usize, film: usize) -> Result<Report, String> {
         settings.0.insert(k.into(), v);
     }
     let mut media = Media { rom, name, ..Default::default() };
-    let bios = std::env::var("BIOS").unwrap_or("/mnt/d/05-Retro/Bios".into());
-    for f in system.info.firmware.iter().filter(|f| f.required) {
-        let data = f.names.iter().find_map(|n| std::fs::read(Path::new(&bios).join(n)).ok()).ok_or(format!("bios absent : {}", f.id))?;
-        media.firmware.insert(f.id, data);
-    }
+    media.firmware = firmware(system)?;
     let mut core = (system.load)(media, &settings)?;
     let mut f = Frame::default();
     let (mut problems, mut shots) = (vec![], vec![]);

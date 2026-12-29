@@ -73,7 +73,8 @@ pub fn run(path: &Path, frames: usize, seed: u64) -> Result<(), String> {
     let (rom, system, name) = read(path)?;
     let mut r = Rng(seed ^ hash_name(&name) | 1);
     let defaults = Settings::with_defaults(system.info.settings);
-    let load = |rom: Vec<u8>, s: &Settings| (system.load)(Media { rom, name: name.clone(), ..Default::default() }, s);
+    let firmware = crate::firmware(system)?;
+    let load = |rom: Vec<u8>, s: &Settings| (system.load)(Media { rom, name: name.clone(), firmware: firmware.clone() }, s);
     let mut f = Frame::default();
 
     // Longue partie, réglages changés en route.

@@ -175,7 +175,7 @@ impl Nec {
         let to = (self.pc & 0x2000 | ((op & 3) << 11) as u16 | (op >> 2 & 0x7FF) as u16) & self.masks[0];
         let [a, b] = self.flags;
         let low = self.dp & 15;
-        let kind = op >> 13;
+        let kind = op >> 13 & 0x1FF;
         let test = match kind {
             0 => {
                 self.pc = self.so & self.masks[0];

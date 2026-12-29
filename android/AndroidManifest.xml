@@ -32,6 +32,9 @@
                 <data android:mimeType="application/x-megadrive-rom" />
                 <data android:mimeType="application/x-nes-rom" />
                 <data android:mimeType="application/x-fds-disk" />
+                <data android:mimeType="application/vnd.nintendo.snes.rom" />
+                <data android:mimeType="application/x-snes-rom" />
+                <data android:mimeType="application/x-sfc-rom" />
             </intent-filter>
         </activity>
         <activity android:name=".RestartActivity" android:exported="false" android:process=":restart"

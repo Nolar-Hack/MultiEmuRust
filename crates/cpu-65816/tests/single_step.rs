@@ -52,6 +52,14 @@ fn check(line: &str) -> Option<bool> {
         return None;
     }
     let i = state(before);
+    // « (dp,X) » en émulation, pointeur à cheval sur une page : ares suit la vraie puce, qui reste dans la page ; ces fichiers non.
+    let code: Vec<_> = line.split('"').nth(3).unwrap_or("").split(' ').collect();
+    if i[9] != 0 && matches!(code.first(), Some(&("01" | "21" | "41" | "61" | "81" | "a1" | "c1" | "e1"))) && i[7] & 0xFF != 0 {
+        let u = ram(before).iter().find(|(a, _)| *a == i[8] << 16 | (i[0] + 1) & 0xFFFF).map_or(0, |v| v.1 as u32);
+        if (i[7] + u + i[4]) & 0xFF == 0xFF {
+            return None;
+        }
+    }
     let mut m = Mem { ram: ram(before).into_iter().collect(), log: vec![] };
     let w = |n: usize| i[n] as u16;
     let mut c = Cpu {
