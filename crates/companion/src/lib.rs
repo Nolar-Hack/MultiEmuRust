@@ -8,11 +8,12 @@ mod facts;
 mod pokemon;
 mod pokemon3;
 mod pokemon_gfx;
+mod walk;
 mod zelda;
 
 pub use facts::{Hint, key};
 
-use emu_core::{Core, Frame, Pad};
+use emu_core::{Button, Core, Frame, Pad};
 use std::sync::Arc;
 
 /// Image RGBA. `Arc` : l'affichage la garde sans la recopier.
@@ -89,6 +90,51 @@ pub struct Battle {
     pub trainer: bool,
     /// Le jeu attend un choix : une attaque peut être lancée d'ici.
     pub ready: bool,
+    /// Le jeu demande quel Pokémon envoyer.
+    pub choose: bool,
+    /// Le compagnon sait changer de Pokémon, ou prendre un objet, lui-même.
+    /// Sinon l'ordre ouvre seulement le menu du jeu.
+    pub switches: bool,
+    pub items: bool,
+}
+
+/// Une ligne du Pokédex.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Entry { pub number: u16, pub name: String, pub seen: bool, pub caught: bool }
+
+/// Un Pokémon sauvage d'un lieu.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Wild {
+    pub number: u16,
+    /// Dans l'herbe, en surfant, à la canne…
+    pub how: &'static str,
+    /// « matin », « nuit » ; vide si toute la journée.
+    pub when: &'static str,
+    pub low: u8,
+    pub high: u8,
+    /// Chances en pour cent, au meilleur moment.
+    pub chance: u8,
+}
+
+/// Fiche complète d'une espèce.
+#[derive(Default)]
+pub struct Species {
+    pub types: Vec<Type>,
+    pub weak: Vec<(Type, u8)>,
+    /// PV, attaque, défense, vitesse, spécial (ou attaque et défense spéciales).
+    pub stats: Vec<(&'static str, u8)>,
+    pub places: Vec<(String, Wild)>,
+    /// Numéro et condition.
+    pub evolves: Vec<(u16, String)>,
+    pub from: Option<u16>,
+}
+
+/// Arme ou objet que le compagnon peut prendre en main.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Pick {
+    pub name: String,
+    /// Bouton où il est actuellement ; `None` : au sac.
+    pub on: Option<Button>,
 }
 
 /// Une information courte, avec une icône choisie par l'affichage.
@@ -98,7 +144,17 @@ pub struct Fact { pub icon: Icon, pub label: &'static str, pub value: String }
 pub enum Icon { Heart, Money, Time, Badge, Book, Key, Star, Place, Life, Energy, Ammo, Bomb, Coin, Ring }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Order { Attack(usize), Run }
+pub enum Order {
+    Attack(usize), Run,
+    /// Envoyer ce membre de l'équipe.
+    Switch(usize),
+    /// Utiliser cet objet du sac.
+    Item(usize),
+    /// Marcher jusqu'à ce point de l'image de la carte.
+    Go(i32, i32),
+    /// Prendre cette arme ou cet objet, sur ce bouton.
+    Pick(usize, Button),
+}
 
 #[derive(Default, Clone)]
 pub struct Status {
@@ -108,6 +164,14 @@ pub struct Status {
     pub facts: Vec<Fact>,
     /// Contenu du sac : nom et quantité.
     pub bag: Vec<(String, u32)>,
+    pub dex: Arc<Vec<Entry>>,
+    /// Pokémon sauvages du lieu où l'on est.
+    pub wild: Vec<Wild>,
+    /// Ce qu'on peut prendre en main, et les boutons possibles.
+    pub picks: Vec<Pick>,
+    pub hands: &'static [Button],
+    /// Toucher la carte fait marcher le joueur.
+    pub walks: bool,
 }
 
 pub trait Guide: Send {
@@ -123,6 +187,13 @@ pub trait Guide: Send {
     /// Vrai si le compagnon tient la manette pour cette image.
     fn drive(&mut self, _core: &dyn Core, _pad: &mut Pad) -> bool {
         false
+    }
+    /// Dessin et fiche d'une espèce, par son numéro au Pokédex.
+    fn portrait(&self, _core: &dyn Core, _number: u16) -> Option<Picture> {
+        None
+    }
+    fn species(&self, _core: &dyn Core, _number: u16) -> Option<Species> {
+        None
     }
     /// Lieux déjà visités, avec leur vignette.
     fn places(&self) -> Vec<(u64, Picture)> {
@@ -203,4 +274,12 @@ impl<'a> Gb<'a> {
 pub(crate) fn rgb15(c: u16) -> [u8; 4] {
     let f = |v: u16| ((v & 31) << 3 | (v & 31) >> 2) as u8;
     [f(c), f(c >> 5), f(c >> 10), 255]
+}
+
+/// Ajoute une rencontre à une liste, en réunissant celles d'une même espèce.
+pub(crate) fn meet(list: &mut Vec<Wild>, number: u16, how: &'static str, low: u8, high: u8, chance: u8) {
+    match list.iter_mut().find(|w| w.number == number && w.how == how) {
+        Some(w) => (w.low, w.high, w.chance) = (w.low.min(low), w.high.max(high), w.chance.saturating_add(chance)),
+        None => list.push(Wild { number, how, when: "", low, high, chance }),
+    }
 }

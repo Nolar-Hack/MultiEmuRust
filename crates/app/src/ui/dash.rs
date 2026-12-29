@@ -2,13 +2,21 @@
 
 use super::menu::cover;
 use super::{Action, BAD, GOOD, Images, Look, Tile, WARN, ago, bar, body, bold, icon, icons, label, mix, picture, picture_rounded, presets, slid, tile, title};
+use crate::keys::{self, Key, Mode};
 use crate::{game::Slot, pins::Pin};
-use companion::{Icon, Map, MarkKind, Monster, Move, Order, Status, Type};
+use companion::{Icon, Map, MarkKind, Monster, Move, Order, Species, Status, Type};
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use emu_core::{Settings, Value};
+use emu_core::{Button, Settings, Value};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Tab { Map, Team, Battle, Bag, Actions, Picture }
+pub enum Tab { Home, Map, Team, Battle, Dex, Actions, Picture }
+
+/// Choix ouvert par-dessus le combat.
+#[derive(Clone, Copy, PartialEq)]
+enum Over { Team, Bag }
+
+/// Pokémon montrés dans le Pokédex.
+const SORTS: [&str; 4] = ["Tous", "Capturés", "Vus", "Manquants"];
 
 /// Sous-menu de l'onglet Image.
 #[derive(Clone, Copy, PartialEq)]
@@ -47,6 +55,20 @@ pub struct Dash {
     opened: u64,
     /// La carte montre un autre lieu que celui du joueur.
     away: bool,
+    over: Option<Over>,
+    /// Point touché où le joueur se rend, et quand.
+    goal: Option<(Pos2, f64)>,
+    sort: usize,
+    /// Fiche ouverte dans le Pokédex.
+    sheet: Option<(u16, Species)>,
+    /// Dessins de Pokémon encore permis pour cette image : chacun prend un peu de temps.
+    budget: u32,
+    /// Bouton qui recevra l'objet choisi.
+    hand: usize,
+    editing: bool,
+    /// Boutons gardés enfoncés, et touche en préparation.
+    kept: u16,
+    draft: Key,
 }
 
 pub struct View<'a> {
@@ -56,6 +78,9 @@ pub struct View<'a> {
     /// Code de la console, vide sans jeu.
     pub system: &'a str,
     pub guide: Option<&'a dyn companion::Guide>,
+    pub core: Option<&'a dyn emu_core::Core>,
+    pub buttons: &'a [Button],
+    pub keys: &'a [Key],
     pub pins: &'a [Pin],
     pub status: Option<&'a Status>,
     pub slots: &'a [Option<Slot>],
@@ -95,7 +120,7 @@ fn times(q: u8) -> &'static str {
 
 impl Default for Dash {
     fn default() -> Self {
-        Self { tab: Tab::Map, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false }
+        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press } }
     }
 }
 
@@ -110,15 +135,16 @@ impl Dash {
         let s = v.status;
         let mut t = vec![];
         if v.game.is_some() {
-            t.push((Tab::Map, icon::MAP, "Carte"));
+            t.push((Tab::Home, icon::PAD, "Jeu"));
             if s.is_some_and(|s| s.battle.is_some()) {
                 t.push((Tab::Battle, icon::SWORD, "Combat"));
             }
+            t.push((Tab::Map, icon::MAP, "Carte"));
             if s.is_some_and(|s| !s.team.is_empty()) {
                 t.push((Tab::Team, icon::TEAM, "Équipe"));
             }
-            if s.is_some_and(|s| !s.bag.is_empty() || !s.facts.is_empty()) {
-                t.push((Tab::Bag, icon::BAG, "Infos"));
+            if s.is_some_and(|s| !s.dex.is_empty()) {
+                t.push((Tab::Dex, icon::BOOK, "Pokédex"));
             }
         }
         t.push((Tab::Actions, icon::BOLT, "Actions"));
@@ -130,6 +156,8 @@ impl Dash {
         let mut out = vec![];
         let look = v.look;
         ui.painter().rect_filled(area, 0.0, look.panel);
+        self.budget = 3;
+        let mut held = (self.kept, 0);
         let battle = v.status.is_some_and(|s| s.battle.is_some());
         if battle && self.before.is_none() {
             self.before = Some(self.tab);
@@ -144,48 +172,38 @@ impl Dash {
             self.tab = tabs[0].0;
         }
 
-        // Écran couché : la hauteur manque, les onglets vont sur le côté.
-        let side = area.width() > area.height() * 1.1;
-        let (foot, page) = if side {
-            let x = area.left() + 72.0;
-            (Rect::from_min_max(area.min, pos2(x, area.bottom())), Rect::from_min_max(pos2(x, area.top()), area.max))
-        } else {
-            let y = area.bottom() - 62.0;
-            (Rect::from_min_max(pos2(area.left(), y), area.max), Rect::from_min_max(area.min, pos2(area.right(), y)))
-        };
+        let y = area.bottom() - 54.0;
+        let (foot, page) = (Rect::from_min_max(pos2(area.left(), y), area.max), Rect::from_min_max(area.min, pos2(area.right(), y)));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(page).id_salt(("onglet", self.tab as u8)));
         child.set_clip_rect(page);
         match self.tab {
             Tab::Map => self.map(&mut child, page, v, images, &mut out),
             Tab::Team => self.team(&mut child, page, v, images),
-            Tab::Battle => self.battle(&mut child, page, v, images, &mut out),
-            Tab::Bag => self.bag(&mut child, page, v),
+            Tab::Home => self.home(&mut child, page, v, images, &mut held, &mut out),
+            Tab::Battle => self.battle(&mut child, page, v, images, &mut held, &mut out),
+            Tab::Dex => self.dex(&mut child, page, v, images),
             Tab::Actions => self.actions(&mut child, page, v, images, &mut out),
             Tab::Picture => self.look(&mut child, page, v, &mut out),
+        }
+
+        if held != (0, 0) {
+            out.push(Action::Press(held.0, held.1));
         }
 
         let p = ui.painter().clone();
         p.rect_filled(foot, 0.0, mix(look.panel, look.card, 0.8));
         let n = tabs.len() as f32;
-        let cell = |i: f32| {
-            if side {
-                let h = (foot.height() / n).min(84.0);
-                let top = foot.center().y - h * n / 2.0;
-                Rect::from_min_size(pos2(foot.left(), top + h * i), vec2(foot.width(), h))
-            } else {
-                Rect::from_min_size(pos2(foot.left() + foot.width() / n * i, foot.top()), vec2(foot.width() / n, foot.height()))
-            }
-        };
+        let cell = |i: f32| Rect::from_min_size(pos2(foot.left() + foot.width() / n * i, foot.top()), vec2(foot.width() / n, foot.height()));
         let at = tabs.iter().position(|t| t.0 == self.tab).unwrap_or(0);
         let shown = ui.ctx().animate_value_with_time(egui::Id::unique("onglet"), at as f32, 0.14);
         let c = cell(shown);
-        p.rect_filled(Rect::from_center_size(c.center(), vec2((c.width() - 8.0).min(110.0), (c.height() - 8.0).min(58.0).max(50.0))), 15.0, look.accent);
+        p.rect_filled(c.shrink2(vec2(4.0, 4.0)), 14.0, look.accent);
         for (i, (tab, ico, name)) in tabs.iter().enumerate() {
             let c = cell(i as f32);
             if ui.interact(c, egui::Id::unique(("onglet", *tab as u8)), Sense::click()).clicked() {
                 // Toucher l'onglet ouvert ramène à son début.
                 if self.tab == *tab {
-                    self.pic = Pic::Home;
+                    (self.pic, self.sheet, self.editing) = (Pic::Home, None, false);
                 }
                 (self.tab, self.chosen, self.places) = (*tab, None, None);
             }
@@ -309,6 +327,15 @@ impl Dash {
             _ => {}
         }
 
+        // Toucher la carte y envoie le joueur.
+        let clock = ui.input(|i| i.time);
+        if !self.pinning && resp.clicked() && status.is_some_and(|s| s.walks && s.battle.is_none()) && let Some(t) = resp.interact_pointer_pos() {
+            let w = now + (t - r.center()) / zoom;
+            self.goal = Some((w, clock));
+            out.push(Action::Order(Order::Go(w.x as i32, w.y as i32)));
+        }
+        self.show_goal(&p, clock, &look, &at);
+
         // Titre et chiffres, posés sur la carte.
         let veil = look.panel.gamma_multiply(0.86);
         if !m.title.is_empty() {
@@ -359,7 +386,7 @@ impl Dash {
             (self.center, self.zoom) = (None, None);
         }
         // Repères et lieux, de l'autre côté.
-        let mut button = |i: f32, ico: &str, on: bool| {
+        let button = |i: f32, ico: &str, on: bool| {
             let c = pos2(r.left() + 32.0, r.top() + 78.0 + i * 50.0);
             let resp = ui.interact(Rect::from_center_size(c, vec2(48.0, 48.0)), ui.scope_id().with(("outil", ico)), Sense::click());
             p.circle_filled(c, 21.0, if on { look.accent } else { veil });
@@ -383,6 +410,448 @@ impl Dash {
                 (self.center, self.zoom, self.shown) = (None, None, None);
                 out.push(Action::Look(None));
             }
+        }
+    }
+
+    fn show_goal(&self, p: &egui::Painter, clock: f64, look: &Look, at: &dyn Fn(f32, f32) -> Pos2) {
+        if let Some((g, since)) = self.goal {
+            let t = (clock - since) as f32;
+            if t < 1.6 {
+                let (c, k) = (at(g.x, g.y), t / 0.8 % 1.0);
+                p.circle_stroke(c, 5.0 + 15.0 * k, Stroke::new(3.0, look.accent.gamma_multiply(1.0 - k)));
+                p.circle_filled(c, 4.0, look.accent);
+            }
+        }
+    }
+
+    // --- Accueil du jeu ---
+
+    /// Petite carte centrée sur le joueur.
+    fn mini(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Action>) {
+        let look = v.look;
+        ui.painter().rect_filled(r, 16.0, look.card);
+        let Some(m) = v.status.and_then(|s| s.map.as_ref()) else {
+            let p = ui.painter();
+            p.text(r.center() - vec2(0.0, 20.0), Align2::CENTER_CENTER, icon::MAP, icons(44.0), look.raised);
+            let g = p.layout("La carte se dessine pendant que vous jouez.".into(), body(14.0), look.dim, r.width() - 40.0);
+            p.galley(pos2(r.center().x - g.size().x / 2.0, r.center().y + 12.0), g, look.dim);
+            return;
+        };
+        let t = images.get(ui.ctx(), "carte", m.version, true, || (m.image.width, m.image.height, m.image.rgba.clone()));
+        let size = t.resolution_vec2();
+        let zoom = (r.width() / size.x).max(r.height() / size.y).clamp(0.75, 1.5);
+        let half = r.size() / zoom / 2.0;
+        let mid = |c: f32, half: f32, all: f32| if half * 2.0 >= all { all / 2.0 } else { c.clamp(half, all - half) };
+        let c = Self::follow(m, size);
+        let c = pos2(mid(c.x, half.x, size.x), mid(c.y, half.y, size.y));
+        let at = |x: f32, y: f32| r.center() + (pos2(x, y) - c) * zoom;
+        // Seule la partie visible est dessinée, pour garder les coins ronds.
+        let whole = Rect::from_two_pos(at(0.0, 0.0), at(size.x, size.y));
+        let seen = whole.intersect(r);
+        let uv = |q: Pos2| pos2((q.x - whole.left()) / whole.width(), (q.y - whole.top()) / whole.height());
+        picture_rounded(ui.painter(), &t, seen, Rect::from_min_max(uv(seen.min), uv(seen.max)), 16);
+        let p = ui.painter_at(r);
+        if let Some([x, y, w, h]) = m.view {
+            p.rect_stroke(Rect::from_two_pos(at(x, y), at(x + w, y + h)), 3.0, Stroke::new(2.0, look.accent), StrokeKind::Outside);
+        }
+        for k in &m.marks {
+            if k.kind == MarkKind::Player {
+                p.circle(at(k.x, k.y), 7.0, look.accent, Stroke::new(2.5, Color32::WHITE));
+            } else if v.now.bool("map.people") {
+                p.circle(at(k.x, k.y), 4.5, WARN, Stroke::new(1.5, Color32::from_black_alpha(160)));
+            }
+        }
+        for k in v.pins.iter().filter(|k| k.place == m.place) {
+            let (ico, _, ink) = PINS[k.kind as usize % PINS.len()];
+            let q = at((k.x as f32 - m.origin[0]) / m.step, (k.y as f32 - m.origin[1]) / m.step);
+            p.circle(q, 11.0, look.panel, Stroke::new(2.0, ink));
+            p.text(q, Align2::CENTER_CENTER, ico, icons(13.0), ink);
+        }
+        let clock = ui.input(|i| i.time);
+        let resp = ui.interact(r, ui.scope_id().with("mini"), Sense::click());
+        let walks = v.status.is_some_and(|s| s.walks && s.battle.is_none());
+        if resp.clicked() && let Some(t) = resp.interact_pointer_pos() {
+            if walks {
+                let w = c + (t - r.center()) / zoom;
+                self.goal = Some((w, clock));
+                out.push(Action::Order(Order::Go(w.x as i32, w.y as i32)));
+            } else {
+                self.tab = Tab::Map;
+            }
+        }
+        self.show_goal(&p, clock, &look, &at);
+        let veil = look.panel.gamma_multiply(0.86);
+        if !m.title.is_empty() {
+            let g = p.layout_no_wrap(nice(&m.title), bold(14.0), look.text);
+            let b = Rect::from_min_size(r.min + vec2(8.0, 8.0), g.size() + vec2(18.0, 8.0));
+            p.rect_filled(b, 10.0, veil);
+            p.galley(b.min + vec2(9.0, 4.0), g, look.text);
+        }
+        // Grande carte.
+        let q = Rect::from_center_size(r.right_bottom() - vec2(26.0, 26.0), vec2(46.0, 46.0));
+        p.circle_filled(q.center(), 18.0, veil);
+        p.text(q.center(), Align2::CENTER_CENTER, icon::MAP, icons(18.0), look.accent);
+        if ui.interact(q, ui.scope_id().with("grande carte"), Sense::click()).clicked() {
+            self.tab = Tab::Map;
+        }
+        if walks {
+            let g = p.layout_no_wrap("Touchez pour marcher".into(), body(12.0), look.text);
+            let b = Rect::from_min_size(pos2(r.left() + 8.0, r.bottom() - 30.0), g.size() + vec2(16.0, 7.0));
+            p.rect_filled(b, 10.0, veil);
+            p.galley(b.min + vec2(8.0, 3.5), g, look.text);
+        }
+    }
+
+    fn home(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images, held: &mut (u16, u16), out: &mut Vec<Action>) {
+        let look = v.look;
+        let r = r.shrink(10.0);
+        if self.editing {
+            return self.edit_keys(ui, r, v, out);
+        }
+        let wide = r.width() > r.height() * 1.1;
+        let shown = v.keys.len().min(7) + 1;
+        let (cols, h) = if wide { (4, 46.0) } else { (shown.min(5), 46.0) };
+        let lines = shown.div_ceil(cols);
+        let (map, keys, rest) = if wide {
+            let w = r.width() * 0.52;
+            let y = r.bottom() - lines as f32 * (h + 7.0) + 7.0;
+            (Rect::from_min_max(r.min, pos2(r.left() + w, y - 8.0)), Rect::from_min_max(pos2(r.left(), y), pos2(r.left() + w, r.bottom())), Rect::from_min_max(pos2(r.left() + w + 10.0, r.top()), r.max))
+        } else {
+            let y = r.top() + (r.height() * 0.40).min(r.width() * 0.75);
+            let z = y + 8.0 + lines as f32 * (h + 7.0);
+            (Rect::from_min_max(r.min, pos2(r.right(), y)), Rect::from_min_max(pos2(r.left(), y + 8.0), pos2(r.right(), z)), Rect::from_min_max(pos2(r.left(), z + 2.0), r.max))
+        };
+        self.mini(ui, map, v, images, out);
+
+        // Touches du joueur.
+        let w = (keys.width() + 7.0) / cols as f32 - 7.0;
+        for i in 0..shown {
+            let q = Rect::from_min_size(keys.min + vec2((i % cols) as f32 * (w + 7.0), (i / cols) as f32 * (h + 7.0)), vec2(w, h));
+            let Some(k) = v.keys.get(i).filter(|_| i + 1 < shown) else {
+                if tile(ui, q, &look, Tile { icon: icon::SLIDERS, text: "", on: false, enabled: true, hold: false }).clicked() {
+                    self.editing = true;
+                }
+                continue;
+            };
+            let on = k.mode == Mode::Keep && self.kept & k.pad == k.pad;
+            let resp = ui.interact(q, ui.scope_id().with(("touche", i)), Sense::click_and_drag());
+            let down = resp.is_pointer_button_down_on();
+            let p = ui.painter();
+            p.rect_filled(q, 14.0, if down || on { look.accent } else { look.card });
+            let ink = if down || on { look.over(look.accent) } else { look.text };
+            let mark = match k.mode { Mode::Press => "", Mode::Keep => icon::FOCUS, Mode::Turbo => icon::FAST };
+            let shift = if mark.is_empty() { 0.0 } else { 9.0 };
+            label(p, q.center() + vec2(shift, 0.0), Align2::CENTER_CENTER, &keys::name(k.pad), bold(14.0), ink, w - 12.0 - shift * 2.0);
+            p.text(pos2(q.left() + 13.0, q.center().y), Align2::CENTER_CENTER, mark, icons(13.0), if down || on { ink } else { look.accent });
+            match k.mode {
+                Mode::Press if down => held.0 |= k.pad,
+                Mode::Turbo if down => held.1 |= k.pad,
+                Mode::Keep if resp.clicked() => self.kept ^= if on { self.kept & k.pad } else { k.pad & !self.kept },
+                _ => {}
+            }
+        }
+
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rest).id_salt("infos"));
+        scroll().id_salt("infos").show(&mut child, |ui| {
+            let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+            label(ui.painter(), q.left_center() + vec2(2.0, 0.0), Align2::LEFT_CENTER, v.game.unwrap_or(""), title(16.0), look.text, q.width() - 70.0);
+            label(ui.painter(), q.right_center() - vec2(2.0, 0.0), Align2::RIGHT_CENTER, &super::span(v.played), bold(13.0), look.dim, 70.0);
+            let Some(s) = v.status else { return };
+            facts(ui, &look, s);
+            self.picks(ui, &look, s, out);
+            self.nearby(ui, v, s, images);
+            if !s.bag.is_empty() {
+                head(ui, &look, if s.team.is_empty() { "Objets" } else { "Sac" });
+            }
+            for (name, n) in &s.bag {
+                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+                let p = ui.painter();
+                p.rect_filled(q, 11.0, look.card);
+                label(p, q.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, &nice(name), body(14.5), look.text, q.width() - 70.0);
+                if *n > 1 {
+                    label(p, q.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, &format!("×{n}"), bold(14.5), look.accent, 60.0);
+                }
+            }
+        });
+    }
+
+    /// Armes et objets à prendre en main d'un doigt.
+    fn picks(&mut self, ui: &mut Ui, look: &Look, s: &Status, out: &mut Vec<Action>) {
+        if s.picks.is_empty() || s.hands.is_empty() {
+            return;
+        }
+        head(ui, look, "Prendre en main");
+        if s.hands.len() > 1 {
+            let names: Vec<String> = s.hands.iter().map(|b| format!("Sur {}", keys::label(*b))).collect();
+            if let Some(i) = chips(ui, look, "main", &names.iter().enumerate().map(|(i, n)| (n.as_str(), i == self.hand)).collect::<Vec<_>>()) {
+                self.hand = i;
+            }
+        }
+        let hand = s.hands[self.hand.min(s.hands.len() - 1)];
+        let w = (ui.available_width() - 7.0) / 2.0;
+        for (row, pair) in s.picks.chunks(2).enumerate() {
+            let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+            for (i, k) in pair.iter().enumerate() {
+                let n = row * 2 + i;
+                let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 7.0), 0.0), vec2(w, 42.0));
+                let resp = ui.interact(b, ui.scope_id().with(("prise", n)), Sense::click());
+                let on = k.on.is_some();
+                let p = ui.painter();
+                p.rect_filled(b, 13.0, if on { mix(look.card, look.accent, 0.35) } else if resp.is_pointer_button_down_on() { look.raised } else { look.card });
+                if on {
+                    p.rect_stroke(b, 13.0, Stroke::new(2.0, look.accent), StrokeKind::Inside);
+                }
+                let tag = k.on.filter(|_| s.hands.len() > 1).map(keys::label);
+                label(p, b.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, &k.name, bold(13.5), look.text, w - if tag.is_some() { 40.0 } else { 20.0 });
+                if let Some(t) = tag {
+                    label(p, b.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, t, bold(14.0), look.accent, 30.0);
+                }
+                if resp.clicked() && k.on != Some(hand) {
+                    out.push(Action::Order(Order::Pick(n, hand)));
+                }
+            }
+        }
+    }
+
+    /// Pokémon sauvages du lieu ; toucher ouvre leur fiche.
+    fn nearby(&mut self, ui: &mut Ui, v: &View, s: &Status, images: &mut Images) {
+        if s.wild.is_empty() {
+            return;
+        }
+        let look = v.look;
+        let mut how = "";
+        for w in &s.wild {
+            if w.how != how {
+                how = w.how;
+                head(ui, &look, how);
+            }
+            let Some(e) = s.dex.get(w.number as usize - 1) else { continue };
+            let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+            let resp = ui.interact(q, ui.scope_id().with(("sauvage", w.number, w.how)), Sense::click());
+            ui.painter().rect_filled(q, 13.0, if resp.is_pointer_button_down_on() { look.raised } else { look.card });
+            self.portrait(ui, Rect::from_min_size(q.min + vec2(5.0, 2.0), Vec2::splat(42.0)), v, images, w.number, false);
+            let p = ui.painter();
+            label(p, pos2(q.left() + 54.0, q.center().y - 9.0), Align2::LEFT_CENTER, &nice(&e.name), bold(14.0), look.text, q.width() - 120.0);
+            let level = if w.low == w.high { format!("N. {}", w.low) } else { format!("N. {} à {}", w.low, w.high) };
+            let under = if w.when.is_empty() { level } else { format!("{level}  ·  {}", w.when) };
+            label(p, pos2(q.left() + 54.0, q.center().y + 10.0), Align2::LEFT_CENTER, &under, body(12.0), look.dim, q.width() - 120.0);
+            label(p, q.right_center() - vec2(34.0, 0.0), Align2::RIGHT_CENTER, &format!("{} %", w.chance.min(100)), bold(13.0), look.dim, 46.0);
+            ball(p, q.right_center() - vec2(17.0, 0.0), 8.5, &look, e.caught);
+            if resp.clicked() {
+                self.open_sheet(v, w.number);
+                self.tab = Tab::Dex;
+            }
+        }
+    }
+
+    fn edit_keys(&mut self, ui: &mut Ui, r: Rect, v: &View, out: &mut Vec<Action>) {
+        let look = v.look;
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).id_salt("touches"));
+        scroll().id_salt("touches").show(&mut child, |ui| {
+            if back(ui, &look, "Mes touches") {
+                self.editing = false;
+            }
+            if v.keys.len() < 7 {
+                head(ui, &look, "Nouvelle touche : choisissez un ou plusieurs boutons");
+                let list: Vec<(&str, bool)> = v.buttons.iter().map(|b| (keys::label(*b), self.draft.pad >> *b as u16 & 1 != 0)).collect();
+                if let Some(i) = chips(ui, &look, "boutons", &list) {
+                    self.draft.pad ^= 1 << v.buttons[i] as u16;
+                }
+                if let Some(i) = chips(ui, &look, "façon", &keys::MODES.map(|m| (m.1, m.0 == self.draft.mode))) {
+                    self.draft.mode = keys::MODES[i].0;
+                }
+                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::hover());
+                let ready = self.draft.pad != 0;
+                let text = if ready { format!("Ajouter {}", keys::name(self.draft.pad)) } else { "Ajouter".into() };
+                if tile(ui, q, &look, Tile { icon: icon::PLUS, text: &text, on: ready, enabled: ready, hold: false }).clicked() {
+                    out.push(Action::Keys(v.keys.iter().copied().chain([self.draft]).collect()));
+                    self.draft.pad = 0;
+                }
+            }
+            if !v.keys.is_empty() {
+                head(ui, &look, "Touches de ce jeu : toucher pour enlever");
+            }
+            for (i, k) in v.keys.iter().enumerate() {
+                let mode = keys::MODES.iter().find(|m| m.0 == k.mode).map_or("", |m| m.1);
+                if ui.push_id(i, |ui| choice(ui, &look, icon::TRASH, &keys::name(k.pad), mode, false)).inner {
+                    self.kept = 0;
+                    out.push(Action::Keys(v.keys.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, k)| *k).collect()));
+                }
+            }
+        });
+    }
+
+    // --- Pokédex ---
+
+    fn open_sheet(&mut self, v: &View, number: u16) {
+        self.sheet = v.guide.zip(v.core).and_then(|(g, c)| g.species(c, number)).map(|s| (number, s));
+    }
+
+    /// Dessin d'une espèce. `dark` : en ombre, tant qu'elle n'a pas été vue.
+    fn portrait(&mut self, ui: &Ui, r: Rect, v: &View, images: &mut Images, number: u16, dark: bool) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        v.game.hash(&mut h);
+        let (name, version) = (format!("pokédex {number}{}", if dark { " ombre" } else { "" }), h.finish());
+        if !images.has(&name, version) {
+            // Quelques-uns par image : défiler reste fluide.
+            if self.budget == 0 {
+                ui.ctx().request_repaint();
+                return;
+            }
+            self.budget -= 1;
+        }
+        let t = images.get(ui.ctx(), &name, version, true, || {
+            let p = v.guide.zip(v.core).and_then(|(g, c)| g.portrait(c, number)).unwrap_or(companion::Picture { width: 1, height: 1, rgba: vec![0; 4] });
+            // Le blanc du tour vient de la cartouche : on le rend transparent.
+            let (w, h, mut px) = (p.width, p.height, cut_out(p));
+            if dark {
+                px.chunks_exact_mut(4).for_each(|c| c[..3].fill(255));
+            }
+            (w, h, px)
+        });
+        let tint = if dark { mix(v.look.raised, v.look.dim, 0.18) } else { Color32::WHITE };
+        ui.painter().image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+    }
+
+    fn dex(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images) {
+        let look = v.look;
+        let Some(s) = v.status else { return };
+        let r = r.shrink(10.0);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).id_salt(("pokédex", self.sheet.as_ref().map(|s| s.0))));
+        let ui = &mut child;
+        if self.sheet.is_some() {
+            return self.sheet(ui, v, s, images);
+        }
+        let (caught, seen) = (s.dex.iter().filter(|e| e.caught).count(), s.dex.iter().filter(|e| e.seen).count());
+        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+        let p = ui.painter();
+        ball(p, q.left_center() + vec2(14.0, -6.0), 10.0, &look, true);
+        label(p, q.left_center() + vec2(32.0, -6.0), Align2::LEFT_CENTER, &format!("{caught} capturé{}", if caught > 1 { "s" } else { "" }), title(18.0), look.text, 200.0);
+        label(p, q.right_center() - vec2(4.0, 6.0), Align2::RIGHT_CENTER, &format!("{seen} vu{} sur {}", if seen > 1 { "s" } else { "" }, s.dex.len()), bold(14.0), look.dim, 200.0);
+        bar(p, Rect::from_min_max(pos2(q.left(), q.bottom() - 7.0), q.right_bottom()), caught as f32 / s.dex.len().max(1) as f32, look.raised, look.accent);
+        ui.add_space(4.0);
+        if let Some(i) = chips(ui, &look, "tri", &SORTS.iter().enumerate().map(|(i, n)| (*n, i == self.sort)).collect::<Vec<_>>()) {
+            self.sort = i;
+        }
+        let list: Vec<_> = s.dex.iter().filter(|e| match self.sort { 1 => e.caught, 2 => e.seen, 3 => !e.caught, _ => true }).collect();
+        if list.is_empty() {
+            return note(ui, &look, if self.sort == 3 { "Vous les avez tous !" } else { if self.sort == 1 { "Aucun capturé pour l'instant. Touchez « Tous » pour voir les autres." } else { "Aucun pour l'instant." } });
+        }
+        let cols = if ui.available_width() > 460.0 { 3 } else { 2 };
+        let w = (ui.available_width() - 7.0 * (cols - 1) as f32) / cols as f32;
+        ui.spacing_mut().item_spacing.y = 7.0;
+        scroll().id_salt(("liste", self.sort)).show_rows(ui, 58.0, list.len().div_ceil(cols), |ui, rows| {
+            for row in rows {
+                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
+                for (i, e) in list.iter().skip(row * cols).take(cols).enumerate() {
+                    let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 7.0), 0.0), vec2(w, 58.0));
+                    let resp = ui.interact(b, ui.scope_id().with(("espèce", e.number)), Sense::click());
+                    ui.painter().rect_filled(b, 14.0, if resp.is_pointer_button_down_on() { look.raised } else if e.caught { mix(look.card, look.accent, 0.16) } else { look.card });
+                    self.portrait(ui, Rect::from_min_size(b.min + vec2(4.0, 4.0), Vec2::splat(50.0)), v, images, e.number, !e.seen);
+                    let p = ui.painter();
+                    label(p, pos2(b.left() + 60.0, b.center().y - 9.0), Align2::LEFT_CENTER, &nice(&e.name), bold(14.0), if e.seen { look.text } else { look.dim }, w - 66.0);
+                    let state = if e.caught { "capturé" } else if e.seen { "vu" } else { "jamais vu" };
+                    label(p, pos2(b.left() + 60.0, b.center().y + 10.0), Align2::LEFT_CENTER, &format!("{:03}  ·  {state}", e.number), body(12.0), look.dim, w - 86.0);
+                    if e.caught {
+                        ball(p, pos2(b.right() - 14.0, b.bottom() - 15.0), 7.5, &look, true);
+                    }
+                    if resp.clicked() {
+                        self.open_sheet(v, e.number);
+                    }
+                }
+            }
+        });
+    }
+
+    fn sheet(&mut self, ui: &mut Ui, v: &View, s: &Status, images: &mut Images) {
+        let look = v.look;
+        let Some((n, x)) = self.sheet.take() else { return };
+        let Some(e) = s.dex.get(n as usize - 1) else { return };
+        let mut go = Some(n);
+        scroll().id_salt(("fiche", n)).show(ui, |ui| {
+            let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 128.0), Sense::hover());
+            let tint = x.types.first().map_or(look.accent, |t| rgb(t.color));
+            ui.painter().rect_filled(q, 16.0, mix(look.card, tint, 0.2));
+            self.portrait(ui, Rect::from_min_size(q.min + vec2(48.0, 8.0), Vec2::splat(112.0)), v, images, n, !e.seen);
+            let p = ui.painter();
+            let left = q.left() + 176.0;
+            label(p, pos2(left, q.top() + 28.0), Align2::LEFT_CENTER, &nice(&e.name), title(22.0), look.text, q.right() - left - 10.0);
+            label(p, pos2(left, q.top() + 54.0), Align2::LEFT_CENTER, &format!("Numéro {n:03}"), body(14.0), look.dim, 140.0);
+            let mut at = left;
+            for t in &x.types {
+                at += badge(p, pos2(at, q.top() + 70.0), t, 12.0) + 5.0;
+            }
+            ball(p, pos2(left + 8.0, q.top() + 110.0), 7.5, &look, e.caught);
+            label(p, pos2(left + 22.0, q.top() + 110.0), Align2::LEFT_CENTER, if e.caught { "Capturé" } else if e.seen { "Vu, pas encore capturé" } else { "Jamais vu" }, bold(13.5), look.text, 220.0);
+            // Retour à gauche, précédent et suivant à droite.
+            for (ico, c, to) in [(icon::LEFT, pos2(q.left() + 24.0, q.top() + 24.0), None), (icon::LEFT, pos2(q.right() - 70.0, q.bottom() - 24.0), Some(n - 1)), (icon::RIGHT, pos2(q.right() - 24.0, q.bottom() - 24.0), Some(n + 1))] {
+                if to.is_some_and(|t| t == 0 || t as usize > s.dex.len()) {
+                    continue;
+                }
+                p.circle_filled(c, 18.0, look.panel.gamma_multiply(0.6));
+                p.text(c, Align2::CENTER_CENTER, ico, icons(15.0), look.text);
+                if ui.interact(Rect::from_center_size(c, vec2(46.0, 46.0)), ui.scope_id().with(("aller", to)), Sense::click()).clicked() {
+                    go = to;
+                }
+            }
+            if !x.weak.is_empty() {
+                head(ui, &look, "Craint");
+                let (mut row, mut at) = (Rect::NOTHING, f32::MAX);
+                for (t, k) in &x.weak {
+                    if at + 100.0 > row.right() {
+                        row = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover()).0;
+                        at = row.left();
+                    }
+                    at += badge(ui.painter(), pos2(at, row.top() + 2.0), t, 12.0) + 4.0;
+                    if *k > 8 {
+                        at += label(ui.painter(), pos2(at, row.top() + 12.0), Align2::LEFT_CENTER, "×4", bold(13.0), WARN, 30.0) + 6.0;
+                    }
+                }
+            }
+            if x.from.is_some() || !x.evolves.is_empty() {
+                head(ui, &look, "Évolution");
+                for (to, how) in x.from.iter().map(|f| (*f, "forme précédente")).chain(x.evolves.iter().map(|e| (e.0, e.1.as_str()))) {
+                    let Some(o) = s.dex.get(to as usize - 1) else { continue };
+                    let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::hover());
+                    let resp = ui.interact(q, ui.scope_id().with(("évolution", to)), Sense::click());
+                    ui.painter().rect_filled(q, 13.0, if resp.is_pointer_button_down_on() { look.raised } else { look.card });
+                    self.portrait(ui, Rect::from_min_size(q.min + vec2(5.0, 3.0), Vec2::splat(44.0)), v, images, to, !o.seen);
+                    label(ui.painter(), pos2(q.left() + 58.0, q.center().y - 9.0), Align2::LEFT_CENTER, &nice(&o.name), bold(14.5), look.text, q.width() - 100.0);
+                    label(ui.painter(), pos2(q.left() + 58.0, q.center().y + 10.0), Align2::LEFT_CENTER, how, body(12.5), look.dim, q.width() - 100.0);
+                    ball(ui.painter(), q.right_center() - vec2(20.0, 0.0), 8.5, &look, o.caught);
+                    if resp.clicked() {
+                        go = Some(to);
+                    }
+                }
+            }
+            head(ui, &look, "Où le trouver");
+            if x.places.is_empty() {
+                note(ui, &look, "Pas dans la nature : évolution, échange, cadeau ou événement.");
+            }
+            for (place, w) in &x.places {
+                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+                let p = ui.painter();
+                p.rect_filled(q, 12.0, look.card);
+                p.text(pos2(q.left() + 20.0, q.center().y), Align2::CENTER_CENTER, icon::PLACE, icons(17.0), look.accent);
+                label(p, pos2(q.left() + 38.0, q.center().y - 9.0), Align2::LEFT_CENTER, &nice(place), bold(14.0), look.text, q.width() - 110.0);
+                let when = if w.when.is_empty() { String::new() } else { format!("  ·  {}", w.when) };
+                label(p, pos2(q.left() + 38.0, q.center().y + 10.0), Align2::LEFT_CENTER, &format!("{}{when}  ·  N. {} à {}", w.how, w.low, w.high), body(12.0), look.dim, q.width() - 100.0);
+                label(p, q.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, &format!("{} %", w.chance.min(100)), bold(15.0), look.text, 60.0);
+            }
+            head(ui, &look, "Forces");
+            for (name, value) in &x.stats {
+                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+                let p = ui.painter();
+                label(p, q.left_center() + vec2(4.0, 0.0), Align2::LEFT_CENTER, name, body(13.0), look.dim, 80.0);
+                label(p, pos2(q.left() + 116.0, q.center().y), Align2::RIGHT_CENTER, &value.to_string(), bold(13.5), look.text, 40.0);
+                bar(p, Rect::from_min_max(pos2(q.left() + 126.0, q.center().y - 4.0), pos2(q.right() - 4.0, q.center().y + 4.0)), *value as f32 / 180.0, look.raised, tint);
+            }
+        });
+        match go {
+            Some(to) if to == n => self.sheet = Some((n, x)),
+            Some(to) => self.open_sheet(v, to),
+            None => {}
         }
     }
 
@@ -501,10 +970,19 @@ impl Dash {
         }
     }
 
-    fn battle(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Action>) {
+    fn battle(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images, held: &mut (u16, u16), out: &mut Vec<Action>) {
         let look = v.look;
         let Some(b) = v.status.and_then(|s| s.battle.as_ref()) else { return };
         let r = r.shrink(10.0);
+        // Le jeu attend un remplaçant : la liste s'ouvre d'elle-même.
+        if b.choose {
+            self.over = Some(Over::Team);
+        } else if !b.ready {
+            self.over = None;
+        }
+        if let Some(over) = self.over {
+            return self.over(ui, r, v, over, images, out);
+        }
         let head = Rect::from_min_size(r.min, vec2(r.width(), (r.height() * 0.27).clamp(104.0, 170.0)));
         card(ui, head, &look, &b.enemy, images, "adversaire", true);
         // Ce qui lui fait mal.
@@ -535,9 +1013,8 @@ impl Dash {
         label(&p, me.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, &format!("{} / {}", b.mine.hp, b.mine.hp_max), bold(13.5), look.text, 70.0);
         y = me.bottom() + 8.0;
 
-        let run = !b.trainer;
-        let bottom = r.bottom() - if run { 58.0 } else { 0.0 };
-        let (w, h) = ((r.width() - 8.0) / 2.0, ((bottom - y - 8.0) / 2.0).min(130.0));
+        let bottom = r.bottom() - 56.0;
+        let (w, h) = ((r.width() - 8.0) / 2.0, ((bottom - y - 8.0) / b.mine.moves.len().div_ceil(2).max(1) as f32).min(120.0));
         for (i, a) in b.mine.moves.iter().enumerate() {
             let q = Rect::from_min_size(pos2(r.left() + (i % 2) as f32 * (w + 8.0), y + (i / 2) as f32 * (h + 8.0)), vec2(w, h));
             attack(ui, q, &look, a, b.ready && a.pp > 0, v.now.bool("second.hints"));
@@ -545,72 +1022,79 @@ impl Dash {
                 out.push(Action::Order(Order::Attack(i)));
             }
         }
-        if run {
-            let q = Rect::from_min_max(pos2(r.left(), r.bottom() - 50.0), r.max);
-            if tile(ui, q, &look, Tile { icon: icon::RUN, text: "Fuir", on: false, enabled: b.ready, hold: false }).clicked() {
-                out.push(Action::Order(Order::Run));
+        let row = Rect::from_min_max(pos2(r.left(), r.bottom() - 48.0), r.max);
+        let cell = |i: usize, n: usize| {
+            let w = (row.width() + 8.0) / n as f32 - 8.0;
+            Rect::from_min_size(row.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, row.height()))
+        };
+        if !b.ready {
+            // Pendant les textes, le combat se poursuit aussi du doigt.
+            for (i, (ico, text, button)) in [(icon::RIGHT, "Continuer", Button::A), (icon::LEFT, "Retour", Button::B)].into_iter().enumerate() {
+                if tile(ui, cell(i, 2), &look, Tile { icon: ico, text, on: i == 0, enabled: true, hold: true }).is_pointer_button_down_on() {
+                    held.0 |= 1 << button as u16;
+                }
             }
+            return;
+        }
+        let n = if b.trainer { 2 } else { 3 };
+        let t = |icon, text| Tile { icon, text, on: false, enabled: true, hold: false };
+        if tile(ui, cell(0, n), &look, t(icon::TEAM, "Changer")).clicked() {
+            if b.switches { self.over = Some(Over::Team) } else { out.push(Action::Order(Order::Switch(0))) }
+        }
+        if tile(ui, cell(1, n), &look, t(icon::BAG, "Objet")).clicked() {
+            if b.items { self.over = Some(Over::Bag) } else { out.push(Action::Order(Order::Item(0))) }
+        }
+        if !b.trainer && tile(ui, cell(2, n), &look, t(icon::RUN, "Fuir")).clicked() {
+            out.push(Action::Order(Order::Run));
         }
     }
 
-    fn bag(&mut self, ui: &mut Ui, r: Rect, v: &View) {
+    /// Qui envoyer, ou quoi utiliser.
+    fn over(&mut self, ui: &mut Ui, r: Rect, v: &View, over: Over, images: &mut Images, out: &mut Vec<Action>) {
         let look = v.look;
-        let Some(s) = v.status else { return };
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(10.0)));
-        scroll().show(&mut child, |ui| {
-            let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-            label(ui.painter(), q.left_center() + vec2(4.0, 0.0), Align2::LEFT_CENTER, v.game.unwrap_or(""), title(18.0), look.text, q.width() - 100.0);
-            label(ui.painter(), q.right_center() - vec2(4.0, 0.0), Align2::RIGHT_CENTER, &super::span(v.played), bold(14.0), look.dim, 90.0);
-            // Ce qui a un maximum mérite toute la largeur et une jauge.
-            for (f, now, max) in s.facts.iter().filter_map(|f| gauge(&f.value).map(|g| (f, g.0, g.1))) {
-                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 72.0), Sense::hover());
-                let p = ui.painter();
-                let b = Rect::from_min_size(q.min, vec2(q.width(), 68.0));
-                p.rect_filled(b, 16.0, look.card);
-                let ink = if matches!(f.icon, Icon::Heart | Icon::Energy | Icon::Life) { life(now / max) } else { look.accent };
-                p.text(pos2(b.left() + 30.0, b.center().y), Align2::CENTER_CENTER, fact_icon(f.icon), icons(30.0), ink);
-                label(p, pos2(b.left() + 60.0, b.top() + 20.0), Align2::LEFT_CENTER, f.label, body(13.5), look.dim, b.width() * 0.5);
-                label(p, pos2(b.right() - 16.0, b.top() + 20.0), Align2::RIGHT_CENTER, &f.value, bold(18.0), look.text, b.width() * 0.4);
-                let line = Rect::from_min_max(pos2(b.left() + 60.0, b.bottom() - 27.0), pos2(b.right() - 16.0, b.bottom() - 15.0));
-                if f.icon == Icon::Heart && max <= 20.0 {
-                    let step = (line.width() / max).min(24.0);
-                    for i in 0..max as usize {
-                        let c = pos2(line.left() + step * (i as f32 + 0.5), line.center().y);
-                        p.text(c, Align2::CENTER_CENTER, icon::HEART, icons(step * 0.9), look.raised);
-                        let part = (now - i as f32).clamp(0.0, 1.0);
-                        let clip = Rect::from_min_size(pos2(c.x - step / 2.0, c.y - step), vec2(step * part, step * 2.0));
-                        p.with_clip_rect(clip.intersect(p.clip_rect())).text(c, Align2::CENTER_CENTER, icon::HEART, icons(step * 0.9), BAD);
+        let Some((s, b)) = v.status.and_then(|s| Some((s, s.battle.as_ref()?))) else { return };
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).id_salt(("choix", over as u8)));
+        let ui = &mut child;
+        let name = match over { Over::Team if b.choose => "Qui envoyer ?", Over::Team => "Changer de Pokémon", Over::Bag => "Utiliser un objet" };
+        if back(ui, &look, name) {
+            self.over = None;
+        }
+        ui.add_space(4.0);
+        let area = ui.available_rect_before_wrap();
+        if over == Over::Team {
+            let (w, h) = ((area.width() - 8.0) / 2.0, ((area.height() - 16.0) / 3.0).min(110.0));
+            for (i, m) in s.team.iter().enumerate() {
+                let q = Rect::from_min_size(area.min + vec2((i % 2) as f32 * (w + 8.0), (i / 2) as f32 * (h + 8.0)), vec2(w, h));
+                card(ui, q, &look, m, images, &format!("équipe {i}"), true);
+                let fights = !b.choose && m.name == b.mine.name && m.level == b.mine.level && m.hp == b.mine.hp;
+                if fights || m.hp == 0 {
+                    ui.painter().rect_filled(q, 16.0, look.panel.gamma_multiply(0.6));
+                    if fights {
+                        label(ui.painter(), q.right_bottom() - vec2(12.0, 14.0), Align2::RIGHT_CENTER, "au combat", bold(13.0), look.text, 100.0);
                     }
-                } else {
-                    bar(p, line, now / max, look.raised, ink);
+                } else if ui.interact(q, ui.scope_id().with(("envoyer", i)), Sense::click()).clicked() {
+                    self.over = None;
+                    out.push(Action::Order(Order::Switch(i)));
                 }
             }
-            let rest: Vec<_> = s.facts.iter().filter(|f| gauge(&f.value).is_none()).collect();
-            let cols = if ui.available_width() > 460.0 { 3 } else { 2 };
-            let w = (ui.available_width() - 8.0 * (cols - 1) as f32) / cols as f32;
-            for pair in rest.chunks(cols) {
-                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 66.0), Sense::hover());
-                for (i, f) in pair.iter().enumerate() {
-                    let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 62.0));
-                    let p = ui.painter();
-                    p.rect_filled(b, 14.0, look.card);
-                    p.text(pos2(b.left() + 27.0, b.center().y), Align2::CENTER_CENTER, fact_icon(f.icon), icons(26.0), look.accent);
-                    label(p, pos2(b.left() + 52.0, b.center().y - 10.0), Align2::LEFT_CENTER, f.label, body(12.5), look.dim, w - 60.0);
-                    label(p, pos2(b.left() + 52.0, b.center().y + 10.0), Align2::LEFT_CENTER, &f.value, bold(17.0), look.text, w - 60.0);
-                }
+            return;
+        }
+        scroll().show(ui, |ui| {
+            // Les capsules ne servent pas en combat.
+            let list: Vec<_> = s.bag.iter().enumerate().filter(|(_, x)| !(x.0.starts_with("TM") || x.0.starts_with("HM"))).collect();
+            if list.is_empty() {
+                note(ui, &look, "Le sac est vide.");
             }
-            if !s.bag.is_empty() {
-                ui.add_space(8.0);
-                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
-                label(ui.painter(), q.left_center() + vec2(4.0, 0.0), Align2::LEFT_CENTER, if s.team.is_empty() { "Objets" } else { "Sac" }, title(18.0), look.text, 200.0);
-            }
-            for (name, n) in &s.bag {
-                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+            for (i, (name, n)) in list {
+                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
+                let resp = ui.interact(q, ui.scope_id().with(("objet", i)), Sense::click());
                 let p = ui.painter();
-                p.rect_filled(q, 11.0, look.card);
-                label(p, q.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, &nice(name), body(15.0), look.text, q.width() - 80.0);
-                if *n > 1 {
-                    label(p, q.right_center() - vec2(14.0, 0.0), Align2::RIGHT_CENTER, &format!("×{n}"), bold(15.0), look.accent, 60.0);
+                p.rect_filled(q, 13.0, if resp.is_pointer_button_down_on() { look.raised } else { look.card });
+                label(p, q.left_center() + vec2(16.0, 0.0), Align2::LEFT_CENTER, &nice(name), bold(15.5), look.text, q.width() - 90.0);
+                label(p, q.right_center() - vec2(16.0, 0.0), Align2::RIGHT_CENTER, &format!("×{n}"), bold(15.0), look.accent, 60.0);
+                if resp.clicked() {
+                    self.over = None;
+                    out.push(Action::Order(Order::Item(i)));
                 }
             }
         });
@@ -1012,3 +1496,75 @@ fn attack(ui: &Ui, r: Rect, look: &Look, a: &Move, on: bool, hints: bool) {
     }
 }
 
+
+/// Relevés du jeu : jauges pour ce qui a un maximum, puis petites cartes.
+fn facts(ui: &mut Ui, look: &Look, s: &Status) {
+    // Ce qui a un maximum mérite toute la largeur et une jauge.
+    for (f, now, max) in s.facts.iter().filter_map(|f| gauge(&f.value).map(|g| (f, g.0, g.1))) {
+        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
+        let p = ui.painter();
+        let b = Rect::from_min_size(q.min, vec2(q.width(), 55.0));
+        p.rect_filled(b, 16.0, look.card);
+        let ink = if matches!(f.icon, Icon::Heart | Icon::Energy | Icon::Life) { life(now / max) } else { look.accent };
+        p.text(pos2(b.left() + 24.0, b.center().y), Align2::CENTER_CENTER, fact_icon(f.icon), icons(24.0), ink);
+        label(p, pos2(b.left() + 46.0, b.top() + 17.0), Align2::LEFT_CENTER, f.label, body(13.5), look.dim, b.width() * 0.5);
+        label(p, pos2(b.right() - 16.0, b.top() + 17.0), Align2::RIGHT_CENTER, &f.value, bold(16.0), look.text, b.width() * 0.4);
+        let line = Rect::from_min_max(pos2(b.left() + 46.0, b.bottom() - 21.0), pos2(b.right() - 16.0, b.bottom() - 12.0));
+        if f.icon == Icon::Heart && max <= 20.0 {
+            let step = (line.width() / max).min(24.0);
+            for i in 0..max as usize {
+                let c = pos2(line.left() + step * (i as f32 + 0.5), line.center().y);
+                p.text(c, Align2::CENTER_CENTER, icon::HEART, icons(step * 0.9), look.raised);
+                let part = (now - i as f32).clamp(0.0, 1.0);
+                let clip = Rect::from_min_size(pos2(c.x - step / 2.0, c.y - step), vec2(step * part, step * 2.0));
+                p.with_clip_rect(clip.intersect(p.clip_rect())).text(c, Align2::CENTER_CENTER, icon::HEART, icons(step * 0.9), BAD);
+            }
+        } else {
+            bar(p, line, now / max, look.raised, ink);
+        }
+    }
+    let rest: Vec<_> = s.facts.iter().filter(|f| gauge(&f.value).is_none()).collect();
+    let cols = if ui.available_width() > 460.0 { 3 } else { 2 };
+    let w = (ui.available_width() - 8.0 * (cols - 1) as f32) / cols as f32;
+    for pair in rest.chunks(cols) {
+        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 66.0), Sense::hover());
+        for (i, f) in pair.iter().enumerate() {
+            let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 62.0));
+            let p = ui.painter();
+            p.rect_filled(b, 14.0, look.card);
+            p.text(pos2(b.left() + 27.0, b.center().y), Align2::CENTER_CENTER, fact_icon(f.icon), icons(26.0), look.accent);
+            label(p, pos2(b.left() + 52.0, b.center().y - 10.0), Align2::LEFT_CENTER, f.label, body(12.5), look.dim, w - 60.0);
+            label(p, pos2(b.left() + 52.0, b.center().y + 10.0), Align2::LEFT_CENTER, &f.value, bold(17.0), look.text, w - 60.0);
+        }
+    }
+}
+
+/// Ball pleine si le Pokémon est capturé, vide sinon.
+fn ball(p: &egui::Painter, c: Pos2, size: f32, look: &Look, full: bool) {
+    if !full {
+        p.circle_stroke(c, size, Stroke::new(1.5, look.raised));
+        return;
+    }
+    p.circle_filled(c, size, Color32::WHITE);
+    p.with_clip_rect(Rect::from_min_max(c - Vec2::splat(size + 1.0), pos2(c.x + size + 1.0, c.y)).intersect(p.clip_rect())).circle_filled(c, size, BAD);
+    let dark = Color32::from_rgb(0x20, 0x22, 0x2B);
+    p.hline(c.x - size..=c.x + size, c.y, Stroke::new(size * 0.22, dark));
+    p.circle(c, size * 0.32, Color32::WHITE, Stroke::new(size * 0.2, dark));
+    p.circle_stroke(c, size, Stroke::new(size * 0.18, dark));
+}
+
+/// Rend transparent le blanc relié au bord de l'image.
+fn cut_out(p: companion::Picture) -> Vec<u8> {
+    let (w, h, mut px) = (p.width, p.height, p.rgba);
+    let mut todo: Vec<usize> = (0..w * h).filter(|i| i % w == 0 || i % w == w - 1 || *i < w || *i >= w * (h - 1)).collect();
+    while let Some(i) = todo.pop() {
+        let q = &mut px[i * 4..i * 4 + 4];
+        if q[3] == 0 || q[..3].iter().any(|c| *c < 0xF0) {
+            continue;
+        }
+        q.fill(0);
+        let x = i % w;
+        todo.extend([(x > 0).then(|| i - 1), (x + 1 < w).then_some(i + 1), i.checked_sub(w), (i + w < w * h).then_some(i + w)].into_iter().flatten());
+    }
+    px
+}

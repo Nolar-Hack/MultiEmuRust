@@ -140,6 +140,7 @@ pub struct Game {
     /// Nom du fichier de modification appliqué.
     pub patched: Option<String>,
     pub pins: crate::pins::Pins,
+    pub keys: crate::keys::Keys,
     /// Vibrations demandées : par la cartouche, par un coup reçu.
     pub shake: [bool; 2],
     /// Temps passé sur ce jeu, en secondes, et le fichier qui le retient.
@@ -216,6 +217,7 @@ impl Game {
         let played_path = dirs.sub("temps").join(id).join(format!("{name}.txt"));
         let played = std::fs::read_to_string(&played_path).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0) as f64;
         let mut game = Self {
+            keys: crate::keys::Keys::load(dirs.sub("maps").join(id).join(format!("{name}.touches.txt")), system.info.buttons),
             pins: crate::pins::Pins::load(dirs.sub("maps").join(id).join(format!("{name}.reperes.txt"))),
             played, played_path,
             shake: [false; 2], before_load: None, before_save: None, backup: None, guess: s.bool("map.guess"), cheats, patched, title, guide, map_path, slots: vec![],

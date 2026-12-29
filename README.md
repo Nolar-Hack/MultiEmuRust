@@ -23,6 +23,17 @@ l'énergie, l'argent ou les munitions ; Zelda, Metroid et d'autres grands classi
 fiche. Les Pokémon de Game Boy, Game Boy Color et
 Game Boy Advance ont en plus leur carte complète, l'équipe, le sac et les commandes de combat.
 La carte garde les lieux visités et accepte des repères (trésor, porte fermée, danger…).
+
+- **Jeu** : petite carte centrée sur le héros, relevés, objets et touches à composer soi-même
+  (un ou plusieurs boutons, gardés enfoncés ou en rafale), pour tous les jeux.
+- **Pokémon** : Pokédex complet (capturés, vus, manquants, où les trouver, évolutions), espèces
+  sauvages du lieu, attaques, changement de Pokémon et objets au doigt. Toucher la carte y fait marcher.
+  Sur Game Boy Advance, le bouton Objet ouvre le sac du jeu sans choisir l'objet ; Rubis et Saphir
+  font de même pour l'équipe.
+- **Super Metroid, Zelda (Super Nintendo) et Link's Awakening** : armes et objets se prennent en main d'un doigt.
+
+Le compagnon n'écrit jamais dans le jeu : il appuie sur la manette, et la rend dès qu'on y touche.
+
 Sur PC, il s'affiche à côté du jeu ou dans une seconde fenêtre.
 
 ## Lancer

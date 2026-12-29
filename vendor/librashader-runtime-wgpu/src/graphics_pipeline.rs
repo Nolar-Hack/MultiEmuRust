@@ -89,12 +89,32 @@ impl PipelineLayoutObjects {
             }
         }
 
+        // MultiRust: a pass may read an integer target (crt-beans): the layout must say so.
+        let sample_type = |binding: u32| {
+            use wgpu::naga::{ImageClass, ScalarKind, TypeInner};
+            let module = &shader_assembly.context.fragment;
+            let kind = module.global_variables.iter().find_map(|(_, v)| {
+                let b = v.binding.as_ref()?;
+                match module.types[v.ty].inner {
+                    TypeInner::Image {
+                        class: ImageClass::Sampled { kind, .. },
+                        ..
+                    } if b.group == 0 && b.binding == binding => Some(kind),
+                    _ => None,
+                }
+            });
+            match kind {
+                Some(ScalarKind::Uint) => TextureSampleType::Uint,
+                Some(ScalarKind::Sint) => TextureSampleType::Sint,
+                _ => TextureSampleType::Float { filterable: true },
+            }
+        };
         for texture in reflection.meta.texture_meta.values() {
             main_bindings.push(BindGroupLayoutEntry {
                 binding: texture.binding,
                 visibility: ShaderStages::FRAGMENT,
                 ty: BindingType::Texture {
-                    sample_type: TextureSampleType::Float { filterable: true },
+                    sample_type: sample_type(texture.binding),
                     view_dimension: TextureViewDimension::D2,
                     multisampled: false,
                 },

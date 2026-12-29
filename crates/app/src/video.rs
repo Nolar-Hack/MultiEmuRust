@@ -42,6 +42,8 @@ impl Gpu {
             let wanted = wgpu::Features::ADDRESS_MODE_CLAMP_TO_BORDER
                 | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
                 | wgpu::Features::FLOAT32_FILTERABLE;
+            // Pour les essais : se contente de ce qu'offre une puce de téléphone.
+            let wanted = if std::env::var_os("MULTIRUST_MOBILE").is_some() { wgpu::Features::empty() } else { wanted };
             let (device, queue) = adapter
                 .request_device(&wgpu::DeviceDescriptor {
                     required_features: adapter.features() & wanted,
@@ -322,17 +324,39 @@ fn load_shader(path: &Path, device: &wgpu::Device, queue: &wgpu::Queue) -> Resul
     Ok(Shader { chain, params })
 }
 
-/// Compile chaque fichier de la liste et dit lesquels échouent.
+/// Dessine quelques images avec ce shader, et rend leur clarté moyenne.
+fn try_shader(p: &Path, gpu: &Gpu) -> Result<f32, String> {
+    let mut sh = load_shader(p, &gpu.device, &gpu.queue)?;
+    let (w, h) = (256, 224);
+    let src = gpu.texture(w, h, wgpu::TextureFormat::Rgba8Unorm);
+    let px: Vec<u8> = (0..w * h).flat_map(|i| { let (x, y) = (i % w, i / w); [(x / 32 * 36) as u8, (y / 28 * 36) as u8, 160, 255] }).collect();
+    gpu.upload(&src, &px);
+    let out = gpu.texture(1440, 1080, wgpu::TextureFormat::Rgba8Unorm);
+    let view = out.create_view(&Default::default());
+    // L'image met parfois un instant à apparaître, comme sur un vrai tube.
+    for n in 0..40 {
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        let vp = Viewport { x: 0.0, y: 0.0, mvp: None, output: WgpuOutputView::new_from_raw(&view, Size::new(1440, 1080), out.format()), size: Size::new(1440, 1080) };
+        let opt = FrameOptions { aspect_ratio: 4.0 / 3.0, frames_per_second: 60.0, ..Default::default() };
+        sh.chain.frame(&src, &vp, &mut enc, n, Some(&opt)).map_err(|e| e.to_string())?;
+        gpu.queue.submit([enc.finish()]);
+    }
+    let px = gpu.download(&out)?;
+    Ok(px.chunks(4 * 97).map(|c| (c[0] as f32 + c[1] as f32 + c[2] as f32) / 765.0).sum::<f32>() / px.chunks(4 * 97).len() as f32)
+}
+
+/// Essaie chaque fichier de la liste et dit lesquels échouent.
 pub fn check_shaders(list: &[PathBuf]) -> Result<(), String> {
-    let (gpu, _) = Gpu::new(&wgpu::Instance::default(), None)?;
     let next = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|s| for _ in 0..6 {
-        s.spawn(|| while let Some(p) = list.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+        s.spawn(|| while let Ok((gpu, _)) = Gpu::new(&wgpu::Instance::default(), None) && let Some(p) = list.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
             let t = Instant::now();
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| load_shader(p, &gpu.device, &gpu.queue).map(|_| ())));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| try_shader(p, &gpu)));
             let bad = gpu.trouble().error;
-            let r = r.unwrap_or_else(|_| Err("plantage".into())).err().or(bad);
-            println!("{}\t{}\t{:.1}\t{}", if r.is_none() { "ok" } else { "NON" }, p.display(), t.elapsed().as_secs_f32(), r.unwrap_or_default().replace('\n', " "));
+            let r = r.unwrap_or_else(|_| Err("plantage".into()));
+            let light = *r.as_ref().unwrap_or(&0.0);
+            let r = r.err().or(bad);
+            println!("{}\t{}\t{:.1}\t{light:.2}\t{}", if r.is_none() { "ok" } else { "NON" }, p.display(), t.elapsed().as_secs_f32(), r.unwrap_or_default().replace('\n', " "));
         });
     });
     Ok(())

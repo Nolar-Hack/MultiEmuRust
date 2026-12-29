@@ -1,5 +1,6 @@
 > Copie modifiée de librashader-runtime-wgpu 0.12.1 pour MultiRust : les shaders sont donnés à wgpu
 > sous leur forme interne et non en texte WGSL, que son analyseur refuse quand il est trop imbriqué.
+> Les images à 32 bits par couleur passent à 16 bits sur les puces qui ne savent pas les adoucir.
 
 # librashader
 

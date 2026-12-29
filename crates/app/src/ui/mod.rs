@@ -32,6 +32,9 @@ pub enum Action {
     LoadBackup,
     /// Pose un repère sur la carte ; `false` : l'enlève.
     Pin(crate::pins::Pin, bool),
+    Keys(Vec<crate::keys::Key>),
+    /// Boutons tenus depuis le compagnon, puis ceux en rafale. Envoyé à chaque image.
+    Press(u16, u16),
     /// Lieu à montrer sur la carte ; `None` : celui du joueur.
     Look(Option<u64>),
     /// Rouvre un des derniers jeux ; `false` : l'oublie.
@@ -456,6 +459,9 @@ impl Images {
         let t = ctx.load_texture(name, img, opt);
         self.0.insert(name.into(), (version, t.clone()));
         t
+    }
+    pub fn has(&self, name: &str, version: u64) -> bool {
+        self.0.get(name).is_some_and(|t| t.0 == version)
     }
     pub fn picture(&mut self, ctx: &egui::Context, name: &str, p: &Arc<companion::Picture>) -> egui::TextureHandle {
         self.get(ctx, name, Arc::as_ptr(p) as u64, true, || (p.width, p.height, p.rgba.clone()))

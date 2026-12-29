@@ -4,8 +4,8 @@
 //! la couleur la plus fréquente, ce qui lisse les décors animés. Le cœur fournit
 //! le décor sans Link ni les ennemis.
 
-use crate::{Fact, Gb, Guide, Icon, Map, Mark, MarkKind, Picture, Status};
-use emu_core::{Core, Frame, Scenery};
+use crate::{Fact, Gb, Guide, Icon, Map, Mark, MarkKind, Order, Pick, Picture, Status};
+use emu_core::{Button, Core, Frame, Pad, Scenery};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -41,7 +41,7 @@ pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
         else if t.starts_with(b"ZELDA DIN") { Title::Seasons }
         else if t.starts_with(b"ZELDA\0") { Title::Awakening }
         else { return None };
-    Some(Box::new(Zelda { title, status: Status::default(), places: BTreeMap::new(), now: None, stable: 0, dirty: false, changed: false, version: 0, scene: Scenery::default() }))
+    Some(Box::new(Zelda { title, status: Status::default(), places: BTreeMap::new(), now: None, stable: 0, dirty: false, changed: false, version: 0, scene: Scenery::default(), owned: vec![], fetch: None }))
 }
 
 pub struct Zelda {
@@ -56,7 +56,16 @@ pub struct Zelda {
     changed: bool,
     version: u64,
     scene: Scenery,
+    /// Emplacement de chaque objet proposé : 0 en B, 1 en A, puis le sac.
+    owned: Vec<u8>,
+    fetch: Option<Fetch>,
 }
+
+/// Va chercher un objet dans le sac : son code, le bouton voulu.
+struct Fetch { item: u8, on: Button, held: u8, rest: u8, button: Button, left: u16, opened: bool, done: bool }
+
+const ITEMS: [&str; 14] = ["", "Épée", "Bombes", "Bracelet de force", "Bouclier", "Arc", "Grappin", "Baguette magique",
+    "Bottes de Pégase", "Ocarina", "Plume de Roc", "Pelle", "Poudre magique", "Boomerang"];
 
 /// Ce que le jeu dit de l'instant présent.
 struct Now {
@@ -254,9 +263,11 @@ impl Zelda {
                 fact(Icon::Badge, "Coquillages", format!("{:x}", gb.ram(0xDB0F))),
                 fact(Icon::Place, "Île explorée", format!("{} %", visited * 100 / 256)),
             ];
-            const ITEMS: [&str; 14] = ["", "Épée", "Bombes", "Bracelet de force", "Bouclier", "Arc", "Grappin", "Baguette magique",
-                "Bottes de Pégase", "Ocarina", "Plume de Roc", "Pelle", "Poudre magique", "Boomerang"];
-            self.status.bag = (0..12u16).filter_map(|i| Some((ITEMS.get(gb.ram(0xDB00 + i) as usize).filter(|n| !n.is_empty())?.to_string(), 1))).collect();
+            self.owned = (0..12).filter(|i| matches!(gb.ram(0xDB00 + *i as u16), 1..=13)).collect();
+            self.status.hands = &[Button::B, Button::A];
+            self.status.picks = self.owned.iter().map(|i| Pick {
+                name: ITEMS[gb.ram(0xDB00 + *i as u16) as usize].into(), on: match i { 0 => Some(Button::B), 1 => Some(Button::A), _ => None },
+            }).collect();
         } else {
             let (health, max) = (gb.ram(self.pick(0xC6AA, 0xC6A2)), gb.ram(self.pick(0xC6AB, 0xC6A3)));
             let money = self.pick(0xC6AD, 0xC6A5);
@@ -315,6 +326,52 @@ impl Guide for Zelda {
 
     fn status(&self) -> &Status {
         &self.status
+    }
+
+    fn order(&mut self, o: Order) {
+        if let Order::Pick(i, on) = o && let Some(slot) = self.owned.get(i) {
+            // Le code de l'objet est lu au premier pas : `item` porte d'abord son emplacement.
+            self.fetch = Some(Fetch { item: *slot, on, held: 0, rest: 1, button: Button::A, left: 900, opened: false, done: false });
+        }
+    }
+
+    fn drive(&mut self, core: &dyn Core, pad: &mut Pad) -> bool {
+        let (Some(gb), Some(mut f)) = (Gb::new(core), self.fetch.take()) else { return false };
+        // Le joueur reprend la main dès qu'il touche à la manette.
+        if pad.0 != 0 {
+            return false;
+        }
+        if f.left == 900 {
+            f.item = gb.ram(0xDB00 + f.item as u16);
+        }
+        if f.held > 0 {
+            f.held -= 1;
+            pad.set(f.button, true);
+        } else if f.rest > 0 {
+            f.rest -= 1;
+        } else {
+            let at = |slot: u16| gb.ram(0xDB00 + slot);
+            let hand = if f.on == Button::B { 0 } else { 1 };
+            let open = gb.ram(0xDB9A) != 0x80;
+            let playing = gb.ram(0xDB95) == 0x0B && gb.ram(0xDB96) == 7 && gb.ram(0xC19F) == 0 && gb.ram(0xC124) == 0;
+            (f.button, f.held, f.rest) = if at(hand) == f.item {
+                // En main : on referme.
+                if open && f.opened { (Button::Start, 4, 60) } else { f.done = true; (f.button, 0, 0) }
+            } else if !open {
+                if f.opened || !playing { f.done = true; (f.button, 0, 0) } else { f.opened = true; (Button::Start, 4, 60) }
+            } else if at(1 - hand) == f.item {
+                // Dans l'autre main : on l'y repose d'abord.
+                (if hand == 0 { Button::A } else { Button::B }, 4, 12)
+            } else {
+                let cursor = gb.ram(0xDBA3) as u16 + 2;
+                (if at(cursor) == f.item { f.on } else { Button::Right }, 4, 10)
+            };
+        }
+        f.left = f.left.saturating_sub(1);
+        if f.left > 0 && !f.done {
+            self.fetch = Some(f);
+        }
+        true
     }
 
     fn save(&mut self) -> Option<Vec<u8>> {

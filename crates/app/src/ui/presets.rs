@@ -119,6 +119,37 @@ pub struct Presets {
     reading: Option<std::sync::mpsc::Receiver<Vec<String>>>,
 }
 
+/// Fichiers de la collection RetroArch qui ne s'ouvrent pas : pièces manquantes ou code refusé
+/// par le traducteur. Vérifié avec `--check-shaders` sur toute la collection.
+const BROKEN: &[&str] = &[
+    "bezel/koko-aio/Presets_HiresGames_Fast/Presets_Handhelds-ng/PSP-Overlay-Night-Big.slangp",
+    "bezel/koko-aio/Presets_HiresGames_Fast/Presets_Handhelds-ng/PSP-Overlay-Night-Big- Y_flip.slangp",
+    "bezel/koko-aio/Presets_HiresGames_Fast/Presets_Handhelds-ng/PSP-Overlay-Night-Small.slangp",
+    "bezel/koko-aio/Presets_HiresGames_Fast/Presets_Handhelds-ng/PSP-Overlay-Night-Small-Y_flip.slangp",
+    "bezel/koko-aio/Presets_HiresGames_Fast/Presets_Handhelds-ng/PSP.slangp",
+    "bezel/Mega_Bezel/shaders/hyllian/crt-super-xbr/crt-super-xbr.slangp",
+    "bezel/uborder/preset_tools/append-uborder-koko-ambi.slangp",
+    "crt/crt-Cyclon.slangp",
+    "crt/lottesRVM.slangp",
+    "edge-smoothing/nedi/presets/bilateral-variant3.slangp",
+    "edge-smoothing/nedi/presets/bilateral-variant4.slangp",
+    "edge-smoothing/nedi/presets/bilateral-variant5.slangp",
+    "edge-smoothing/nedi/presets/bilateral-variant6.slangp",
+    "edge-smoothing/nedi/presets/bilateral-variant7.slangp",
+    "edge-smoothing/nedi/presets/bilateral-variant.slangp",
+    "edge-smoothing/vectorscale/vectorscale-exact-energy-single-aa.slangp",
+    "edge-smoothing/vectorscale/vectorscale-exact-energy.slangp",
+    "edge-smoothing/vectorscale/vectorscale-single-aa.slangp",
+    "edge-smoothing/vectorscale/vectorscale.slangp",
+    "misc/ega.slangp",
+    "nes_raw_palette/patchy-mesen-raw-palette.slangp",
+    "ntsc/patchy-blastem.slangp",
+    "ntsc/patchy-genplusgx.slangp",
+    "ntsc/patchy-snes.slangp",
+    "presets/crt-beam-simulator/crt-beam-simulator-nnedi3-nns16-4x-luma-fsr-crtroyale.slangp",
+    "test/feedback-noncausal.slangp",
+];
+
 fn list(root: &Path, dir: &Path, depth: u32, out: &mut Vec<String>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
@@ -128,7 +159,10 @@ fn list(root: &Path, dir: &Path, depth: u32, out: &mut Vec<String>) {
                 list(root, &p, depth + 1, out);
             }
         } else if p.extension().is_some_and(|x| x == "slangp") && let Ok(r) = p.strip_prefix(root) {
-            out.push(r.to_string_lossy().replace('\\', "/"));
+            let r = r.to_string_lossy().replace('\\', "/");
+            if !BROKEN.contains(&r.as_str()) {
+                out.push(r);
+            }
         }
     }
 }

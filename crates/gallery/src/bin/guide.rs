@@ -160,6 +160,74 @@ fn main() {
             "print" => b.print(),
             "attack" => { b.guide.order(Order::Attack(v.parse().unwrap())); b.run(None, 90) }
             "run" => { b.guide.order(Order::Run); b.run(None, 90) }
+            // Passe les textes jusqu'au menu de combat.
+            "ready" => for _ in 0..80 {
+                if b.guide.status().battle.as_ref().is_some_and(|b| b.ready || b.choose) { break }
+                b.run(None, 30);
+                if b.guide.status().battle.as_ref().is_none_or(|b| !b.ready) { b.run(Some(Button::A), 4) }
+            },
+            "switch" => { b.guide.order(Order::Switch(v.parse().unwrap())); b.run(None, 420) }
+            "item" => {
+                let i = b.guide.status().bag.iter().position(|x| x.0.trim() == v).expect("objet absent");
+                b.guide.order(Order::Item(i));
+                b.run(None, 700);
+            }
+            // Case relative au joueur, comme si on touchait la carte.
+            "walk" => {
+                let s = b.guide.status();
+                let m = s.map.as_ref().unwrap().marks.iter().find(|m| m.kind == MarkKind::Player).unwrap();
+                let (x, y): (i32, i32) = (two().0.parse().unwrap(), two().1.parse().unwrap());
+                let to = (m.x as i32 + x * 16, m.y as i32 + y * 16);
+                b.guide.order(Order::Go(to.0, to.1));
+                b.run(None, 1200);
+            }
+            "pick" => {
+                let (i, on) = (two().0.parse().unwrap(), button(two().1));
+                b.guide.order(Order::Pick(i, on));
+                b.run(None, 400);
+                println!("{:?}", b.guide.status().picks);
+            }
+            // `poke=adresse:octets` : écrit en mémoire pendant une image.
+            "poke" => {
+                let (at, bytes) = v.split_once(':').unwrap();
+                let at = u32::from_str_radix(at, 16).unwrap();
+                let list: Vec<_> = (0..bytes.len() / 2).map(|i| emu_core::cheat::Patch {
+                    addr: at + i as u32, value: u16::from_str_radix(&bytes[i * 2..i * 2 + 2], 16).unwrap(), compare: None, wide: false,
+                }).collect();
+                b.core.set_cheats(&list);
+                b.run(None, 1);
+                b.core.set_cheats(&[]);
+                b.run(None, 8);
+            }
+            // GBA : double le premier Pokémon de l'équipe, sous un autre numéro.
+            "clone" => {
+                let at = u32::from_str_radix(v, 16).unwrap();
+                let mut d = b.core.memory(emu_core::Region::Ram)[at as usize & 0x3FFFF..][..100].to_vec();
+                let word = |d: &[u8], i: usize| u32::from_le_bytes(d[i..i + 4].try_into().unwrap());
+                let (id, owner) = (word(&d, 0), word(&d, 4));
+                let new = id.wrapping_add(24);
+                d[..4].copy_from_slice(&new.to_le_bytes());
+                d[4..8].copy_from_slice(&(owner ^ id ^ new).to_le_bytes());
+                d[8] = 0xBC;
+                let list: Vec<_> = d.iter().enumerate().map(|(i, v)| emu_core::cheat::Patch { addr: at + 100 + i as u32, value: *v as u16, compare: None, wide: false }).collect();
+                b.core.set_cheats(&list);
+                b.run(None, 1);
+                b.core.set_cheats(&[]);
+            }
+            "srm" => { let d = std::fs::read(v).unwrap(); b.core.load_save_ram(&d) }
+            "dex" => {
+                let s = b.guide.status();
+                println!("pris {} vus {} sur {}", s.dex.iter().filter(|e| e.caught).count(), s.dex.iter().filter(|e| e.seen).count(), s.dex.len());
+                println!("pris : {}", s.dex.iter().filter(|e| e.caught).map(|e| e.name.as_str()).collect::<Vec<_>>().join(", "));
+                println!("ici : {:?}", s.wild.iter().map(|w| format!("{} {} {} {}-{} {}%", s.dex[w.number as usize - 1].name, w.how, w.when, w.low, w.high, w.chance)).collect::<Vec<_>>());
+                for n in v.split(',').filter_map(|n| n.parse().ok()) {
+                    let x = b.guide.species(b.core.as_ref(), n).unwrap();
+                    println!("{} {:?} de {:?} vers {:?} {:?}", s.dex[n as usize - 1].name, x.types.iter().map(|t| t.name).collect::<Vec<_>>(), x.from, x.evolves, x.stats);
+                    x.places.iter().take(6).for_each(|p| println!("    {} : {} {} {}-{} {}%", p.0, p.1.how, p.1.when, p.1.low, p.1.high, p.1.chance));
+                    let p = b.guide.portrait(b.core.as_ref(), n);
+                    println!("    dessin {:?}", p.map(|p| (p.width, p.height)));
+                }
+            }
             "wild" => for i in 0..v.parse::<usize>().unwrap() {
                 if b.guide.status().battle.is_some() { break }
                 b.run(Some([Button::Left, Button::Right][i / 2 % 2]), 20);

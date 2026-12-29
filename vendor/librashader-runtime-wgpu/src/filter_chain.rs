@@ -352,7 +352,7 @@ impl FilterChainWgpu {
 
             let filters: Vec<error::Result<FilterPass>> = passes_iter
                 .enumerate()
-                .map(|(index, (config, mut reflect))| {
+                .map(|(index, (mut config, mut reflect))| {
                     let reflection = reflect.reflect(index, semantics)?;
                     let wgsl = reflect.compile(NagaLoweringOptions {
                         write_pcb_as_ubo: true,
@@ -384,6 +384,7 @@ impl FilterChainWgpu {
                     let uniform_bindings =
                         reflection.meta.create_binding_map(|param| param.offset());
 
+                    config.data.format = supported(&device, config.data.format);
                     let render_pass_format: Option<wgpu::TextureFormat> =
                         if let Some(format) = config.meta.get_format_override() {
                             format.into()
@@ -618,5 +619,18 @@ impl FilterChainWgpu {
 
         self.push_history(&input, cmd);
         Ok(())
+    }
+}
+
+/// Bien des puces mobiles ne savent pas adoucir les images à 32 bits par couleur,
+/// ni dessiner dans celles à 16 bits entiers : la moitié de la précision suffit alors.
+fn supported(device: &wgpu::Device, format: librashader_common::ImageFormat) -> librashader_common::ImageFormat {
+    use librashader_common::ImageFormat as F;
+    let has = |f| device.features().contains(f);
+    match format {
+        F::R32Sfloat if !has(wgpu::Features::FLOAT32_FILTERABLE) => F::R16Sfloat,
+        F::R32G32Sfloat if !has(wgpu::Features::FLOAT32_FILTERABLE) => F::R16G16Sfloat,
+        F::R32G32B32A32Sfloat if !has(wgpu::Features::FLOAT32_FILTERABLE) => F::R16G16B16A16Sfloat,
+        f => f,
     }
 }

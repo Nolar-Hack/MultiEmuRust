@@ -2,9 +2,9 @@
 //! Les grands classiques ont leur fiche ; pour les autres jeux, l'adresse est
 //! déduite des codes de triche connus : « Infinite Lives » dit où sont les vies.
 
-use crate::{Fact, Guide, Icon, Status};
+use crate::{Fact, Guide, Icon, Order, Pick, Status};
 use emu_core::cheat::Patch;
-use emu_core::{Core, Frame, Pad, Region};
+use emu_core::{Button, Core, Frame, Pad, Region};
 
 /// Un code connu du jeu : ce qu'il annonce, et ce qu'il écrit.
 pub struct Hint { pub name: String, pub patches: Vec<Patch> }
@@ -79,6 +79,48 @@ const SONIC: &[Watch] = &[
     w(Life, LIVES, 0xFFFE12, Num(1)).limit(99), w(Ring, "Anneaux", 0xFFFE20, Num(2)).limit(999),
     w(Star, "Score", 0xFFFE26, Num(4)).limit(999_999),
 ];
+
+/// Armes ou objets qu'on peut prendre en main depuis le compagnon.
+struct Arsenal {
+    system: &'static str,
+    title: &'static [&'static str],
+    /// Ce qui est en main.
+    at: u32,
+    /// Valeur, nom, puis où et sous quel masque se lit qu'on l'a.
+    list: &'static [(u8, &'static str, u32, u8)],
+    /// État du jeu où la manette commande vraiment le héros.
+    play: (u32, &'static [u8]),
+    how: How,
+    hands: &'static [Button],
+}
+#[derive(Clone, Copy)]
+enum How {
+    /// Ce bouton passe au suivant.
+    Cycle(Button),
+    /// Start ouvre un menu, reconnu à cette valeur ; Droite y passe à l'objet suivant.
+    Menu(u32, u8),
+}
+
+static ARSENALS: &[Arsenal] = &[
+    Arsenal {
+        system: "snes", title: &["supermetroid"], at: 0x7E09D2, play: (0x7E0998, &[8]), how: How::Cycle(Button::Select), hands: &[Button::X], list: &[
+            (0, "Rayon", 0, 0), (1, "Missiles", 0x7E09C6, 0xFF), (2, "Super missiles", 0x7E09CA, 0xFF), (3, "Super bombes", 0x7E09CE, 0xFF),
+            (4, "Grappin", 0x7E09A3, 0x40), (5, "Rayon X", 0x7E09A3, 0x80),
+        ],
+    },
+    Arsenal {
+        system: "snes", title: &["legendofzeldaalinktopast", "zeldanodensetsukamigaminotriforce"], at: 0x7E0202, play: (0x7E0010, &[7, 9]), how: How::Menu(0x7E0010, 0x0E), hands: &[Button::Y], list: &[
+            (1, "Arc", 0x7EF340, 0xFF), (2, "Boomerang", 0x7EF341, 0xFF), (3, "Grappin", 0x7EF342, 0xFF), (4, "Bombes", 0x7EF343, 0xFF),
+            (5, "Poudre", 0x7EF344, 0xFF), (6, "Baguette de feu", 0x7EF345, 0xFF), (7, "Baguette de glace", 0x7EF346, 0xFF), (8, "Bombos", 0x7EF347, 0xFF),
+            (9, "Éther", 0x7EF348, 0xFF), (10, "Quake", 0x7EF349, 0xFF), (11, "Lanterne", 0x7EF34A, 0xFF), (12, "Marteau", 0x7EF34B, 0xFF),
+            (13, "Flûte ou pelle", 0x7EF34C, 0xFF), (14, "Filet", 0x7EF34D, 0xFF), (15, "Livre de Mudora", 0x7EF34E, 0xFF), (16, "Flacon", 0x7EF34F, 0xFF),
+            (17, "Canne de Somaria", 0x7EF350, 0xFF), (18, "Canne de Byrna", 0x7EF351, 0xFF), (19, "Cape magique", 0x7EF352, 0xFF), (20, "Miroir", 0x7EF353, 0xFF),
+        ],
+    },
+];
+
+/// Va chercher un objet, un appui à la fois.
+struct Fetch { want: u8, held: u8, rest: u8, button: Button, left: u16, done: bool }
 
 static SHEETS: &[Sheet] = &[
     Sheet { system: &["nes"], title: &["supermariobros"], items: &[], list: &[
@@ -290,6 +332,10 @@ pub struct Known {
     /// Dernières valeurs des vies et de l'énergie.
     last: Vec<Option<u32>>,
     status: Status,
+    arsenal: Option<&'static Arsenal>,
+    /// Rang dans `Arsenal::list` de chaque objet proposé.
+    owned: Vec<usize>,
+    fetch: Option<Fetch>,
 }
 
 /// Ajoute au compagnon ce qu'on sait lire du jeu, s'il ne le dit pas déjà.
@@ -304,7 +350,8 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
     if list.is_empty() {
         return inner;
     }
-    Box::new(Known { inner, top: vec![0; list.len()], last: vec![None; list.len()], list, items, status: Status::default() })
+    Box::new(Known { inner, top: vec![0; list.len()], last: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
+        arsenal: ARSENALS.iter().find(|a| a.system == id && a.title.contains(&title.as_str())) })
 }
 
 impl Known {
@@ -354,6 +401,19 @@ impl Guide for Known {
             let v = byte(core, *a)? as usize;
             Some((names.get(v.checked_sub(1)?)?.to_string(), 1))
         }).collect();
+        if let Some(a) = self.arsenal {
+            let read = |at| byte(core, at).unwrap_or(0);
+            self.owned = if self.status.facts.is_empty() { vec![] } else { (0..a.list.len()).filter(|i| a.list[*i].3 == 0 || read(a.list[*i].2) & a.list[*i].3 != 0).collect() };
+            self.status.hands = a.hands;
+            self.status.picks = self.owned.iter().map(|i| Pick { name: a.list[*i].1.into(), on: (a.list[*i].0 == read(a.at)).then_some(a.hands[0]) }).collect();
+        }
+    }
+    fn order(&mut self, o: Order) {
+        if let (Order::Pick(i, _), Some(a)) = (o, self.arsenal) && let Some(n) = self.owned.get(i) {
+            self.fetch = Some(Fetch { want: a.list[*n].0, held: 0, rest: 0, button: Button::A, left: 900, done: false });
+        } else {
+            self.inner.order(o);
+        }
     }
     fn status(&self) -> &Status {
         &self.status
@@ -371,7 +431,32 @@ impl Guide for Known {
         hit
     }
     fn drive(&mut self, core: &dyn Core, pad: &mut Pad) -> bool {
-        self.inner.drive(core, pad)
+        let (Some(mut f), Some(a)) = (self.fetch.take(), self.arsenal) else { return self.inner.drive(core, pad) };
+        // Le joueur reprend la main dès qu'il touche à la manette.
+        if pad.0 != 0 {
+            return false;
+        }
+        if f.held > 0 {
+            f.held -= 1;
+            pad.set(f.button, true);
+        } else if f.rest > 0 {
+            f.rest -= 1;
+        } else {
+            let read = |at| byte(core, at).unwrap_or(0);
+            let (found, playing) = (read(a.at) == f.want, a.play.1.contains(&read(a.play.0)));
+            (f.button, f.held, f.rest) = match a.how {
+                How::Cycle(b) if playing && !found => (b, 4, 8),
+                // Le menu met un moment à descendre, puis à remonter.
+                How::Menu(at, open) if read(at) == open => if found { (Button::Start, 4, 50) } else { (Button::Right, 4, 10) },
+                How::Menu(..) if playing && !found => (Button::Start, 4, 60),
+                _ => { f.done = true; (f.button, 0, 0) }
+            };
+        }
+        f.left = f.left.saturating_sub(1);
+        if f.left > 0 && !f.done {
+            self.fetch = Some(f);
+        }
+        true
     }
     fn places(&self) -> Vec<(u64, crate::Picture)> {
         self.inner.places()

@@ -5,7 +5,8 @@
 
 use crate::automap::Automap;
 use crate::pokemon::kind;
-use crate::{Battle, Fact, Guide, Icon, Map, Mark, MarkKind, Monster, Move, Order, Picture, Status, Type, rgb15};
+use crate::walk::{Cell, Walk};
+use crate::{Battle, Entry, Fact, Guide, Icon, Map, Mark, MarkKind, Monster, Move, Order, Picture, Species, Status, Type, Wild, meet, rgb15};
 use emu_core::{Button, Core, Frame, Pad, Region};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -100,7 +101,12 @@ const ACCENTS: [char; 41] = [
 
 /// Tables de la cartouche.
 #[derive(Default, Clone, Copy)]
-struct Tables { species: u32, moves: u32, move_data: u32, stats: u32, items: u32, effects: u32, fronts: u32, palettes: u32, places: u32 }
+struct Tables { species: u32, moves: u32, move_data: u32, stats: u32, items: u32, effects: u32, fronts: u32, palettes: u32, places: u32,
+/// Numéro national de chaque espèce, évolutions, rencontres sauvages.
+    national: u32,
+    evolutions: u32,
+    wild: u32,
+}
 
 fn encode(s: &str) -> Vec<u8> {
     s.bytes().map(|c| match c { b' ' => 0, b'\'' => 0xB4, b'-' => 0xAE, c => 0xBB + c - b'A' }).chain([0xFF]).collect()
@@ -168,6 +174,34 @@ impl Tables {
                 }
             }
         }
+        // Numéros nationaux : de 1 à 251 dans l'ordre, puis Arcko loin derrière.
+        let count: Vec<u8> = (1..=251u16).flat_map(u16::to_le_bytes).collect();
+        let mut from = 0;
+        while let Some(a) = find(&rom[from..], &count).map(|a| a + from) {
+            from = a + 1;
+            if rom.get(a + 276 * 2..a + 276 * 2 + 2) == Some(&[252, 0]) {
+                t.national = base + a as u32;
+                break;
+            }
+        }
+        // Bulbizarre au niveau 16, puis Herbizarre au niveau 32.
+        let mut from = 0;
+        while let Some(a) = find(&rom[from..], &[4, 0, 16, 0, 2, 0, 0, 0]).map(|a| a + from) {
+            from = a + 1;
+            if rom.get(a + 40..a + 46) == Some(&[4, 0, 32, 0, 3, 0]) {
+                t.evolutions = base + a as u32 - 40;
+                break;
+            }
+        }
+        // Rencontres : une longue suite de fiches de vingt octets, un lieu chacune.
+        let sheet = |i: usize| i + 20 <= rom.len() && rom[i + 2] == 0 && rom[i + 3] == 0 && rom[i] < 64
+            && (1..5).all(|k| matches!(word(i + k * 4), 0 | 0x0800_0000..0x0A00_0000)) && (1..5).any(|k| word(i + k * 4) != 0);
+        t.wild = (0..rom.len() - 1000).step_by(4).find(|i| {
+            sheet(*i) && (0..40).all(|k| sheet(i + k * 20)) && {
+                let p = (1..5).map(|k| word(i + k * 4)).find(|p| *p != 0).unwrap_or(0) as usize & 0x1FF_FFFF;
+                p + 8 <= rom.len() && rom[p] <= 100 && rom[p + 1..p + 4] == [0; 3] && word(p + 4) >> 24 == 8
+            }
+        }).map_or(0, |i| base + i as u32);
         (t.fronts != 0 && t.palettes != 0).then_some(t)
     }
 }
@@ -196,20 +230,22 @@ struct Game {
     /// Fonction qui attend le joueur, curseurs du menu et des attaques.
     waits: u32,
     cursors: [u32; 2],
+    /// Écran de l'équipe, où se lit le membre pointé ; 0 : inconnu.
+    party_menu: u32,
 }
 const EMERALD: Game = Game {
     hoenn: true, party: 0x0202_44EC, fighters: 0x0202_4084, battle_kind: 0x0202_2FEC, in_battle: 0x0300_22C0 + 0x439, keys: 0x0300_22C0,
     map: 0x0203_7318, grid: 0x0300_5DC0, people: 0x0203_7350, saves: [0x0300_5D8C, 0x0300_5D90], pointers: true,
     money: 0x490, badges: 0x1270 * 8 + 0x867, key: 0xAC,
     pockets: [(0x560, 30), (0x650, 16), (0x790, 46), (0x690, 64), (0x5D8, 30)],
-    waits: 0x0300_5D60, cursors: [0x0202_44AC, 0x0202_44B0],
+    waits: 0x0300_5D60, cursors: [0x0202_44AC, 0x0202_44B0], party_menu: 0x0203_CEC8,
 };
 const RUBY: Game = Game {
     party: 0x0300_4360, fighters: 0x0202_4A80, battle_kind: 0x0202_39F8, in_battle: 0x0300_1770 + 0x43D, keys: 0x0300_1770,
     map: 0x0202_E828, grid: 0x0300_4870, people: 0x0300_48A0, saves: [0x0202_5734, 0x0202_4EA4], pointers: false,
     badges: 0x1220 * 8 + 0x807, key: 0,
     pockets: [(0x560, 20), (0x600, 16), (0x740, 46), (0x640, 64), (0x5B0, 20)],
-    waits: 0x0300_4330, cursors: [0x0202_4E60, 0x0202_4E64],
+    waits: 0x0300_4330, cursors: [0x0202_4E60, 0x0202_4E64], party_menu: 0,
     ..EMERALD
 };
 const FIRE: Game = Game {
@@ -217,7 +253,7 @@ const FIRE: Game = Game {
     map: 0x0203_6DFC, grid: 0x0300_5040, people: 0x0203_6E38, saves: [0x0300_5008, 0x0300_500C], pointers: true,
     money: 0x290, badges: 0xEE0 * 8 + 0x820, key: 0xF20,
     pockets: [(0x310, 42), (0x430, 13), (0x54C, 43), (0x464, 58), (0x3B8, 30)],
-    waits: 0x0300_4FE0, cursors: [0x0202_3FF8, 0x0202_3FFC],
+    waits: 0x0300_4FE0, cursors: [0x0202_3FF8, 0x0202_3FFC], party_menu: 0x0203_B0A0,
 };
 
 pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
@@ -233,11 +269,11 @@ pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
     };
     let tables = Tables::new(m.rom, game.hoenn)?;
     Some(Box::new(Pokemon {
-        game, tables, status: Status::default(), auto: Automap::default(), tiles: HashMap::new(), pictures: HashMap::new(), key: 0, calm: 0, corner: (0, 0), waits: HashMap::new(), chooses: false, pilot: None,
+        game, tables, status: Status::default(), auto: Automap::default(), tiles: HashMap::new(), pictures: HashMap::new(), key: 0, calm: 0, corner: (0, 0), waits: HashMap::new(), chooses: false, pilot: None, go: None, walk: None, flags: vec![], groups: None, wild_at: None,
     }))
 }
 
-struct Pilot { order: Order, held: u8, rest: u8, button: Button, left: u16, done: bool }
+struct Pilot { order: Order, held: u8, rest: u8, button: Button, left: u16, done: bool, target: Option<u32>, opened: bool }
 
 struct Pokemon {
     game: Game,
@@ -255,6 +291,12 @@ struct Pokemon {
     waits: HashMap<u32, Option<usize>>,
     chooses: bool,
     pilot: Option<Pilot>,
+    go: Option<(i32, i32)>,
+    walk: Option<Walk>,
+    flags: Vec<u8>,
+    /// Table des lieux de la cartouche, retrouvée depuis le lieu en cours ; 0 : introuvable.
+    groups: Option<u32>,
+    wild_at: Option<(u8, u8)>,
 }
 
 struct Raw { species: u16, level: u8, hp: u16, hp_max: u16, status: u32, types: [u8; 2], moves: [u16; 4], pp: [u8; 4], bonus: u8 }
@@ -277,26 +319,33 @@ impl Pokemon {
     }
 
     fn picture(&mut self, m: Mem, id: u16) -> Option<Arc<Picture>> {
+        if let Some(p) = self.pictures.get(&id) {
+            return p.clone();
+        }
+        let p = self.draw_species(m, id).map(Arc::new);
+        self.pictures.insert(id, p.clone());
+        p
+    }
+
+    fn draw_species(&self, m: Mem, id: u16) -> Option<Picture> {
         let t = self.tables;
-        self.pictures.entry(id).or_insert_with(|| {
-            let data = m.unpack(m.w(t.fronts + id as u32 * 8))?;
-            let colors = m.unpack(m.w(t.palettes + id as u32 * 8))?;
-            if data.len() < 0x800 || colors.len() < 32 {
-                return None;
-            }
-            let mut rgba = vec![0; 64 * 64 * 4];
-            for y in 0..64 {
-                for x in 0..64 {
-                    let b = data[(y / 8 * 8 + x / 8) * 32 + y % 8 * 4 + x % 8 / 2];
-                    let c = (b >> (x % 2 * 4) & 15) as usize;
-                    if c != 0 {
-                        let color = rgb15(u16::from_le_bytes([colors[c * 2], colors[c * 2 + 1]]));
-                        rgba[(y * 64 + x) * 4..][..4].copy_from_slice(&color);
-                    }
+        let data = m.unpack(m.w(t.fronts + id as u32 * 8))?;
+        let colors = m.unpack(m.w(t.palettes + id as u32 * 8))?;
+        if data.len() < 0x800 || colors.len() < 32 {
+            return None;
+        }
+        let mut rgba = vec![0; 64 * 64 * 4];
+        for y in 0..64 {
+            for x in 0..64 {
+                let b = data[(y / 8 * 8 + x / 8) * 32 + y % 8 * 4 + x % 8 / 2];
+                let c = (b >> (x % 2 * 4) & 15) as usize;
+                if c != 0 {
+                    let color = rgb15(u16::from_le_bytes([colors[c * 2], colors[c * 2 + 1]]));
+                    rgba[(y * 64 + x) * 4..][..4].copy_from_slice(&color);
                 }
             }
-            Some(Arc::new(Picture { width: 64, height: 64, rgba }))
-        }).clone()
+        }
+        Some(Picture { width: 64, height: 64, rgba })
     }
 
     /// Effet d'un type sur un autre, en quarts.
@@ -316,6 +365,12 @@ impl Pokemon {
         k as u8
     }
 
+    fn weak(&self, m: Mem, types: [u8; 2]) -> Vec<(Type, u8)> {
+        let mut weak: Vec<_> = (0..18).filter(|t| *t != 9).map(|t| (typed(t), self.effect(m, t, types))).filter(|w| w.1 > 4).collect();
+        weak.sort_by_key(|w| std::cmp::Reverse(w.1));
+        weak
+    }
+
     fn monster(&mut self, m: Mem, r: &Raw, name: String, against: Option<[u8; 2]>) -> Monster {
         let t = self.tables;
         let moves = r.moves.iter().enumerate().filter(|(_, id)| (1..=354).contains(*id)).map(|(i, id)| {
@@ -331,8 +386,7 @@ impl Pokemon {
         if r.types[1] != r.types[0] {
             types.push(typed(r.types[1]));
         }
-        let mut weak: Vec<_> = (0..18).filter(|t| *t != 9).map(|t| (typed(t), self.effect(m, t, r.types))).filter(|w| w.1 > 4).collect();
-        weak.sort_by_key(|w| std::cmp::Reverse(w.1));
+        let weak = self.weak(m, r.types);
         let status = match r.status {
             _ if r.hp == 0 => Some("K.O."),
             0 => None,
@@ -446,11 +500,15 @@ impl Pokemon {
         let mine = self.monster(m, &mine, name(0), Some(enemy.types));
         // À deux contre deux, il faut aussi choisir une cible : le jeu garde la main.
         let ready = flags & 1 == 0 && self.pilot.is_none() && self.menu(m).is_some();
-        Some(Battle { enemy: foe, mine, trainer: flags & 8 != 0, ready })
+        Some(Battle { enemy: foe, mine, trainer: flags & 8 != 0, ready, choose: false, switches: self.game.party_menu != 0, items: false })
     }
 
     fn place(&self, m: Mem) -> String {
-        let id = m.b(self.game.map + 0x14) as u32;
+        self.section(m, m.b(self.game.map + 0x14))
+    }
+    /// Nom d'une région de la carte du monde.
+    fn section(&self, m: Mem, id: u8) -> String {
+        let id = id as u32;
         let t = self.tables.places;
         match (t, self.game.hoenn) {
             (0, _) => String::new(),
@@ -554,6 +612,158 @@ impl Pokemon {
         true
     }
 
+    // --- Pokédex ---
+
+    fn number(&self, m: Mem, id: u16) -> u16 {
+        if (1..=411).contains(&id) && self.tables.national != 0 { m.h(self.tables.national + (id as u32 - 1) * 2) } else { 0 }
+    }
+    fn by_number(&self, m: Mem, number: u16) -> Option<u16> {
+        (1..=411u16).find(|id| self.number(m, *id) == number && number != 0 && number <= 386)
+    }
+
+    fn update_dex(&mut self, m: Mem) {
+        let [one, two] = self.saves(m);
+        let flags: Vec<u8> = (0..52).map(|i| m.b(two + 0x28 + i)).chain((0..52).map(|i| m.b(two + 0x5C + i))).collect();
+        if flags != self.flags && self.tables.national != 0 {
+            let on = |base: usize, i: usize| flags[base + i / 8] >> (i % 8) & 1 != 0;
+            let mut ids = vec![0; 387];
+            for id in 1..=411 {
+                if let Some(slot) = ids.get_mut(self.number(m, id) as usize) {
+                    *slot = id;
+                }
+            }
+            self.status.dex = Arc::new((1..=386usize).filter(|k| ids[*k] != 0).map(|k| {
+                let caught = on(0, k - 1);
+                Entry { number: k as u16, name: self.species_name(m, ids[k]), seen: caught || on(52, k - 1), caught }
+            }).collect());
+            self.flags = flags;
+        }
+        if self.groups.is_none() {
+            self.groups = Some(self.find_groups(m, m.b(one + 4), m.b(one + 5)).unwrap_or(0));
+        }
+        let at = (m.b(one + 4), m.b(one + 5));
+        if self.wild_at != Some(at) {
+            self.wild_at = Some(at);
+            self.status.wild = self.wilds(m).into_iter().filter(|w| w.0 == at).map(|w| w.1).collect();
+            self.status.wild.sort_by_key(|w| (w.how, std::cmp::Reverse(w.chance)));
+        }
+    }
+
+    /// Le lieu en cours est une copie d'une fiche de la cartouche : on remonte de
+    /// celle-ci à la table de son groupe, puis à celle de tous les groupes.
+    fn find_groups(&self, m: Mem, group: u8, n: u8) -> Option<u32> {
+        let head = m.from(self.game.map).get(..16)?.to_vec();
+        let word = |w: u32| m.rom.chunks_exact(4).position(|c| c == w.to_le_bytes()).map(|i| 0x0800_0000 + i as u32 * 4);
+        let map = 0x0800_0000 + m.rom.chunks_exact(4).enumerate().position(|(i, c)| c == &head[..4] && m.rom[i * 4..].starts_with(&head))? as u32 * 4;
+        let list = word(map)? - n as u32 * 4;
+        Some(word(list)? - group as u32 * 4)
+    }
+    fn place_name(&self, m: Mem, (group, n): (u8, u8)) -> String {
+        match self.groups {
+            Some(t) if t != 0 => self.section(m, m.b(m.w(m.w(t + group as u32 * 4) + n as u32 * 4) + 0x14)),
+            _ => String::new(),
+        }
+    }
+
+    fn wilds(&self, m: Mem) -> Vec<((u8, u8), Wild)> {
+        const KINDS: [(&str, &[u8]); 4] = [
+            ("Herbe ou grotte", &[20, 20, 10, 10, 10, 10, 5, 5, 4, 4, 1, 1]), ("En surfant", &[60, 30, 5, 4, 1]), ("Sous les rochers", &[60, 30, 5, 4, 1]),
+            ("À la canne", &[70, 30, 60, 20, 20, 40, 40, 15, 4, 1]),
+        ];
+        let mut out: Vec<((u8, u8), Wild)> = vec![];
+        let mut p = self.tables.wild;
+        let mut last = None;
+        while p != 0 && m.b(p) != 0xFF {
+            let place = (m.b(p), m.b(p + 1));
+            // Un même lieu peut avoir plusieurs fiches ; seule la première sert d'ordinaire.
+            if last != Some(place) {
+                let mut list = vec![];
+                for (k, (how, odds)) in KINDS.into_iter().enumerate() {
+                    let info = m.w(p + 4 + k as u32 * 4);
+                    if info == 0 {
+                        continue;
+                    }
+                    let mons = m.w(info + 4);
+                    for (i, o) in odds.iter().enumerate() {
+                        let a = mons + i as u32 * 4;
+                        let how = match (k, i) { (3, 0 | 1) => "À la canne", (3, 2..=4) => "À la super canne", (3, _) => "À la méga canne", _ => how };
+                        let number = self.number(m, m.h(a + 2));
+                        if number != 0 {
+                            meet(&mut list, number, how, m.b(a), m.b(a + 1), *o);
+                        }
+                    }
+                }
+                out.extend(list.into_iter().map(|w| (place, w)));
+            }
+            last = Some(place);
+            p += 20;
+        }
+        out
+    }
+
+    /// Évolutions : numéro interne et condition.
+    fn evolutions(&self, m: Mem, id: u16) -> Vec<(u16, String)> {
+        let t = self.tables.evolutions;
+        if t == 0 {
+            return vec![];
+        }
+        (0..5).filter_map(|i| {
+            let p = t + id as u32 * 40 + i * 8;
+            let (how, with, to) = (m.h(p), m.h(p + 2), m.h(p + 4));
+            let item = || nice(&m.text(self.tables.items + with as u32 * 44, 14));
+            let text = match how {
+                1 => "très heureux".into(), 2 => "très heureux, le jour".into(), 3 => "très heureux, la nuit".into(),
+                4 | 13 => format!("niveau {with}"), 5 => "en l'échangeant".into(), 6 => format!("échange, avec {}", item()), 7 => format!("avec {}", item()),
+                8 => format!("niveau {with}, attaque plus forte"), 9 => format!("niveau {with}, attaque et défense égales"), 10 => format!("niveau {with}, défense plus forte"),
+                11 | 12 => format!("niveau {with}, au hasard"), 14 => format!("niveau {with}, avec une place libre"), 15 => "très beau".into(),
+                _ => return None,
+            };
+            (1..=411).contains(&to).then_some((to, text))
+        }).collect()
+    }
+
+    // --- Marche ---
+
+    fn cell(&self, x: i32, y: i32) -> Cell {
+        ((x + self.corner.0 as i32).div_euclid(16) - 7, (y + self.corner.1 as i32).div_euclid(16) - 7)
+    }
+    fn pass(&self, m: Mem, a: Cell, b: Cell) -> bool {
+        let g = self.game.grid;
+        let (w, h, map) = (m.w(g) as i32, m.w(g + 4) as i32, m.w(g + 8));
+        let read = |c: Cell| {
+            let (x, y) = (c.0 + 7, c.1 + 7);
+            ((0..w).contains(&x) && (0..h).contains(&y)).then(|| m.h(map + ((y * w + x) * 2) as u32))
+        };
+        // Une case au-delà du bord mène au lieu voisin.
+        let inside = (-1..=w - 15).contains(&b.0) && (-1..=h - 14).contains(&b.1);
+        let (Some(from), Some(to)) = (read(a), read(b)) else { return false };
+        // Les hauteurs différentes, comme la terre et l'eau, ne communiquent pas.
+        let (e, f) = (from >> 12, to >> 12);
+        inside && to & 0xC00 == 0 && to & 0x3FF != 0x3FF && (e == f || matches!(e, 0 | 15) || matches!(f, 0 | 15))
+    }
+    fn walk(&mut self, m: Mem, pad: &mut Pad) -> bool {
+        // Le joueur reprend la main dès qu'il touche à la manette.
+        if pad.0 != 0 || self.status.battle.is_some() || self.key == 0 {
+            (self.walk, self.go) = (None, None);
+            return false;
+        }
+        let map = self.status.map.as_ref();
+        let people: Vec<Cell> = map.iter().flat_map(|m| &m.marks).filter(|k| k.kind == MarkKind::Person).map(|k| self.cell(k.x as i32, k.y as i32)).collect();
+        let one = self.saves(m)[0];
+        let (place, at) = (m.h(one + 4) as u64, (m.h(one) as i16 as i32, m.h(one + 2) as i16 as i32));
+        if let Some((x, y)) = self.go.take() {
+            let to = self.cell(x, y);
+            self.walk = Walk::new(place, at, to, people.contains(&to), |a, b| self.pass(m, a, b) && !people.contains(&b));
+        }
+        let Some(mut w) = self.walk.take() else { return false };
+        let Some(button) = w.step(place, at, |a, b| self.pass(m, a, b) && !people.contains(&b)) else { return false };
+        if let Some(b) = button {
+            pad.set(b, true);
+        }
+        self.walk = Some(w);
+        true
+    }
+
     fn update_facts(&mut self, m: Mem) {
         let g = &self.game;
         let [one, two] = self.saves(m);
@@ -588,40 +798,95 @@ impl Guide for Pokemon {
             self.status.map = self.auto.status().map.clone();
         } else if self.key != 0 {
             self.update_facts(m);
+            self.update_dex(m);
         }
+        self.status.walks = self.key != 0;
+    }
+    fn portrait(&self, core: &dyn Core, number: u16) -> Option<Picture> {
+        let m = Mem::new(core);
+        self.draw_species(m, self.by_number(m, number)?)
+    }
+    fn species(&self, core: &dyn Core, number: u16) -> Option<Species> {
+        let m = Mem::new(core);
+        let id = self.by_number(m, number)?;
+        let kinds = self.types(m, id);
+        let mut types = vec![typed(kinds[0])];
+        if kinds[1] != kinds[0] {
+            types.push(typed(kinds[1]));
+        }
+        let mut places: Vec<(String, Wild)> = vec![];
+        for (p, w) in self.wilds(m).into_iter().filter(|w| w.1.number == number) {
+            let name = self.place_name(m, p);
+            match places.iter_mut().find(|q| q.0 == name && q.1.how == w.how) {
+                Some(q) => (q.1.low, q.1.high, q.1.chance) = (q.1.low.min(w.low), q.1.high.max(w.high), q.1.chance.max(w.chance)),
+                None => places.push((name, w)),
+            }
+        }
+        places.sort_by_key(|p| std::cmp::Reverse(p.1.chance));
+        let s = self.tables.stats + id as u32 * 28;
+        Some(Species {
+            types, weak: self.weak(m, kinds), places,
+            stats: ["PV", "Attaque", "Défense", "Vitesse", "Att. spé.", "Déf. spé."].iter().enumerate().map(|(i, n)| (*n, m.b(s + i as u32))).collect(),
+            evolves: self.evolutions(m, id).into_iter().map(|(to, how)| (self.number(m, to), how)).collect(),
+            from: (1..=411).find(|i| self.evolutions(m, *i).iter().any(|e| e.0 == id)).map(|i| self.number(m, i)),
+        })
     }
     fn status(&self) -> &Status {
         &self.status
     }
     fn order(&mut self, order: Order) {
-        if self.status.battle.as_ref().is_some_and(|b| b.ready) {
-            self.pilot = Some(Pilot { order, held: 0, rest: 0, button: Button::A, left: 240, done: false });
+        if let Order::Go(x, y) = order {
+            self.go = Some((x, y));
+        } else if self.status.battle.as_ref().is_some_and(|b| b.ready) {
+            self.pilot = Some(Pilot { order, held: 0, rest: 0, button: Button::A, left: 600, done: false, target: None, opened: false });
         }
     }
     fn drive(&mut self, core: &dyn Core, pad: &mut Pad) -> bool {
-        let Some(mut p) = self.pilot.take() else { return false };
-        *pad = Pad::default();
+        let m = Mem::new(core);
+        let Some(mut p) = self.pilot.take() else {
+            return (self.go.is_some() || self.walk.is_some()) && self.walk(m, pad);
+        };
+        // Le joueur reprend la main dès qu'il touche à la manette.
+        if pad.0 != 0 {
+            return false;
+        }
+        let g = &self.game;
+        // Chaque Pokémon a un numéro à lui ; l'écran de l'équipe change leur ordre.
+        if let (Order::Switch(n), None) = (p.order, p.target) {
+            p.target = Some(m.w(g.party + n as u32 * 100));
+        }
+        let screen = g.party_menu;
         if p.held > 0 {
             p.held -= 1;
             pad.set(p.button, true);
         } else if p.rest > 0 {
             p.rest -= 1;
-        } else if !p.done && let Some((menu, at)) = self.menu(Mem::new(core)) {
+        } else if !p.done && p.opened {
+            let at = m.b(screen + 9) as u32;
+            let want = (0..6).find(|i| Some(m.w(g.party + i * 100)) == p.target);
+            (p.button, p.held, p.rest) = match want {
+                // La fiche s'ouvre sur « échanger » : un second appui suffit.
+                Some(w) if w == at && p.button == Button::A && p.left < 400 => { p.done = true; (Button::A, 4, 8) }
+                Some(w) if w == at => { p.left = 399; (Button::A, 4, 30) }
+                Some(w) => (if at < w { Button::Down } else { Button::Up }, 4, 8),
+                None => { p.done = true; (Button::B, 4, 8) }
+            };
+        } else if !p.done && let Some((menu, at)) = self.menu(m) {
             // Un pas de curseur à la fois. Les deux menus font deux colonnes.
-            let press = match (menu, p.order) {
-                (1, Order::Run) => (Button::B, false),
-                (_, order) => {
-                    let want = match (menu, order) { (0, Order::Run) => 3, (0, _) => 0, (_, Order::Attack(n)) => n, _ => 0 };
-                    match (at, want) {
-                        (a, w) if a == w => (Button::A, menu == 1 || order == Order::Run),
-                        (a, w) if a % 2 < w % 2 => (Button::Right, false),
-                        (a, w) if a % 2 > w % 2 => (Button::Left, false),
-                        (a, w) if a < w => (Button::Down, false),
-                        _ => (Button::Up, false),
-                    }
-                }
+            let want = match (menu, p.order) { (0, Order::Run) => 3, (0, Order::Switch(_)) => 2, (0, Order::Item(_)) => 1, (1, Order::Attack(n)) => n, _ => 0 };
+            let press = match (at, want) {
+                _ if menu == 1 && !matches!(p.order, Order::Attack(_)) => (Button::B, false),
+                (a, w) if a == w => (Button::A, menu == 1 || !matches!(p.order, Order::Attack(_))),
+                (a, w) if a % 2 < w % 2 => (Button::Right, false),
+                (a, w) if a % 2 > w % 2 => (Button::Left, false),
+                (a, w) if a < w => (Button::Down, false),
+                _ => (Button::Up, false),
             };
             (p.button, p.held, p.rest, p.done) = (press.0, 4, 8, press.1);
+            if p.done && matches!(p.order, Order::Switch(_)) && screen != 0 {
+                // L'écran de l'équipe met un bon moment à s'ouvrir.
+                (p.done, p.opened, p.rest, p.button) = (false, true, 110, Button::A);
+            }
         }
         p.left = p.left.saturating_sub(1);
         if p.left > 0 && !(p.done && p.held == 0 && p.rest == 0) {
@@ -629,6 +894,10 @@ impl Guide for Pokemon {
         }
         true
     }
+}
+
+fn nice(name: &str) -> String {
+    name.split(' ').map(|w| w.chars().take(1).chain(w.chars().skip(1).flat_map(char::to_lowercase)).collect::<String>()).collect::<Vec<_>>().join(" ")
 }
 
 /// Instructions d'une fonction de la cartouche, jusqu'à son retour.

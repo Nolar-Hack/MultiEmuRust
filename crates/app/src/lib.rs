@@ -11,6 +11,7 @@ mod cheats;
 mod config;
 mod game;
 mod input;
+mod keys;
 mod launch;
 mod options;
 mod patch;

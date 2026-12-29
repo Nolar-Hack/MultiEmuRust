@@ -97,6 +97,8 @@ pub struct App {
     blocked: HashSet<PathBuf>,
     inputs: Inputs,
     touch: Touch,
+    /// Boutons tenus depuis le compagnon, en rafale, et quand il l'a dit.
+    pressed: (u16, u16, Instant),
     /// Ce qu'attend une boîte d'Android encore ouverte.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     picking: Option<BrowseFor>,
@@ -173,7 +175,7 @@ impl App {
         let recents = std::fs::read_to_string(dirs.sub("derniers-jeux.txt")).unwrap_or_default().lines().map(std::path::PathBuf::from).filter(|p| p.is_file()).collect();
         Self {
             recents, settings: cfg.effective(), args, dirs, cfg, game: None, screen: None, blocked: HashSet::new(), inputs: Inputs::new(),
-            touch: Touch::default(), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu: Menu::new(),
+            touch: Touch::default(), pressed: (0, 0, now), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu: Menu::new(),
             menu_open: true, slide: 0.0, repeat: None, dash: Dash::default(), favorites, images: Default::default(),
             rewinding: false, last_map: now, backup_at: 0, fingers: HashSet::new(), paused: false, focused: true, message: None, clock: now,
             owed: 0.0, last_flush: now, unsaved: None, screenshot: false, fast: false, step_one: false, pointer: None,
@@ -518,6 +520,13 @@ impl App {
                     self.check(r);
                 }
             }
+            Action::Keys(list) => {
+                if let Some(g) = &mut self.game {
+                    let r = g.keys.set(list);
+                    self.check(r);
+                }
+            }
+            Action::Press(hold, turbo) => self.pressed = (hold, turbo, Instant::now()),
             Action::Look(place) => {
                 if let Some(g) = &mut self.game {
                     g.guide.look(place);
@@ -816,6 +825,11 @@ impl App {
             input.pointer = pointer;
             if let Some(size) = size {
                 self.touch.press(&mut input.pads[0], size, g.system.info.buttons, s);
+            }
+            // Le compagnon le redit à chaque image : son silence relâche tout.
+            if self.pressed.2.elapsed() < Duration::from_millis(250) {
+                let turbo = if g.tick / 3 % 2 == 0 { self.pressed.1 } else { 0 };
+                input.pads[0].0 |= self.pressed.0 | turbo;
             }
             let run = guard(|| {
                 #[cfg(debug_assertions)]
@@ -1134,7 +1148,7 @@ impl App {
                     DashAt::Side => egui::Rect::from_min_max(egui::pos2(play.0 / scale, 0.0), all.max),
                 };
                 actions.extend(dash.show(ui, area, &dash::View {
-                    look, now: s, system: game.map_or("", |g| g.system.info.id), guide: game.map(|g| g.guide.as_ref()), pins: game.map_or(&[], |g| &g.pins.list), game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
+                    look, now: s, core: game.map(|g| g.core.as_ref()), buttons: game.map_or(&[], |g| g.system.info.buttons), keys: game.map_or(&[], |g| &g.keys.list), system: game.map_or("", |g| g.system.info.id), guide: game.map(|g| g.guide.as_ref()), pins: game.map_or(&[], |g| &g.pins.list), game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), fast: self.fast, paused: self.paused, muted,
                     played: game.map_or(0, |g| g.played as u64), cheats: game.map(|g| &g.cheats), undo: game.is_some_and(|g| g.can_undo().0), favorites: &self.favorites, presets: &menu.presets,
                 }, &mut images));
