@@ -156,6 +156,8 @@ pub struct Game {
     backed: bool,
     pub moments: crate::moments::Moments,
     pub journal: crate::journal::Journal,
+    /// La partie a repris là où elle en était.
+    pub resumed: bool,
     /// Le joueur a touché à la manette depuis l'ouverture.
     active: bool,
     /// Nom du jeu d'origine.
@@ -233,7 +235,7 @@ impl Game {
             system, core, frame: Frame::default(), raw: Frame::default(), ahead: Frame::default(),
             picture: Picture::new(&s), slot: 0, save_path, save_dirty: false,
             moments: crate::moments::Moments::load(place("dir.states", "states").join(id).join(format!("{name}.moments"))),
-            journal: crate::journal::Journal::load(dirs.sub("temps").join(id).join(format!("{name}.journal"))), active: false,
+            journal: crate::journal::Journal::load(dirs.sub("temps").join(id).join(format!("{name}.journal"))), active: false, resumed: false,
             state_dir: place("dir.states", "states").join(id), screenshot_dir: place("dir.screenshots", "screenshots"), name,
             rewind: VecDeque::new(), rewind_bytes: 0, tick: 0, ignored,
         };
@@ -421,6 +423,12 @@ impl Game {
         self.moments.jumped();
         self.journal.jumped();
         Ok(())
+    }
+    /// Un moment demandé par le joueur.
+    pub fn keep_now(&mut self) {
+        let f = &self.frame;
+        let picture = companion::Picture { width: f.width, height: f.height, rgba: bytemuck::cast_slice(&f.pixels).to_vec() };
+        self.moments.keep("Gardé par vous", self.core.save_state(), picture);
     }
     /// On repart de zéro : la partie quittée devient un moment, pour ne pas être perdue.
     pub fn keep_left(&mut self) {

@@ -271,6 +271,7 @@ impl App {
                 if let Some(slot) = launch.state.as_deref().or(auto.then_some("auto")).filter(|s| *s != "none") {
                     g.slot = slot.parse().unwrap_or(0);
                     let r = if slot == "last" { g.load_last() } else { g.load_state(slot) };
+                    g.resumed = r.is_ok();
                     if auto && r.is_ok() {
                         self.tell("Partie reprise où vous l'aviez laissée");
                     }
@@ -603,6 +604,10 @@ impl App {
                     self.keep_recents();
                 }
             }
+            Action::Keep => if let Some(g) = &mut self.game {
+                g.keep_now();
+                self.tell("Moment gardé");
+            },
             Action::LoadBackup(_) | Action::Moment(_) | Action::UndoLoad | Action::UndoSave => {
                 let Some(g) = &mut self.game else { return };
                 let (r, text) = match a {
@@ -1231,7 +1236,7 @@ impl App {
                     look, now: s, core: game.map(|g| g.core.as_ref()), buttons: game.map_or(&[], |g| g.system.info.buttons), keys: game.map_or(&[], |g| &g.keys.list), system: game.map_or("", |g| g.system.info.id), guide: game.map(|g| g.guide.as_ref()), pins: game.map_or(&[], |g| &g.pins.list), game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), fast: self.fast, paused: self.paused, muted,
                     next: next.map(|(i, r)| (i, r.name.as_str())), moments: game.map_or(past, |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
-                    played: game.map_or(0, |g| g.played as u64), cheats: game.map(|g| &g.cheats), journal: game.map(|g| &g.journal), undo: game.is_some_and(|g| g.can_undo().0), favorites: &self.favorites, presets: &menu.presets,
+                    played: game.map_or(0, |g| g.played as u64), cheats: game.map(|g| &g.cheats), journal: game.map(|g| &g.journal), resumed: game.is_some_and(|g| g.resumed), undo: game.is_some_and(|g| g.can_undo().0), favorites: &self.favorites, presets: &menu.presets,
                 }, &mut images));
                 let dark = 1.0 - s.int("second.light") as f32 / 100.0;
                 if at == DashAt::Whole && !role.main && dark > 0.0 {

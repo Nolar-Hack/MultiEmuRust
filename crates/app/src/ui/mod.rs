@@ -33,6 +33,8 @@ pub enum Action {
     Erase(u32),
     Slot(u32),
     LoadBackup(usize),
+    /// Garde un moment ici, à la demande.
+    Keep,
     /// Revient à un moment gardé tout seul.
     Moment(u64),
     /// Pose un repère sur la carte ; `false` : l'enlève.

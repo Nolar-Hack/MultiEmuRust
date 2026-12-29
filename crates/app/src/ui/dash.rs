@@ -87,6 +87,9 @@ pub struct Dash {
     shelf: Option<&'static str>,
     missing: bool,
     thing: Option<(&'static str, usize)>,
+    /// Depuis quand l'énergie est basse, et le moment déjà proposé et pris.
+    low: Option<f64>,
+    used: u64,
 }
 
 pub struct View<'a> {
@@ -115,6 +118,8 @@ pub struct View<'a> {
     pub played: u64,
     pub cheats: Option<&'a crate::cheats::Cheats>,
     pub journal: Option<&'a crate::journal::Journal>,
+    /// La partie a repris là où elle en était.
+    pub resumed: bool,
     /// Un chargement peut être annulé.
     pub undo: bool,
     pub favorites: &'a [String],
@@ -146,7 +151,7 @@ fn times(q: u8) -> &'static str {
 
 impl Default for Dash {
     fn default() -> Self {
-        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, chart: Chart::default(), stage: Stage::default(), seen: HashMap::new(), hurt: -9.0, shelf: None, missing: false, thing: None }
+        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, chart: Chart::default(), stage: Stage::default(), seen: HashMap::new(), hurt: -9.0, shelf: None, missing: false, thing: None, low: None, used: 0 }
     }
 }
 
@@ -643,6 +648,7 @@ impl Dash {
 
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(right.left(), top.bottom() + 6.0), pos2(right.right(), y - gap))).id_salt("infos"));
         scroll().id_salt("infos").show(&mut child, |ui| {
+            self.tip(ui, v, &look, out);
             if let Some(s) = v.status {
                 self.facts(ui, v, &look, s, out);
                 self.picks(ui, &look, s, out);
@@ -651,6 +657,58 @@ impl Dash {
             boosts(ui, v, &look, out);
             tally(ui, v, &look);
         });
+    }
+
+    /// Une seule suggestion à la fois, la plus utile maintenant, avec son bouton.
+    fn tip(&mut self, ui: &mut Ui, v: &View, look: &Look, out: &mut Vec<Action>) {
+        if !v.now.bool("second.tips") {
+            return;
+        }
+        let clock = ui.input(|i| i.time);
+        let last = v.moments.last();
+        let fact = |i: Icon| v.status.and_then(|s| s.facts.iter().find(|f| f.icon == i));
+        // Énergie : basse depuis un instant, mais pas vide, sinon c'est un écran titre.
+        let part = fact(Icon::Energy).or(fact(Icon::Heart)).and_then(|f| gauge(&f.value).map(|(a, b)| (f, a / b)));
+        self.low = part.filter(|p| p.1 > 0.0 && p.1 <= 0.25).map(|_| self.low.unwrap_or(clock));
+        let score = v.status.and_then(|s| s.facts.iter().find(|f| f.label == "Score")).and_then(|f| f.value.parse::<u64>().ok());
+        let best = v.journal.map_or(0, |j| j.best);
+
+        // Icône, texte, précision, bouton et son effet, couleur.
+        type Tip<'t> = (&'t str, String, String, Option<(&'t str, Action)>, Color32);
+        let tip: Tip = if let Some(m) = last.filter(|m| m.label.starts_with("Avant") && m.age() < 30 && m.id != self.used) {
+            (icon::HEART, "Vie perdue".into(), "Revenir juste avant ?".into(), Some(("Revenir", Action::Moment(m.id))), BAD)
+        } else if let Some(m) = last.filter(|m| !v.resumed && v.session < 40 && m.id != self.used && m.age() > v.session + 5) {
+            (icon::CLOCK, "Déjà commencé".into(), format!("{}, {}", nice(&m.label), ago(m.age())), Some(("Reprendre", Action::Moment(m.id))), look.accent)
+        } else if let Some((f, _)) = part.filter(|_| self.low.is_some_and(|t| clock - t > 1.5)) {
+            // Un moment tout frais suffit : inutile d'insister.
+            if last.is_some_and(|m| m.age() < 45) { return }
+            (icon::WARNING, format!("{} : attention", f.label), "Garder un point de retour ici ?".into(), Some(("Garder", Action::Keep)), WARN)
+        } else if let Some(s) = score.filter(|s| best >= 100 && *s < best && *s * 10 >= best * 8) {
+            (icon::STAR, "Record tout proche".into(), format!("Plus que {} points", spaced(best - s)), None, look.accent)
+        } else {
+            return;
+        };
+        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::hover());
+        let b = Rect::from_min_size(q.min, vec2(q.width(), 56.0));
+        let (ico, text, under, button, ink) = tip;
+        let pulse = 0.5 + 0.5 * (clock * 3.0).sin() as f32;
+        let p = ui.painter().clone();
+        p.rect_filled(b, 16.0, mix(look.card, ink, 0.22));
+        p.rect_stroke(b, 16.0, Stroke::new(1.5, ink.gamma_multiply(0.45 + 0.4 * pulse)), StrokeKind::Inside);
+        p.text(pos2(b.left() + 24.0, b.center().y), Align2::CENTER_CENTER, ico, icons(23.0), ink);
+        let room = if button.is_some() { 104.0 } else { 10.0 };
+        fit(&p, pos2(b.left() + 44.0, b.center().y - 10.0), Align2::LEFT_CENTER, &text, bold(14.0), look.text, b.width() - 48.0 - room);
+        fit(&p, pos2(b.left() + 44.0, b.center().y + 10.0), Align2::LEFT_CENTER, &under, body(12.5), look.dim, b.width() - 48.0 - room);
+        if let Some((name, action)) = button {
+            let r = Rect::from_min_max(pos2(b.right() - 100.0, b.top() + 9.0), pos2(b.right() - 9.0, b.bottom() - 9.0));
+            let resp = ui.interact(r, ui.scope_id().with("suggestion"), Sense::click());
+            p.rect_filled(r, 12.0, if resp.is_pointer_button_down_on() { mix(ink, Color32::WHITE, 0.25) } else { ink });
+            fit(&p, r.center(), Align2::CENTER_CENTER, name, bold(13.5), look.over(ink), r.width() - 10.0);
+            if resp.clicked() {
+                if let Action::Moment(id) = action { self.used = id }
+                out.push(action);
+            }
+        }
     }
 
     /// Derniers moments, sur une ligne ; le dernier carré ouvre toute la liste.

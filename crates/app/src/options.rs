@@ -93,6 +93,7 @@ pub static OPTIONS: &[SettingDef] = &[
     yes("second.battle", "Pokémon", "Montrer les combats tout seul", "Pokémon : l'onglet Combat s'ouvre quand un combat commence.", true),
     yes("second.hints", "Pokémon", "Conseils de combat", "Pokémon : faiblesses de l'adversaire et efficacité des attaques.", true),
     yes("second.ambient", "Compagnon", "Ambiance du jeu", "Le fond prend les couleurs du jeu, et des barres suivent sa musique.", true),
+    yes("second.tips", "Compagnon", "Suggestions", "Propose la bonne action au bon moment : revenir avant une vie perdue, garder la partie quand l'énergie est basse, record tout proche.", true),
     yes("second.boosts", "Compagnon", "Interrupteurs « Illimité »", "Vies, énergie, temps… sous la main, quand un code connu correspond au jeu. Rien n'est actif sans votre accord.", true),
     yes("second.clock", "Compagnon", "Afficher l'heure", "", true),
     pct("second.width", "Compagnon", "Largeur à côté du jeu (%)", "", 30, 20, 50),
