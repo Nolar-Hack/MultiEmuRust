@@ -86,11 +86,14 @@ pub struct Scenery {
     pub width: usize,
     pub height: usize,
     /// Comme `Frame::pixels` ; transparent là où le décor n'est pas visible.
+    /// Alpha `BEHIND` : un plan lointain, qui ne vaut que tant que rien ne défile.
     pub pixels: Vec<[u8; 4]>,
     /// Point du décor montré en haut à gauche, et taille au bout de laquelle il se répète.
     pub scroll: [i32; 2],
     pub wrap: [i32; 2],
 }
+
+pub const BEHIND: u8 = 1;
 
 /// Défilement le plus répandu parmi les lignes : les autres sont des barres d'état ou des effets.
 pub fn main_scroll(lines: &[[i32; 2]]) -> [i32; 2] {

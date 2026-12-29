@@ -5,7 +5,7 @@
 //! le joueur a changé de lieu, déjà visité ou nouveau.
 
 use crate::{Guide, Map, Picture, Status};
-use emu_core::{Core, Frame, Scenery};
+use emu_core::{BEHIND, Core, Frame, Scenery};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -46,7 +46,7 @@ impl Zone {
         for y in (2..s.height as i32).step_by(5) {
             for x in (2..s.width as i32).step_by(5) {
                 let c = s.pixels[y as usize * s.width + x as usize];
-                if c[3] == 0 {
+                if c[3] <= BEHIND {
                     continue;
                 }
                 seen += 1;
@@ -78,8 +78,12 @@ impl Zone {
                 }
                 let p = self.pieces.entry(at).or_insert_with(|| vec![([0; 3], 0); (TILE * TILE) as usize]);
                 let p = &mut p[(wy.rem_euclid(TILE) * TILE + wx.rem_euclid(TILE)) as usize];
+                let far = c[3] == BEHIND;
                 let c = [c[0], c[1], c[2]];
-                if p.1 == 0 {
+                if far {
+                    // Sans confiance : montré faute de mieux, jamais comparé. Le noir pur veut dire inconnu.
+                    if p.1 == 0 { p.0 = c.map(|v| v.max(1)) }
+                } else if p.1 == 0 {
                     *p = (c, 1);
                 } else if p.0 == c {
                     p.1 = (p.1 + 1).min(8);
@@ -170,11 +174,12 @@ impl Automap {
 
     fn draw(&mut self) {
         let real = self.zones.get(self.now).is_some_and(|z| z.keys.len() > 1);
-        let pick = self.other.or(self.home.filter(|_| !real && self.still < WAIT));
+        let pick = self.other.or(self.home.filter(|h| !(real && *h == self.zones[self.now].id) && self.still < WAIT));
         let shown = pick.and_then(|id| self.zones.iter().position(|z| z.id == id)).unwrap_or(self.now);
         let Some(z) = self.zones.get(shown) else { return };
         let [x0, y0, x1, y1] = z.bounds();
         let step = 1 + (x1 - x0).max(y1 - y0) / 2048;
+        let fixed = z.keys.len() <= 1;
         if self.dirty && self.age > 7 && !z.pieces.is_empty() {
             let (w, h) = ((x1 - x0) / step, (y1 - y0) / step);
             let mut rgba = vec![0; (w * h * 4) as usize];
@@ -184,7 +189,7 @@ impl Automap {
                     for x in (0..TILE).filter(|x| (ox + x) % step == 0) {
                         let (c, n) = p[(y * TILE + x) as usize];
                         let (px, py) = ((ox + x) / step, (oy + y) / step);
-                        if n > 0 && px < w && py < h {
+                        if (n > 0 || fixed && c != [0; 3]) && px < w && py < h {
                             rgba[((py * w + px) * 4) as usize..][..4].copy_from_slice(&[c[0], c[1], c[2], 255]);
                         }
                     }
@@ -213,7 +218,7 @@ impl Guide for Automap {
         self.scroll = self.scene.scroll;
         self.pos = [self.pos[0] + d[0], self.pos[1] + d[1]];
         // Un écran vide ou presque n'apprend rien : fondu, chargement.
-        let lights: Vec<f32> = self.scene.pixels.iter().step_by(37).filter(|c| c[3] != 0).map(|c| light(c)).collect();
+        let lights: Vec<f32> = self.scene.pixels.iter().step_by(37).filter(|c| c[3] > BEHIND).map(|c| light(c)).collect();
         let mean = lights.iter().sum::<f32>() / lights.len().max(1) as f32;
         let spread = lights.iter().map(|l| (l - mean).powi(2)).sum::<f32>() / lights.len().max(1) as f32;
         if lights.len() < 60 || spread < 25.0 {
@@ -241,7 +246,7 @@ impl Guide for Automap {
         self.lost = 0;
         // Pendant un fondu, l'image ressemble mais ses couleurs sont fausses.
         let (mut diff, mut n) = (0.0, 0.0);
-        for (i, c) in self.scene.pixels.iter().enumerate().step_by(53).filter(|(_, c)| c[3] != 0) {
+        for (i, c) in self.scene.pixels.iter().enumerate().step_by(53).filter(|(_, c)| c[3] > BEHIND) {
             if let Some(k) = z.at(self.pos[0] + (i % self.scene.width) as i32, self.pos[1] + (i / self.scene.width) as i32) {
                 diff += (light(c) - light(&k)).abs();
                 n += 1.0;
@@ -262,7 +267,9 @@ impl Guide for Automap {
             z.keys.push((self.pos, self.scroll));
         }
         z.size = [self.scene.width as i32, self.scene.height as i32];
-        if z.keys.len() > 1 {
+        // Un logo qui glisse n'est pas un lieu : il faut de quoi remplir une bonne part de l'écran.
+        let wide = z.pieces.len() as i32 * TILE * TILE * 5 > z.size[0] * z.size[1] * 3;
+        if z.keys.len() > 1 && wide {
             if self.home != Some(z.id) {
                 (self.home, self.dirty) = (Some(z.id), true);
             }

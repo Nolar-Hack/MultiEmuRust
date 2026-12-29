@@ -143,7 +143,7 @@ static SHEETS: &[Sheet] = &[
     ] },
     Sheet { system: &["fds"], title: &["supermariobros2", "supermariobros2lostlevels"], items: &[], list: &[
         w(Life, LIVES, 0x75A, Num(1)).add(1).limit(99), w(Coin, "Pièces", 0x75E, Num(1)).limit(99),
-        w(Place, "Monde", 0x75F, Num(1)).add(1).limit(9), w(Time, "Temps", 0x7EE, Digits(3)),
+        w(Place, "Monde", 0x75F, Num(1)).add(1).limit(9), w(Time, "Temps", 0x7EC, Digits(3)),
     ] },
     Sheet { system: &["nes"], title: &["supermariobros3"], items: &[], list: &[
         w(Life, LIVES, 0x736, Num(1)).limit(99), w(Coin, "Pièces", 0x7DA2, Num(1)).limit(99), w(Place, "Monde", 0x727, Num(1)).add(1).limit(8),

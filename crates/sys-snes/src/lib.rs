@@ -13,7 +13,7 @@ use apu::Smooth;
 use bus::Hw;
 use cart::Cart;
 use cpu_65816::Cpu;
-use emu_core::{Button, Core, Frame, Input, Kind, Media, Persist, Region, Scenery, SettingDef, Settings, StateIo, System, SystemInfo};
+use emu_core::{BEHIND, Button, Core, Frame, Input, Kind, Media, Persist, Region, Scenery, SettingDef, Settings, StateIo, System, SystemInfo};
 use pad::Device;
 use ppu::{HIDDEN, View};
 
@@ -333,6 +333,7 @@ impl Core for Snes {
         }
         // Zelda et d'autres répartissent le décor sur deux plans qui bougent ensemble.
         let together = self.layer.is_none() && i < 2 && self.travel[i] > 24.0 && self.apart < self.travel[i] * 0.05;
+        let still = self.layer.is_none() && i < 2 && self.travel[i] <= 24.0;
         (out.width, out.height, out.wrap) = (w, h, p.wrap(i));
         out.scroll = [main[0] + side as i32, main[1] + top as i32];
         for (y, line) in lines.iter().enumerate() {
@@ -341,7 +342,14 @@ impl Core for Snes {
             out.pixels.extend(row(i).iter().zip(row(other)).map(|(c, o)| {
                 let behind = *c == HIDDEN || *o != HIDDEN && other == 0 && c >> 15 <= o >> 15;
                 let c = if together && behind { *o } else { *c };
-                if *line == main && c != HIDDEN { full[c as usize & 0x7FFF] } else { [0; 4] }
+                if *line == main && c != HIDDEN {
+                    full[c as usize & 0x7FFF]
+                } else if still && *o != HIDDEN {
+                    let [r, g, b, _] = full[*o as usize & 0x7FFF];
+                    [r, g, b, BEHIND]
+                } else {
+                    [0; 4]
+                }
             }));
         }
         true

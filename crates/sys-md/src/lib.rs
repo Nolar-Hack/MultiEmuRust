@@ -10,7 +10,7 @@ mod vdp;
 use cart::Cart;
 use cpu_m68000::M68000;
 use cpu_z80::Z80;
-use emu_core::{Button, Core, Frame, Input, Kind, Media, Persist, Region as Memory, Scenery, SettingDef, Settings, StateIo, System, SystemInfo, persist};
+use emu_core::{BEHIND, Button, Core, Frame, Input, Kind, Media, Persist, Region as Memory, Scenery, SettingDef, Settings, StateIo, System, SystemInfo, persist};
 use pad::{Port, Tap, TapKind};
 use snd_sn76489::{Sn76489, level};
 use snd_ym2612::Ym2612;
@@ -736,6 +736,7 @@ impl Core for Md {
         let lines = &v.scrolls[i][..height];
         let main = emu_core::main_scroll(lines);
         let together = self.layer.is_none() && self.travel[0] > 24.0 && self.apart < self.travel[0] * 0.05;
+        let still = self.layer.is_none() && self.travel[i] <= 24.0;
         (out.width, out.height, out.wrap, out.scroll) = (width, height, v.wrap(), main);
         out.pixels.clear();
         for (y, line) in lines.iter().enumerate() {
@@ -744,7 +745,15 @@ impl Core for Md {
                 let hidden = |c: u8| c == vdp::HIDDEN;
                 let behind = hidden(*c) || !hidden(*other) && i == 0 && c & vdp::PRIORITY < other & vdp::PRIORITY;
                 let c = if together && behind { *other } else { *c };
-                if *line == main && !hidden(c) { self.colors[(1 << 9 | v.cram[c as usize & 63]) as usize] } else { [0; 4] }
+                let color = |c: u8| self.colors[(1 << 9 | v.cram[c as usize & 63]) as usize];
+                if *line == main && !hidden(c) {
+                    color(c)
+                } else if still && !hidden(*other) {
+                    let [r, g, b, _] = color(*other);
+                    [r, g, b, BEHIND]
+                } else {
+                    [0; 4]
+                }
             }));
         }
         true
