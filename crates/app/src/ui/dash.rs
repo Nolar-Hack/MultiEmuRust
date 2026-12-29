@@ -508,10 +508,10 @@ impl Dash {
             };
             head(ui, "Style tout prêt");
             let w = (ui.available_width() - 8.0) / 2.0;
-            let style = presets::style_now(v.now).map(|s| s.0);
+            let style = presets::style_now(v.now).map(|s| s.1);
             for pair in presets::STYLES.chunks(2) {
                 let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
-                for (i, (name, _, keys)) in pair.iter().enumerate() {
+                for (i, (_, name, _, keys)) in pair.iter().enumerate() {
                     let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 46.0));
                     if tile(ui, b, &look, Tile { icon: icon::WAND, text: name, on: style == Some(*name), enabled: true, hold: false }).clicked() {
                         out.extend(keys.iter().map(|(k, x)| Action::Tune(k, presets::style_value(x))));

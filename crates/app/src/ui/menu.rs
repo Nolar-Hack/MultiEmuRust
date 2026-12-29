@@ -3,7 +3,7 @@
 //! construites à partir des définitions : un nouveau réglage dans un cœur
 //! apparaît ici sans rien ajouter.
 
-use super::{Action, BAD, BrowseFor, Images, Look, TextFor, WARN, ago, body, bold, icon, icons, label, mix, picture_rounded, plan::{self, Section}, presets, slid, title};
+use super::{Action, BAD, BrowseFor, Images, Look, TextFor, WARN, ago, body, bold, icon, icons, label, mix, picture_rounded, plan::{self, Section}, presets, slid, span, title};
 use crate::cheats::{self, Cheats};
 use crate::config::{Config, SHADER_PARAM, Scope};
 use crate::game::Slot;
@@ -106,6 +106,8 @@ pub struct View<'a> {
     /// Un chargement peut être annulé ; une sauvegarde, dans tel emplacement.
     pub undo: (bool, Option<u32>),
     pub backup: Option<&'a Slot>,
+    /// Temps passé sur ce jeu, en secondes.
+    pub played: Option<u64>,
     pub launch: &'a crate::launch::Launch,
     pub fast: bool,
 }
@@ -498,7 +500,7 @@ impl Menu {
             Page::States => self.states(r, v, images, out),
             Page::Image => {
                 self.scope_row(r, v);
-                if r.button(icon::WAND, "Style tout prêt", "", presets::style_now(v.now).map_or("À ma façon", |s| s.0), true).ok {
+                if r.button(icon::WAND, "Style tout prêt", "", presets::style_now(v.now).map_or("À ma façon", |s| s.1), true).ok {
                     return self.open(Sub::Styles, 0);
                 }
                 self.front(r, v, out);
@@ -888,7 +890,7 @@ impl Menu {
                 self.go(Page::States);
                 return;
             }
-            r.title("Partie");
+            r.title(&format!("Partie{}", v.played.filter(|s| *s >= 60).map_or(String::new(), |s| format!(" · {} de jeu", span(s)))));
             let h = r.button(icon::FAST, "Avance rapide", "", "", true);
             if let Some(b) = h.rect {
                 r.switch(b, v.fast, egui::Id::unique("avance"));
@@ -1256,8 +1258,8 @@ impl Menu {
 
     fn styles(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
         self.scope_row(r, v);
-        let now = presets::style_now(v.now).map(|s| s.0);
-        for (name, under, list) in presets::STYLES {
+        let now = presets::style_now(v.now).map(|s| s.1);
+        for (_, name, under, list) in presets::STYLES {
             let need = list.iter().find(|x| x.0 == "shader.preset").map(|x| x.1);
             let have = need.is_none_or(|p| self.presets.all.iter().any(|a| a == p));
             let h = r.button("", name, under, "", have);

@@ -36,6 +36,8 @@ const HELP: &str = r#"multirust [options] [JEU]
   --set "CLÉ=V;CLÉ=V"  la même chose, plusieurs réglages en un seul champ
   --cheat "CODE;CODE"  codes de triche pour cette partie : Game Genie, Action Replay,
                        GameShark, ou adresse:valeur
+  --style NOM          image toute prête : net, grand, pixels, tele, antenne, arcade,
+                       poche, dessin
   --patch FICHIER      applique une traduction ou une modification IPS, UPS ou BPS
   --data-dir DOSSIER   dossier des réglages et sauvegardes
   --list-systems       consoles et extensions prises en charge

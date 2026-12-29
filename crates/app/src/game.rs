@@ -141,6 +141,9 @@ pub struct Game {
     pub patched: Option<String>,
     /// Vibrations demandées : par la cartouche, par un coup reçu.
     pub shake: [bool; 2],
+    /// Temps passé sur ce jeu, en secondes, et le fichier qui le retient.
+    pub played: f64,
+    played_path: PathBuf,
     /// Partie telle qu'elle était avant le dernier chargement d'état.
     before_load: Option<Vec<u8>>,
     /// Emplacement écrasé en dernier, avec son contenu et sa vignette.
@@ -209,7 +212,10 @@ impl Game {
         if s.bool("map.keep") && let Some(d) = std::fs::read(&map_path).ok().and_then(|d| unpack(&d)) {
             guide.load(&d);
         }
+        let played_path = dirs.sub("temps").join(id).join(format!("{name}.txt"));
+        let played = std::fs::read_to_string(&played_path).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0) as f64;
         let mut game = Self {
+            played, played_path,
             shake: [false; 2], before_load: None, before_save: None, backup: None, guess: s.bool("map.guess"), cheats, patched, title, guide, map_path, slots: vec![],
             system, core, frame: Frame::default(), raw: Frame::default(), ahead: Frame::default(),
             picture: Picture::new(&s), slot: 0, save_path, save_dirty: false,
@@ -355,6 +361,13 @@ impl Game {
         let _ = std::fs::remove_file(path.with_extension("png"));
         self.slots[slot as usize] = None;
         Ok(())
+    }
+
+    /// Retient le temps de jeu.
+    pub fn keep_time(&self) {
+        if let Err(e) = write_atomic(&self.played_path, format!("{}\n", self.played as u64).as_bytes()) {
+            crate::log(&format!("temps de jeu : {e}"));
+        }
     }
 
     /// Garde la carte assemblée. L'écriture se fait à part : elle peut prendre un instant.
@@ -511,6 +524,12 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         g.load_state(BACKUP).unwrap();
+        // Le temps de jeu se retrouve à la réouverture.
+        g.played += 125.0;
+        g.keep_time();
+        let dirs = Dirs { root: root.clone() };
+        let again = Game::open(&Launch { rom: Some(root.join("petit.gb")), ..Default::default() }, &dirs, &mut Config::load(&dirs).unwrap()).unwrap();
+        assert_eq!(again.played, 125.0);
         drop(g);
         std::thread::sleep(std::time::Duration::from_millis(100));
         std::fs::remove_dir_all(root).unwrap();

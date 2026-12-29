@@ -34,6 +34,14 @@ impl Launch {
             // Plusieurs réglages d'un coup, pour les frontends limités à un seul champ.
             "set" => self.set.extend(value.split(';').map(str::trim).filter(|t| !t.is_empty()).map(String::from)),
             "cheat" => self.cheats.extend(value.split(';').map(str::trim).filter(|t| !t.is_empty()).map(String::from)),
+            "style" => {
+                let v = value.trim().to_lowercase();
+                let Some(s) = crate::ui::presets::STYLES.iter().find(|s| s.0 == v || s.1.to_lowercase() == v) else {
+                    return Err(format!("style inconnu : {value}. Styles : {}", crate::ui::presets::STYLES.iter().map(|s| s.0).collect::<Vec<_>>().join(", ")));
+                };
+                // Placés d'abord : un réglage donné à part l'emporte, où qu'il soit.
+                self.set.splice(..0, s.3.iter().map(|(k, x)| format!("{k}={x}")));
+            }
             "patch" => self.patch = Some(value.into()).filter(|_| !value.is_empty()),
             "fullscreen" => self.set.push(format!("video.fullscreen={value}")),
             n if n.contains('.') => self.set.push(format!("{n}={value}")),
@@ -79,6 +87,10 @@ mod tests {
             assert!(l.set(n, v).unwrap());
         }
         assert_eq!(l.set, ["gb.palette=grey", "audio.volume=50", "video.scale=integer", "video.fullscreen=true"]);
+        assert!(l.set("style", "tele").unwrap() && l.set("style", "rien").is_err());
+        assert_eq!(l.set.last().unwrap(), "video.fullscreen=true");
+        l.set.truncate(0);
+        l.set("set", "gb.palette=grey;audio.volume=50;video.scale=integer;video.fullscreen=true").unwrap();
         assert!(!l.set("inconnu", "1").unwrap() && l.set("state", "12").is_err());
         l.rom = Some("C:/Mes jeux/a.gb".into());
         assert_eq!(l.command(), "multirust --state 3 --gb.palette=grey --audio.volume=50 --video.scale=integer --video.fullscreen=true \"C:/Mes jeux/a.gb\"");

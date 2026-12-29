@@ -204,6 +204,7 @@ impl App {
 
     fn close_game(&mut self) {
         if let Some(mut g) = self.game.take() {
+            g.keep_time();
             if self.settings.bool("map.keep") {
                 g.keep_map(true);
             }
@@ -810,12 +811,18 @@ impl App {
             self.backup_at = g.tick;
             g.keep_backup();
         }
+        if fresh {
+            g.played += dt;
+        }
         if self.last_flush.elapsed() > Duration::from_secs(3) {
             self.last_flush = Instant::now();
             let r = g.flush_save();
-            if self.last_map.elapsed() > Duration::from_secs(60) && self.settings.bool("map.keep") {
+            if self.last_map.elapsed() > Duration::from_secs(60) {
                 self.last_map = Instant::now();
-                g.keep_map(false);
+                g.keep_time();
+                if self.settings.bool("map.keep") {
+                    g.keep_map(false);
+                }
             }
             self.check(r);
         }
@@ -1120,7 +1127,7 @@ impl App {
                 actions.extend(menu.show(ui, &menu::View {
                     cfg: &self.cfg, now: s, look, game: g, core_defs: game.map_or(&[], |g| g.system.info.settings),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
-                    shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), undo: game.map_or((false, None), |g| g.can_undo()), backup: game.and_then(|g| g.backup.as_ref()), launch: &self.launch, fast: self.fast,
+                    shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), undo: game.map_or((false, None), |g| g.can_undo()), backup: game.and_then(|g| g.backup.as_ref()), launch: &self.launch, fast: self.fast,
                 }, &mut images, slide));
             }
             if let Some((text, since, error)) = &self.message {
@@ -1426,6 +1433,7 @@ impl ApplicationHandler for App {
     /// ensuite arrêter le programme sans prévenir : tout doit être enregistré ici.
     fn suspended(&mut self, events: &ActiveEventLoop) {
         if let Some(g) = &mut self.game {
+            g.keep_time();
             let mut r = g.flush_save();
             if self.settings.bool("emu.auto_state") {
                 r = r.and(g.save_state("auto"));

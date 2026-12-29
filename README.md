@@ -48,6 +48,7 @@ Du moins au plus prioritaire : tous les jeux, console, jeu, profil, options de l
 | `--state 0` à `9`, ou `auto` | reprend un état dès le lancement |
 | `--clé=valeur` | change un réglage pour cette partie |
 | `--cheat "CODE;CODE"` | codes de triche pour cette partie |
+| `--style NOM` | image toute prête : `net`, `grand`, `pixels`, `tele`, `antenne`, `arcade`, `poche`, `dessin` |
 | `--patch FICHIER` | applique une traduction ou une modification IPS, UPS ou BPS |
 | `--set "clé=valeur;clé=valeur"` | plusieurs réglages en un seul champ |
 

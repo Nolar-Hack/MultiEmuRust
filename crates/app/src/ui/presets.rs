@@ -28,18 +28,18 @@ pub const PICKS: &[(&str, &str, &str)] = &[
     ("bezel/koko-aio/Presets-4.1/monitor-Commodore_1084S.slangp", "Moniteur Commodore", "Tout l'écran : le vrai moniteur 1084S"),
 ];
 
-/// Tout le réglage de l'image d'un coup : nom, description, clés et valeurs.
+/// Tout le réglage de l'image d'un coup : nom pour `--style`, nom affiché, description, clés et valeurs.
 /// Une valeur `true` ou `false` est un interrupteur.
-pub type Style = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
+pub type Style = (&'static str, &'static str, &'static str, &'static [(&'static str, &'static str)]);
 pub const STYLES: &[Style] = &[
-    ("Net et propre", "Pixels nets, bordure de la console", &[("shader.enabled", "false"), ("video.scale", "fit"), ("video.aspect", "console"), ("video.filter", "sharp"), ("bezel.mode", "auto"), ("bezel.style", "console")]),
-    ("Grand écran", "Image la plus grande, sans bordure, ambiance sur les côtés", &[("shader.enabled", "false"), ("video.scale", "fit"), ("video.aspect", "console"), ("video.filter", "sharp"), ("bezel.mode", "none"), ("video.surround", "blur")]),
-    ("Pixels parfaits", "Chaque pixel a exactement la même taille", &[("shader.enabled", "false"), ("video.scale", "integer"), ("video.aspect", "pixel"), ("video.filter", "nearest"), ("bezel.mode", "none")]),
-    ("Télévision du salon", "Tube cathodique dans un meuble en bois", &[("shader.preset", "crt/crt-guest-advanced-fast.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "fit"), ("video.aspect", "console"), ("bezel.mode", "builtin"), ("bezel.style", "wood")]),
-    ("Vieille télé par l'antenne", "Couleurs qui bavent et lignes, comme à l'époque", &[("shader.preset", "ntsc/ntsc-256px-composite.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "fit"), ("video.aspect", "console"), ("bezel.mode", "builtin"), ("bezel.style", "dark")]),
-    ("Borne d'arcade", "Écran courbe et masque marqué, cadre noir", &[("shader.preset", "crt/crt-lottes-fast.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "fit"), ("video.aspect", "console"), ("bezel.mode", "builtin"), ("bezel.style", "dark")]),
-    ("Console de poche", "Grille d'écran à cristaux liquides, coque de la console", &[("shader.preset", "handheld/lcd-grid-v2.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "integer"), ("video.aspect", "console"), ("bezel.mode", "builtin"), ("bezel.style", "console")]),
-    ("Dessin animé", "Contours redessinés, sans pixels visibles", &[("shader.preset", "edge-smoothing/xbrz/xbrz-freescale.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "fit"), ("video.aspect", "console"), ("bezel.mode", "none"), ("video.surround", "blur")]),
+    ("net", "Net et propre", "Pixels nets, bordure de la console", &[("shader.enabled", "false"), ("video.scale", "fit"), ("video.aspect", "console"), ("video.filter", "sharp"), ("bezel.mode", "auto"), ("bezel.style", "console")]),
+    ("grand", "Grand écran", "Image la plus grande, sans bordure, ambiance sur les côtés", &[("shader.enabled", "false"), ("video.scale", "fit"), ("video.aspect", "console"), ("video.filter", "sharp"), ("bezel.mode", "none"), ("video.surround", "blur")]),
+    ("pixels", "Pixels parfaits", "Chaque pixel a exactement la même taille", &[("shader.enabled", "false"), ("video.scale", "integer"), ("video.aspect", "pixel"), ("video.filter", "nearest"), ("bezel.mode", "none")]),
+    ("tele", "Télévision du salon", "Tube cathodique dans un meuble en bois", &[("shader.preset", "crt/crt-guest-advanced-fast.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "fit"), ("video.aspect", "console"), ("bezel.mode", "builtin"), ("bezel.style", "wood")]),
+    ("antenne", "Vieille télé par l'antenne", "Couleurs qui bavent et lignes, comme à l'époque", &[("shader.preset", "ntsc/ntsc-256px-composite.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "fit"), ("video.aspect", "console"), ("bezel.mode", "builtin"), ("bezel.style", "dark")]),
+    ("arcade", "Borne d'arcade", "Écran courbe et masque marqué, cadre noir", &[("shader.preset", "crt/crt-lottes-fast.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "fit"), ("video.aspect", "console"), ("bezel.mode", "builtin"), ("bezel.style", "dark")]),
+    ("poche", "Console de poche", "Grille d'écran à cristaux liquides, coque de la console", &[("shader.preset", "handheld/lcd-grid-v2.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "integer"), ("video.aspect", "console"), ("bezel.mode", "builtin"), ("bezel.style", "console")]),
+    ("dessin", "Dessin animé", "Contours redessinés, sans pixels visibles", &[("shader.preset", "edge-smoothing/xbrz/xbrz-freescale.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "fit"), ("video.aspect", "console"), ("bezel.mode", "none"), ("video.surround", "blur")]),
 ];
 
 pub fn style_value(v: &str) -> emu_core::Value {
@@ -48,7 +48,7 @@ pub fn style_value(v: &str) -> emu_core::Value {
 
 /// Le style en cours, s'il n'a pas été retouché.
 pub fn style_now(s: &emu_core::Settings) -> Option<&'static Style> {
-    STYLES.iter().find(|x| x.2.iter().all(|(k, v)| {
+    STYLES.iter().find(|x| x.3.iter().all(|(k, v)| {
         // Sans fichier choisi, le shader est éteint de fait.
         (*k, *v) == ("shader.enabled", "false") && s.text("shader.preset").is_empty() || s.0.get(*k) == Some(&style_value(v))
     }))

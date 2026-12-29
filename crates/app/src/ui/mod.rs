@@ -470,6 +470,12 @@ pub fn picture_rounded(p: &egui::Painter, t: &egui::TextureHandle, r: Rect, uv: 
 }
 
 /// Il y a combien de temps, en mots.
+/// Une durée en clair : « 3 h 05 », « 12 min ».
+pub fn span(seconds: u64) -> String {
+    let m = seconds / 60;
+    if m < 60 { format!("{m} min") } else { format!("{} h {:02}", m / 60, m % 60) }
+}
+
 pub fn ago(seconds: u64) -> String {
     match seconds {
         0..60 => "à l'instant".into(),
