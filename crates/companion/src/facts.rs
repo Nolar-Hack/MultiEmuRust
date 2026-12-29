@@ -34,6 +34,8 @@ enum As {
     Tens(u32),
     /// Un chiffre par octet, le plus fort d'abord.
     Digits(u32),
+    /// Décimal codé, octet fort d'abord.
+    Pairs(u32),
     /// Fractions : tant d'unités par cœur.
     Part(u32),
     /// Nom choisi dans une liste.
@@ -124,6 +126,7 @@ static ARSENALS: &[Arsenal] = &[
 struct Fetch { want: u8, held: u8, rest: u8, button: Button, left: u16, done: bool }
 
 static SHEETS: &[Sheet] = &[
+    Sheet { system: &["gb", "gbc"], title: &["wariolandii"], items: &[], list: &[w(Coin, "Pièces", 0xD50E, Pairs(2)).limit(999)] },
     Sheet { system: &["nes"], title: &["supermariobros"], items: &[], list: &[
         w(Life, LIVES, 0x75A, Num(1)).add(1).limit(99), w(Coin, "Pièces", 0x75E, Num(1)).limit(99),
         w(Place, "Monde", 0x75F, Num(1)).add(1).limit(8), w(Time, "Temps", 0x7F8, Digits(3)),
@@ -235,6 +238,7 @@ fn number(core: &dyn Core, at: u32, how: As) -> Option<u32> {
             let v = get(n)?;
             (0..n * 2).rev().try_fold(0, |x, i| Some(v >> (4 * i) & 15).filter(|d| *d < 10).map(|d| x * 10 + d))?
         }
+        Pairs(n) => (0..n).try_fold(0, |x, i| byte(core, at + i).filter(|b| b & 15 < 10 && b >> 4 < 10).map(|b| x * 100 + (b >> 4) as u32 * 10 + (b & 15) as u32))?,
         Tens(n) => number(core, at, Bcd(n))? / 10,
         Digits(n) => (0..n).try_fold(0, |x, i| byte(core, at + i).filter(|d| *d < 10).map(|d| x * 10 + d as u32))?,
     })

@@ -85,7 +85,11 @@ impl Moments {
         }
         let Some(take) = self.choose(tick, second, status) else { return };
         // Un écran uni ne dirait rien : on attend le suivant.
-        let dull = |p: &[[u8; 4]]| p.iter().all(|c| *c == p[0]);
+        let dull = |p: &[[u8; 4]]| {
+            let mut n = std::collections::HashMap::new();
+            p.iter().step_by(7).for_each(|c| *n.entry(*c).or_insert(0usize) += 1);
+            n.values().max().is_none_or(|m| m * 100 >= p.len().div_ceil(7) * 93)
+        };
         let (label, (d, picture)) = match take {
             Take::Now(_) if frame.pixels.is_empty() || dull(&frame.pixels) => return,
             Take::Now(l) => (l, (state(), shot(frame))),

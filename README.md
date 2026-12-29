@@ -28,6 +28,7 @@ La carte garde les lieux visités et accepte des repères (trésor, porte fermé
   (un ou plusieurs boutons, gardés enfoncés ou en rafale), pour tous les jeux.
 - **Inventaire** : objets, objets clés, capsules et leur attaque, badges, équipement, réserves ; toucher un objet Pokémon donne sa description, un bouton montre ce qui reste à trouver.
 - **Page Jeu** : carte, derniers moments, valeurs qui s'allument quand elles changent, bouton ∞ sur celles qu'un code connu peut rendre illimitées, couleurs et son du jeu en fond.
+- **Suggestions** : la bonne action au bon moment, d'un doigt : revenir juste avant une vie perdue, garder la partie quand l'énergie est basse, record tout proche.
 - **Ma partie** : noté tout seul dans tous les jeux : temps, lieux vus, et selon le jeu vies perdues et meilleur score.
 - **Moments** : dans tous les jeux, points de retour en images gardés tout seuls (nouveau lieu, toutes les deux minutes, avant une vie perdue) ; un doigt y ramène.
 - **Style de carte** : lumineux, parchemin ou simple ; les endroits découverts s'allument.

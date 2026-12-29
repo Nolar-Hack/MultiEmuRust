@@ -858,9 +858,9 @@ impl Dash {
                 let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 62.0));
                 let lit = glow(self, f);
                 ui.painter().rect_filled(b, 14.0, mix(look.card, lit.1, lit.0 * 0.45));
-                let more = if endless(ui, b, v, look, f.label, out) { 36.0 } else { 0.0 };
+                let more = if endless(ui, b, v, look, f.label, out) { 31.0 } else { 0.0 };
                 let p = ui.painter();
-                let left = if more > 0.0 { 40.0 } else { 48.0 };
+                let left = if more > 0.0 { 37.0 } else { 48.0 };
                 p.text(pos2(b.left() + left * 0.52, b.center().y), Align2::CENTER_CENTER, fact_icon(f.icon), icons(25.0 + lit.0 * 6.0), mix(look.accent, lit.1, lit.0));
                 fit(p, pos2(b.left() + left, b.center().y - 10.0), Align2::LEFT_CENTER, f.label, body(12.5), look.dim, w - left - 6.0 - more);
                 fit(p, pos2(b.left() + left, b.center().y + 10.0), Align2::LEFT_CENTER, &grouped(&f.value), bold(17.0), look.text, w - left - 6.0 - more);
@@ -2018,12 +2018,12 @@ fn grouped(t: &str) -> String {
 /// Bouton « illimité » au bout d'une valeur. Faux si aucun code ne la concerne.
 fn endless(ui: &mut Ui, r: Rect, v: &View, look: &Look, name: &str, out: &mut Vec<Action>) -> bool {
     let Some((c, b)) = v.cheats.filter(|_| v.now.bool("second.boosts")).and_then(|c| Some((c, c.boosts.iter().find(|b| b.name == name)?))) else { return false };
-    let at = pos2(r.right() - 24.0, r.center().y);
+    let at = pos2(r.right() - 20.0, r.center().y);
     let resp = ui.interact(Rect::from_center_size(at, vec2(46.0, r.height())), ui.scope_id().with(("sans fin", name)), Sense::click());
     let on = ui.ctx().animate_bool_with_time(resp.id, c.boosted(b), 0.15);
     let p = ui.painter();
-    p.circle_filled(at, if resp.is_pointer_button_down_on() { 18.0 } else { 16.0 }, mix(look.raised, look.accent, on));
-    p.text(at, Align2::CENTER_CENTER, icon::INFINITE, icons(19.0), mix(look.dim, look.over(look.accent), on));
+    p.circle_filled(at, if resp.is_pointer_button_down_on() { 16.5 } else { 14.5 }, mix(look.raised, look.accent, on));
+    p.text(at, Align2::CENTER_CENTER, icon::INFINITE, icons(18.0), mix(look.dim, look.over(look.accent), on));
     if resp.clicked() {
         out.push(Action::Cheat(crate::cheats::Do::Known(b.at.0, b.at.1)));
     }
