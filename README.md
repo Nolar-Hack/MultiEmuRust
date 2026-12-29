@@ -22,6 +22,7 @@ en jouant, actions rapides, réglages d'image. Pour des centaines de jeux il lit
 l'énergie, l'argent ou les munitions ; Zelda, Metroid et d'autres grands classiques ont leur propre
 fiche. Les Pokémon de Game Boy, Game Boy Color et
 Game Boy Advance ont en plus leur carte complète, l'équipe, le sac et les commandes de combat.
+Les valeurs affichées ont été comparées à l'image dans les jeux de la collection de test ; il peut en rester de fausses.
 La carte garde les lieux visités et accepte des repères (trésor, porte fermée, danger…).
 
 - **Jeu** : petite carte centrée sur le héros, relevés, objets et touches à composer soi-même
