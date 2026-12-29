@@ -11,7 +11,7 @@ pub mod wgsl;
 use crate::error::{SemanticsErrorKind, ShaderReflectError};
 use std::fmt::Debug;
 
-use crate::front::spirv_passes::{lower_samplers, split_io_arrays};
+use crate::front::spirv_passes::{lower_samplers, pack_varyings, split_io_arrays};
 use crate::front::{SpirvCompilation, WgslCompilation};
 use crate::reflect::helper::{SemanticErrorBlame, TextureData, UboData};
 use crate::reflect::semantics::{
@@ -164,6 +164,7 @@ impl TryFrom<&SpirvCompilation> for NagaReflect {
         // Split any array-typed varyings into per-location scalar/vector pairs.
         split_io_arrays::SplitArrayIo::new(&mut vertex, StorageClass::Output).do_pass();
         split_io_arrays::SplitArrayIo::new(&mut fragment, StorageClass::Input).do_pass();
+        pack_varyings::pack_varyings(&mut vertex, &mut fragment);
 
         let vertex = vertex.module().assemble();
         let fragment = fragment.module().assemble();

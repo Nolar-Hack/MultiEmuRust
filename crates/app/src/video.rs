@@ -47,7 +47,11 @@ impl Gpu {
             let (device, queue) = adapter
                 .request_device(&wgpu::DeviceDescriptor {
                     required_features: adapter.features() & wanted,
-                    required_limits: adapter.limits(),
+                    required_limits: match std::env::var_os("MULTIRUST_MOBILE") {
+                        // Comme l'Adreno de la Pocket DS.
+                        Some(_) => wgpu::Limits { max_inter_stage_shader_variables: 27, ..adapter.limits() },
+                        None => adapter.limits(),
+                    },
                     ..Default::default()
                 })
                 .await

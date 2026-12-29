@@ -4,6 +4,8 @@
 //! - une matrice passée du sommet au fragment devient autant de vecteurs ;
 //! - un entier passé de même doit être `flat` ;
 //! - `modf` donne un type que naga perd en route : on le récrit avec `trunc` ;
+//! - un petit tableau de couleurs rempli puis lu par indice devient une suite de choix : l'Adreno
+//!   se bloque ou rend du noir quand une fonction en contient une vingtaine ;
 //! - `isinf` et `isnan` n'existent pas en WGSL : on lit les bits.
 
 /// Fonctions récrites : le nom, puis sa version pour chaque type.
@@ -74,11 +76,105 @@ fn fields(source: &str, name: &str) -> Option<Vec<(String, String)>> {
     Some(out)
 }
 
+/// Un tableau local : ce qu'il occupe dans le texte, son nom, ses lignes de noms de variables.
+struct Table { from: usize, to: usize, name: String, rows: Vec<Vec<String>>, flat: bool }
+
+/// Lit `vec3 nom[2][4] = { {a, b, c, d}, {…} };` ou `vec3 nom[3] = vec3[](a, b, c);` à cet endroit.
+fn table(source: &str, from: usize) -> Option<Table> {
+    let text = &source[from..];
+    let kind = ["vec2", "vec3", "vec4"].into_iter().find(|k| find_word(text, k) == Some(0))?;
+    let rest = text[4..].trim_start();
+    let name: String = rest.chars().take_while(|c| is_word(*c)).collect();
+    let (sizes, value) = rest[name.len()..].split_once('=')?;
+    let sizes: Vec<usize> = sizes.trim().strip_prefix('[')?.strip_suffix(']')?.split("][").map(|n| n.trim().parse().ok()).collect::<Option<_>>()?;
+    let (value, _) = value.split_once(';')?;
+    let to = from + (value.as_ptr() as usize - text.as_ptr() as usize) + value.len() + 1;
+    let value: String = value.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join(" ");
+    let value = value.trim();
+    let list = |t: &str| t.split(',').map(|e| e.trim().to_string()).collect::<Vec<_>>();
+    let inner = match value.strip_prefix(kind) {
+        Some(v) => v.trim_start().strip_prefix("[]")?.trim_start().strip_prefix('(')?.strip_suffix(')')?,
+        None => value.strip_prefix('{')?.strip_suffix('}')?,
+    };
+    let rows: Vec<Vec<String>> = match sizes[..] {
+        [_] => vec![list(inner)],
+        [_, _] => inner.split('}').filter_map(|r| r.split_once('{')).map(|r| list(r.1)).collect(),
+        _ => return None,
+    };
+    let (h, w) = (if sizes.len() == 2 { sizes[0] } else { 1 }, *sizes.last()?);
+    let plain = |e: &String| e.chars().next().is_some_and(|c| c.is_alphabetic()) && e.chars().all(is_word);
+    (rows.len() == h && h * w <= 128 && rows.iter().all(|r| r.len() == w && r.iter().all(plain)))
+        .then_some(Table { from, to, name, rows, flat: sizes.len() == 1 })
+}
+
+/// `i <= 0 ? a : i == 1 ? b : c`
+fn pick(index: &str, list: &[String]) -> String {
+    let last = list.len() - 1;
+    let mut out = String::from("(");
+    for (n, e) in list.iter().enumerate() {
+        out += &match n {
+            _ if n == last => e.clone(),
+            0 => format!("{index} <= 0 ? {e} : "),
+            _ => format!("{index} == {n} ? {e} : "),
+        };
+    }
+    out + ")"
+}
+
+/// Remplace la première lecture du tableau. `None` si elle ne suit pas la forme attendue.
+fn read_table(scope: &str, t: &Table) -> Option<Option<String>> {
+    let Some(at) = find_word(scope, &t.name) else { return Some(None) };
+    let mut rest = scope[at + t.name.len()..].trim_start();
+    let mut index = || {
+        let (i, after) = rest.strip_prefix('[')?.split_once(']')?;
+        rest = after;
+        i.trim().chars().all(is_word).then(|| i.trim().to_string())
+    };
+    let row = if t.flat { "0".into() } else { index()? };
+    let col = index()?;
+    let rows: Vec<String> = t.rows.iter().map(|r| pick(&col, r)).collect();
+    Some(Some(format!("{}{}{rest}", &scope[..at], pick(&row, &rows))))
+}
+
+fn without_tables(source: &str) -> String {
+    let mut out = source.to_string();
+    let mut from = 0;
+    while let Some(at) = out[from..].match_indices("vec").map(|m| from + m.0).find(|i| table(&out, *i).is_some()) {
+        from = at + 3;
+        let Some(t) = table(&out, at) else { continue };
+        // La portée : jusqu'à l'accolade qui ferme le bloc. Hors d'une fonction, on ne touche à rien.
+        let mut depth = 0;
+        let Some(end) = out[t.to..].char_indices().find(|(_, c)| {
+            depth += match c { '{' => 1, '}' => -1, _ => 0 };
+            depth < 0
+        }) else { continue };
+        let end = t.to + end.0;
+        let mut scope = out[t.to..end].to_string();
+        let done = loop {
+            match read_table(&scope, &t) {
+                Some(Some(s)) => scope = s,
+                Some(None) => break true,
+                None => break false,
+            }
+        };
+        if done {
+            // Les lignes gardent leur nombre, pour les messages d'erreur.
+            let lines = "\n".repeat(out[t.from..t.to].matches('\n').count());
+            let before = &out[..t.from];
+            let before = before.trim_end().strip_suffix("const").unwrap_or(before);
+            from = before.len();
+            out = format!("{before}{lines}{scope}{}", &out[end..]);
+        }
+    }
+    out
+}
+
 fn whole(kind: &str) -> bool {
     kind.starts_with('i') || kind.starts_with('u')
 }
 
 pub fn adapt(source: &str, vertex: bool) -> String {
+    let source = &without_tables(source);
     let way = if vertex { "out" } else { "in" };
     let (mut out, mut copies) = (String::new(), String::new());
     let extra = rewritten(source);
@@ -150,6 +246,12 @@ mod tests {
         assert!(v.contains("t.b = t_mr1;"), "{v}");
         let same = "#version 450\nlayout(location = 0) in vec2 uv;\nvoid main() {}\n";
         assert_eq!(adapt(same, false), same);
+        let v = adapt("vec3 f() {\n if (x) {\n  vec3 m[2][2] = {\n   {a, b}, // une\n   {c, d}\n  };\n  r = m[w][z];\n }\n const vec3 n[3] = vec3[](a, b, c);\n return n[z];\n}\n", false);
+        assert!(v.contains("r = (w <= 0 ? (z <= 0 ? a : b) : (z <= 0 ? c : d));"), "{v}");
+        assert!(v.contains("return ((z <= 0 ? a : z == 1 ? b : c));") && !v.contains("vec3 m") && !v.contains("const"), "{v}");
+        // Lu tout entier ou écrit ailleurs : on le laisse.
+        let kept = "void f() {\n vec2 m[2] = vec2[](a, b);\n g(m);\n}\n";
+        assert_eq!(adapt(kept, false), kept);
         assert!(adapt("#version 450\nvoid main() { modf(x, y); }\n", false).contains("#define modf"));
     }
 }
