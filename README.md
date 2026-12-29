@@ -18,7 +18,9 @@ Les bios ne sont pas fournis. Ils se placent dans `bios/`, ou s'ouvrent comme un
 ## Second écran
 
 Sur une console à deux écrans, le compagnon occupe celui du bas : carte qui se dessine
-en jouant, actions rapides, réglages d'image. Les Pokémon de Game Boy, Game Boy Color et
+en jouant, actions rapides, réglages d'image. Pour des centaines de jeux il lit aussi les vies,
+l'énergie, l'argent ou les munitions ; Zelda, Metroid et d'autres grands classiques ont leur propre
+fiche. Les Pokémon de Game Boy, Game Boy Color et
 Game Boy Advance ont en plus leur carte complète, l'équipe, le sac et les commandes de combat.
 Sur PC, il s'affiche à côté du jeu ou dans une seconde fenêtre.
 
@@ -61,11 +63,11 @@ l'extra `rom`. Les options ci-dessus deviennent des extras, sans les tirets :
 
 Le dossier `frontends/` contient un fichier par console, au format de Daijishō.
 Dans Cocoon : Settings → Library & data → Platforms → Custom players, puis Select
-pour importer. Chaque fichier ajoute « MultiRust » et une variante avec shader ;
-on choisit ensuite l'une d'elles dans « Default player » de la console.
+pour importer. Chaque fichier ajoute « MultiRust » et deux variantes, « télévision » ou
+« console de poche », et « pixels parfaits » ; on choisit ensuite l'une d'elles dans « Default player » de la console.
 
 Pour une autre variante, ajouter une ligne `-e clé valeur` aux arguments de
-lancement d'une entrée, par exemple `-e profile Salon`.
+lancement d'une entrée, par exemple `-e profile Salon` ou `-e style arcade`.
 
 Commande équivalente, pour essayer sans frontend :
 
@@ -82,6 +84,8 @@ sinon les données vont dans le dossier de l'utilisateur. Sur Android :
 
 - `config.toml` : réglages pour tous les jeux ; ceux d'une console ou d'un jeu les remplacent
 - `profiles/` : profils enregistrés
+- `saves/`, `states/` : sauvegardes des jeux et états, dont `secours`, refait toutes les cinq minutes
+- `cheats/`, `maps/`, `temps/` : codes de triche, cartes dessinées et temps de jeu
 - `shaders/` : contenu de [slang-shaders](https://github.com/libretro/slang-shaders)
 - `plantage.txt` : détails du dernier plantage, à joindre si on signale un problème
 - `bezels/<console>.png` ou `bezels/<console>/<jeu>.png` : bordure à zone transparente

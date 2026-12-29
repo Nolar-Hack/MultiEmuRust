@@ -1097,7 +1097,7 @@ impl App {
                 actions.extend(dash.show(ui, area, &dash::View {
                     look, now: s, game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), fast: self.fast, paused: self.paused, muted,
-                    played: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64), favorites: &self.favorites, presets: &menu.presets,
+                    played: game.map_or(0, |g| g.played as u64), favorites: &self.favorites, presets: &menu.presets,
                 }, &mut images));
                 let dark = 1.0 - s.int("second.light") as f32 / 100.0;
                 if at == DashAt::Whole && !role.main && dark > 0.0 {

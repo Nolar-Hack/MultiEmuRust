@@ -420,8 +420,7 @@ impl Dash {
         let p = ui.painter().clone();
         label(&p, pos2(r.left() + 4.0, y + 14.0), Align2::LEFT_CENTER, v.game.unwrap_or("MultiRust"), title(18.0), look.text, r.width() - 100.0);
         if on {
-            let t = v.played;
-            label(&p, pos2(r.right() - 4.0, y + 14.0), Align2::RIGHT_CENTER, &format!("{} h {:02}", t / 3600, t / 60 % 60), bold(14.0), look.dim, 90.0);
+            label(&p, pos2(r.right() - 4.0, y + 14.0), Align2::RIGHT_CENTER, &super::span(v.played), bold(14.0), look.dim, 90.0);
         }
         y += 36.0;
         // Choix de l'emplacement, puis grande vignette.

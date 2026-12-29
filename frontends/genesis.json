@@ -29,11 +29,21 @@
       "extra": ""
     },
     {
-      "name": "MultiRust (LCD)",
-      "uniqueId": "genesis.org.multirust.app.lcd",
-      "description": "MultiRust avec un shader LCD",
+      "name": "MultiRust (télévision)",
+      "uniqueId": "genesis.org.multirust.app.tele",
+      "description": "MultiRust : tube cathodique et meuble en bois",
       "acceptedFilenameRegex": "^(.*)\\.(?:md|gen|smd|bin|zip)$",
-      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e shader.preset handheld/lcd-grid-v2.slangp\n--activity-clear-task\n--activity-clear-top",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e style tele\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    },
+    {
+      "name": "MultiRust (pixels parfaits)",
+      "uniqueId": "genesis.org.multirust.app.pixels",
+      "description": "MultiRust : des pixels tous de la même taille",
+      "acceptedFilenameRegex": "^(.*)\\.(?:md|gen|smd|bin|zip)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e style pixels\n--activity-clear-task\n--activity-clear-top",
       "killPackageProcesses": false,
       "killPackageProcessesWarning": false,
       "extra": ""

@@ -29,11 +29,21 @@
       "extra": ""
     },
     {
-      "name": "MultiRust (LCD)",
+      "name": "MultiRust (console de poche)",
       "uniqueId": "gamegear.org.multirust.app.lcd",
-      "description": "MultiRust avec un shader LCD",
+      "description": "MultiRust : grille d'écran et coque de la console",
       "acceptedFilenameRegex": "^(.*)\\.(?:gg|zip)$",
-      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e shader.preset handheld/lcd-grid-v2.slangp\n--activity-clear-task\n--activity-clear-top",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e style poche\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    },
+    {
+      "name": "MultiRust (pixels parfaits)",
+      "uniqueId": "gamegear.org.multirust.app.pixels",
+      "description": "MultiRust : des pixels tous de la même taille",
+      "acceptedFilenameRegex": "^(.*)\\.(?:gg|zip)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e style pixels\n--activity-clear-task\n--activity-clear-top",
       "killPackageProcesses": false,
       "killPackageProcessesWarning": false,
       "extra": ""
