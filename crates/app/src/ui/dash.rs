@@ -9,7 +9,7 @@ use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind,
 use emu_core::{Button, Settings, Value};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Tab { Home, Map, Team, Battle, Dex, Actions, Picture }
+pub enum Tab { Home, Map, Team, Battle, Bag, Dex, Actions, Picture }
 
 /// Choix ouvert par-dessus le combat.
 #[derive(Clone, Copy, PartialEq)]
@@ -143,6 +143,9 @@ impl Dash {
             if s.is_some_and(|s| !s.team.is_empty()) {
                 t.push((Tab::Team, icon::TEAM, "Équipe"));
             }
+            if s.is_some_and(|s| !s.team.is_empty() || !s.bag.is_empty() || !s.picks.is_empty()) {
+                t.push((Tab::Bag, icon::BAG, "Sac"));
+            }
             if s.is_some_and(|s| !s.dex.is_empty()) {
                 t.push((Tab::Dex, icon::BOOK, "Pokédex"));
             }
@@ -181,6 +184,7 @@ impl Dash {
             Tab::Team => self.team(&mut child, page, v, images),
             Tab::Home => self.home(&mut child, page, v, images, &mut held, &mut out),
             Tab::Battle => self.battle(&mut child, page, v, images, &mut held, &mut out),
+            Tab::Bag => self.bag(&mut child, page, v, &mut out),
             Tab::Dex => self.dex(&mut child, page, v, images),
             Tab::Actions => self.actions(&mut child, page, v, images, &mut out),
             Tab::Picture => self.look(&mut child, page, v, &mut out),
@@ -560,16 +564,44 @@ impl Dash {
             facts(ui, &look, s);
             self.picks(ui, &look, s, out);
             self.nearby(ui, v, s, images);
-            if !s.bag.is_empty() {
-                head(ui, &look, if s.team.is_empty() { "Objets" } else { "Sac" });
+        });
+    }
+
+    /// Tout ce que le joueur porte, rangé par sorte.
+    fn bag(&mut self, ui: &mut Ui, r: Rect, v: &View, out: &mut Vec<Action>) {
+        let look = v.look;
+        let Some(s) = v.status else { return };
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(10.0)).id_salt("sac"));
+        scroll().id_salt("sac").show(&mut child, |ui| {
+            self.picks(ui, &look, s, out);
+            if s.bag.is_empty() && s.picks.is_empty() {
+                head(ui, &look, "Sac");
+                note(ui, &look, "Le sac est vide pour l'instant.");
             }
-            for (name, n) in &s.bag {
-                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-                let p = ui.painter();
-                p.rect_filled(q, 11.0, look.card);
-                label(p, q.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, &nice(name), body(14.5), look.text, q.width() - 70.0);
-                if *n > 1 {
-                    label(p, q.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, &format!("×{n}"), bold(14.5), look.accent, 60.0);
+            let sort = |name: &str| {
+                let n = name.to_uppercase();
+                let disc = ["TM", "HM", "CT", "CS"].iter().any(|k| n.strip_prefix(k).is_some_and(|x| x.starts_with(|c: char| c.is_ascii_digit())));
+                if s.team.is_empty() { 0 } else if disc { 2 } else if n.contains("BALL") { 1 } else { 0 }
+            };
+            for (kind, title) in ["Objets", "Balls", "Capsules"].into_iter().enumerate() {
+                let list: Vec<_> = s.bag.iter().filter(|x| sort(&x.0) == kind).collect();
+                if list.is_empty() {
+                    continue;
+                }
+                head(ui, &look, title);
+                let cols = if ui.available_width() > 460.0 { 3 } else { 2 };
+                let w = (ui.available_width() + 7.0) / cols as f32 - 7.0;
+                for row in list.chunks(cols) {
+                    let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+                    for (i, (name, n)) in row.iter().enumerate() {
+                        let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 7.0), 0.0), vec2(w, 44.0));
+                        let p = ui.painter();
+                        p.rect_filled(b, 13.0, look.card);
+                        label(p, b.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, &nice(name), bold(14.0), look.text, w - if *n > 1 { 62.0 } else { 22.0 });
+                        if *n > 1 {
+                            label(p, b.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, &format!("×{n}"), bold(14.0), look.accent, 44.0);
+                        }
+                    }
                 }
             }
         });

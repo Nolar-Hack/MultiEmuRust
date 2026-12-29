@@ -26,6 +26,7 @@ La carte garde les lieux visités et accepte des repères (trésor, porte fermé
 
 - **Jeu** : petite carte centrée sur le héros, relevés, objets et touches à composer soi-même
   (un ou plusieurs boutons, gardés enfoncés ou en rafale), pour tous les jeux.
+- **Sac** : l'inventaire rangé par sorte, quand le jeu est connu.
 - **Pokémon** : Pokédex complet (capturés, vus, manquants, où les trouver, évolutions), espèces
   sauvages du lieu, attaques, changement de Pokémon et objets au doigt. Toucher la carte y fait marcher.
   Sur Game Boy Advance, le bouton Objet ouvre le sac du jeu sans choisir l'objet ; Rubis et Saphir
