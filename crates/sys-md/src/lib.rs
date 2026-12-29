@@ -35,6 +35,8 @@ static SETTINGS: &[SettingDef] = &[
     def("md.show_b", "Affichage", "Plan B", "Le plus souvent, l'arrière-plan.", Kind::Bool(true)),
     def("md.show_window", "Affichage", "Fenêtre", "Barre d'état fixe.", Kind::Bool(true)),
     def("md.show_sprites", "Affichage", "Sprites", "", Kind::Bool(true)),
+    def("md.map", "Carte automatique", "Plan à dessiner", "Si la carte dessine l'arrière-plan ou un effet au lieu du niveau, essayez un autre plan.",
+        Kind::Choice(&[("auto", "Automatique"), ("1", "Plan A"), ("2", "Plan B")])),
     def("md.filter", "Son", "Filtre de sortie", "La première console adoucit beaucoup les aigus ; la deuxième, un peu moins.",
         Kind::Choice(&[("model1", "Première Mega Drive"), ("model2", "Mega Drive 2"), ("off", "Aucun")])),
     def("md.ladder", "Son", "Souffle du convertisseur", "Grain des sons faibles sur la première console. Le désactiver donne un son plus propre.", Kind::Bool(true)),
@@ -508,6 +510,8 @@ struct Md {
     /// Chemin de l'un par rapport à l'autre : nul quand ils forment un seul décor.
     apart: f32,
     last_scroll: [[i32; 2]; 2],
+    /// Plan imposé par le joueur pour la carte.
+    layer: Option<usize>,
 }
 
 struct Snapshot<'a>(&'a mut M68000, &'a mut Board, &'a mut [[f32; 2]; 2], &'a mut [f32; 2]);
@@ -547,7 +551,7 @@ impl Md {
         let mut c = Self {
             cpu: M68000::new(), board: Board { hw, z80: Z80::new(), open: 0 }, high_pass: [[0.0; 2]; 2],
             low_pass: [0.0; 2], smooth: 1.0, colors: vec![], auto_six, swap: false, stretch: true, travel: [0.0; 2], apart: 0.0,
-            last_scroll: [[0; 2]; 2],
+            last_scroll: [[0; 2]; 2], layer: None,
         };
         c.configure(s);
         c.reset();
@@ -556,7 +560,7 @@ impl Md {
 
     /// Plan qui porte le décor : le plus mobile, le plan A à égalité.
     fn ground(&self) -> usize {
-        (self.travel[1] > self.travel[0] * 1.5 + 200.0) as usize
+        self.layer.unwrap_or((self.travel[1] > self.travel[0] * 1.5 + 200.0) as usize)
     }
     fn follow_scroll(&mut self) {
         let v = &self.board.hw.vdp;
@@ -677,7 +681,7 @@ impl Core for Md {
         let width = v.widths[height / 2] as usize;
         let lines = &v.scrolls[i][..height];
         let main = emu_core::main_scroll(lines);
-        let together = self.travel[0] > 24.0 && self.apart < self.travel[0] * 0.05;
+        let together = self.layer.is_none() && self.travel[0] > 24.0 && self.apart < self.travel[0] * 0.05;
         (out.width, out.height, out.wrap, out.scroll) = (width, height, v.wrap(), main);
         out.pixels.clear();
         for (y, line) in lines.iter().enumerate() {
@@ -693,6 +697,7 @@ impl Core for Md {
     }
 
     fn configure(&mut self, s: &Settings) {
+        self.layer = s.text("md.map").parse().ok().map(|n: usize| n - 1);
         let h = &mut self.board.hw;
         h.vdp.view = View {
             sprite_limit: s.bool("md.sprite_limit"), plane_a: s.bool("md.show_a"), plane_b: s.bool("md.show_b"),

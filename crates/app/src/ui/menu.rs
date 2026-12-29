@@ -200,6 +200,10 @@ impl Rows<'_> {
             self.name(r, ico, text, under, vw, !on);
         }
         h.ok &= on;
+        if h.focused && on {
+            // Le plus général d'abord : une ligne plus précise le remplace.
+            self.hints.insert(0, ("A", "Choisir"));
+        }
         h
     }
 
@@ -400,7 +404,8 @@ impl Menu {
             x = b.right() + 5.0;
             x += label(&p, pos2(x, y), Align2::LEFT_CENTER, text, body(12.0), look.dim, 200.0) + 12.0;
         };
-        for (k, t) in hints {
+        let precise = |i: usize| !hints[i + 1..].iter().any(|h| h.0 == hints[i].0);
+        for (k, t) in (0..hints.len()).filter(|i| precise(*i)).map(|i| hints[i]) {
             hint(k, t);
         }
         if v.game.is_some() || !self.subs.is_empty() {

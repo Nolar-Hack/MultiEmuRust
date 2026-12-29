@@ -520,6 +520,10 @@ impl Ppu {
             self.sprites();
         }
     }
+    /// Le plan ne paraît que mélangé aux autres : brume, nuages, lumière.
+    pub fn is_tint(&self, i: usize) -> bool {
+        self.bg[i].below && !self.bg[i].above && !self.is_hires()
+    }
     /// Taille à laquelle un plan se répète.
     pub fn wrap(&self, i: usize) -> [i32; 2] {
         let b = &self.bg[i];

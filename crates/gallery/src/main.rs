@@ -6,6 +6,7 @@
 //! directions sans jamais mettre en pause, pour les jeux qui se bloquent dans un menu.
 //! `APPUIS="600:start 700:a"` appuie 6 images à partir de l'image donnée.
 //! `TIR="600:0.5,0.4"` vise ce point de l'image et tire 6 images.
+//! `CARTE=1` montre la dernière image et la carte du compagnon.
 //! `REGLAGES="sms.fm=on;sms.region=us"` change des réglages.
 //! `EPREUVE=1` lance à la place l'épreuve de solidité (voir `soak.rs`).
 //! Il ne lit que les jeux : rien n'est écrit à côté d'eux.
@@ -149,8 +150,12 @@ fn play(path: &Path, frames: usize, film: usize) -> Result<Report, String> {
     let mut f = Frame::default();
     let (mut problems, mut shots) = (vec![], vec![]);
     let (mut sound, mut last, mut changed, mut seen) = (false, 0, 0, false);
+    let mut guide = std::env::var_os("CARTE").map(|_| companion::detect(core.as_ref()));
     for n in 0..frames {
         core.run_frame(&adapt(buttons(n), system.info.id, n), &mut f);
+        if let Some(g) = guide.as_mut().filter(|_| n % 4 == 0) {
+            g.update(core.as_ref(), &f);
+        }
         let h = hash(&f);
         if h != last {
             (last, changed) = (h, n);
@@ -187,6 +192,24 @@ fn play(path: &Path, frames: usize, film: usize) -> Result<Report, String> {
     }
     if !sound {
         problems.push("muet".into());
+    }
+    if let Some(g) = &guide {
+        // La carte entière, réduite à la taille de l'image.
+        let mut small = Frame { width: f.width, height: f.height, pixels: vec![[60, 0, 60, 255]; f.width * f.height], ..Default::default() };
+        if let Some(m) = g.status().map.as_ref().map(|m| &m.image) {
+            let step = (m.width.div_ceil(f.width)).max(m.height.div_ceil(f.height)).max(1);
+            for y in 0..m.height / step {
+                for x in 0..m.width / step {
+                    let c = &m.rgba[(y * m.width + x) * step * 4..][..4];
+                    if c[3] != 0 {
+                        small.pixels[y * f.width + x] = [c[0], c[1], c[2], 255];
+                    }
+                }
+            }
+        }
+        shots = vec![small];
+        shots.insert(0, f);
+        return Ok(Report { problems, shots });
     }
     shots.push(f);
     Ok(Report { problems, shots })

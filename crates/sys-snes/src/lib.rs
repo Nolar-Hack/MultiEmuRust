@@ -44,13 +44,15 @@ static SETTINGS: &[SettingDef] = &[
     def("snes.color_math", "Calques", "Transparences", "Ombres, brouillard, eau et éclairs.", ON),
     def("snes.windows", "Calques", "Fenêtres de découpe", "Transitions rondes et faisceaux de lumière.", ON),
     def("snes.mosaic", "Calques", "Effet de mosaïque", "", ON),
+    def("snes.map", "Carte automatique", "Plan à dessiner", "Si la carte dessine l'arrière-plan ou un effet au lieu du niveau, essayez un autre plan.",
+        Kind::Choice(&[("auto", "Automatique"), ("1", "Plan 1"), ("2", "Plan 2"), ("3", "Plan 3")])),
     def("snes.port1", "Commandes", "Port 1", "La souris de l'ordinateur ou le doigt sert de souris Super Nintendo.",
         Kind::Choice(&[("auto", "Automatique"), ("pad", "Manette"), ("mouse", "Souris"), ("none", "Rien")])),
     def("snes.port2", "Commandes", "Port 2", "Automatique branche le Super Scope aux jeux qui en ont besoin.",
         Kind::Choice(&[("auto", "Automatique"), ("pad", "Manette"), ("mouse", "Souris"), ("scope", "Super Scope"), ("multitap", "Adaptateur 4 manettes"), ("none", "Rien")])),
     def("snes.turbo", "Commandes", "Tir continu du Super Scope", "", Kind::Bool(false)),
     def("snes.crosshair", "Commandes", "Afficher un viseur", "", ON),
-    def("snes.smooth", "Son", "Lissage des échantillons", "",
+    def("snes.smooth", "Son", "Lissage", "",
         Kind::Choice(&[("gauss", "Gaussien, celui de la console"), ("linear", "Linéaire, plus clair"), ("off", "Aucun, plus brut")])),
     def("snes.vol_1", "Son", "Volume voix 1", "", VOL),
     def("snes.vol_2", "Son", "Volume voix 2", "", VOL),
@@ -101,6 +103,8 @@ struct Snes {
     travel: [f32; 3],
     apart: f32,
     last_scroll: [[i32; 2]; 3],
+    /// Plan imposé par le joueur pour la carte.
+    layer: Option<usize>,
 }
 
 struct Snapshot<'a>(&'a mut Cpu, &'a mut Hw);
@@ -119,7 +123,7 @@ impl Snes {
         let clock = if pal { PAL } else { NTSC };
         let mut c = Self {
             cpu: Cpu::default(), hw: Hw::new(cart, pal, clock), clock, colors: vec![], crop: [0; 2], crosshair: true,
-            auto: accessory(&media.name), pointer: None, travel: [0.0; 3], apart: 0.0, last_scroll: [[0; 2]; 3],
+            auto: accessory(&media.name), pointer: None, travel: [0.0; 3], apart: 0.0, last_scroll: [[0; 2]; 3], layer: None,
         };
         c.configure(s);
         c.start();
@@ -186,6 +190,9 @@ impl Snes {
 
     /// Plan qui porte le niveau : celui qui a le plus défilé.
     fn ground(&self) -> usize {
+        if let Some(i) = self.layer {
+            return i;
+        }
         (0..3).max_by(|a, b| (self.travel[*a] + (*a == 0) as u8 as f32).total_cmp(&(self.travel[*b] + (*b == 0) as u8 as f32))).unwrap()
     }
     fn follow_scroll(&mut self) {
@@ -209,10 +216,13 @@ impl Snes {
                 if d > wrap[k] / 2 { d - wrap[k] } else { d }
             });
             let d = moves[i][0].abs() + moves[i][1].abs();
-            // Un plan presque vide n'est qu'un effet.
-            let used = (0..h).step_by(9).flat_map(|y| (0..256).step_by(11).map(move |x| y * 256 + x)).filter(|a| p.planes[i][*a] != HIDDEN).count();
+            // Un plan presque vide ou presque uni n'est qu'un effet : halo, ombre.
+            let seen = (0..h).step_by(9).flat_map(|y| (0..252).step_by(11).map(move |x| y * 256 + x)).filter(|a| p.planes[i][*a] != HIDDEN);
+            let (used, detail) = seen.fold((0, 0), |(n, k), a| (n + 1, k + (p.planes[i][a] != p.planes[i][a + 3]) as usize));
+            // Celui qui ne fait que teinter les autres l'est souvent aussi : brume, nuages.
+            let worth = if used <= 60 || detail * 11 < used { 0.0 } else if p.is_tint(i) { 0.02 } else { 1.0 };
             if d < 40 {
-                self.travel[i] = self.travel[i] * 0.9998 + if used > 60 { d as f32 * share * share } else { 0.0 };
+                self.travel[i] = self.travel[i] * 0.9998 + d as f32 * share * share * worth;
             }
             self.last_scroll[i] = now;
         }
@@ -313,7 +323,7 @@ impl Core for Snes {
             return false;
         }
         // Zelda et d'autres répartissent le décor sur deux plans qui bougent ensemble.
-        let together = i < 2 && self.travel[i] > 24.0 && self.apart < self.travel[i] * 0.05;
+        let together = self.layer.is_none() && i < 2 && self.travel[i] > 24.0 && self.apart < self.travel[i] * 0.05;
         (out.width, out.height, out.wrap) = (w, h, p.wrap(i));
         out.scroll = [main[0] + side as i32, main[1] + top as i32];
         for (y, line) in lines.iter().enumerate() {
@@ -333,6 +343,7 @@ impl Core for Snes {
     }
 
     fn configure(&mut self, s: &Settings) {
+        self.layer = s.text("snes.map").parse().ok().map(|n: usize| n - 1);
         let tv = s.text("snes.colors") == "tv";
         let ramp: [u32; 32] = std::array::from_fn(|i| {
             let i = i as u32;

@@ -33,6 +33,8 @@ static SETTINGS: &[SettingDef] = &[
     def("gba.lean_force", "Commandes", "Sensibilité (%)", "", Kind::Int { default: 100, min: 25, max: 300 }),
     def("gba.sun", "Commandes", "Soleil", "Lumière reçue par les cartouches Boktai, de la nuit au plein soleil.", Kind::Int { default: 5, min: 0, max: 10 }),
     def("gba.sprite_limit", "Affichage", "Limite de sprites par ligne", "La désactiver supprime des clignotements d'origine.", Kind::Bool(true)),
+    def("gba.map", "Carte automatique", "Fond à dessiner", "Si la carte dessine l'arrière-plan ou un effet au lieu du niveau, essayez un autre fond.",
+        Kind::Choice(&[("auto", "Automatique"), ("1", "Fond 1"), ("2", "Fond 2"), ("3", "Fond 3"), ("4", "Fond 4")])),
     def("gba.show_bg0", "Affichage", "Fond 1", "", Kind::Bool(true)),
     def("gba.show_bg1", "Affichage", "Fond 2", "", Kind::Bool(true)),
     def("gba.show_bg2", "Affichage", "Fond 3", "", Kind::Bool(true)),
@@ -73,6 +75,8 @@ struct Gba {
     travel: [f32; 4],
     apart: [[f32; 4]; 4],
     last_scroll: [[i32; 2]; 4],
+    /// Fond imposé par le joueur pour la carte.
+    layer: Option<usize>,
 }
 persist!(Gba { cpu, hw });
 
@@ -85,7 +89,7 @@ impl Gba {
         let cart = Cart::new(m.rom, s.text("gba.save"), s.text("gba.rtc"));
         let mut g = Self {
             cpu: Cpu::default(), hw: Hw::new(cart, bios), boot: s.bool("gba.boot"), colors: vec![], ghosting: 0, last: vec![], lean: (true, false, 1.0),
-            travel: [0.0; 4], apart: [[0.0; 4]; 4], last_scroll: [[0; 2]; 4],
+            travel: [0.0; 4], apart: [[0.0; 4]; 4], last_scroll: [[0; 2]; 4], layer: None,
         };
         g.start();
         g.configure(s);
@@ -125,6 +129,9 @@ impl Gba {
 
     fn ground(&self) -> Option<usize> {
         let p = &self.hw.ppu;
+        if self.layer.is_some_and(|i| p.scrolls[i][H / 2][0] >= 0) {
+            return self.layer;
+        }
         // Sans mouvement, le fond le plus en arrière-plan n'est pas le bon : préfère le milieu.
         (0..4).filter(|i| p.scrolls[*i][H / 2][0] >= 0).max_by(|a, b| (self.travel[*a] + p.priority(*a) as f32 * 0.1).total_cmp(&(self.travel[*b] + p.priority(*b) as f32 * 0.1)))
     }
@@ -223,6 +230,7 @@ impl Core for Gba {
     }
 
     fn configure(&mut self, s: &Settings) {
+        self.layer = s.text("gba.map").parse().ok().map(|n: usize| n - 1);
         let lcd = s.int("gba.lcd_colors") as f32 / 100.0;
         let saturation = s.int("gba.saturation") as f32 / 100.0;
         self.colors = (0..0x8000u32).map(|c| {
@@ -297,7 +305,7 @@ impl Core for Gba {
         out.scroll = main;
         // Le décor est souvent réparti sur plusieurs fonds qui bougent ensemble.
         let mut layers: Vec<usize> = (0..4).filter(|j| {
-            *j == i || self.travel[i] > 24.0 && self.apart[i][*j] < 2.0 && self.travel[*j] > self.travel[i] * 0.8 && p.scrolls[*j][H / 2][0] >= 0
+            *j == i || self.layer.is_none() && self.travel[i] > 24.0 && self.apart[i][*j] < 2.0 && self.travel[*j] > self.travel[i] * 0.8 && p.scrolls[*j][H / 2][0] >= 0
         }).collect();
         layers.sort_by_key(|j| (p.priority(*j), *j));
         for (y, line) in p.scrolls[i].iter().enumerate() {

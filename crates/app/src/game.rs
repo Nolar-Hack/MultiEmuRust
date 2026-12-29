@@ -28,7 +28,11 @@ fn open_rom(path: &Path, forced: Option<&str>) -> Result<(&'static System, Vec<u
         Some(id) => Some(systems().find(|s| s.info.id == id).ok_or(format!("console inconnue : {id}"))?),
         None => None,
     };
-    let err = |e: &dyn std::fmt::Display| format!("{} : {e}", path.display());
+    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+    if matches!(path.try_exists(), Ok(false)) {
+        return Err(format!("Fichier introuvable : {name}"));
+    }
+    let err = |e: &dyn std::fmt::Display| format!("{name} : {e}");
     let read = |r: &mut dyn Read| {
         let mut v = vec![];
         r.take(MAX_ROM + 1).read_to_end(&mut v).map_err(|e| err(&e))?;
