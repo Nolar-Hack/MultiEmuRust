@@ -213,7 +213,7 @@ impl Start {
             label(&p, pos2(area.left() + 170.0, area.top() + 15.0), Align2::LEFT_CENTER, &format!("Jaquettes : {done} / {total}"), body(13.0), look.dim, (x - area.left() - 190.0).max(10.0));
         }
 
-        self.strip(ui, Rect::from_min_size(pos2(area.left(), area.top() + 46.0), vec2(area.width(), 48.0)), &tabs, v);
+        let turned = self.strip(ui, Rect::from_min_size(pos2(area.left(), area.top() + 46.0), vec2(area.width(), 48.0)), &tabs, v);
         let room = Rect::from_min_max(pos2(area.left(), area.top() + 108.0), pos2(area.right(), area.bottom() - 14.0));
         let hint = match (self.head, self.tab) {
             (Some(_), _) => "A : choisir      B : revenir aux jeux",
@@ -248,6 +248,11 @@ impl Start {
             Some(_) => out.push(Action::Quit),
             None => {}
         }
+        // L'étagère touchée s'ouvre à l'image suivante : la liste et la position dessinées ici sont celles de l'ancienne.
+        if let Some(t) = turned {
+            self.turn(t);
+            ui.ctx().request_repaint();
+        }
         go
     }
 
@@ -258,7 +263,7 @@ impl Start {
     }
 
     /// Les étagères, qui défilent de côté.
-    fn strip(&mut self, ui: &mut Ui, r: Rect, tabs: &[Tab], v: &View) {
+    fn strip(&mut self, ui: &mut Ui, r: Rect, tabs: &[Tab], v: &View) -> Option<Tab> {
         let look = &v.look;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).id_salt("étagères"));
         let (slid, mut to) = (std::mem::take(&mut self.slid), None);
@@ -286,7 +291,7 @@ impl Start {
                     if resp.clicked() { to = Some(*t) }
                 });
             });
-        if let Some(t) = to { self.turn(t) }
+        to
     }
 
     /// Premier pas : aucun dossier choisi.
@@ -307,7 +312,7 @@ impl Start {
     /// La dernière partie en grand, les précédentes dessous.
     fn home(&mut self, ui: &mut Ui, area: Rect, v: &View, at: usize, images: &mut Images, out: &mut Vec<Action>) -> bool {
         let (look, list, p) = (&v.look, v.recents, ui.painter().clone());
-        let r = &list[at];
+        let Some(r) = list.get(at) else { return false };
         let (mut play, mut fresh) = (false, false);
         let tall = area.height() > area.width();
         let card = (area.height() * 0.28).clamp(84.0, 150.0);

@@ -449,6 +449,7 @@ impl App {
     }
     #[cfg(not(target_os = "android"))]
     fn add_root(&mut self) {
+        if BLIND.load(std::sync::atomic::Ordering::Relaxed) { return }
         if let Some(d) = rfd::FileDialog::new().pick_folder() {
             self.library.add(d.to_string_lossy().into());
         }
@@ -588,6 +589,7 @@ impl App {
 
     #[cfg(not(target_os = "android"))]
     fn browse(&mut self, ext: &[&str], target: BrowseFor) {
+        if BLIND.load(std::sync::atomic::Ordering::Relaxed) { return }
         let mut d = rfd::FileDialog::new();
         let picked = if ext == ["/"] {
             d.pick_folder()
@@ -1611,6 +1613,9 @@ impl Screen {
     }
 }
 
+/// Tapes au hasard : aucune fenêtre du système ne doit s'ouvrir.
+static BLIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Essai de l'interface sans fenêtre, pour en vérifier les images.
 struct Rehearsal { app: App, screens: Vec<(video::Offscreen, Canvas)> }
 
@@ -1629,7 +1634,8 @@ impl Rehearsal {
         cmds.push(enc.finish());
         off.gpu.queue.submit(cmds);
         canvas.finish(drawn);
-        acts.into_iter().for_each(|a| app.act(a));
+        let blind = BLIND.load(std::sync::atomic::Ordering::Relaxed);
+        acts.into_iter().filter(|a| !blind || !matches!(a, Action::Covers | Action::Quit)).for_each(|a| app.act(a));
         errors.into_iter().next().map_or(Ok(()), Err)
     }
 
@@ -1697,6 +1703,27 @@ impl Rehearsal {
             "save" => self.app.save_settings(),
             "cheat" => self.app.act(Action::Cheat(crate::cheats::Do::Write(v.into()))),
             "code" => { self.app.menu.answered(TextFor::Code, v.into()); }
+            // Tapes et boutons au hasard : mash=graine/nombre
+            "mash" => {
+                let (seed, count) = v.split_once('/').and_then(|(a, b)| Some((a.parse::<u64>().ok()?, b.parse::<u32>().ok()?))).ok_or("mash=graine/nombre")?;
+                BLIND.store(true, std::sync::atomic::Ordering::Relaxed);
+                let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+                let mut dice = |n: u64| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 20) % n };
+                for i in 0..count {
+                    let s = match dice(10) {
+                        0..=2 => ["up", "down", "left", "right", "ok", "back", "prev", "next", "reset", "alt"][dice(10) as usize].to_string(),
+                        3..=6 => format!("tap={}x{}", dice(1920), dice(1080)),
+                        7 if self.app.game.is_some() => "run=3".into(),
+                        8 if dice(6) == 0 => if self.app.game.is_some() { "home" } else { "menu" }.into(),
+                        _ => format!("tap2={}x{}", dice(1024), dice(768)),
+                    };
+                    println!("{i} {s}");
+                    match self.step(&s) {
+                        Err(e) if e != "pas de second écran" => println!("  {e}"),
+                        _ => {}
+                    }
+                }
+            }
             "tap" | "tap2" => {
                 let at = v.split_once('x').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))).ok_or("tap=XxY")?;
                 let which = (k == "tap2") as usize;
