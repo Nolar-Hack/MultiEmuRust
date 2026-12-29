@@ -3,7 +3,7 @@
 //! construites à partir des définitions : un nouveau réglage dans un cœur
 //! apparaît ici sans rien ajouter.
 
-use super::{Action, BAD, BrowseFor, Images, Look, TextFor, WARN, ago, body, bold, icon, icons, label, mix, picture_rounded, plan::{self, Section}, presets, slid, span, title};
+use super::{Action, BAD, BrowseFor, Images, Look, TextFor, WARN, ago, body, bold, icon, icons, label, mix, picture_rounded, plan::{self, Section}, presets, slid, span, Tile, tile, title};
 use crate::cheats::{self, Cheats};
 use crate::config::{Config, SHADER_PARAM, Scope};
 use crate::game::Slot;
@@ -117,6 +117,10 @@ pub struct View<'a> {
     pub recents: &'a [crate::recents::Recent],
     pub launch: &'a crate::launch::Launch,
     pub fast: bool,
+    /// Image du jeu et son numéro, pour la couleur du fond.
+    pub frame: Option<(&'a emu_core::Frame, u32)>,
+    /// Où le jeu reste visible, en points.
+    pub hole: Option<Rect>,
 }
 
 /// Ce qui est arrivé à une ligne.
@@ -133,11 +137,38 @@ struct Rows<'a> {
     follow: bool,
     help: Option<String>,
     hints: Vec<(&'static str, &'static str)>,
+    /// La dernière ligne a la main ; nom de celle qui l'a.
+    hot: bool,
+    named: std::cell::RefCell<String>,
 }
 
-const ROW: f32 = 46.0;
-/// Largeur de la colonne des rubriques.
-const RAIL: f32 = 72.0;
+/// Hauteur d'une ligne, avec l'espace qui la sépare des autres.
+const ROW: f32 = 52.0;
+const SPACE: f32 = 3.0;
+/// Haut du contenu, sous le titre et les rubriques.
+const TOP: f32 = 138.0;
+/// Entre la liste et la grande image.
+const GAP: f32 = 26.0;
+
+/// Marge sur les côtés, la même que l'accueil.
+fn margin(size: egui::Vec2) -> f32 {
+    if size.x < 500.0 { 16.0 } else { 30.0 }
+}
+
+/// Ce que contient une rubrique, quand la ligne n'a rien à ajouter.
+fn about(p: Page) -> &'static str {
+    match p {
+        Page::Game => "Reprendre, sauvegarder, tricher ou changer de jeu.",
+        Page::States => "Des copies de la partie, à reprendre quand on veut.",
+        Page::Image => "Taille, couleurs, shaders et bordures.",
+        Page::Sound => "Volume et rendu du son.",
+        Page::Core => "Ce qui est propre à cette console.",
+        Page::Controls => "Manette, clavier, raccourcis et écran tactile.",
+        Page::Second => "Ce que montre le second écran.",
+        Page::Emulation => "Vitesse, rembobinage et reprise des parties.",
+        Page::General => "Apparence, profils et dossiers.",
+    }
+}
 
 impl Rows<'_> {
     fn row(&mut self, height: f32) -> Hit {
@@ -150,6 +181,7 @@ impl Rows<'_> {
             h.ok = true;
         }
         h.focused = *self.cursor == i;
+        self.hot = h.focused;
         if h.focused {
             if self.follow {
                 self.ui.scroll_to_rect(rect.expand2(vec2(0.0, height)), None);
@@ -166,11 +198,10 @@ impl Rows<'_> {
         if self.ui.is_rect_visible(rect) {
             let on = self.ui.ctx().animate_bool_with_time(resp.id.with("vu"), h.focused, 0.10);
             let p = self.ui.painter();
-            let base = if resp.hovered() { mix(self.look.panel, self.look.card, 0.7) } else { self.look.panel };
-            let r = rect.shrink2(vec2(0.0, 1.5));
-            p.rect_filled(r, 11.0, mix(base, self.look.raised, on));
+            let r = rect.shrink2(vec2(0.0, SPACE));
+            p.rect_filled(r, 14.0, mix(self.look.card, self.look.raised, if resp.hovered() { 0.5 } else { on * 0.7 }));
             if on > 0.0 {
-                p.rect_filled(Rect::from_center_size(pos2(r.left() + 3.0, r.center().y), vec2(3.5, (r.height() - 18.0) * on)), 2.0, self.look.accent);
+                p.rect_stroke(r, 14.0, Stroke::new(2.5 * on, self.look.accent), StrokeKind::Outside);
             }
         } else {
             h.rect = None;
@@ -180,7 +211,7 @@ impl Rows<'_> {
 
     fn title(&mut self, text: &str) {
         let (r, _) = self.ui.allocate_exact_size(vec2(self.ui.available_width(), 34.0), Sense::hover());
-        label(self.ui.painter(), pos2(r.left() + 14.0, r.bottom() - 6.0), Align2::LEFT_BOTTOM, text, bold(13.0), self.look.accent, r.width() - 20.0);
+        label(self.ui.painter(), pos2(r.left() + 14.0, r.bottom() - 6.0), Align2::LEFT_BOTTOM, text, bold(14.0), self.look.accent, r.width() - 20.0);
     }
 
     fn note(&mut self, text: &str) {
@@ -192,6 +223,9 @@ impl Rows<'_> {
 
     /// Libellé à gauche ; rend la place qui reste à droite.
     fn name(&self, r: Rect, ico: &str, text: &str, under: &str, right: f32, dim: bool) {
+        if self.hot {
+            *self.named.borrow_mut() = text.into();
+        }
         let p = self.ui.painter();
         let mut x = r.left() + 16.0;
         if !ico.is_empty() {
@@ -210,7 +244,7 @@ impl Rows<'_> {
 
     /// Ligne qui fait quelque chose, avec une valeur facultative à droite.
     fn button(&mut self, ico: &str, text: &str, under: &str, value: &str, on: bool) -> Hit {
-        let mut h = self.row(if under.is_empty() { ROW } else { 52.0 });
+        let mut h = self.row(if under.is_empty() { ROW } else { 58.0 });
         if let Some(r) = h.rect {
             let vw = if value.is_empty() { 0.0 } else {
                 label(self.ui.painter(), pos2(r.right() - 14.0, r.center().y), Align2::RIGHT_CENTER, value, body(13.5), self.look.dim, r.width() * 0.45) + 14.0
@@ -297,9 +331,14 @@ impl Menu {
         PAGES.into_iter().filter(move |p| game || !matches!(p.0, Page::States | Page::Core))
     }
 
-    /// Largeur du tiroir pour un écran de cette taille, en points.
-    pub fn width(size: egui::Vec2) -> f32 {
-        if size.x < size.y { size.x } else { (size.x * 0.5).clamp(440.0, 580.0).min(size.x) }
+    /// Place de la grande image à droite, en points ; `None` sur un écran étroit.
+    pub fn hero(size: egui::Vec2, aspect: f32) -> Option<Rect> {
+        if size.x < size.y * 1.15 || size.x < 620.0 {
+            return None;
+        }
+        let pad = margin(size);
+        let w = ((size.x - pad * 2.0 - GAP) * 0.46).min((size.y - TOP - 160.0).max(80.0) * aspect);
+        Some(Rect::from_min_size(pos2(size.x - pad - w, TOP), vec2(w, w / aspect)))
     }
 
     /// `slide` : de 0, fermé, à 1, ouvert.
@@ -327,52 +366,47 @@ impl Menu {
             return out;
         }
         let full = ui.ctx().content_rect();
-        let w = Self::width(full.size());
-        let r = Rect::from_min_size(pos2(-w * (1.0 - slide), 0.0), vec2(w, full.height()));
-        let p = ui.painter().clone();
-        // Ombre portée sur le jeu.
-        for i in 0..10 {
-            let x = r.right() + i as f32 * 4.0;
-            p.rect_filled(Rect::from_min_size(pos2(x, 0.0), vec2(4.0, r.height())), 0.0, Color32::from_black_alpha(90 - i * 9));
+        // Rien de ce qui est dessous ne doit recevoir les clics.
+        ui.interact(full, egui::Id::unique("fond des réglages"), Sense::click_and_drag());
+        let last = v.recents.get(self.start.card).and_then(|r| r.picture.as_ref()).filter(|_| v.game.is_none());
+        let blur = match (v.frame, last) {
+            (Some((f, tick)), _) if f.pixels.len() >= f.width * f.height && f.width > 0 =>
+                Some(images.get(ui.ctx(), "fond", tick as u64, false, || super::tiny((f.width, f.height), |i| [f.pixels[i][0], f.pixels[i][1], f.pixels[i][2]], (12, 8)))),
+            (_, Some(img)) => Some(super::blurred(images, ui.ctx(), img)),
+            _ => None,
+        };
+        if v.hole.is_none() {
+            ui.set_opacity(slide);
         }
-        p.rect_filled(r, 0.0, look.panel);
-        let rail = Rect::from_min_max(r.min, pos2(r.left() + RAIL, r.bottom()));
-        p.rect_filled(rail, 0.0, mix(look.panel, look.card, 0.75));
+        super::backdrop(ui.painter(), full, v.hole, &look, blur.as_ref());
+        if let Some(h) = v.hole {
+            // Cache aussi l'escalier des coins.
+            ui.painter().rect_stroke(h, super::ROUND, Stroke::new(2.0, look.raised), StrokeKind::Middle);
+            ui.set_opacity(slide);
+        }
+        let p = ui.painter().clone();
+        let area = full.shrink2(vec2(margin(full.size()), 22.0));
 
-        // Rubriques.
+        // Rubriques, en tuiles comme en bas de l'accueil.
         let pages: Vec<_> = Self::pages(v).collect();
         if !pages.iter().any(|p| p.0 == self.page) {
             self.go(Page::Game);
         }
-        let step = ((r.height() - 24.0) / pages.len() as f32).min(64.0);
-        let named = step >= 44.0;
         let at = pages.iter().position(|p| p.0 == self.page).unwrap_or(0);
-        let shown = ui.ctx().animate_value_with_time(egui::Id::unique("rubrique"), at as f32, 0.12);
-        let cell = |i: f32| Rect::from_center_size(pos2(rail.center().x, 12.0 + step * (i + 0.5)), vec2(if named { RAIL - 10.0 } else { 44.0 }, (step - 5.0).min(if named { 56.0 } else { 44.0 })));
-        p.rect_filled(cell(shown), 13.0, look.accent);
+        let gap = if area.width() < 640.0 { 5.0 } else { 8.0 };
+        let tw = (area.width() + gap) / pages.len() as f32 - gap;
         for (i, (page, ico, name)) in pages.iter().enumerate() {
-            let (ico, name) = if *page == Page::Game && v.game.is_none() { (&icon::HOME, &"Accueil") } else { (ico, name) };
-            let c = cell(i as f32);
-            let resp = ui.interact(c.expand(4.0), egui::Id::unique(("rubrique", i)), Sense::click());
-            if resp.clicked() {
+            let (ico, name) = if *page == Page::Game && v.game.is_none() { (icon::HOME, "Accueil") } else { (*ico, *name) };
+            let b = Rect::from_min_size(pos2(area.left() + i as f32 * (tw + gap), 66.0), vec2(tw, 58.0));
+            if tile(ui, b, &look, Tile { icon: ico, text: name, on: i == at, enabled: true, hold: false }).clicked() {
                 self.go(*page);
                 self.capture = None;
-            }
-            let near = (1.0 - (shown - i as f32).abs()).clamp(0.0, 1.0);
-            let ink = mix(if resp.hovered() { look.text } else { look.dim }, look.over(look.accent), near);
-            if named {
-                p.text(c.center() - vec2(0.0, 7.5), Align2::CENTER_CENTER, ico, icons((step * 0.40).min(21.0)), ink);
-                p.text(pos2(c.center().x, c.bottom() - 4.0), Align2::CENTER_BOTTOM, name, bold(9.5), ink);
-            } else {
-                p.text(c.center(), Align2::CENTER_CENTER, ico, icons((step * 0.46).min(22.0)), ink);
-                resp.on_hover_text(*name);
             }
         }
 
         // En-tête.
-        let inner = Rect::from_min_max(pos2(rail.right() + 14.0, r.top()), pos2(r.right() - 14.0, r.bottom()));
         let name = match self.subs.last() {
-            None => pages[at].2.to_string(),
+            None => "Réglages".to_string(),
             Some((s, _)) => match s {
                 Sub::Choice(d) | Sub::Color(d) => d.label.into(),
                 Sub::Section(s) => s.name.into(),
@@ -395,21 +429,23 @@ impl Menu {
                 Sub::Text(_) => "Écrire".into(),
             },
         };
-        let mut x = inner.left() + 6.0;
-        if !self.subs.is_empty() {
-            let b = Rect::from_center_size(pos2(x + 14.0, 34.0), vec2(36.0, 36.0));
-            p.text(b.center(), Align2::CENTER_CENTER, icon::LEFT, icons(22.0), look.accent);
+        let line = area.top() + 14.0;
+        if self.subs.is_empty() {
+            p.text(pos2(area.left(), line), Align2::LEFT_CENTER, icon::PAD, icons(26.0), look.accent);
+        } else {
+            let b = Rect::from_center_size(pos2(area.left() + 12.0, line), vec2(44.0, 44.0));
+            p.text(b.center(), Align2::CENTER_CENTER, icon::LEFT, icons(24.0), look.accent);
             if ui.interact(b, egui::Id::unique("retour"), Sense::click()).clicked() {
                 self.back();
             }
-            x += 34.0;
         }
-        let tw = label(&p, pos2(x, 34.0), Align2::LEFT_CENTER, &name, title(26.0), look.text, inner.width() - 40.0);
+        let x = area.left() + 36.0;
+        let used = label(&p, pos2(x, line), Align2::LEFT_CENTER, &name, title(23.0), look.text, area.width() - 40.0);
         if let Some((g, sys, _)) = v.game {
-            let room = inner.right() - (x + tw + 16.0) - 4.0;
+            let room = area.right() - (x + used + 24.0);
             if room > 60.0 {
-                label(&p, pos2(inner.right() - 4.0, 27.0), Align2::RIGHT_CENTER, g, body(13.0), look.dim, room);
-                label(&p, pos2(inner.right() - 4.0, 43.0), Align2::RIGHT_CENTER, sys, body(11.5), look.accent, room);
+                label(&p, pos2(area.right(), line - 9.0), Align2::RIGHT_CENTER, sys, bold(12.5), look.accent, room);
+                label(&p, pos2(area.right(), line + 9.0), Align2::RIGHT_CENTER, g, body(13.5), look.dim, room);
             }
         }
 
@@ -433,36 +469,58 @@ impl Menu {
             self.armed = None;
         }
 
-        let foot = r.bottom() - 74.0;
-        let list = Rect::from_min_max(pos2(inner.left(), 62.0), pos2(inner.right(), foot));
+        let hero = if v.game.is_some() { v.hole.and(Self::hero(full.size(), v.hole.map_or(1.0, |h| h.width() / h.height().max(1.0)))) } else { Self::hero(full.size(), 16.0 / 9.0) };
+        let foot = area.bottom() - if hero.is_some() { 22.0 } else { 62.0 };
+        let list = Rect::from_min_max(pos2(area.left(), TOP - SPACE), pos2(hero.map_or(area.right(), |h| h.left() - GAP), foot));
         let mut cursor = self.cursor;
         let follow = std::mem::take(&mut self.follow);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list).id_salt(("page", self.page as u8, self.subs.len(), &name)));
-        child.set_clip_rect(list);
-        let (help, hints, n) = egui::ScrollArea::vertical()
+        // Le contour de la ligne choisie déborde un peu.
+        child.set_clip_rect(list.expand2(vec2(5.0, 0.0)));
+        let (help, hints, n, named) = egui::ScrollArea::vertical()
             .auto_shrink([false; 2])
             .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Always, ..Default::default() })
             .show(&mut child, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                let mut rows = Rows { ui, look, n: 0, cursor: &mut cursor, key, follow, help: None, hints: vec![] };
+                let mut rows = Rows { ui, look, n: 0, cursor: &mut cursor, key, follow, help: None, hints: vec![], hot: false, named: Default::default() };
                 self.content(&mut rows, v, images, &mut out);
                 rows.ui.allocate_space(vec2(1.0, 10.0));
-                (rows.help, rows.hints, rows.n)
+                (rows.help, rows.hints, rows.n, rows.named.into_inner())
             }).inner;
         // Une sous-page vient de s'ouvrir : son curseur est déjà placé.
         if !self.follow {
             self.cursor = if n == 0 { 0 } else if cursor == usize::MAX { self.follow = true; n - 1 } else if cursor >= n { self.follow = true; 0 } else { cursor };
         }
 
-        // Pied : aide de la ligne, puis boutons utiles.
-        p.hline(inner.x_range(), foot, Stroke::new(1.0, look.raised));
-        if let Some(h) = help {
-            let g = p.layout(h, body(12.5), look.dim, inner.width() - 12.0);
-            let clip = p.with_clip_rect(Rect::from_min_max(pos2(inner.left(), foot), pos2(inner.right(), foot + 40.0)));
-            clip.galley(pos2(inner.left() + 6.0, foot + 5.0), g, look.dim);
+        // L'aide de la ligne : sous la grande image, sinon en bas.
+        let help = help.filter(|h| !h.is_empty()).unwrap_or_else(|| about(self.page).into());
+        if let Some(h) = hero {
+            if v.game.is_none() {
+                p.rect_filled(h.translate(vec2(0.0, 5.0)), super::ROUND, Color32::from_black_alpha(90));
+                p.rect_filled(h, super::ROUND, look.card);
+                match last {
+                    Some(img) => {
+                        let t = images.picture(ui.ctx(), "grande image", img);
+                        picture_rounded(&p, &t, h, cover(t.resolution_vec2(), h.size()), super::ROUND as u8);
+                    }
+                    None => { p.text(h.center(), Align2::CENTER_CENTER, pages[at].1, icons(64.0), look.accent); }
+                }
+            }
+            let mut y = h.bottom() + 16.0;
+            p.text(pos2(h.left(), y), Align2::LEFT_TOP, pages[at].2, bold(14.0), look.accent);
+            y += 22.0;
+            if !named.is_empty() {
+                label(&p, pos2(h.left(), y), Align2::LEFT_TOP, &named, title(22.0), look.text, h.width());
+                y += 32.0;
+            }
+            let g = p.layout(help, body(14.5), look.dim, h.width());
+            p.with_clip_rect(Rect::from_min_max(pos2(h.left(), y), pos2(h.right(), foot))).galley(pos2(h.left(), y), g, look.dim);
+        } else {
+            let g = p.layout(help, body(13.0), look.dim, area.width() - 4.0);
+            p.with_clip_rect(Rect::from_min_max(pos2(area.left(), foot), pos2(area.right(), foot + 38.0))).galley(pos2(area.left() + 2.0, foot + 3.0), g, look.dim);
         }
-        let mut x = inner.left() + 6.0;
-        let y = r.bottom() - 18.0;
+        let mut x = area.left() + 2.0;
+        let y = area.bottom() - 4.0;
         let mut hint = |key: &str, text: &str| {
             // Les flèches n'existent que dans la police d'icônes.
             let g = if key == "◀ ▶" { p.layout_no_wrap(format!("{} {}", icon::LEFT, icon::RIGHT), icons(10.0), look.panel) } else { p.layout_no_wrap(key.into(), bold(11.0), look.panel) };
@@ -476,9 +534,7 @@ impl Menu {
         for (k, t) in (0..hints.len()).filter(|i| precise(*i)).map(|i| hints[i]) {
             hint(k, t);
         }
-        if v.game.is_some() || !self.subs.is_empty() {
-            hint("B", if self.subs.is_empty() { "Reprendre" } else { "Retour" });
-        }
+        hint("B", match (self.subs.is_empty(), v.game.is_some()) { (false, _) => "Retour", (_, true) => "Reprendre", _ => "Accueil" });
         hint("L1 R1", "Rubrique");
         out
     }
@@ -861,7 +917,7 @@ impl Menu {
                 let p = r.ui.painter();
                 let g = p.layout_no_wrap(text, bold(13.5), ink);
                 let q = Rect::from_min_size(pos2(b.right() - 12.0 - g.size().x - 20.0, b.center().y - 14.0), vec2(g.size().x + 20.0, 28.0));
-                p.rect(q, 8.0, r.look.card, Stroke::new(1.0, if waiting { r.look.accent } else { r.look.raised }), StrokeKind::Inside);
+                p.rect(q, 8.0, r.look.panel, Stroke::new(1.0, if waiting { r.look.accent } else { r.look.raised }), StrokeKind::Inside);
                 p.galley(q.center() - g.size() / 2.0, g, ink);
                 if h.ok {
                     self.capture = Some(d.key);
@@ -894,7 +950,7 @@ impl Menu {
         let armed = self.armed == Some(text);
         let h = r.button(ico, if armed { "Appuyer encore pour confirmer" } else { text }, "", "", on);
         if armed && let Some(b) = h.rect {
-            r.ui.painter().rect_stroke(b.shrink2(vec2(0.0, 1.5)), 11.0, Stroke::new(1.5, WARN), StrokeKind::Inside);
+            r.ui.painter().rect_stroke(b.shrink2(vec2(0.0, SPACE)), 14.0, Stroke::new(2.5, WARN), StrokeKind::Outside);
         }
         if h.ok {
             self.armed = (!armed).then_some(text);
@@ -959,7 +1015,7 @@ impl Menu {
         let Some(c) = v.cheats else { return };
         for (i, x) in c.list.iter().enumerate() {
             let under = if x.name == x.code { "" } else { &x.code };
-            let h = r.row(if under.is_empty() { ROW } else { 52.0 });
+            let h = r.row(if under.is_empty() { ROW } else { 58.0 });
             if let Some(b) = h.rect {
                 r.name(b, "", &x.name, under, 70.0, false);
                 r.switch(b, x.on, egui::Id::unique(("code", i)));
@@ -1060,7 +1116,7 @@ impl Menu {
             if let Some(b) = h.rect {
                 let look = r.look;
                 let thumb = Rect::from_min_size(pos2(b.left() + 12.0, b.top() + 8.0), vec2(84.0, 60.0));
-                r.ui.painter().rect_filled(thumb, 7.0, look.card);
+                r.ui.painter().rect_filled(thumb, 7.0, look.panel);
                 match s {
                     Some(s) => {
                         if let Some(p) = &s.picture {

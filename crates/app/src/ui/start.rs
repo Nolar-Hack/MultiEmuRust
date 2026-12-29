@@ -1,7 +1,7 @@
 //! Écran d'accueil, quand aucun jeu ne tourne : la dernière partie en grand,
 //! les précédentes dessous, puis ce qu'on peut faire d'autre.
 
-use super::{Action, BrowseFor, Images, Look, Tile, WARN, ago, bold, body, icon, icons, label, mix, picture, picture_rounded, span, tile, title};
+use super::{Action, BrowseFor, Images, Look, Tile, WARN, ago, backdrop, blurred, bold, body, icon, icons, label, picture_rounded, span, tile, title};
 use super::menu::{Key, cover};
 use crate::recents::Recent;
 use egui::{Align2, Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -53,13 +53,8 @@ impl Start {
 
         let now = list.get(self.card);
         let p = ui.painter().clone();
-        p.rect_filled(all, 0.0, mix(look.panel, Color32::BLACK, 0.25));
-        // La dernière image, très floue, donne sa couleur à tout l'écran.
-        if let Some(r) = now && let Some(img) = &r.picture {
-            let t = images.get(ui.ctx(), &format!("fond {}", r.path.display()), std::sync::Arc::as_ptr(img) as u64, false, || (12, 8, tiny(img, 12, 8)));
-            picture(&p, &t, all);
-            p.rect_filled(all, 0.0, look.panel.gamma_multiply(0.62));
-        }
+        let blur = now.and_then(|r| r.picture.as_ref()).map(|img| blurred(images, ui.ctx(), img));
+        backdrop(&p, all, None, look, blur.as_ref());
 
         let tall = all.height() > all.width();
         let pad = if all.width() < 500.0 { 16.0 } else { 30.0 };
@@ -210,27 +205,4 @@ impl Start {
 fn clean(name: &str) -> String {
     let t = name.split([' ', '_']).take_while(|w| !w.starts_with(['(', '['])).collect::<Vec<_>>().join(" ");
     if t.is_empty() { name.into() } else { t }
-}
-
-/// Moyenne de l'image sur quelques points : agrandie, elle devient un flou.
-fn tiny(p: &companion::Picture, w: usize, h: usize) -> Vec<u8> {
-    let mut out = vec![];
-    for y in 0..h {
-        for x in 0..w {
-            let (mut sum, mut n) = ([0u32; 3], 0);
-            for j in (y * p.height / h..((y + 1) * p.height / h)).step_by(2) {
-                for i in (x * p.width / w..((x + 1) * p.width / w)).step_by(2) {
-                    let o = (j * p.width + i) * 4;
-                    (0..3).for_each(|c| sum[c] += p.rgba[o + c] as u32);
-                    n += 1;
-                }
-            }
-            // Une image claire ne doit pas éblouir ni effacer le texte.
-            let m = sum.map(|s| s / n.max(1));
-            let light = (m[0] * 3 + m[1] * 6 + m[2]) / 10;
-            out.extend(m.map(|c| (if light > 80 { c * 80 / light } else { c }).min(255) as u8));
-            out.push(255);
-        }
-    }
-    out
 }

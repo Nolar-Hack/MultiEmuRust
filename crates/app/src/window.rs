@@ -1187,12 +1187,12 @@ impl App {
 
         // Le jeu se range à droite du menu.
         let mut place = Place::whole(play.0, play.1);
-        let drawer = Menu::width(egui::vec2(w, h) / scale) * scale;
-        if slide > 0.0 && s.bool("ui.preview") && drawer < w * 0.75 {
-            let room = w - drawer * slide - (w - play.0) * (1.0 - slide);
-            let k = room / play.0;
-            place.view = bezel::Rect { x: drawer * slide, y: (h - play.1 * k) / 2.0, w: room, h: play.1 * k };
+        let hero = Menu::hero(egui::vec2(w, h) / scale, play.0 / play.1).filter(|_| game.is_some() && slide > 0.0 && s.bool("ui.preview"));
+        if let Some(r) = hero {
+            let to = |a: f32, b: f32| a + (b * scale - a) * slide;
+            place.view = bezel::Rect { x: to(0.0, r.left()), y: to(0.0, r.top()), w: to(play.0, r.width()), h: to(play.1, r.height()) };
         }
+        let hole = hero.map(|_| egui::Rect::from_min_size(egui::pos2(place.view.x, place.view.y) / scale, egui::vec2(place.view.w, place.view.h) / scale));
         let mut aspect = 1.0;
         if role.game {
             keep(renderer.sync_shader(gpu, s, &shader_dir, &self.blocked, false));
@@ -1247,9 +1247,7 @@ impl App {
                 return;
             }
             if game.is_none() {
-                let left = if drawer < w * 0.75 { drawer * slide / scale } else { 0.0 };
-                let r = egui::Rect::from_min_max(egui::pos2(left, 0.0), all.max);
-                ui.painter().rect_filled(r, 0.0, ui::mix(look.panel, egui::Color32::BLACK, 0.25));
+                ui.painter().rect_filled(all, 0.0, ui::mix(look.panel, egui::Color32::BLACK, 0.25));
             }
             if s.bool("video.fps") && !self.menu_open {
                 ui.painter().text(egui::pos2(play.0 / scale - 14.0, 12.0), egui::Align2::RIGHT_TOP, format!("{:.0}", self.fps.2), ui::bold(17.0), look.accent);
@@ -1266,15 +1264,14 @@ impl App {
                     cfg: &self.cfg, now: s, look, game: g, core_defs: game.map_or(&[], |g| g.system.info.settings),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
                     shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: self.shown.as_deref().unwrap_or(&[]), undo: game.map_or((false, None), |g| g.can_undo()), backups: game.map(|g| &g.backups), launch: &self.launch, fast: self.fast,
+                    frame: game.map(|g| (&g.frame, g.tick)), hole,
                 }, &mut images, slide));
             }
             if let Some((text, since, error)) = &self.message {
                 let (t, end) = (since.elapsed().as_secs_f32(), SHOWN.as_secs_f32());
                 if t < end {
                     let alpha = (t / 0.15).min((end - t) / 0.3).clamp(0.0, 1.0);
-                    let left = if slide > 0.0 && drawer < w * 0.75 { drawer * slide / scale } else { 0.0 };
-                    let r = egui::Rect::from_min_max(egui::pos2(left, 0.0), all.max);
-                    menu::toast(ui.painter(), r, &look, text, alpha, *error);
+                    menu::toast(ui.painter(), all, &look, text, alpha, *error);
                 }
             }
         });

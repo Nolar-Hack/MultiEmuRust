@@ -308,7 +308,7 @@ pub fn tile(ui: &mut Ui, r: Rect, look: &Look, t: Tile) -> egui::Response {
         label(p, pos2(r.left() + 20.0 + big, r.center().y), Align2::LEFT_CENTER, t.text, bold(14.0), ink, r.width() - big - 24.0);
     } else {
         p.text(r.center() - vec2(0.0, 10.0), Align2::CENTER_CENTER, t.icon, icons(big), tint);
-        label(p, pos2(r.center().x, r.bottom() - 11.0), Align2::CENTER_BOTTOM, t.text, bold(12.5), ink, r.width() - 10.0);
+        fit(p, pos2(r.center().x, r.bottom() - 11.0), Align2::CENTER_BOTTOM, t.text, bold(12.5), ink, r.width() - if r.width() < 70.0 { 2.0 } else { 10.0 });
     }
     resp
 }
@@ -509,6 +509,84 @@ pub fn picture(p: &egui::Painter, t: &egui::TextureHandle, r: Rect) {
 /// La même, coins arrondis.
 pub fn picture_rounded(p: &egui::Painter, t: &egui::TextureHandle, r: Rect, uv: Rect, round: u8) {
     p.add(egui::epaint::RectShape::filled(r, CornerRadius::same(round), Color32::WHITE).with_texture(t.id(), uv));
+}
+
+/// Fond commun à l'accueil et aux réglages : une image très floue donne sa
+/// couleur à tout l'écran. `hole` laisse voir le jeu, coins arrondis.
+pub fn backdrop(p: &egui::Painter, all: Rect, hole: Option<Rect>, look: &Look, blur: Option<&egui::TextureHandle>) {
+    let lay = |t: egui::TextureId, tint: Color32| match hole {
+        Some(h) => around(p, all, h, t, tint),
+        None => { p.image(t, all, if t == egui::TextureId::default() { Rect::from_min_max(egui::epaint::WHITE_UV, egui::epaint::WHITE_UV) } else { Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)) }, tint); }
+    };
+    lay(Default::default(), mix(look.panel, Color32::BLACK, 0.25));
+    if let Some(t) = blur {
+        lay(t.id(), Color32::WHITE);
+        // Sur un thème clair, il faut plus de voile pour lire les textes gris.
+        lay(Default::default(), look.panel.gamma_multiply(if look.panel.r() > 128 { 0.86 } else { 0.62 }));
+    }
+}
+
+/// Arrondi des grandes images.
+pub const ROUND: f32 = 20.0;
+
+/// Remplit `all` sauf `h`, dont les coins sont arrondis.
+fn around(p: &egui::Painter, all: Rect, h: Rect, t: egui::TextureId, tint: Color32) {
+    let mut m = egui::Mesh::with_texture(t);
+    let plain = t == egui::TextureId::default();
+    let mut put = |q: Pos2| {
+        let uv = if plain { egui::epaint::WHITE_UV } else { ((q - all.min) / all.size()).to_pos2() };
+        m.vertices.push(egui::epaint::Vertex { pos: q, uv, color: tint });
+        m.vertices.len() as u32 - 1
+    };
+    let mut faces = vec![];
+    for r in [
+        Rect::from_min_max(all.min, pos2(all.right(), h.top())), Rect::from_min_max(pos2(all.left(), h.bottom()), all.max),
+        Rect::from_min_max(pos2(all.left(), h.top()), h.left_bottom()), Rect::from_min_max(h.right_top(), pos2(all.right(), h.bottom())),
+    ] {
+        if r.is_positive() {
+            let c = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()].map(&mut put);
+            faces.extend([c[0], c[1], c[2], c[0], c[2], c[3]]);
+        }
+    }
+    let round = ROUND.min(h.width() / 2.0).min(h.height() / 2.0);
+    for (corner, sx, sy) in [(h.left_top(), 1.0, 1.0), (h.right_top(), -1.0, 1.0), (h.right_bottom(), -1.0, -1.0), (h.left_bottom(), 1.0, -1.0)] {
+        let tip = put(corner);
+        let arc: Vec<u32> = (0..=10).map(|i| {
+            let a = i as f32 / 10.0 * std::f32::consts::FRAC_PI_2;
+            put(corner + vec2(sx * round * (1.0 - a.cos()), sy * round * (1.0 - a.sin())))
+        }).collect();
+        arc.windows(2).for_each(|w| faces.extend([tip, w[0], w[1]]));
+    }
+    m.indices = faces;
+    p.add(m);
+}
+
+/// Moyenne d'une image sur quelques points : agrandie, elle devient un flou.
+pub fn tiny((iw, ih): (usize, usize), at: impl Fn(usize) -> [u8; 3], (w, h): (usize, usize)) -> (usize, usize, Vec<u8>) {
+    let mut out = vec![];
+    for y in 0..h {
+        for x in 0..w {
+            let (mut sum, mut n) = ([0u32; 3], 0);
+            for j in (y * ih / h..((y + 1) * ih / h)).step_by(2) {
+                for i in (x * iw / w..((x + 1) * iw / w)).step_by(2) {
+                    let c = at(j * iw + i);
+                    (0..3).for_each(|k| sum[k] += c[k] as u32);
+                    n += 1;
+                }
+            }
+            // Une image claire ne doit pas éblouir ni effacer le texte.
+            let m = sum.map(|s| s / n.max(1));
+            let light = (m[0] * 3 + m[1] * 6 + m[2]) / 10;
+            out.extend(m.map(|c| (if light > 80 { c * 80 / light } else { c }).min(255) as u8));
+            out.push(255);
+        }
+    }
+    (w, h, out)
+}
+
+/// Fond flou d'une image gardée.
+pub fn blurred(images: &mut Images, ctx: &egui::Context, img: &Arc<companion::Picture>) -> egui::TextureHandle {
+    images.get(ctx, "fond", Arc::as_ptr(img) as u64, false, || tiny((img.width, img.height), |i| [img.rgba[i * 4], img.rgba[i * 4 + 1], img.rgba[i * 4 + 2]], (12, 8)))
 }
 
 /// Il y a combien de temps, en mots.
