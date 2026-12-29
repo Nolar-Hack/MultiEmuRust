@@ -18,6 +18,7 @@ const STEP: i32 = 48;
 type Pos = [i32; 2];
 
 struct Zone {
+    id: u32,
     /// Carrés de `TILE` pixels : couleur et confiance.
     pieces: HashMap<(i32, i32), Vec<([u8; 3], u8)>>,
     /// Endroits déjà vus, avec le défilement brut qu'ils avaient : ils servent à se retrouver.
@@ -26,8 +27,8 @@ struct Zone {
 }
 
 impl Zone {
-    fn new() -> Self {
-        Self { pieces: HashMap::new(), keys: vec![], size: [0; 2] }
+    fn new(id: u32) -> Self {
+        Self { id, pieces: HashMap::new(), keys: vec![], size: [0; 2] }
     }
     fn at(&self, x: i32, y: i32) -> Option<[u8; 3]> {
         let p = self.pieces.get(&(x.div_euclid(TILE), y.div_euclid(TILE)))?;
@@ -113,6 +114,8 @@ pub struct Automap {
     scene: Scenery,
     zones: Vec<Zone>,
     now: usize,
+    /// Lieu consulté à la place de celui du joueur.
+    other: Option<u32>,
     pos: Pos,
     scroll: Pos,
     /// Relevés de suite qui ne ressemblent pas à la carte.
@@ -152,14 +155,16 @@ impl Automap {
                 let i = (0..self.zones.len()).min_by_key(|i| self.zones[*i].pieces.len()).unwrap_or(0);
                 self.zones.swap_remove(i);
             }
-            self.zones.push(Zone::new());
+            let id = self.zones.iter().map(|z| z.id).max().unwrap_or(0) + 1;
+            self.zones.push(Zone::new(id));
             (self.now, self.pos) = (self.zones.len() - 1, [0; 2]);
         }
         (self.lost, self.dirty, self.age) = (0, true, 100);
     }
 
     fn draw(&mut self) {
-        let z = &self.zones[self.now];
+        let shown = self.other.and_then(|id| self.zones.iter().position(|z| z.id == id)).unwrap_or(self.now);
+        let Some(z) = self.zones.get(shown) else { return };
         let [x0, y0, x1, y1] = z.bounds();
         let step = 1 + (x1 - x0).max(y1 - y0) / 2048;
         if self.dirty && self.age > 7 && !z.pieces.is_empty() {
@@ -180,13 +185,13 @@ impl Automap {
             self.version += 1;
             (self.dirty, self.age) = (false, 0);
             self.status.map = Some(Map {
-                title: "Carte automatique".into(), version: self.version, marks: vec![], view: None,
+                title: format!("Lieu {}", z.id), place: z.id as u64, origin: [x0 as f32, y0 as f32], step: step as f32, version: self.version, marks: vec![], view: None,
                 image: Arc::new(Picture { width: w as usize, height: h as usize, rgba }),
             });
         }
         if let Some(m) = &mut self.status.map {
             let f = |v: i32| v as f32 / step as f32;
-            m.view = Some([f(self.pos[0] - x0), f(self.pos[1] - y0), f(self.scene.width as i32), f(self.scene.height as i32)]);
+            m.view = (shown == self.now).then(|| [f(self.pos[0] - x0), f(self.pos[1] - y0), f(self.scene.width as i32), f(self.scene.height as i32)]);
         }
     }
 }
@@ -256,14 +261,31 @@ impl Guide for Automap {
         &self.status
     }
 
+    fn places(&self) -> Vec<(u64, Picture)> {
+        self.zones.iter().filter(|z| z.keys.len() > 1 && !z.pieces.is_empty()).map(|z| {
+            let [x0, y0, x1, y1] = z.bounds();
+            let step = 1 + (x1 - x0).max(y1 - y0) / 256;
+            let (w, h) = ((x1 - x0) / step, (y1 - y0) / step);
+            let rgba = (0..w * h).flat_map(|i| z.at(x0 + i % w * step, y0 + i / w * step).map_or([0; 4], |c| [c[0], c[1], c[2], 255])).collect();
+            (z.id as u64, Picture { width: w as usize, height: h as usize, rgba })
+        }).collect()
+    }
+
+    fn look(&mut self, place: Option<u64>) {
+        self.other = place.map(|p| p as u32);
+        (self.dirty, self.age) = (true, 100);
+        self.draw();
+    }
+
     fn save(&mut self) -> Option<Vec<u8>> {
         if !std::mem::take(&mut self.changed) {
             return None;
         }
-        let mut o = b"MRAM1".to_vec();
+        let mut o = b"MRAM2".to_vec();
         // Un écran seul (titre, menu) n'est pas un lieu.
         for z in self.zones.iter().filter(|z| z.keys.len() > 1) {
             let put = |o: &mut Vec<u8>, v: i32| o.extend(v.to_le_bytes());
+            put(&mut o, z.id as i32);
             put(&mut o, z.pieces.len() as i32);
             put(&mut o, z.keys.len() as i32);
             z.keys.iter().flat_map(|(p, s)| [p[0], p[1], s[0], s[1]]).for_each(|v| put(&mut o, v));
@@ -277,7 +299,10 @@ impl Guide for Automap {
     }
 
     fn load(&mut self, data: &[u8]) {
-        let Some(mut d) = data.strip_prefix(b"MRAM1") else { return };
+        // L'ancien format ne numérotait pas les lieux.
+        let (old, new) = (data.strip_prefix(b"MRAM1"), data.strip_prefix(b"MRAM2"));
+        let Some(mut d) = new.or(old) else { return };
+        let mut count = 0;
         let int = |d: &mut &[u8]| {
             let (v, rest) = d.split_at_checked(4)?;
             *d = rest;
@@ -285,8 +310,10 @@ impl Guide for Automap {
         };
         let size = (TILE * TILE) as usize * 4;
         let mut read = || -> Option<Zone> {
+            count += 1;
+            let id = if new.is_some() { int(&mut d)? as u32 } else { count };
             let (pieces, keys) = (int(&mut d)?, int(&mut d)?);
-            let mut z = Zone::new();
+            let mut z = Zone::new(id);
             for _ in 0..keys {
                 z.keys.push(([int(&mut d)?, int(&mut d)?], [int(&mut d)?, int(&mut d)?]));
             }
@@ -358,12 +385,22 @@ mod tests {
         for x in (12..700).step_by(31) {
             assert_eq!(a.zones[0].at(x - 12, 50), Some([world(x, 50, 1)[0]; 3]));
         }
+        // Consulter l'autre lieu, puis revenir au sien.
+        let ids: Vec<u64> = a.places().iter().map(|p| p.0).collect();
+        assert_eq!(ids, [1, 2]);
+        a.look(Some(2));
+        let m = a.status().map.clone().unwrap();
+        assert!(m.place == 2 && m.view.is_none());
+        a.look(None);
+        let m = a.status().map.clone().unwrap();
+        assert!(m.place == 1 && m.view.is_some());
         let saved = a.save().unwrap();
         let mut b = Automap::default();
         b.load(&saved);
         c.pos = [300, 0];
         walk(&mut b, &mut c, 2, 12);
         assert_eq!(b.zones.len(), 2);
+        assert_eq!(b.places().iter().map(|p| p.0).collect::<Vec<_>>(), ids);
         assert_eq!(b.zones[b.now].at(b.pos[0] + 9, 50), Some([world(c.pos[0] + 9, 50, 1)[0]; 3]));
     }
 }

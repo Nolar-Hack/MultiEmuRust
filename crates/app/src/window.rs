@@ -512,6 +512,17 @@ impl App {
                     Err(e) => self.say(e),
                 }
             }
+            Action::Pin(p, add) => {
+                if let Some(g) = &mut self.game {
+                    let r = if add { g.pins.add(p) } else { g.pins.remove(p) };
+                    self.check(r);
+                }
+            }
+            Action::Look(place) => {
+                if let Some(g) = &mut self.game {
+                    g.guide.look(place);
+                }
+            }
             Action::Recent(i, open) => {
                 if i >= self.recents.len() {
                     return;
@@ -1123,7 +1134,7 @@ impl App {
                     DashAt::Side => egui::Rect::from_min_max(egui::pos2(play.0 / scale, 0.0), all.max),
                 };
                 actions.extend(dash.show(ui, area, &dash::View {
-                    look, now: s, game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
+                    look, now: s, system: game.map_or("", |g| g.system.info.id), guide: game.map(|g| g.guide.as_ref()), pins: game.map_or(&[], |g| &g.pins.list), game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), fast: self.fast, paused: self.paused, muted,
                     played: game.map_or(0, |g| g.played as u64), cheats: game.map(|g| &g.cheats), undo: game.is_some_and(|g| g.can_undo().0), favorites: &self.favorites, presets: &menu.presets,
                 }, &mut images));

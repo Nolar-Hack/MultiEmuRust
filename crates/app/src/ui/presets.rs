@@ -1,32 +1,89 @@
 //! Bibliothèque de shaders : dossiers, favoris et choix conseillés.
 
+use super::icon;
 use std::path::{Path, PathBuf};
 
-/// Valeurs sûres, rapides et qui se ressemblent peu : (fichier, nom, description).
-pub const PICKS: &[(&str, &str, &str)] = &[
-    ("crt/crt-guest-advanced-fast.slangp", "Télévision cathodique", "Lignes, masque et halo réglables"),
-    ("crt/crt-easymode.slangp", "Cathodique net", "Léger, convient partout"),
-    ("crt/crt-lottes-fast.slangp", "Borne d'arcade", "Masque marqué, écran courbe"),
-    ("crt/crt-hyllian.slangp", "Moniteur professionnel", "Lignes fines façon Trinitron"),
-    ("crt/crt-royale.slangp", "CRT Royale", "Le plus détaillé, demande une bonne carte"),
-    ("crt/zfast-crt.slangp", "Cathodique rapide", "Pour les petites puces"),
-    ("ntsc/ntsc-256px-composite.slangp", "Câble composite", "Couleurs qui bavent, comme à l'époque"),
-    ("vhs/vhs.slangp", "Cassette vidéo", "Bande usée"),
-    ("handheld/gameboy.slangp", "Game Boy d'origine", "Grille et teintes vertes"),
-    ("handheld/gameboy-pocket.slangp", "Game Boy Pocket", "Grille et teintes grises"),
-    ("handheld/lcd-grid-v2.slangp", "Écran à cristaux liquides", "Grille fine de portable"),
-    ("handheld/sameboy-lcd.slangp", "LCD lumineux", "Sous-pixels bien visibles"),
-    ("handheld/zfast-lcd.slangp", "LCD rapide", "Pour les petites puces"),
-    ("handheld/retro-v3.slangp", "Points rétro", "Pixels en relief"),
-    ("edge-smoothing/scalefx/scalefx-9x.slangp", "Contours lissés", "Dessin animé, ScaleFX"),
-    ("edge-smoothing/xbrz/xbrz-freescale.slangp", "xBRZ", "Contours lissés, plus doux"),
-    ("pixel-art-scaling/sharp-bilinear.slangp", "Net sans défaut", "Pixels nets à toute taille"),
-    ("bezel/koko-aio/Presets_Handhelds-ng/GameboyPocket-Overlay.slangp", "Game Boy Pocket entière", "Tout l'écran : coque, vitre et écran"),
-    ("bezel/koko-aio/Presets_Handhelds-ng/GameboyColor-Overlay.slangp", "Game Boy Color entière", "Tout l'écran : coque, vitre et écran"),
-    ("bezel/koko-aio/Presets_Handhelds-ng/GameGear-Overlay.slangp", "Game Gear entière", "Tout l'écran : coque, vitre et écran"),
-    ("bezel/koko-aio/Presets-4.1/tv-slotmask-bloom-bezel.slangp", "Télévision et reflets", "Tout l'écran : tube, halo et cadre qui reflète le jeu"),
-    ("bezel/koko-aio/Presets-4.1/monitor-Commodore_1084S.slangp", "Moniteur Commodore", "Tout l'écran : le vrai moniteur 1084S"),
+/// Un shader conseillé : fichier, nom, description.
+pub type Pick = (&'static str, &'static str, &'static str);
+
+/// Shaders d'un même genre d'écran.
+pub struct Family {
+    pub group: &'static str,
+    pub name: &'static str,
+    pub icon: &'static str,
+    /// Consoles dont c'était l'écran.
+    pub systems: &'static [&'static str],
+    pub list: &'static [Pick],
+}
+
+/// Grandes familles : nom, description, icône.
+pub const GROUPS: &[(&str, &str, &str)] = &[
+    ("Console de salon", "Télévisions, moniteurs, bornes d'arcade", icon::SCREEN),
+    ("Console portable", "Game Boy, Color, Advance, Game Gear", icon::TABLET),
+    ("Sans imitation", "Pixels nets ou contours lissés", icon::BRUSH),
 ];
+
+pub const FAMILIES: &[Family] = &[
+    Family { group: "Console de salon", name: "Télévision", icon: icon::SCREEN, systems: &["nes", "fds", "snes", "md", "sms"], list: &[
+        ("crt/crt-guest-advanced-fast.slangp", "Télévision cathodique", "Lignes, masque et halo réglables"),
+        ("crt/crt-easymode.slangp", "Cathodique net", "Léger, convient partout"),
+        ("crt/crt-geom.slangp", "Tube bombé", "Verre arrondi, coins courbes"),
+        ("crt/zfast-crt.slangp", "Cathodique rapide", "Pour les petites puces"),
+        ("bezel/koko-aio/Presets-4.1/tv-slotmask-bloom-bezel.slangp", "Télévision et reflets", "Tout l'écran : le cadre reflète le jeu"),
+    ] },
+    Family { group: "Console de salon", name: "Câble et usure", icon: icon::BOLT, systems: &[], list: &[
+        ("ntsc/ntsc-256px-composite.slangp", "Câble composite", "Couleurs qui bavent, comme à l'époque"),
+        ("ntsc/ntsc-256px-svideo.slangp", "Câble S-Vidéo", "À peine adouci"),
+        ("ntsc/ntsc-md-rainbows.slangp", "Arcs-en-ciel Mega Drive", "Les trames deviennent des couleurs"),
+        ("vhs/vhs.slangp", "Cassette vidéo", "Bande usée"),
+        ("crt/newpixie-crt.slangp", "Vieux poste fatigué", "Image qui tremble et bave"),
+    ] },
+    Family { group: "Console de salon", name: "Moniteur et arcade", icon: icon::PAD, systems: &[], list: &[
+        ("crt/crt-lottes-fast.slangp", "Borne d'arcade", "Masque marqué, écran courbe"),
+        ("crt/crt-hyllian.slangp", "Moniteur professionnel", "Lignes fines façon Trinitron"),
+        ("crt/crt-royale.slangp", "CRT Royale", "Le plus détaillé, demande une bonne carte"),
+        ("bezel/koko-aio/Presets-4.1/monitor-Commodore_1084S.slangp", "Moniteur Commodore", "Tout l'écran : le vrai moniteur 1084S"),
+    ] },
+    Family { group: "Console portable", name: "Game Boy", icon: icon::TABLET, systems: &["gb"], list: &[
+        ("handheld/gameboy.slangp", "Game Boy d'origine", "Grille et teintes vertes"),
+        ("handheld/gameboy-pocket.slangp", "Game Boy Pocket", "Grille et teintes grises"),
+        ("handheld/gameboy-light.slangp", "Game Boy Light", "Rétroéclairage bleu-vert"),
+        ("handheld/sameboy-lcd.slangp", "LCD lumineux", "Sous-pixels bien visibles"),
+        ("bezel/koko-aio/Presets_Handhelds-ng/GameboyPocket-Overlay.slangp", "Game Boy Pocket entière", "Tout l'écran : coque, vitre et écran"),
+    ] },
+    Family { group: "Console portable", name: "Game Boy Color", icon: icon::TABLET, systems: &["gbc"], list: &[
+        ("handheld/authentic_gbc_fast.slangp", "Écran de Game Boy Color", "Sous-pixels fidèles"),
+        ("handheld/gameboy-color-dot-matrix.slangp", "Matrice de points", "Points et légère ombre"),
+        ("bezel/koko-aio/Presets_Handhelds-ng/GameboyColor-Overlay.slangp", "Game Boy Color entière", "Tout l'écran : coque, vitre et écran"),
+    ] },
+    Family { group: "Console portable", name: "Game Boy Advance", icon: icon::TABLET, systems: &["gba"], list: &[
+        ("handheld/agb001.slangp", "Advance d'origine", "Écran sombre du premier modèle"),
+        ("handheld/ags001.slangp", "Advance SP", "Écran éclairé du modèle pliant"),
+        ("handheld/gameboy-advance-dot-matrix.slangp", "Points d'Advance", "Points et légère ombre"),
+    ] },
+    Family { group: "Console portable", name: "Game Gear", icon: icon::TABLET, systems: &["gg"], list: &[
+        ("handheld/lcd3x.slangp", "LCD à bandes", "Bandes rouges, vertes et bleues"),
+        ("bezel/koko-aio/Presets_Handhelds-ng/GameGear-Overlay.slangp", "Game Gear entière", "Tout l'écran : coque, vitre et écran"),
+    ] },
+    Family { group: "Console portable", name: "Toutes", icon: icon::LIST, systems: &[], list: &[
+        ("handheld/lcd-grid-v2.slangp", "Écran à cristaux liquides", "Grille fine de portable"),
+        ("handheld/lcd1x.slangp", "Grille discrète", "Juste une trame légère"),
+        ("handheld/zfast-lcd.slangp", "LCD rapide", "Pour les petites puces"),
+        ("handheld/retro-v3.slangp", "Points rétro", "Pixels en relief"),
+    ] },
+    Family { group: "Sans imitation", name: "Pixels nets", icon: icon::STATES, systems: &[], list: &[
+        ("pixel-art-scaling/sharp-bilinear.slangp", "Net sans défaut", "Pixels nets à toute taille"),
+    ] },
+    Family { group: "Sans imitation", name: "Contours lissés", icon: icon::BRUSH, systems: &[], list: &[
+        ("edge-smoothing/xbrz/xbrz-freescale.slangp", "xBRZ", "Contours lissés et doux"),
+        ("edge-smoothing/scalefx/scalefx-9x.slangp", "ScaleFX", "Dessin animé"),
+    ] },
+];
+
+/// La famille qui imite l'écran de cette console.
+pub fn family_of(system: &str) -> Option<usize> {
+    FAMILIES.iter().position(|f| f.systems.contains(&system))
+}
 
 /// Tout le réglage de l'image d'un coup : nom pour `--style`, nom affiché, description, clés et valeurs.
 /// Une valeur `true` ou `false` est un interrupteur.
@@ -125,14 +182,15 @@ impl Presets {
         }).map(String::as_str).collect()
     }
 
-    pub fn picks(&self) -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> + '_ {
-        PICKS.iter().filter(|p| self.all.iter().any(|a| a == p.0))
+    /// Shaders de cette famille réellement présents.
+    pub fn picks(&self, f: usize) -> impl Iterator<Item = &'static Pick> + '_ {
+        FAMILIES[f].list.iter().filter(|p| self.all.iter().any(|a| a == p.0))
     }
 }
 
 /// Nom lisible : sans dossier ni extension.
 pub fn name(path: &str) -> &str {
-    if let Some(p) = PICKS.iter().find(|p| p.0 == path) {
+    if let Some(p) = FAMILIES.iter().flat_map(|f| f.list).find(|p| p.0 == path) {
         return p.1;
     }
     path.rsplit('/').next().unwrap_or(path).trim_end_matches(".slangp")

@@ -14,6 +14,7 @@ mod input;
 mod launch;
 mod options;
 mod patch;
+mod pins;
 mod picture;
 mod touch;
 mod ui;
@@ -86,7 +87,11 @@ fn parse() -> Result<Option<Args>, String> {
                 a.size = v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
                     .filter(|(w, h)| (1..=8192).contains(w) && (1..=8192).contains(h)).ok_or("--size attend LxH")?;
             }
-            // Pour les essais, absent de l'aide.
+            // Pour les essais, absents de l'aide.
+            "--low" => {
+                let v = string(next()?);
+                a.low = v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).ok_or("--low attend LxH")?;
+            }
             "--rehearse" => a.rehearse = Some(string(next()?)),
             // Pour les essais : un fichier texte, un shader par ligne.
             "--check-shaders" => {

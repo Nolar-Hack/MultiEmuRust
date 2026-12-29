@@ -30,6 +30,10 @@ pub enum Action {
     Erase(u32),
     Slot(u32),
     LoadBackup,
+    /// Pose un repère sur la carte ; `false` : l'enlève.
+    Pin(crate::pins::Pin, bool),
+    /// Lieu à montrer sur la carte ; `None` : celui du joueur.
+    Look(Option<u64>),
     /// Rouvre un des derniers jeux ; `false` : l'oublie.
     Recent(usize, bool),
     UndoLoad,
@@ -268,7 +272,7 @@ pub fn tile(ui: &mut Ui, r: Rect, look: &Look, t: Tile) -> egui::Response {
         p.text(r.center(), Align2::CENTER_CENTER, t.icon, icons(big), tint);
     } else if r.width() > r.height() * 1.9 {
         p.text(pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER, t.icon, icons(big), tint);
-        label(p, pos2(r.left() + 22.0 + big, r.center().y), Align2::LEFT_CENTER, t.text, bold(14.0), ink, r.width() - big - 30.0);
+        label(p, pos2(r.left() + 20.0 + big, r.center().y), Align2::LEFT_CENTER, t.text, bold(14.0), ink, r.width() - big - 24.0);
     } else {
         p.text(r.center() - vec2(0.0, 10.0), Align2::CENTER_CENTER, t.icon, icons(big), tint);
         label(p, pos2(r.center().x, r.bottom() - 11.0), Align2::CENTER_BOTTOM, t.text, bold(12.5), ink, r.width() - 10.0);

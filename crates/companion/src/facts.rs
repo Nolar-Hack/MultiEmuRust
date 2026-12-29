@@ -346,6 +346,10 @@ impl Guide for Known {
                 self.status.facts.push(Fact { icon: self.list[i].icon, label: self.list[i].label, value });
             }
         }
+        // Le vrai nom du lieu, quand on le connaît, vaut mieux qu'un numéro.
+        if let Some(f) = self.status.facts.iter().find(|f| f.icon == Icon::Place) && let Some(m) = self.status.map.as_mut().filter(|m| m.view.is_some()) {
+            m.title = f.value.clone();
+        }
         self.status.bag = self.items.iter().filter_map(|(a, names)| {
             let v = byte(core, *a)? as usize;
             Some((names.get(v.checked_sub(1)?)?.to_string(), 1))
@@ -368,6 +372,13 @@ impl Guide for Known {
     }
     fn drive(&mut self, core: &dyn Core, pad: &mut Pad) -> bool {
         self.inner.drive(core, pad)
+    }
+    fn places(&self) -> Vec<(u64, crate::Picture)> {
+        self.inner.places()
+    }
+    fn look(&mut self, place: Option<u64>) {
+        self.inner.look(place);
+        self.status.map = self.inner.status().map.clone();
     }
     fn save(&mut self) -> Option<Vec<u8>> {
         self.inner.save()

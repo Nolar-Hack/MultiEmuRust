@@ -533,7 +533,8 @@ impl Pokemon {
         if self.calm > 2 || key != self.key && self.status.map.is_none() {
             let Some((p, corner)) = self.draw(m, colors).map(trim) else { return false };
             (self.corner, self.key, self.calm) = (corner, key, 0);
-            self.status.map = Some(Map { title: self.place(m), image: Arc::new(p), version: key, marks: vec![], view: None });
+            let title = self.place(m);
+            self.status.map = Some(Map { place: crate::place_id(&title, &p), origin: [0.0; 2], step: 1.0, title, image: Arc::new(p), version: key, marks: vec![], view: None });
         }
         let at = self.saves(m)[0];
         let g = &self.game;

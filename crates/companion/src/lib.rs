@@ -38,6 +38,11 @@ pub struct Mark {
 pub struct Map {
     pub title: String,
     pub image: Arc<Picture>,
+    /// Numéro du lieu, le même d'une partie à l'autre.
+    pub place: u64,
+    /// Position du coin de l'image dans ce lieu, et pixels du jeu par pixel d'image.
+    pub origin: [f32; 2],
+    pub step: f32,
     /// Change avec l'image.
     pub version: u64,
     pub marks: Vec<Mark>,
@@ -119,6 +124,12 @@ pub trait Guide: Send {
     fn drive(&mut self, _core: &dyn Core, _pad: &mut Pad) -> bool {
         false
     }
+    /// Lieux déjà visités, avec leur vignette.
+    fn places(&self) -> Vec<(u64, Picture)> {
+        vec![]
+    }
+    /// Montre un autre lieu que celui du joueur ; `None` : revient à lui.
+    fn look(&mut self, _place: Option<u64>) {}
     /// Ce qu'il a appris du jeu et doit retenir, comme les lieux visités.
     fn save(&mut self) -> Option<Vec<u8>> {
         None
@@ -132,6 +143,12 @@ pub trait Guide: Send {
 pub fn detect(core: &dyn Core, name: &str, hints: &[Hint]) -> Box<dyn Guide> {
     pokemon::detect(core).or_else(|| pokemon3::detect(core)).or_else(|| zelda::detect(core))
         .unwrap_or_else(|| facts::wrap(Box::new(automap::Automap::default()), core, name, hints))
+}
+
+/// Numéro d'un lieu connu par son nom et la taille de sa carte.
+pub(crate) fn place_id(title: &str, p: &Picture) -> u64 {
+    title.bytes().chain(p.width.to_le_bytes()).chain(p.height.to_le_bytes())
+        .fold(0xCBF2_9CE4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3))
 }
 
 /// Accès par adresse aux mémoires d'une Game Boy.

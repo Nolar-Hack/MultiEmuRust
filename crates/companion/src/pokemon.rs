@@ -510,7 +510,8 @@ impl Pokemon {
             if let Some((p, corner)) = self.draw(gb, colors).map(trim) {
                 self.corner = corner;
                 (self.map_key, self.map_base) = (key, base);
-                self.status.map = Some(Map { title: self.place(gb), image: Arc::new(p), version: key, marks: vec![], view: None });
+                let title = self.place(gb);
+                self.status.map = Some(Map { place: crate::place_id(&title, &p), origin: [0.0; 2], step: 1.0, title, image: Arc::new(p), version: key, marks: vec![], view: None });
             }
         }
         let g = &self.game;

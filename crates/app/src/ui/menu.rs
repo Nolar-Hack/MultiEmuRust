@@ -40,6 +40,10 @@ enum Sub {
     /// Groupe de réglages propre à la console.
     Core(&'static str),
     Shader,
+    ShaderMore,
+    /// Grande famille de shaders, puis famille.
+    Group(&'static str),
+    Family(usize),
     Styles,
     Profiles,
     /// Réglages trouvés par la recherche.
@@ -356,6 +360,9 @@ impl Menu {
                 Sub::Section(s) => s.name.into(),
                 Sub::Core(g) => g.to_string(),
                 Sub::Shader => "Shader".into(),
+                Sub::ShaderMore => "Réglages avancés".into(),
+                Sub::Group(g) => g.to_string(),
+                Sub::Family(i) => presets::FAMILIES[*i].name.into(),
                 Sub::Styles => "Styles tout prêts".into(),
                 Sub::Profiles => "Profils".into(),
                 Sub::Search => format!("« {} »", self.wanted),
@@ -469,6 +476,9 @@ impl Menu {
                 return self.restore(r, v, &list, out);
             }
             Some(Sub::Styles) => return self.styles(r, v, out),
+            Some(Sub::ShaderMore) => return self.shader_more(r, v, out),
+            Some(Sub::Group(g)) => return self.group(r, g),
+            Some(Sub::Family(i)) => return self.family(r, v, i, out),
             Some(Sub::Shader) => return self.shader(r, v, out),
             Some(Sub::Profiles) => return self.profiles(r, v, out),
             Some(Sub::Search) => return self.found(r, v, out),
@@ -1290,20 +1300,11 @@ impl Menu {
 
     fn shader(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
         self.scope_row(r, v);
-        self.groups(r, v, &["Shader"], out);
-        if let Some(sh) = v.shader.filter(|s| !s.params.is_empty())
-            && r.button(icon::SLIDERS, "Réglages du shader", "", &format!("{}", sh.params.iter().filter(|p| p.minimum < p.maximum).count()), true).ok
-        {
-            self.open(Sub::Params, 0);
-            return;
+        if let Some(d) = v.cfg.def("shader.enabled") {
+            self.setting(r, v, d, out);
         }
-        if r.button(icon::LIST, "Toute la bibliothèque", "", &self.presets.all.len().to_string(), !self.presets.all.is_empty()).ok {
-            self.open(Sub::Shaders(String::new()), 0);
-            return;
-        }
-        if r.button(icon::STAR, "Favoris", "", &v.favorites.len().to_string(), true).ok {
-            self.open(Sub::Favorites, 0);
-            return;
+        if r.button(icon::SLIDERS, "Réglages avancés", "", presets::name(v.now.text("shader.preset")), true).ok {
+            return self.open(Sub::ShaderMore, 0);
         }
         if self.presets.all.is_empty() {
             r.note(&format!("Placez les shaders libretro (slang-shaders) dans {}", v.shader_dir.display()));
@@ -1312,8 +1313,47 @@ impl Menu {
             }
             return;
         }
-        r.title("Conseillés");
-        let picks: Vec<_> = self.presets.picks().collect();
+        r.title("Choisir un shader");
+        if let Some((i, sys)) = v.game.and_then(|g| Some((presets::family_of(g.2)?, g.1)))
+            && r.button(presets::FAMILIES[i].icon, &format!("Pour {sys}"), "Les écrans d'époque de cette console", "", true).ok
+        {
+            return self.open(Sub::Family(i), 0);
+        }
+        for (g, under, ico) in presets::GROUPS {
+            if r.button(ico, g, under, "", true).ok {
+                return self.open(Sub::Group(g), 0);
+            }
+        }
+        if r.button(icon::STAR, "Favoris", "", &v.favorites.len().to_string(), true).ok {
+            return self.open(Sub::Favorites, 0);
+        }
+        if r.button(icon::LIST, "Toute la bibliothèque", "", &self.presets.all.len().to_string(), true).ok {
+            self.open(Sub::Shaders(String::new()), 0);
+        }
+    }
+
+    fn shader_more(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        self.scope_row(r, v);
+        let list: Vec<_> = crate::options::OPTIONS.iter().filter(|d| d.group == "Shader" && d.key != "shader.enabled").collect();
+        self.settings(r, v, &list, out);
+        if let Some(sh) = v.shader.filter(|s| !s.params.is_empty())
+            && r.button(icon::SLIDERS, "Paramètres du shader", "", &sh.params.iter().filter(|p| p.minimum < p.maximum).count().to_string(), true).ok
+        {
+            self.open(Sub::Params, 0);
+        }
+    }
+
+    fn group(&mut self, r: &mut Rows, name: &str) {
+        for (i, f) in presets::FAMILIES.iter().enumerate().filter(|(_, f)| f.group == name) {
+            if r.button(f.icon, f.name, "", &self.presets.picks(i).count().to_string(), true).ok {
+                return self.open(Sub::Family(i), 0);
+            }
+        }
+    }
+
+    fn family(&mut self, r: &mut Rows, v: &View, i: usize, out: &mut Vec<Action>) {
+        self.scope_row(r, v);
+        let picks: Vec<_> = self.presets.picks(i).collect();
         for (path, name, under) in picks {
             self.preset(r, v, path, name, under, out);
         }

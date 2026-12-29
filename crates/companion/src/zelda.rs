@@ -213,7 +213,8 @@ impl Zelda {
             self.dirty = false;
             self.version += 1;
             let title = self.name(n);
-            self.status.map = Some(Map { title, image: Arc::new(Picture { width: w, height: h, rgba }), version: self.version, marks: vec![], view: None });
+            let p = Picture { width: w, height: h, rgba };
+            self.status.map = Some(Map { place: crate::place_id(&title, &p), origin: [0.0; 2], step: 1.0, title, image: Arc::new(p), version: self.version, marks: vec![], view: None });
         }
         if let Some(m) = &mut self.status.map {
             let (ox, oy) = origin(at);
