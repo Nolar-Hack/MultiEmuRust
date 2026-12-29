@@ -61,7 +61,7 @@ const SAMPLE: u64 = 7 * 144;
 const PSG: u64 = 15 * 16;
 
 static INFO: SystemInfo = SystemInfo {
-    id: "megadrive", name: "Mega Drive", extensions: &["md", "gen", "smd", "68k", "bin"], fps: CLOCK / (3420 * 262) as f64,
+    id: "md", name: "Mega Drive", extensions: &["md", "gen", "smd", "68k", "bin"], fps: CLOCK / (3420 * 262) as f64,
     audio_rate: CLOCK / SAMPLE as f64,
     buttons: &[
         Button::Up, Button::Down, Button::Left, Button::Right, Button::A, Button::B, Button::C, Button::X, Button::Y,

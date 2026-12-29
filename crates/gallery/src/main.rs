@@ -105,6 +105,12 @@ fn adapt(mut i: Input, id: &str, n: usize) -> Input {
         p.set(Button::A, a && n / 60 % 2 == 1);
         p.set(Button::Start, start && id == "gg");
     }
+    if id == "md" {
+        // Selon le jeu, valider se fait avec A, B ou C.
+        p.set(Button::A, a && n / 60 % 3 == 0);
+        p.set(Button::B, a && n / 60 % 3 == 1);
+        p.set(Button::C, a && n / 60 % 3 == 2);
+    }
     i
 }
 

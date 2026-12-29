@@ -759,8 +759,8 @@ impl Vdp {
                 self.dma.preload = if self.line_h40 { 6 } else { 4 };
             }
         } else {
-            for s in self.fifo.iter_mut().filter(|s| !s.empty()) {
-                s.latency = s.latency.saturating_sub(1);
+            if !self.fifo[0].empty() {
+                self.fifo.iter_mut().for_each(|s| s.latency = s.latency.saturating_sub(1));
             }
             if self.dma_active && !self.refreshing && !self.dma.read {
                 self.dma.data = bus.fetch(self.dma_address());
@@ -961,14 +961,16 @@ impl Vdp {
         // Au bord droit de la fenêtre, la puce répète la colonne suivante si le plan est décalé.
         let bug = l.windowed[0] && !l.windowed[1] && l.hscroll & 15 != 0;
         let out = &mut l.pixels[(i as usize >> 1) << 4..][..16];
-        for (x, p) in out.iter_mut().enumerate() {
-            let mut shift = (15 - x as u32 + fine) * 4;
-            if bug && (x as u32) < l.hscroll & 15 {
-                shift -= 64;
-            }
-            let c = (l.colors >> shift) as u8 & 15;
-            let e = (l.extras >> shift) as u8;
-            *p = if c != 0 { c | (e & 3) << 4 } else { 0 } | (e & 4) << 4;
+        let (mut c, mut e) = ((l.colors >> (fine * 4)) as u64, (l.extras >> (fine * 4)) as u64);
+        if bug {
+            let keep = u64::MAX >> ((l.hscroll & 15) * 4);
+            c = c & keep | (l.colors << 64 >> (fine * 4)) as u64 & !keep;
+            e = e & keep | (l.extras << 64 >> (fine * 4)) as u64 & !keep;
+        }
+        for p in out {
+            (c, e) = (c.rotate_left(4), e.rotate_left(4));
+            let (color, extra) = (c as u8 & 15, e as u8);
+            *p = if color != 0 { color | (extra & 3) << 4 } else { 0 } | (extra & 4) << 4;
         }
     }
 
