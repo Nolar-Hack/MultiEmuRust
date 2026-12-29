@@ -1008,7 +1008,7 @@ impl Dash {
                 }
             }
             if s.stock.is_empty() && s.picks.is_empty() {
-                note(ui, &look, "Pour ce jeu, seules les réserves ci-dessus sont connues.");
+                note(ui, &look, "MultiRust ne connaît pas encore d'autres objets de ce jeu.");
             } else if s.stock.iter().any(|x| x.things.iter().any(|t| !t.have)) {
                 ui.add_space(6.0);
                 let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
@@ -1781,8 +1781,8 @@ impl Dash {
         if let Some(i) = chips(ui, &look, "portée", &REACH.each_ref().map(|x| (x.1, x.0 == now))) {
             out.push(Action::Tune("emu.rewind_step", Value::Int(REACH[i].0)));
         }
-        note(ui, &look, "Plus on remonte loin, plus le retour avance par grands pas. Le bouton « Reculer » marche tant qu'on le tient.");
-        head(ui, &look, "Mémoire réservée");
+        note(ui, &look, "Pour remonter loin, le retour avance par plus grands pas. Tenez le bouton « Reculer ».");
+        head(ui, &look, "Mémoire utilisée");
         const ROOM: [(i64, &str); 4] = [(64, "64 Mo"), (128, "128 Mo"), (256, "256 Mo"), (512, "512 Mo")];
         if let Some(i) = chips(ui, &look, "mémoire", &ROOM.map(|x| (x.1, x.0 == v.now.int("emu.rewind_mb")))) {
             out.push(Action::Tune("emu.rewind_mb", Value::Int(ROOM[i].0)));
@@ -1802,12 +1802,12 @@ impl Dash {
         if let Some(i) = chips(ui, &look, "rapide", &FAST.map(|x| (x.1, x.0 == v.now.int("emu.fast_speed")))) {
             out.push(Action::Tune("emu.fast_speed", Value::Int(FAST[i].0)));
         }
-        head(ui, &look, "Réactivité des boutons");
+        head(ui, &look, "Boutons plus réactifs");
         const AHEAD: [(i64, &str); 3] = [(0, "Normale"), (1, "Rapide"), (2, "Très rapide")];
         if let Some(i) = chips(ui, &look, "réactivité", &AHEAD.map(|x| (x.1, x.0 == v.now.int("emu.run_ahead")))) {
             out.push(Action::Tune("emu.run_ahead", Value::Int(AHEAD[i].0)));
         }
-        note(ui, &look, "Une réactivité plus rapide demande plus de puissance. Si l'image saute, revenez à « Normale ».");
+        note(ui, &look, "Demande plus de puissance. Si l'image saute, revenez à « Normale ».");
     }
 
     fn act_cheats(&mut self, ui: &mut Ui, v: &View, out: &mut Vec<Action>) {
@@ -1845,7 +1845,7 @@ impl Dash {
         } else {
             note(ui, &look, "Prenez la version de votre jeu : un code prévu pour une autre région peut ne rien faire, ou bloquer la partie.");
         }
-        if choice(ui, &look, icon::PLUS, "Écrire un code…", "Game Genie, Action Replay, GameShark ou adresse:valeur", false) {
+        if choice(ui, &look, icon::PLUS, "Écrire un code…", "Game Genie, Action Replay ou GameShark", false) {
             out.push(Action::AskText(super::TextFor::Cheat, String::new()));
         }
     }
@@ -2490,7 +2490,7 @@ fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Actio
         }
         out.extend(asked.into_iter().filter_map(|a| if let Action::Moment(id) = a { Some(Action::Play(game.path.to_string_lossy().into(), vec![("moment", id.to_string())])) } else { None }));
         // Ce qui changera au lancement, d'ici ou d'un frontend.
-        head(ui, look, "Réglages propres");
+        head(ui, look, "Vous avez changé");
         let own = |n: Option<usize>| match n { None => "—".into(), Some(0) => "Aucun".into(), Some(n) => format!("{n} réglage{}", if n > 1 { "s" } else { "" }) };
         super::detail::row(ui, look, &[
             ("De ce jeu".into(), own(game.own[0]), game.own[0].is_some_and(|n| n > 0)),

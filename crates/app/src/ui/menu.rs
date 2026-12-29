@@ -277,7 +277,7 @@ fn tell(row: &str, p: Page) -> &'static str {
     match row {
         "" => about(p),
         "Tous les jeux" => "Ce que vous changerez ensuite vaudra partout, sauf là où une console, un dossier ou un jeu a son propre choix.",
-        "Un seul dossier…" => "Par exemple un dossier de hacks ou de jeux de sport, avec ses propres réglages.",
+        "Un seul dossier…" => "Pour donner ses propres réglages à un seul de vos dossiers de jeux.",
         "Reprendre" => "Revenir au jeu, là où il s'est arrêté.",
         "Sauvegarder ici" => "Garde une copie de la partie à cet instant précis.",
         "Reprendre la sauvegarde" => "Revient au moment de la dernière sauvegarde de cet emplacement. On peut ensuite annuler.",
@@ -289,27 +289,28 @@ fn tell(row: &str, p: Page) -> &'static str {
         "Retour à l'accueil" => "Ferme le jeu et montre les derniers joués.",
         "Quitter" => "Ferme MultiRust.",
         "Shader" => "Imite un vieil écran : télévision, Game Boy, borne d'arcade…",
-        "Style tout prêt" => "Règle d'un coup le shader, la bordure et le cadrage.",
+        "Style tout prêt" => "Change toute l'allure de l'image d'un seul toucher.",
         "Chercher un réglage…" => "Écrivez un mot : volume, carte, vibration…",
         "Réglages modifiés" => "Tout ce que vous avez changé, au même endroit, pour le revoir ou le remettre d'origine.",
         "Annuler la remise à zéro" => "Remet les réglages tels qu'ils étaient juste avant. Possible tant que MultiRust reste ouvert.",
-        "Remettre à zéro…" => "Ce jeu, son dossier, sa console, ou tout : on choisit, et on peut annuler.",
+        "Remettre à zéro…" => "Pour un jeu, un dossier, une console ou tout. Vous choisissez, et vous pouvez annuler.",
         "Lancer depuis Cocoon" => "Crée les fichiers qui permettent à Cocoon ou Daijishō de lancer MultiRust avec vos options.",
-        "Choisir une console…" => "Modèle, région, accessoires : chaque console a ses propres réglages.",
+        "Choisir une console…" => "Chaque console a ses propres réglages.",
         "Annuler le chargement" => "Revient à la partie telle qu'elle était juste avant.",
-        "Annuler la dernière sauvegarde" => "Remet la copie que la dernière sauvegarde a remplacée.",
-        "Oublier la carte assemblée" => "Efface les lieux déjà dessinés de ce jeu. La partie n'est pas touchée.",
-        "Paramètres du shader" => "Les réglages fins prévus par l'auteur du shader.",
-        "Réglages avancés" => "Un autre fichier de shader, et la zone qu'il couvre.",
+        "Annuler la dernière sauvegarde" => "Remet la sauvegarde d'avant, que vous venez de remplacer.",
+        "Recommencer sa carte" => "Efface la carte déjà dessinée ; elle se redessine en jouant. Votre partie n'est pas touchée.",
+        "Remettre cette console d'origine" => "Annule tout ce que vous avez changé sur cette page. Vos sauvegardes ne sont pas touchées.",
+        "Paramètres du shader" => "Tout ce que l'auteur du shader laisse régler, un par un.",
+        "Réglages avancés" => "Choisir un fichier vous-même, et l'appliquer au jeu ou à tout l'écran.",
         "Favoris" => "Les shaders que vous avez marqués avec Y.",
         "Toute la bibliothèque" => "Tous les shaders, dossier par dossier.",
         "Relire le dossier" => "À faire après avoir copié des shaders.",
         "Rétablir toute cette page" | "Remettre tout ceci à zéro" => "Retrouve les réglages d'origine.",
         "Tout couper" => "Arrête tous les codes de triche.",
         "Chercher les nouveaux jeux" => "Relit vos dossiers.",
-        "Profils" => "Garde plusieurs jeux de réglages, et passe de l'un à l'autre.",
+        "Profils" => "Enregistre tous vos réglages sous un nom, pour passer d'un ensemble à un autre.",
         _ if is("Ouvrir un jeu") => "Choisir un autre jeu dans les dossiers.",
-        _ if is("Appliquer une traduction") => "Un fichier IPS, UPS ou BPS : le jeu d'origine n'est pas modifié.",
+        _ if is("Appliquer une traduction") => "Avec un fichier de traduction (IPS, UPS ou BPS). Votre jeu d'origine n'est pas modifié.",
         _ => "",
     }
 }
@@ -325,12 +326,12 @@ fn about(p: Page) -> &'static str {
         Page::Game => "Reprendre, sauvegarder, tricher ou changer de jeu.",
         Page::States => "Des copies de la partie, à reprendre quand on veut.",
         Page::Image => "Taille, couleurs, shaders et bordures.",
-        Page::Sound => "Volume et rendu du son.",
-        Page::Core => "Tout ce qui est propre à une console : matériel, accessoires, couleurs, son.",
+        Page::Sound => "Le volume, et un son plus doux ou plus net.",
+        Page::Core => "Les réglages qui n'existent que sur une console : accessoires, couleurs, sons.",
         Page::Speed => "Vitesse du jeu, avance rapide et retour en arrière.",
         Page::Controls => "Manette, clavier, raccourcis et écran tactile.",
         Page::Second => "Ce que montre le second écran.",
-        Page::General => "Allure des menus, profils, et remise à zéro.",
+        Page::General => "L'apparence des menus, vos profils, et la remise à zéro.",
         Page::Library => "Ajouter des jeux, compléter les jaquettes.",
     }
 }
@@ -1058,7 +1059,7 @@ impl Menu {
             let path = v.cfg.folder_path(&crate::config::real(s.dir.clone().into()));
             let n = owned.iter().find(|o| o.path == path).map_or(0, |o| o.count);
             let h = r.button(icon::FOLDER, &s.name, "", &many(n), true);
-            if h.focused { r.help = Some(format!("Seulement les {} jeux rangés dans {}. Passe avant les réglages de la console.", s.games.len(), s.dir)); }
+            if h.focused { r.help = Some(format!("Seulement les {} jeux rangés dans {}. Ces réglages passent avant ceux de la console.", s.games.len(), s.dir)); }
             if h.ok { to = Some((Some(s.system), Some(s.dir.clone()))) }
         }
         if let Some((sys, dir)) = to {
@@ -1290,7 +1291,7 @@ impl Menu {
                 let h = r.button(icon::CHIP, s.info.name, "", &value, true);
                 if h.focused {
                     let names: Vec<_> = plan::core_groups(s.info.settings).into_iter().filter(|g| *g != plan::LAYER).map(|g| words::group(g).0.to_lowercase()).collect();
-                    r.help = Some(format!("{} réglages propres à cette console : {}.", many, names.join(", ")));
+                    r.help = Some(format!("{} réglages rien que pour elle : {}.", many, names.join(", ")));
                 }
                 if h.ok {
                     self.picked = Some(Scope::System);
@@ -1370,7 +1371,7 @@ impl Menu {
     fn changed(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
         let list = self.changes(v);
         if list.is_empty() {
-            return r.note("Rien n'a été changé à ce niveau.");
+            return r.note("Vous n'avez rien changé ici.");
         }
         self.placed(r, v, &list, out);
         r.title("");
@@ -1450,7 +1451,7 @@ impl Menu {
                 t = format!("{t} {}", words::choice(d.key, s.text(d.key)));
             }
             if !helped && v.cfg.effective().0.get(d.key) != s.0.get(d.key) {
-                t = format!("En ce moment, un réglage plus précis l'emporte. {t}");
+                t = format!("En ce moment, un autre réglage passe avant celui-ci. {t}");
             }
             r.help = Some(t);
             if mine {
@@ -1628,7 +1629,7 @@ impl Menu {
         if self.confirm(r, icon::RESET, "Redémarrer la console", true) {
             out.push(Action::Reset);
         }
-        if r.button(icon::PLUS, "Appliquer une traduction ou un patch…", "", "", true).ok {
+        if r.button(icon::PLUS, "Appliquer une traduction…", "", "", true).ok {
             out.push(Action::Browse(&["ips", "ups", "bps"], BrowseFor::Patch));
         }
         if r.button(icon::FOLDER, "Ouvrir un jeu…", "", "", true).ok {
@@ -1668,7 +1669,7 @@ impl Menu {
             r.note(&format!("Donnés au lancement : {}", c.extra.join(", ")));
         }
         if c.known.is_empty() {
-            r.note("Aucun code connu pour ce jeu. Vous pouvez écrire un code Game Genie, Action Replay, GameShark, ou adresse:valeur.");
+            r.note("Aucun code connu pour ce jeu. Vous pouvez en écrire un : Game Genie, Action Replay ou GameShark.");
             return;
         }
         r.title("Codes connus pour ce jeu");
@@ -1843,7 +1844,7 @@ impl Menu {
     }
 
     fn profiles(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
-        r.note("Un profil garde un ensemble complet de réglages. Un frontend comme Cocoon peut lancer un jeu avec le profil de son choix.");
+        r.note("Un profil garde tous vos réglages sous un nom. Cocoon peut lancer un jeu avec le profil de votre choix.");
         let now = v.cfg.profile();
         let tick = |on: bool| if on { icon::CHECK } else { icon::USER };
         if r.button(tick(now.is_none()), "Aucun profil", "", "", true).ok {
@@ -2089,7 +2090,7 @@ impl Menu {
                 out.extend(list.iter().map(|(k, x)| Action::Set(self.scope, k.to_string(), Some(presets::style_value(x)))));
             }
         }
-        r.note("Un style règle d'un coup le shader, la bordure et le cadrage. Tout reste modifiable ensuite.");
+        r.note("Un style change d'un coup le shader, la bordure et la taille. Vous pouvez tout retoucher ensuite.");
     }
 
     fn shader(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {

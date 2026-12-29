@@ -25,23 +25,23 @@ pub static FOLDERS: Section = s(icon::FOLDER, "Dossiers", "Où MultiRust range l
 /// Ce qu'une rubrique montre tout de suite, puis ce qu'elle range derrière une ligne.
 pub fn sections(p: Page) -> (&'static [&'static str], &'static [Section]) {
     static IMAGE: [Section; 2] = [
-        s(icon::SUN, "Lumière et couleurs", "Luminosité, contraste et teinte de l'image, comme sur une télévision.", &["Couleurs"]),
+        s(icon::SUN, "Lumière et couleurs", "Pour une image plus claire, plus vive ou plus chaude, comme sur une télévision.", &["Couleurs"]),
         s(icon::FOCUS, "Position et bords", "Déplacer, agrandir, tourner l'image, ou cacher ses bords.", &["Position", "Bords coupés"]),
     ];
     static CONTROLS: [Section; 6] = [
         s(icon::PAD, "Boutons", "Quel bouton de votre manette joue quel bouton de la console.", &["Joueur 1, manette"]),
         s(icon::BOLT, "Raccourcis", "Menu, avance rapide, retour en arrière… sans quitter le jeu.", &["Raccourcis, manette"]),
-        s(icon::FOCUS, "Stick et turbo", "Se diriger au stick, sa sensibilité, et la vitesse des boutons turbo.", &["Manette"]),
+        s(icon::FOCUS, "Stick et turbo", "Se diriger au stick, et la vitesse des boutons qui appuient tout seuls.", &["Manette"]),
         s(icon::SOUND, "Vibrations", "Quand la manette vibre, et avec quelle force.", &["Vibrations"]),
         s(icon::TABLET, "Écran tactile", "La manette dessinée sur le jeu.", &["Écran tactile"]),
         s(icon::KEYS, "Clavier et souris", "Les touches des deux joueurs et les raccourcis, si vous jouez au clavier.", &["Joueur 1, clavier", "Joueur 2, clavier", "Raccourcis, clavier", "Souris"]),
     ];
     static COMPANION: [Section; 5] = [
         s(icon::LIST, "Onglets", "Lesquels montrer. Un onglet sans rien à dire dans un jeu se cache déjà tout seul.", &["Onglets"]),
-        s(icon::MAP, "Carte", "Son allure, et ce qu'elle montre.", &["Carte"]),
+        s(icon::MAP, "Carte", "Son style, et ce qu'on y voit : personnages, objets, chiffres de la partie.", &["Carte"]),
         s(icon::SWORD, "Combats", "Ouvrir l'onglet Combat au bon moment, et donner des conseils.", &["Combats"]),
         s(icon::INFO, "Aides", "Proposer la bonne action, et trouver les vies ou l'énergie.", &["Aides"]),
-        s(icon::BRUSH, "Présentation", "Taille du texte, lumière, heure et ambiance.", &["Allure"]),
+        s(icon::BRUSH, "Présentation", "Taille du texte, luminosité, heure et couleurs du fond.", &["Allure"]),
     ];
     match p {
         Page::Image => (&["Image"], &IMAGE),

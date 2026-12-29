@@ -16,50 +16,50 @@ pub struct Family {
     pub list: &'static [Pick],
 }
 
-const GRID: Pick = ("handheld/lcd1x.slangp", "Grille discrète", "Trame légère, image lumineuse");
+const GRID: Pick = ("handheld/lcd1x.slangp", "Grille discrète", "Un quadrillage léger, sans assombrir");
 
 /// Grandes familles : nom, description, icône.
 pub const GROUPS: &[(&str, &str, &str)] = &[
     ("Console de salon", "Télévisions, moniteurs, bornes d'arcade", icon::SCREEN),
     ("Console portable", "Game Boy, Color, Advance, Game Gear", icon::TABLET),
-    ("Sans imitation", "Pixels nets ou contours lissés", icon::BRUSH),
+    ("Sans imitation", "Juste des pixels nets, ou des contours lisses", icon::BRUSH),
 ];
 
 pub const FAMILIES: &[Family] = &[
     Family { group: "Console de salon", name: "Télévision", icon: icon::SCREEN, systems: &["nes", "fds", "snes", "md", "sms"], list: &[
-        ("crt/crt-guest-advanced-fast.slangp", "Télévision cathodique", "Lignes, masque et halo réglables"),
-        ("crt/crt-easymode.slangp", "Cathodique net", "Léger, convient partout"),
-        ("crt/crt-geom.slangp", "Tube bombé", "Verre arrondi, coins courbes"),
-        ("crt/zfast-crt.slangp", "Cathodique rapide", "Pour les petites puces"),
+        ("crt/crt-guest-advanced-fast.slangp", "Vieille télévision", "La plus fidèle, et la plus réglable"),
+        ("crt/crt-easymode.slangp", "Télévision nette", "Légère, convient partout"),
+        ("crt/crt-geom.slangp", "Télévision bombée", "Verre arrondi, coins courbes"),
+        ("crt/zfast-crt.slangp", "Télévision légère", "Pour les appareils peu puissants"),
         ("bezel/koko-aio/Presets-4.1/tv-slotmask-bloom-bezel.slangp", "Télévision et reflets", "Tout l'écran : le cadre reflète le jeu"),
     ] },
     Family { group: "Console de salon", name: "Câble et usure", icon: icon::BOLT, systems: &[], list: &[
-        ("ntsc/ntsc-256px-composite.slangp", "Câble composite", "Couleurs qui bavent, comme à l'époque"),
+        ("ntsc/ntsc-256px-composite.slangp", "Vieux câble jaune", "Couleurs qui bavent, comme à l'époque"),
         ("ntsc/ntsc-256px-svideo.slangp", "Câble S-Vidéo", "À peine adouci"),
-        ("ntsc/ntsc-md-rainbows.slangp", "Arcs-en-ciel Mega Drive", "Les trames deviennent des couleurs"),
+        ("ntsc/ntsc-md-rainbows.slangp", "Arcs-en-ciel Mega Drive", "Les cascades de Sonic redeviennent transparentes"),
         ("vhs/vhs.slangp", "Cassette vidéo", "Bande usée"),
         ("crt/newpixie-crt.slangp", "Vieux poste fatigué", "Image qui tremble et bave"),
     ] },
     Family { group: "Console de salon", name: "Moniteur et arcade", icon: icon::PAD, systems: &[], list: &[
-        ("crt/crt-lottes-fast.slangp", "Borne d'arcade", "Masque marqué, écran courbe"),
-        ("crt/crt-hyllian.slangp", "Moniteur professionnel", "Lignes fines façon Trinitron"),
-        ("crt/crt-royale.slangp", "CRT Royale", "Le plus détaillé, demande une bonne carte"),
+        ("crt/crt-lottes-fast.slangp", "Borne d'arcade", "Écran bombé, gros points de couleur"),
+        ("crt/crt-hyllian.slangp", "Moniteur professionnel", "Lignes fines, très propre"),
+        ("crt/crt-royale.slangp", "CRT Royale", "Le plus détaillé, demande un appareil puissant"),
         ("bezel/koko-aio/Presets-4.1/monitor-Commodore_1084S.slangp", "Moniteur Commodore", "Tout l'écran : le vrai moniteur 1084S"),
     ] },
     Family { group: "Console portable", name: "Game Boy", icon: icon::TABLET, systems: &["gb"], list: &[
         GRID,
-        ("handheld/sameboy-lcd.slangp", "LCD lumineux", "Sous-pixels bien visibles"),
-        ("handheld/simpletex_lcd.slangp", "Écran mat", "Grille et grain de l'ancien écran"),
-        ("handheld/gameboy.slangp", "Game Boy d'origine", "Teintes vertes, très sombre"),
-        ("handheld/gameboy-pocket.slangp", "Game Boy Pocket", "Teintes grises, très sombre"),
-        ("handheld/gameboy-light.slangp", "Game Boy Light", "Rétroéclairage bleu-vert"),
+        ("handheld/sameboy-lcd.slangp", "Écran lumineux", "On voit bien les points de couleur"),
+        ("handheld/simpletex_lcd.slangp", "Écran mat", "Le quadrillage de l'ancien écran"),
+        ("handheld/gameboy.slangp", "Game Boy d'origine", "Vert, très sombre"),
+        ("handheld/gameboy-pocket.slangp", "Game Boy Pocket", "Gris, très sombre"),
+        ("handheld/gameboy-light.slangp", "Game Boy Light", "Éclairé en bleu-vert"),
         ("bezel/koko-aio/Presets_Handhelds-ng/GameboyPocket-Overlay.slangp", "Game Boy Pocket entière", "Tout l'écran : coque, vitre et écran"),
     ] },
     Family { group: "Console portable", name: "Game Boy Color", icon: icon::TABLET, systems: &["gbc"], list: &[
         GRID,
-        ("handheld/lcd3x.slangp", "LCD à bandes", "Bandes rouges, vertes et bleues"),
-        ("handheld/authentic_gbc_fast.slangp", "Écran de Game Boy Color", "Sous-pixels fidèles"),
-        ("handheld/gameboy-color-dot-matrix.slangp", "Matrice de points", "Points et légère ombre"),
+        ("handheld/lcd3x.slangp", "Écran à bandes", "De fines bandes rouges, vertes et bleues"),
+        ("handheld/authentic_gbc_fast.slangp", "Écran de Game Boy Color", "Le plus fidèle"),
+        ("handheld/gameboy-color-dot-matrix.slangp", "Petits points", "Points et légère ombre"),
         ("bezel/koko-aio/Presets_Handhelds-ng/GameboyColor-Overlay.slangp", "Game Boy Color entière", "Tout l'écran : coque, vitre et écran"),
     ] },
     Family { group: "Console portable", name: "Game Boy Advance", icon: icon::TABLET, systems: &["gba"], list: &[
@@ -69,21 +69,21 @@ pub const FAMILIES: &[Family] = &[
         ("handheld/agb001.slangp", "Advance d'origine", "Très sombre, comme le premier modèle"),
     ] },
     Family { group: "Console portable", name: "Game Gear", icon: icon::TABLET, systems: &["gg"], list: &[
-        ("handheld/lcd3x.slangp", "LCD à bandes", "Bandes rouges, vertes et bleues"),
+        ("handheld/lcd3x.slangp", "Écran à bandes", "De fines bandes rouges, vertes et bleues"),
         ("bezel/koko-aio/Presets_Handhelds-ng/GameGear-Overlay.slangp", "Game Gear entière", "Tout l'écran : coque, vitre et écran"),
     ] },
     Family { group: "Console portable", name: "Toutes", icon: icon::LIST, systems: &[], list: &[
-        ("handheld/lcd-grid-v2.slangp", "Écran à cristaux liquides", "Grille fine de portable"),
+        ("handheld/lcd-grid-v2.slangp", "Écran de portable", "Un quadrillage fin"),
         GRID,
-        ("handheld/zfast-lcd.slangp", "LCD rapide", "Pour les petites puces"),
+        ("handheld/zfast-lcd.slangp", "Écran léger", "Pour les appareils peu puissants"),
         ("handheld/retro-v3.slangp", "Points rétro", "Pixels en relief"),
     ] },
     Family { group: "Sans imitation", name: "Pixels nets", icon: icon::STATES, systems: &[], list: &[
         ("pixel-art-scaling/sharp-bilinear.slangp", "Net sans défaut", "Pixels nets à toute taille"),
     ] },
     Family { group: "Sans imitation", name: "Contours lissés", icon: icon::BRUSH, systems: &[], list: &[
-        ("edge-smoothing/xbrz/xbrz-freescale.slangp", "xBRZ", "Contours lissés et doux"),
-        ("edge-smoothing/scalefx/scalefx-9x.slangp", "ScaleFX", "Dessin animé"),
+        ("edge-smoothing/xbrz/xbrz-freescale.slangp", "Contours doux (xBRZ)", "Lisse les escaliers des pixels"),
+        ("edge-smoothing/scalefx/scalefx-9x.slangp", "Dessin animé (ScaleFX)", "Contours encore plus lisses"),
     ] },
 ];
 
@@ -102,13 +102,13 @@ pub fn family_of(system: &str) -> Option<usize> {
 pub type Style = (&'static str, &'static str, &'static str, &'static [(&'static str, &'static str)]);
 pub const STYLES: &[Style] = &[
     ("net", "Net et propre", "Pixels nets, bordure de la console", &[("shader.enabled", "false"), ("video.scale", "fit"), ("video.aspect", "console"), ("video.filter", "sharp"), ("bezel.mode", "auto"), ("bezel.style", "console")]),
-    ("grand", "Grand écran", "Image la plus grande, sans bordure, ambiance sur les côtés", &[("shader.enabled", "false"), ("video.scale", "fit"), ("video.aspect", "console"), ("video.filter", "sharp"), ("bezel.mode", "none"), ("video.surround", "blur")]),
+    ("grand", "Grand écran", "La plus grande image, avec des côtés lumineux", &[("shader.enabled", "false"), ("video.scale", "fit"), ("video.aspect", "console"), ("video.filter", "sharp"), ("bezel.mode", "none"), ("video.surround", "blur")]),
     ("pixels", "Pixels parfaits", "Chaque pixel a exactement la même taille", &[("shader.enabled", "false"), ("video.scale", "integer"), ("video.aspect", "pixel"), ("video.filter", "nearest"), ("bezel.mode", "none")]),
-    ("tele", "Télévision du salon", "Tube cathodique dans un meuble en bois", &[("shader.preset", "crt/crt-guest-advanced-fast.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "fit"), ("video.aspect", "console"), ("bezel.mode", "builtin"), ("bezel.style", "wood")]),
-    ("antenne", "Vieille télé par l'antenne", "Couleurs qui bavent et lignes, comme à l'époque", &[("shader.preset", "ntsc/ntsc-256px-composite.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "fit"), ("video.aspect", "console"), ("bezel.mode", "builtin"), ("bezel.style", "dark")]),
-    ("arcade", "Borne d'arcade", "Écran courbe et masque marqué, cadre noir", &[("shader.preset", "crt/crt-lottes-fast.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "fit"), ("video.aspect", "console"), ("bezel.mode", "builtin"), ("bezel.style", "dark")]),
-    ("poche", "Console de poche", "Grille d'écran à cristaux liquides, coque de la console", &[("shader.preset", "handheld/lcd-grid-v2.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "integer"), ("video.aspect", "console"), ("bezel.mode", "builtin"), ("bezel.style", "console")]),
-    ("dessin", "Dessin animé", "Contours redessinés, sans pixels visibles", &[("shader.preset", "edge-smoothing/xbrz/xbrz-freescale.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "fit"), ("video.aspect", "console"), ("bezel.mode", "none"), ("video.surround", "blur")]),
+    ("tele", "Télévision du salon", "Une vieille télé dans son meuble en bois", &[("shader.preset", "crt/crt-guest-advanced-fast.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "fit"), ("video.aspect", "console"), ("bezel.mode", "builtin"), ("bezel.style", "wood")]),
+    ("antenne", "Vieille télé par l'antenne", "Couleurs qui bavent et lignes, comme avec une antenne", &[("shader.preset", "ntsc/ntsc-256px-composite.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "fit"), ("video.aspect", "console"), ("bezel.mode", "builtin"), ("bezel.style", "dark")]),
+    ("arcade", "Borne d'arcade", "Écran bombé, cadre noir", &[("shader.preset", "crt/crt-lottes-fast.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "fit"), ("video.aspect", "console"), ("bezel.mode", "builtin"), ("bezel.style", "dark")]),
+    ("poche", "Console de poche", "Le petit écran à points, dans la coque de la console", &[("shader.preset", "handheld/lcd-grid-v2.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "integer"), ("video.aspect", "console"), ("bezel.mode", "builtin"), ("bezel.style", "console")]),
+    ("dessin", "Dessin animé", "Des contours lisses, plus de pixels", &[("shader.preset", "edge-smoothing/xbrz/xbrz-freescale.slangp"), ("shader.enabled", "true"), ("shader.area", "auto"), ("video.scale", "fit"), ("video.aspect", "console"), ("bezel.mode", "none"), ("video.surround", "blur")]),
 ];
 
 pub fn style_value(v: &str) -> emu_core::Value {

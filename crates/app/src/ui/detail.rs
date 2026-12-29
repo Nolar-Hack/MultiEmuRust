@@ -116,14 +116,14 @@ fn setting(ui: &mut Ui, f: &Focus, d: &'static SettingDef, v: &View, look: &Look
     let wins = told.last().copied();
     let mine = told.contains(&f.scope);
     let line = match wins {
-        _ if v.cfg.effective().0.get(d.key) != v.cfg.view(Scope::Game).0.get(d.key) => "Le profil choisi, ou l'application qui a lancé le jeu, impose sa propre valeur.".into(),
-        None if f.scoped => format!("Valeur d'origine. La changer ici vaudra {}.", whom(f.scope, v)),
-        None => "Valeur d'origine.".into(),
+        _ if v.cfg.effective().0.get(d.key) != v.cfg.view(Scope::Game).0.get(d.key) => "En ce moment, votre profil ou Cocoon décide à la place de ce réglage.".into(),
+        None if f.scoped => format!("D'origine. Si vous changez, ce sera {}.", whom(f.scope, v)),
+        None => "D'origine.".into(),
         Some(w) if w == f.scope && !f.scoped => "Changé par vous.".into(),
         Some(w) if w == f.scope => format!("Changé par vous, {}.", whom(w, v)),
         Some(w) if Scope::ALL.iter().position(|x| *x == w) > Scope::ALL.iter().position(|x| *x == f.scope) =>
-            format!("Attention : une autre valeur, choisie {}, passe avant celle-ci.", whom(w, v)),
-        Some(w) => format!("Vient du réglage fait {}. Le changer ici vaudra {}.", whom(w, v), whom(f.scope, v)),
+            format!("Attention : votre réglage {} passe avant celui-ci.", whom(w, v)),
+        Some(w) => format!("Réglé {}. Si vous changez ici, ce sera {}.", whom(w, v), whom(f.scope, v)),
     };
     text(ui, &line, 13.5, look.dim);
     if mine {
