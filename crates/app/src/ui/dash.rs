@@ -235,6 +235,12 @@ impl Dash {
             p.rect_filled(b, 12.0, veil);
             p.galley(b.min + vec2(12.0, 6.0), g, look.text);
         }
+        if v.now.bool("second.clock") {
+            let g = p.layout_no_wrap(crate::clock::now(), bold(15.0), look.text);
+            let b = Rect::from_min_size(pos2(r.right() - g.size().x - 34.0, r.top() + 12.0), g.size() + vec2(22.0, 12.0));
+            p.rect_filled(b, 12.0, veil);
+            p.galley(b.min + vec2(11.0, 6.0), g, look.text);
+        }
         if v.now.bool("map.facts") {
             let mut x = r.left() + 12.0;
             for f in status.iter().flat_map(|s| &s.facts).take(4) {

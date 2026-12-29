@@ -115,6 +115,8 @@ pub struct App {
     /// Le bouton Rembobiner du compagnon est tenu.
     rewinding: bool,
     last_map: Instant,
+    /// Image à laquelle la dernière sauvegarde de secours a été faite.
+    backup_at: u32,
     /// Doigts posés sur l'interface plutôt que sur le jeu.
     fingers: HashSet<u64>,
     paused: bool,
@@ -170,7 +172,7 @@ impl App {
             settings: cfg.effective(), args, dirs, cfg, game: None, screen: None, blocked: HashSet::new(), inputs: Inputs::new(),
             touch: Touch::default(), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu: Menu::new(),
             menu_open: true, slide: 0.0, repeat: None, dash: Dash::default(), favorites, images: Default::default(),
-            rewinding: false, last_map: now, fingers: HashSet::new(), paused: false, focused: true, message: None, clock: now,
+            rewinding: false, last_map: now, backup_at: 0, fingers: HashSet::new(), paused: false, focused: true, message: None, clock: now,
             owed: 0.0, last_flush: now, unsaved: None, screenshot: false, fast: false, step_one: false, pointer: None,
             clicked: false, aiming: None, shot: None, fps: (0, now, 0.0), launch: Launch::default(), failed: None, quit: false, fatal: None,
         }
@@ -256,6 +258,7 @@ impl App {
                 self.dash.reset();
                 self.images.iter_mut().for_each(Images::clear);
                 self.fast = false;
+                self.backup_at = 0;
                 if let Some(s) = &self.screen {
                     s.window().set_title(&format!("{} — MultiRust", g.name));
                 }
@@ -487,6 +490,21 @@ impl App {
                 match r {
                     Ok(()) => {
                         self.tell(format!("{} (emplacement {slot})", if saving { "État sauvegardé" } else { "État chargé" }));
+                        self.show_menu(false);
+                    }
+                    Err(e) => self.say(e),
+                }
+            }
+            Action::LoadBackup | Action::UndoLoad | Action::UndoSave => {
+                let Some(g) = &mut self.game else { return };
+                let (r, text) = match a {
+                    Action::LoadBackup => (g.load_state(crate::game::BACKUP), "Sauvegarde de secours chargée"),
+                    Action::UndoLoad => (g.undo_load(), "Retour avant le chargement"),
+                    _ => (g.undo_save(), "Ancien état remis en place"),
+                };
+                match r {
+                    Ok(()) => {
+                        self.tell(text);
                         self.show_menu(false);
                     }
                     Err(e) => self.say(e),
@@ -779,6 +797,12 @@ impl App {
             if started.elapsed() > Duration::from_millis(50) {
                 self.owed = 0.0;
             }
+        }
+        // Compté en temps de jeu : une pause n'écrase pas le dernier secours.
+        let every = s.int("emu.backup") as u32 * 60 * g.system.info.fps.round() as u32;
+        if fresh && every > 0 && g.tick - self.backup_at >= every {
+            self.backup_at = g.tick;
+            g.keep_backup();
         }
         if self.last_flush.elapsed() > Duration::from_secs(3) {
             self.last_flush = Instant::now();
@@ -1090,7 +1114,7 @@ impl App {
                 actions.extend(menu.show(ui, &menu::View {
                     cfg: &self.cfg, now: s, look, game: g, core_defs: game.map_or(&[], |g| g.system.info.settings),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
-                    shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), launch: &self.launch, fast: self.fast,
+                    shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), undo: game.map_or((false, None), |g| g.can_undo()), backup: game.and_then(|g| g.backup.as_ref()), launch: &self.launch, fast: self.fast,
                 }, &mut images, slide));
             }
             if let Some((text, since, error)) = &self.message {

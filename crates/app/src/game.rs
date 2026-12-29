@@ -20,6 +20,9 @@ fn extension(p: &Path) -> String {
     p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
+/// Nom de l'état de secours, parmi les fichiers d'état.
+pub const BACKUP: &str = "secours";
+
 const MAX_ROM: u64 = 64 << 20;
 
 /// Lit le jeu, au besoin dans une archive zip, et reconnaît sa console.
@@ -136,6 +139,12 @@ pub struct Game {
     pub cheats: Cheats,
     /// Nom du fichier de modification appliqué.
     pub patched: Option<String>,
+    /// Partie telle qu'elle était avant le dernier chargement d'état.
+    before_load: Option<Vec<u8>>,
+    /// Emplacement écrasé en dernier, avec son contenu et sa vignette.
+    before_save: Option<(u32, Vec<u8>, Option<Vec<u8>>)>,
+    /// Dernière sauvegarde de secours.
+    pub backup: Option<Slot>,
     /// Nom du jeu d'origine.
     title: String,
     /// Les relevés déduits des codes sont voulus.
@@ -199,13 +208,14 @@ impl Game {
             guide.load(&d);
         }
         let mut game = Self {
-            guess: s.bool("map.guess"), cheats, patched, title, guide, map_path, slots: vec![],
+            before_load: None, before_save: None, backup: None, guess: s.bool("map.guess"), cheats, patched, title, guide, map_path, slots: vec![],
             system, core, frame: Frame::default(), raw: Frame::default(), ahead: Frame::default(),
             picture: Picture::new(&s), slot: 0, save_path, save_dirty: false,
             state_dir: place("dir.states", "states").join(id), screenshot_dir: place("dir.screenshots", "screenshots"), name,
             rewind: VecDeque::new(), rewind_bytes: 0, tick: 0,
         };
-        game.slots = (0..10).map(|n| game.look(n)).collect();
+        game.slots = (0..10).map(|n| game.look(&n.to_string())).collect();
+        game.backup = game.look(BACKUP);
         Ok(game)
     }
 
@@ -216,7 +226,7 @@ impl Game {
         r
     }
 
-    fn look(&self, slot: u32) -> Option<Slot> {
+    fn look(&self, slot: &str) -> Option<Slot> {
         let path = self.state_path(&slot.to_string());
         let time = std::fs::metadata(&path).ok()?.modified().ok()?;
         let picture = image::open(path.with_extension("png")).ok().map(|i| i.to_rgba8())
@@ -317,12 +327,15 @@ impl Game {
     pub fn save_state(&mut self, slot: &str) -> Result<(), String> {
         let d = self.core.save_state();
         let path = self.state_path(slot);
+        if let Ok(n) = slot.parse() && let Ok(old) = std::fs::read(&path) {
+            self.before_save = Some((n, old, std::fs::read(path.with_extension("png")).ok()));
+        }
         write_atomic(&path, &d).map_err(|e| e.to_string())?;
         if let Ok(n) = slot.parse::<u32>() {
             // Sans image, l'état reste bon : l'échec ne compte pas.
             let f = &self.frame;
             let _ = image::save_buffer(path.with_extension("png"), bytemuck::cast_slice(&f.pixels), f.width as u32, f.height as u32, image::ColorType::Rgba8);
-            let seen = self.look(n);
+            let seen = self.look(slot);
             if let Some(s) = self.slots.get_mut(n as usize) {
                 *s = seen;
             }
@@ -356,7 +369,44 @@ impl Game {
     }
     pub fn load_state(&mut self, slot: &str) -> Result<(), String> {
         let d = std::fs::read(self.state_path(slot)).map_err(|_| "aucun état dans cet emplacement".to_string())?;
+        let now = self.core.save_state();
+        self.core.load_state(&d)?;
+        self.before_load = Some(now);
+        Ok(())
+    }
+
+    /// Revient à la partie d'avant le dernier chargement. Une seconde fois : l'inverse.
+    pub fn undo_load(&mut self) -> Result<(), String> {
+        let Some(d) = self.before_load.take() else { return Ok(()) };
+        self.before_load = Some(self.core.save_state());
         self.core.load_state(&d)
+    }
+    pub fn can_undo(&self) -> (bool, Option<u32>) {
+        (self.before_load.is_some(), self.before_save.as_ref().map(|b| b.0))
+    }
+    /// Remet l'état que la dernière sauvegarde a écrasé.
+    pub fn undo_save(&mut self) -> Result<(), String> {
+        let Some((n, d, png)) = self.before_save.take() else { return Ok(()) };
+        let path = self.state_path(&n.to_string());
+        write_atomic(&path, &d).map_err(|e| e.to_string())?;
+        let small = path.with_extension("png");
+        let _ = match png { Some(p) => std::fs::write(&small, p), None => std::fs::remove_file(&small) };
+        self.slots[n as usize] = self.look(&n.to_string());
+        Ok(())
+    }
+
+    /// État de secours, écrit à part pour ne pas ralentir le jeu.
+    pub fn keep_backup(&mut self) {
+        let (d, path, f) = (self.core.save_state(), self.state_path(BACKUP), &self.frame);
+        let picture = (bytemuck::cast_slice::<_, u8>(&f.pixels).to_vec(), f.width as u32, f.height as u32);
+        self.backup = Some(Slot { time: std::time::SystemTime::now(), picture: None });
+        std::thread::spawn(move || {
+            let r = write_atomic(&path, &d);
+            if let Err(e) = r {
+                crate::log(&format!("sauvegarde de secours : {e}"));
+            }
+            let _ = image::save_buffer(path.with_extension("png"), &picture.0, picture.1, picture.2, image::ColorType::Rgba8);
+        });
     }
     pub fn has_state(&self, slot: &str) -> bool {
         self.state_path(slot).exists()
@@ -408,6 +458,54 @@ mod tests {
             assert!(g.step_back());
         }
         assert!(!g.step_back() && g.rewind_bytes == 0);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Un jeu minuscule qui boucle sur place, ouvert depuis un dossier jetable.
+    fn tiny(tag: &str) -> (Game, PathBuf) {
+        let root = std::env::temp_dir().join(format!("multirust-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut rom = vec![0u8; 0x8000];
+        // Compte sans fin en C000.
+        rom[0x100..0x108].copy_from_slice(&[0x21, 0x00, 0xC0, 0x34, 0x18, 0xFD, 0, 0]);
+        std::fs::write(root.join("petit.gb"), rom).unwrap();
+        let dirs = Dirs { root: root.clone() };
+        let mut cfg = Config::load(&dirs).unwrap();
+        (Game::open(&Launch { rom: Some(root.join("petit.gb")), ..Default::default() }, &dirs, &mut cfg).unwrap(), root)
+    }
+
+    #[test]
+    fn states_can_be_undone() {
+        let (mut g, root) = tiny("annuler");
+        let run = |g: &mut Game| {
+            let mut f = Frame::default();
+            (0..7).for_each(|_| g.core.run_frame(&Input::default(), &mut f));
+            g.frame = Frame { width: 1, height: 1, pixels: vec![[0; 4]], ..Default::default() };
+            g.core.save_state()
+        };
+        let a = run(&mut g);
+        g.save_state("3").unwrap();
+        let b = run(&mut g);
+        assert_ne!(a, b);
+        assert_eq!(g.can_undo(), (false, None));
+        g.load_state("3").unwrap();
+        assert_eq!(g.core.save_state(), a);
+        g.undo_load().unwrap();
+        assert_eq!(g.core.save_state(), b);
+        // Écraser puis remettre l'ancien.
+        g.save_state("3").unwrap();
+        assert_eq!(g.can_undo().1, Some(3));
+        g.undo_save().unwrap();
+        g.load_state("3").unwrap();
+        assert_eq!(g.core.save_state(), a);
+        g.keep_backup();
+        for _ in 0..100 {
+            if g.has_state(BACKUP) { break }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        g.load_state(BACKUP).unwrap();
+        drop(g);
+        std::thread::sleep(std::time::Duration::from_millis(100));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

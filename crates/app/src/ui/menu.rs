@@ -99,6 +99,9 @@ pub struct View<'a> {
     pub shader_dir: &'a Path,
     pub favorites: &'a [String],
     pub cheats: Option<&'a Cheats>,
+    /// Un chargement peut être annulé ; une sauvegarde, dans tel emplacement.
+    pub undo: (bool, Option<u32>),
+    pub backup: Option<&'a Slot>,
     pub launch: &'a crate::launch::Launch,
     pub fast: bool,
 }
@@ -856,6 +859,9 @@ impl Menu {
             if r.button(icon::LOAD, "Charger l'état", "", &used.map_or("Vide".into(), |s| ago(s.age())), used.is_some()).ok {
                 out.push(Action::Load(v.slot));
             }
+            if v.undo.0 && r.button(icon::BACK, "Annuler le chargement", "", "", true).ok {
+                out.push(Action::UndoLoad);
+            }
             if r.button(icon::STATES, "Tous les états", "", "", true).ok {
                 self.go(Page::States);
                 return;
@@ -958,6 +964,12 @@ impl Menu {
     }
 
     fn states(&mut self, r: &mut Rows, v: &View, images: &mut Images, out: &mut Vec<Action>) {
+        if v.undo.1.is_some() && self.confirm(r, icon::BACK, "Annuler la dernière sauvegarde", true) {
+            out.push(Action::UndoSave);
+        }
+        if let Some(b) = v.backup && r.button(icon::CLOCK, "Sauvegarde de secours", "", &ago(b.age()), true).ok {
+            out.push(Action::LoadBackup);
+        }
         for (i, s) in v.slots.iter().enumerate() {
             let slot = i as u32;
             let h = r.row(76.0);

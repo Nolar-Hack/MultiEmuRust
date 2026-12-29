@@ -29,6 +29,9 @@ pub enum Action {
     Load(u32),
     Erase(u32),
     Slot(u32),
+    LoadBackup,
+    UndoLoad,
+    UndoSave,
     Set(crate::config::Scope, String, Option<emu_core::Value>),
     /// Change un réglage au niveau qui compte en ce moment.
     Tune(&'static str, emu_core::Value),

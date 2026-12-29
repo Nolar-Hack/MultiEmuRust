@@ -48,7 +48,10 @@ pub fn style_value(v: &str) -> emu_core::Value {
 
 /// Le style en cours, s'il n'a pas été retouché.
 pub fn style_now(s: &emu_core::Settings) -> Option<&'static Style> {
-    STYLES.iter().find(|x| x.2.iter().all(|(k, v)| s.0.get(*k) == Some(&style_value(v))))
+    STYLES.iter().find(|x| x.2.iter().all(|(k, v)| {
+        // Sans fichier choisi, le shader est éteint de fait.
+        (*k, *v) == ("shader.enabled", "false") && s.text("shader.preset").is_empty() || s.0.get(*k) == Some(&style_value(v))
+    }))
 }
 
 #[derive(Default)]
