@@ -71,6 +71,10 @@ struct Role {
     main: bool,
     game: bool,
     dash: Option<DashAt>,
+    /// Écran du bas pendant le menu : le détail de la ligne choisie.
+    detail: bool,
+    /// Écran du haut, quand l'autre complète le menu.
+    helped: bool,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum DashAt { Whole, Side }
@@ -111,6 +115,8 @@ pub struct App {
     menu_open: bool,
     /// Ouverture du tiroir, de 0 à 1.
     slide: f32,
+    /// Taille de l'écran du haut, en pixels.
+    whole: (u32, u32),
     repeat: Option<Repeat>,
     dash: Dash,
     favorites: Vec<String>,
@@ -182,7 +188,7 @@ impl App {
         Self {
             recents, shown: None, past: None, settings: cfg.effective(), args, dirs, cfg, game: None, screen: None, blocked: HashSet::new(), inputs: Inputs::new(),
             touch: Touch::default(), pressed: (0, 0, now), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu: Menu::new(),
-            menu_open: true, slide: 0.0, repeat: None, dash: Dash::default(), favorites, images: Default::default(),
+            menu_open: true, slide: 0.0, whole: (16, 9), repeat: None, dash: Dash::default(), favorites, images: Default::default(),
             rewinding: false, last_map: now, backup_at: 0, fingers: HashSet::new(), paused: false, focused: true, message: None, clock: now,
             owed: 0.0, last_flush: now, unsaved: None, screenshot: false, fast: false, step_one: false, pointer: None,
             clicked: false, aiming: None, shot: None, fps: (0, now, 0.0), launch: Launch::default(), failed: None, quit: false, fatal: None,
@@ -1133,7 +1139,7 @@ impl App {
             goal
         };
         sc.window().set_cursor_visible(self.menu_open || !self.settings.bool("input.hide_cursor"));
-        let (main, other) = roles(&self.settings, sc.second.is_some(), self.game.is_some());
+        let (main, other) = share(roles(&self.settings, sc.second.is_some(), self.game.is_some()), &self.menu, self.menu_open, self.game.is_some());
         let mut errors = vec![];
         let Screen { gpu, renderer, main: pane, second, .. } = sc;
         let mut actions = self.draw_pane(gpu, renderer, pane, main, fresh, &mut errors);
@@ -1177,6 +1183,9 @@ impl App {
             self.shown = Some(self.recents.iter().map(|p| crate::recents::look(p, &self.dirs, &self.settings)).collect());
         }
         let (w, h) = (size.0 as f32, size.1 as f32);
+        if role.main {
+            self.whole = size;
+        }
         let s = &self.settings;
         let game = self.game.as_ref();
         let look = Look::new(s, game.map(|g| g.system.info.id));
@@ -1186,16 +1195,25 @@ impl App {
         let shader_dir = self.dirs.sub("shaders");
 
         // Le jeu se range à droite du menu.
+        // En bas, on montre l'écran du haut entier, avec sa forme.
+        let play = if role.detail { (self.whole.0 as f32, self.whole.1 as f32) } else { play };
         let mut place = Place::whole(play.0, play.1);
-        let hero = Menu::hero(egui::vec2(w, h) / scale, play.0 / play.1).filter(|_| game.is_some() && slide > 0.0 && s.bool("ui.preview"));
+        let below = (role.detail && role.game).then(|| ui::detail::hole(egui::vec2(w, h) / scale, play.0 / play.1));
+        let hero = Menu::hero(egui::vec2(w, h) / scale, play.0 / play.1).filter(|_| game.is_some() && slide > 0.0 && role.game && role.main && self.menu.shows_game() && s.bool("ui.preview"));
         if let Some(r) = hero {
             let to = |a: f32, b: f32| a + (b * scale - a) * slide;
             place.view = bezel::Rect { x: to(0.0, r.left()), y: to(0.0, r.top()), w: to(play.0, r.width()), h: to(play.1, r.height()) };
         }
-        let hole = hero.map(|_| egui::Rect::from_min_size(egui::pos2(place.view.x, place.view.y) / scale, egui::vec2(place.view.w, place.view.h) / scale));
+        if let Some(r) = below {
+            place.view = bezel::Rect { x: r.left() * scale, y: r.top() * scale, w: r.width() * scale, h: r.height() * scale };
+        }
+        let hole = hero.or(below).map(|_| egui::Rect::from_min_size(egui::pos2(place.view.x, place.view.y) / scale, egui::vec2(place.view.w, place.view.h) / scale));
         let mut aspect = 1.0;
-        if role.game {
+        // Le menu lit les réglages du shader, même quand le jeu est dessiné en bas.
+        if role.game || role.helped && game.is_some() {
             keep(renderer.sync_shader(gpu, s, &shader_dir, &self.blocked, false));
+        }
+        if role.game {
             if let Some(g) = game {
                 aspect = video::aspect(s, &g.frame);
                 let src = bezel::choose(s, &self.dirs.sub("bezels"), g.system.info.id, &g.name);
@@ -1235,13 +1253,23 @@ impl App {
                 actions.extend(dash.show(ui, area, &dash::View {
                     look, now: s, core: game.map(|g| g.core.as_ref()), buttons: game.map_or(&[], |g| g.system.info.buttons), keys: game.map_or(&[], |g| &g.keys.list), system: game.map_or("", |g| g.system.info.id), guide: game.map(|g| g.guide.as_ref()), pins: game.map_or(&[], |g| &g.pins.list), game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), fast: self.fast, paused: self.paused, muted,
-                    next: next.map(|(i, r)| (i, r.name.as_str())), moments: game.map_or(past, |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
+                    next, moments: game.map_or(past, |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
                     played: game.map_or(0, |g| g.played as u64), cheats: game.map(|g| &g.cheats), journal: game.map(|g| &g.journal), resumed: game.is_some_and(|g| g.resumed), undo: game.is_some_and(|g| g.can_undo().0), favorites: &self.favorites, presets: &menu.presets,
                 }, &mut images));
                 let dark = 1.0 - s.int("second.light") as f32 / 100.0;
                 if at == DashAt::Whole && !role.main && dark > 0.0 {
                     ui.painter().rect_filled(area, 0.0, egui::Color32::from_black_alpha((dark * 235.0) as u8));
                 }
+            }
+            let g = game.map(|g| (g.name.as_str(), g.system.info.name, g.system.info.id));
+            let view = menu::View {
+                cfg: &self.cfg, now: s, look, game: g, core_defs: game.map_or(&[], |g| g.system.info.settings),
+                slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
+                shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: self.shown.as_deref().unwrap_or(&[]), undo: game.map_or((false, None), |g| g.can_undo()), backups: game.map(|g| &g.backups), launch: &self.launch, fast: self.fast,
+                frame: game.map(|g| (&g.frame, g.tick)), hole, helped: role.helped,
+            };
+            if role.detail && let Some(f) = &menu.focus {
+                actions.extend(ui::detail::show(ui, f, &view, menu.picture(&view), &mut images));
             }
             if !role.main {
                 return;
@@ -1259,13 +1287,7 @@ impl App {
                 ui.painter().text(c, egui::Align2::CENTER_CENTER, ui::icon::PAUSE, ui::icons(44.0), look.accent);
             }
             if slide > 0.001 {
-                let g = game.map(|g| (g.name.as_str(), g.system.info.name, g.system.info.id));
-                actions.extend(menu.show(ui, &menu::View {
-                    cfg: &self.cfg, now: s, look, game: g, core_defs: game.map_or(&[], |g| g.system.info.settings),
-                    slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
-                    shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: self.shown.as_deref().unwrap_or(&[]), undo: game.map_or((false, None), |g| g.can_undo()), backups: game.map(|g| &g.backups), launch: &self.launch, fast: self.fast,
-                    frame: game.map(|g| (&g.frame, g.tick)), hole,
-                }, &mut images, slide));
+                actions.extend(menu.show(ui, &view, &mut images, slide));
             }
             if let Some((text, since, error)) = &self.message {
                 let (t, end) = (since.elapsed().as_secs_f32(), SHOWN.as_secs_f32());
@@ -1294,12 +1316,29 @@ impl App {
 fn roles(s: &Settings, second: bool, game: bool) -> (Role, Option<Role>) {
     let swap = s.text("second.mode") == "swap" && game;
     if second {
-        let dash = |main| Role { main, game: false, dash: Some(DashAt::Whole) };
-        let play = |main| Role { main, game: true, dash: None };
+        let dash = |main| Role { main, game: false, dash: Some(DashAt::Whole), detail: false, helped: false };
+        let play = |main| Role { main, game: true, dash: None, detail: false, helped: false };
         return if swap { (dash(true), Some(play(false))) } else { (play(true), Some(dash(false))) };
     }
     let side = s.text("second.where") == "side" && game;
-    (Role { main: true, game: true, dash: side.then_some(DashAt::Side) }, None)
+    (Role { main: true, game: true, dash: side.then_some(DashAt::Side), detail: false, helped: false }, None)
+}
+
+/// Dans le menu, l'écran du bas complète ce qui est choisi en haut.
+fn share((main, other): (Role, Option<Role>), menu: &Menu, open: bool, game: bool) -> (Role, Option<Role>) {
+    use ui::menu::Below;
+    match other {
+        Some(o) if open && o.dash.is_some() => {
+            let main = Role { helped: true, ..main };
+            match menu.below(game) {
+                Below::Companion => (main, Some(o)),
+                // Un seul écran dessine le jeu.
+                Below::Game => (Role { game: false, ..main }, Some(Role { game: true, dash: None, detail: true, ..o })),
+                Below::Detail => (main, Some(Role { dash: None, detail: true, ..o })),
+            }
+        }
+        o => (main, o),
+    }
 }
 
 /// Place laissée au jeu, en pixels.
@@ -1424,7 +1463,7 @@ impl Rehearsal {
     fn draw(&mut self, which: usize, fresh: bool) -> Result<(), String> {
         let (app, (off, canvas)) = (&mut self.app, &mut self.screens[which]);
         let second = matches!(app.settings.text("second.where"), "auto" | "window");
-        let (main, other) = roles(&app.settings, second, app.game.is_some());
+        let (main, other) = share(roles(&app.settings, second, app.game.is_some()), &app.menu, app.menu_open, app.game.is_some());
         let role = if which == 0 { main } else { other.ok_or("pas de second écran")? };
         app.slide = if app.menu_open { 1.0 } else { 0.0 };
         let mut enc = off.gpu.device.create_command_encoder(&Default::default());

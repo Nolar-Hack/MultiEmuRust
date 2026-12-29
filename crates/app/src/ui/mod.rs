@@ -4,6 +4,7 @@
 mod chart;
 mod stage;
 pub mod dash;
+pub mod detail;
 pub mod menu;
 pub mod plan;
 pub mod presets;

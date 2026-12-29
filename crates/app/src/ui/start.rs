@@ -23,7 +23,7 @@ pub struct Start {
 const FEET: [(&str, &str); 4] = [(icon::FOLDER, "Ouvrir un jeu"), (icon::GEAR, "Réglages"), (icon::PAD, "Cocoon"), (icon::QUIT, "Quitter")];
 
 impl Start {
-    pub fn show(&mut self, ui: &mut Ui, list: &[Recent], look: &Look, key: Option<Key>, images: &mut Images, out: &mut Vec<Action>) -> Option<Go> {
+    pub fn show(&mut self, ui: &mut Ui, list: &[Recent], look: &Look, helped: bool, key: Option<Key>, images: &mut Images, out: &mut Vec<Action>) -> Option<Go> {
         let all = ui.ctx().content_rect();
         let mut go = None;
         self.card = self.card.min(list.len().saturating_sub(1));
@@ -127,9 +127,12 @@ impl Start {
         p.galley(pos2(side.left(), y), g, look.text);
         y += h + 8.0;
         let mut facts = vec![];
+        // Avec un second écran, c'est lui qui les donne.
+        if !helped {
         if r.played >= 60 { facts.push(format!("{} de jeu", span(r.played))) }
         if let Some(a) = r.age { facts.push(ago(a)) }
         if r.moments > 0 { facts.push(format!("{} moment{}", r.moments, if r.moments > 1 { "s" } else { "" })) }
+        }
         label(&p, pos2(side.left(), y), Align2::LEFT_TOP, &facts.join("  ·  "), body(14.5), look.dim, side.width());
 
         let bw = (side.width().min(420.0) - 10.0) / 2.0;
@@ -202,7 +205,7 @@ impl Start {
 }
 
 /// Le nom sans les précisions de version : « Zelda (USA) (Rev 1) » devient « Zelda ».
-fn clean(name: &str) -> String {
+pub fn clean(name: &str) -> String {
     let t = name.split([' ', '_']).take_while(|w| !w.starts_with(['(', '['])).collect::<Vec<_>>().join(" ");
     if t.is_empty() { name.into() } else { t }
 }

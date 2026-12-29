@@ -125,7 +125,7 @@ pub struct View<'a> {
     pub favorites: &'a [String],
     pub presets: &'a presets::Presets,
     /// Sans jeu : le rang et le nom de celui mis en avant sur l'accueil.
-    pub next: Option<(usize, &'a str)>,
+    pub next: Option<(usize, &'a crate::recents::Recent)>,
 }
 
 fn rgb(c: [u8; 3]) -> Color32 {
@@ -174,8 +174,9 @@ impl Dash {
     fn tabs(v: &View) -> Vec<(Tab, &'static str, &'static str)> {
         let s = v.status;
         let mut t = vec![];
-        if v.next.is_some() {
-            t.push((Tab::Home, icon::HOME, "Accueil"));
+        // Sans jeu, cet écran suit l'accueil du haut : rien d'autre à choisir.
+        if v.game.is_none() {
+            return vec![(Tab::Home, icon::HOME, "Accueil")];
         }
         if v.game.is_some() {
             t.push((Tab::Home, icon::PAD, "Jeu"));
@@ -228,7 +229,7 @@ impl Dash {
             self.tab = tabs[0].0;
         }
 
-        let y = area.bottom() - 54.0;
+        let y = area.bottom() - if tabs.len() > 1 { 54.0 } else { 0.0 };
         let (foot, page) = (Rect::from_min_max(pos2(area.left(), y), area.max), Rect::from_min_max(area.min, pos2(area.right(), y)));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(page).id_salt(("onglet", self.tab as u8)));
         child.set_clip_rect(page);
@@ -249,6 +250,9 @@ impl Dash {
             out.push(Action::Press(held.0, held.1));
         }
 
+        if tabs.len() < 2 {
+            return out;
+        }
         let p = ui.painter().clone();
         p.rect_filled(foot, 0.0, mix(look.panel, look.card, 0.8));
         let n = tabs.len() as f32;
@@ -1813,7 +1817,7 @@ impl Dash {
     }
 }
 
-fn head(ui: &mut Ui, look: &Look, text: &str) {
+pub fn head(ui: &mut Ui, look: &Look, text: &str) {
     let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
     label(ui.painter(), q.left_bottom() + vec2(4.0, -4.0), Align2::LEFT_BOTTOM, text, title(16.0), look.text, q.width());
 }
@@ -1855,7 +1859,7 @@ fn choice(ui: &mut Ui, look: &Look, ico: &str, name: &str, under: &str, on: bool
 }
 
 /// Pastilles sur une ou plusieurs lignes ; rend celle qu'on touche.
-fn chips(ui: &mut Ui, look: &Look, id: &str, list: &[(&str, bool)]) -> Option<usize> {
+pub fn chips(ui: &mut Ui, look: &Look, id: &str, list: &[(&str, bool)]) -> Option<usize> {
     let (left, width) = (ui.cursor().left(), ui.available_width());
     let mut hit = None;
     let (mut x, mut row) = (0.0, None::<Rect>);
@@ -1889,7 +1893,7 @@ fn gauge(t: &str) -> Option<(f32, f32)> {
     (b > 0.0).then_some((a, b))
 }
 
-fn scroll() -> egui::ScrollArea {
+pub fn scroll() -> egui::ScrollArea {
     egui::ScrollArea::vertical().auto_shrink([false; 2])
         .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Always, ..Default::default() })
 }
@@ -2038,19 +2042,29 @@ fn spaced(n: u64) -> String {
 
 /// Aucun jeu ne tourne : les moments de celui choisi sur l'accueil.
 fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Action>) {
-    let Some((rank, name)) = v.next else { return };
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(10.0)).id_salt("ensuite"));
+    let look = &v.look;
+    let blur = v.next.and_then(|n| n.1.picture.as_ref()).map(|img| super::blurred(images, ui.ctx(), img));
+    super::backdrop(ui.painter(), r, None, look, blur.as_ref());
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(16.0)).id_salt("ensuite"));
     scroll().id_salt("ensuite").show(&mut child, |ui| {
-        head(ui, &v.look, name);
-        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
-        let w = (q.width() - 8.0) / 2.0;
-        for (i, (ico, text)) in [(icon::PLAY, "Jouer"), (icon::RESET, "Depuis le début")].into_iter().enumerate() {
-            let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 56.0));
-            if tile(ui, b, &v.look, Tile { icon: ico, text, on: i == 0, enabled: true, hold: false }).clicked() {
-                out.push(if i == 0 { Action::Recent(rank, true) } else { Action::Fresh(rank) });
-            }
+        ui.spacing_mut().item_spacing.y = 8.0;
+        let Some((rank, game)) = v.next else {
+            head(ui, look, "Le compagnon");
+            note(ui, look, "Pendant le jeu, cet écran montre ce que l'autre ne montre pas.");
+            return promise(ui, look);
+        };
+        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
+        label(ui.painter(), q.left_center(), Align2::LEFT_CENTER, &super::start::clean(&game.name), title(22.0), look.text, q.width());
+        super::detail::row(ui, look, &[
+            ("Temps de jeu".into(), if game.played < 60 { "—".into() } else { super::span(game.played) }, false),
+            ("Dernière partie".into(), game.age.map_or("—".into(), super::ago), false),
+            ("Moments gardés".into(), v.moments.len().to_string(), false),
+        ]);
+        if v.moments.is_empty() {
+            note(ui, look, "Pendant le jeu, des moments seront gardés tout seuls : ils apparaîtront ici, pour repartir de l'un d'eux.");
+            return promise(ui, look);
         }
-        note(ui, &v.look, if v.moments.is_empty() { "Les moments gardés pendant la partie apparaîtront ici." } else { "Ou touchez un moment pour repartir de là." });
+        head(ui, look, "Repartir d'un moment");
         let cols = if ui.available_width() > 460.0 { 3 } else { 2 };
         let mut asked = vec![];
         for row in v.moments.iter().rev().collect::<Vec<_>>().chunks(cols) {
@@ -2058,6 +2072,22 @@ fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Actio
         }
         out.extend(asked.into_iter().filter_map(|a| if let Action::Moment(id) = a { Some(Action::Relive(rank, id)) } else { None }));
     });
+}
+
+/// Ce que cet écran apportera une fois le jeu lancé.
+fn promise(ui: &mut Ui, look: &Look) {
+    for (ico, name, under) in [
+        (icon::MAP, "La carte", "Elle se dessine à mesure que vous avancez"),
+        (icon::HEART, "Vies, énergie, objets", "Lus dans le jeu, quand il est reconnu"),
+        (icon::CLOCK, "Les moments", "Pour revenir en arrière d'un toucher"),
+    ] {
+        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(q, 14.0, look.card);
+        p.text(pos2(q.left() + 28.0, q.center().y), Align2::CENTER_CENTER, ico, icons(22.0), look.accent);
+        label(p, pos2(q.left() + 56.0, q.center().y - 9.0), Align2::LEFT_CENTER, name, bold(15.5), look.text, q.width() - 66.0);
+        label(p, pos2(q.left() + 56.0, q.center().y + 11.0), Align2::LEFT_CENTER, under, body(13.0), look.dim, q.width() - 66.0);
+    }
 }
 
 fn moments(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Action>) {
