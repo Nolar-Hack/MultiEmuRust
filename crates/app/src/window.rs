@@ -190,9 +190,10 @@ impl App {
     pub fn new(args: Args, dirs: Dirs, cfg: Config) -> Self {
         let now = Instant::now();
         let favorites = std::fs::read_to_string(dirs.sub("shaders-favoris.txt")).unwrap_or_default().lines().map(String::from).collect();
-        let recents = std::fs::read_to_string(dirs.sub("derniers-jeux.txt")).unwrap_or_default().lines().map(std::path::PathBuf::from).filter(|p| p.is_file()).collect();
+        let library = crate::library::Library::load(&dirs.root);
+        let recents = std::fs::read_to_string(dirs.sub("derniers-jeux.txt")).unwrap_or_default().lines().map(std::path::PathBuf::from).filter(|p| library.source(p).is_some()).collect();
         Self {
-            library: crate::library::Library::load(&dirs.root), covers: crate::covers::Covers::load(&dirs.root), target: None, picked: None,
+            library, covers: crate::covers::Covers::load(&dirs.root), target: None, picked: None,
             recents, shown: None, past: None, settings: cfg.effective(), args, dirs, cfg, game: None, screen: None, blocked: HashSet::new(), inputs: Inputs::new(),
             touch: Touch::default(), pressed: (0, 0, now), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu: Menu::new(),
             menu_open: true, slide: 0.0, whole: (16, 9), repeat: None, dash: Dash::default(), favorites, images: Default::default(),
@@ -272,6 +273,7 @@ impl App {
 
     /// Lance un jeu de la bibliothèque. Sous Android, Java ouvre d'abord le fichier.
     fn play(&mut self, source: String, options: Vec<(&'static str, String)>) {
+        let source = if source.starts_with("content:") { source } else { self.library.source(Path::new(&source)).unwrap_or(source) };
         let profile = self.cfg.profile().map(String::from);
         #[cfg(target_os = "android")]
         if source.starts_with("content:") {
@@ -361,7 +363,7 @@ impl App {
                     self.say(format!("Option de lancement écartée : {e}"));
                 }
                 if let Some(p) = launch.rom.as_ref().and_then(|p| std::path::absolute(p).ok()) {
-                    self.recents.retain(|r| *r != p);
+                    self.recents.retain(|r| *r != p && (r.is_file() || r.file_stem() != p.file_stem()));
                     self.recents.insert(0, p);
                     self.recents.truncate(crate::recents::MANY);
                     self.keep_recents();
@@ -658,6 +660,7 @@ impl App {
             }
             Action::Home => {
                 self.close_game();
+                self.menu.home().top();
                 let r = self.cfg.leave();
                 self.check(r);
                 self.apply();
@@ -670,8 +673,7 @@ impl App {
                 self.menu.opened();
             }
             Action::Fresh(i) => if let Some(p) = self.recents.get(i).cloned() {
-                let profile = self.cfg.profile().map(String::from);
-                self.open_game(Launch { rom: Some(p), profile, state: Some("none".into()), ..Default::default() });
+                self.play(p.to_string_lossy().into(), vec![("state", "none".into())]);
                 // « Depuis le début » ne vaut que pour cette fois.
                 self.launch.state = None;
             },
@@ -718,7 +720,7 @@ impl App {
                 }
                 if open {
                     let p = self.recents[i].clone();
-                    self.open_file(&p);
+                    self.play(p.to_string_lossy().into(), vec![]);
                 } else {
                     self.recents.remove(i);
                     self.keep_recents();
@@ -1298,10 +1300,10 @@ impl App {
             self.shown = Some(self.recents.iter().map(|p| {
                 let r = crate::recents::look(p, &self.dirs, &self.settings);
                 // Pas encore de partie : la bibliothèque connaît peut-être sa console.
-                match r.system.is_none().then(|| self.library.system(&r.name)).flatten() {
-                    Some(id) => {
-                        let dir = crate::config::folder_of(p).unwrap_or_default();
-                        crate::recents::known(&p.to_string_lossy(), &r.name, id, &dir, &self.dirs, &self.settings)
+                match self.library.named(&r.name).filter(|_| r.system.is_none() || !p.is_file()) {
+                    Some((s, _)) => {
+                        let dir = crate::config::folder_of(p).unwrap_or_else(|| s.dir.clone().into());
+                        crate::recents::known(&p.to_string_lossy(), &r.name, r.system.map_or(s.system, |s| s.0), &dir, &self.dirs, &self.settings)
                     }
                     None => r,
                 }

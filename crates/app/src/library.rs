@@ -250,9 +250,17 @@ impl Library {
         self.shelves.iter().map(|s| s.games.len()).sum()
     }
 
-    /// Console d'un jeu dont on n'a que le nom.
-    pub fn system(&self, name: &str) -> Option<&'static str> {
-        self.shelves.iter().find(|s| s.games.iter().any(|g| g.name == name)).map(|s| s.system)
+    /// Un jeu dont on n'a que le nom.
+    pub fn named(&self, name: &str) -> Option<(&Shelf, &Entry)> {
+        self.shelves.iter().find_map(|s| Some((s, s.games.iter().find(|g| g.name == name)?)))
+    }
+
+    /// Où trouver un jeu déjà joué : Android efface parfois la copie, l'original reste.
+    pub fn source(&self, path: &Path) -> Option<String> {
+        if path.is_file() {
+            return Some(path.to_string_lossy().into());
+        }
+        self.named(&path.file_stem()?.to_string_lossy()).map(|(_, g)| g.source.clone())
     }
 
     fn key(&self, (s, g): (usize, usize)) -> String {
@@ -354,6 +362,8 @@ mod tests {
         assert_eq!((l.shelves[0].games[0].name.as_str(), l.unknown), ("Tetris 2", 1));
         l.love((0, 1)).unwrap();
         let l = Library::load(&dir);
+        assert_eq!(l.source(Path::new("/cache/Tetris 2.zip")).as_deref(), Some("/x/Game Boy/Tetris 2.gb"));
+        assert_eq!(l.source(Path::new("/cache/Absent.zip")), None);
         assert_eq!((l.favorites(), l.search("TETRIS 1"), l.search("rien").len()), (vec![(0, 1)], vec![(0, 1)], 0));
         std::fs::remove_dir_all(dir).unwrap();
     }

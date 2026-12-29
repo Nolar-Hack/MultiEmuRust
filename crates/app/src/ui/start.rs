@@ -46,6 +46,11 @@ fn cell(tab: Tab, l: &Library) -> Vec2 {
 }
 
 impl Start {
+    /// Le jeu qu'on vient de quitter est le premier de la liste.
+    pub fn top(&mut self) {
+        self.at.insert(Tab::Home, 0);
+        self.follow = true;
+    }
     pub fn card(&self) -> usize {
         self.at.get(&Tab::Home).copied().unwrap_or(0)
     }
