@@ -33,8 +33,11 @@ pub struct View<'a> {
     pub fast: bool,
     pub paused: bool,
     pub muted: bool,
-    /// Temps de jeu depuis l'ouverture, en secondes.
+    /// Temps passé sur ce jeu, en secondes.
     pub played: u64,
+    pub cheats: Option<&'a crate::cheats::Cheats>,
+    /// Un chargement peut être annulé.
+    pub undo: bool,
     pub favorites: &'a [String],
     pub presets: &'a presets::Presets,
 }
@@ -461,7 +464,11 @@ impl Dash {
             (Tile { on: on, ..t(icon::SAVE, "Sauvegarder", on) }, Some(Action::Save(v.slot))),
             (t(icon::LOAD, "Charger", used.is_some()), Some(Action::Load(v.slot))),
         ]);
-        let h = ((r.bottom() - y - gap) / 2.0).clamp(52.0, 96.0);
+        // Les codes de triche que le joueur a gardés, à couper ou remettre d'un doigt.
+        let list = v.cheats.map_or(&[][..], |c| &c.list);
+        let codes = if list.is_empty() { 0.0 } else { 32.0 + 56.0 * list.len().min(3) as f32 };
+        let rest = codes + if v.undo { 54.0 } else { 0.0 };
+        let h = ((r.bottom() - y - gap - rest) / 2.0).clamp(46.0, 96.0);
         grid(out, &mut y, 3, h, vec![
             (Tile { hold: true, ..t(icon::BACK, "Rembobiner", on && v.now.bool("emu.rewind")) }, Some(Action::Rewind)),
             (Tile { on: v.paused, ..t(if v.paused { icon::PLAY } else { icon::PAUSE }, "Pause", on) }, Some(Action::Pause)),
@@ -472,6 +479,24 @@ impl Dash {
             (Tile { on: v.muted, ..t(if v.muted { icon::MUTE } else { icon::SOUND }, "Son", true) }, Some(Action::Tune("audio.mute", Value::Bool(!v.muted)))),
             (t(icon::GEAR, "Menu", true), Some(Action::Menu)),
         ]);
+        if v.undo {
+            grid(out, &mut y, 1, 46.0, vec![(t(icon::BACK, "Annuler le chargement", true), Some(Action::UndoLoad))]);
+        }
+        if list.is_empty() || r.bottom() - y < 80.0 {
+            return;
+        }
+        label(&p, pos2(r.left() + 4.0, y + 16.0), Align2::LEFT_CENTER, "Codes de triche", title(16.0), look.text, r.width());
+        y += 32.0;
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(r.left(), y), r.max)));
+        scroll().show(&mut child, |ui| {
+            for (i, x) in list.iter().enumerate() {
+                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+                let ico = if x.on { icon::CHECK } else { icon::WAND };
+                if ui.push_id(i, |ui| tile(ui, q, &look, Tile { icon: ico, text: &x.name, on: x.on, enabled: true, hold: false })).inner.clicked() {
+                    out.push(Action::Cheat(crate::cheats::Do::Switch(i)));
+                }
+            }
+        });
     }
 
     fn picture(&mut self, ui: &mut Ui, r: Rect, v: &View, out: &mut Vec<Action>) {
