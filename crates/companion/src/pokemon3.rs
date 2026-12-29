@@ -5,6 +5,7 @@
 
 use crate::automap::Automap;
 use crate::pokemon::kind;
+use crate::region::Third;
 use crate::walk::{Cell, Walk};
 use crate::{Battle, Entry, Fact, Guide, Icon, Map, Mark, MarkKind, Monster, Move, Order, Picture, Species, Status, Type, Wild, meet, rgb15};
 use emu_core::{Button, Core, Frame, Pad, Region};
@@ -269,7 +270,7 @@ pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
     };
     let tables = Tables::new(m.rom, game.hoenn)?;
     Some(Box::new(Pokemon {
-        game, tables, status: Status::default(), auto: Automap::default(), tiles: HashMap::new(), pictures: HashMap::new(), key: 0, calm: 0, corner: (0, 0), waits: HashMap::new(), chooses: false, pilot: None, go: None, walk: None, flags: vec![], groups: None, wild_at: None,
+        game, tables, status: Status::default(), auto: Automap::default(), tiles: HashMap::new(), pictures: HashMap::new(), key: 0, calm: 0, corner: (0, 0), waits: HashMap::new(), chooses: false, pilot: None, go: None, walk: None, flags: vec![], groups: None, wild_at: None, world: None, seen: None,
     }))
 }
 
@@ -297,6 +298,9 @@ struct Pokemon {
     /// Table des lieux de la cartouche, retrouvée depuis le lieu en cours ; 0 : introuvable.
     groups: Option<u32>,
     wild_at: Option<(u8, u8)>,
+    /// Cartes de région, et la dernière position connue ; `None` : pas encore cherchées.
+    world: Option<Option<Third>>,
+    seen: Option<(usize, [f32; 2])>,
 }
 
 struct Raw { species: u16, level: u8, hp: u16, hp_max: u16, status: u32, types: [u8; 2], moves: [u16; 4], pp: [u8; 4], bonus: u8 }
@@ -665,6 +669,18 @@ impl Pokemon {
         }
     }
 
+    fn update_world(&mut self, m: Mem) {
+        if self.world.is_none() {
+            let places = (self.tables.places & 0x1FF_FFFF) as usize;
+            self.world = Some(if places == 0 { None } else {
+                Third::new(m.rom, self.game.hoenn, |a| m.unpack(0x0800_0000 + a as u32), |id| self.section(m, id), places)
+            });
+        }
+        let Some(Some(w)) = &self.world else { return };
+        self.seen = w.at(m.b(self.game.map + 0x14)).or(self.seen);
+        self.status.world = Some(w.world(self.seen.map_or(0, |s| s.0), self.seen.map(|s| s.1), self.place(m)));
+    }
+
     fn wilds(&self, m: Mem) -> Vec<((u8, u8), Wild)> {
         const KINDS: [(&str, &[u8]); 4] = [
             ("Herbe ou grotte", &[20, 20, 10, 10, 10, 10, 5, 5, 4, 4, 1, 1]), ("En surfant", &[60, 30, 5, 4, 1]), ("Sous les rochers", &[60, 30, 5, 4, 1]),
@@ -799,6 +815,7 @@ impl Guide for Pokemon {
         } else if self.key != 0 {
             self.update_facts(m);
             self.update_dex(m);
+            self.update_world(m);
         }
         self.status.walks = self.key != 0;
     }

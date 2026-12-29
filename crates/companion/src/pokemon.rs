@@ -3,7 +3,8 @@
 
 use crate::pokemon_gfx as gfx;
 use crate::walk::{Cell, Walk};
-use crate::{Battle, Entry, Fact, Gb, Guide, Icon, Map, Mark, MarkKind, Monster, Move, Order, Picture, Species, Status, Type, Wild, meet, rgb15};
+use crate::region;
+use crate::{Battle, Entry, Fact, Gb, Guide, Icon, Map, Mark, MarkKind, Monster, Move, Order, Picture, Species, Status, Type, Wild, World, meet, rgb15};
 use emu_core::{Button, Core, Frame, Pad};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -55,6 +56,8 @@ struct Game {
     /// Rencontres sauvages. Seconde : herbe et eau de Johto puis de Kanto, à la suite.
     wild: Rom,
     evolutions: Rom,
+    /// Carte de région : tracés (le second pour Kanto), cases, palette de chaque case, couleurs.
+    world: [Rom; 5],
 }
 
 const RED: Game = Game {
@@ -66,6 +69,7 @@ const RED: Game = Game {
     tilemap: 0xC3A0, blocks: 0xC6E8, map: 0xD35E, at: 0xD361, size: 0xD368, tileset: 0xD52B, colors: (0, 0), palettes: (0, 0),
     party: 0xD163, party_names: 0xD2B5, battle: 0xD057, mine: 0xD014, mine_name: 0xD009, enemy: 0xCFE5, enemy_name: 0xCFDA,
     money: 0xD347, badges: (0xD356, 0), caught: 0xD2F7, time: 0xDA41, bag: 0xD31D, balls: 0, wild: (0x03, 0x4EEB), evolutions: (0x0E, 0x705C),
+    world: [(0x1C, 0x5100), (0, 0), (0x04, 0x65A8), (0, 0), (0, 0)],
 };
 const YELLOW: Game = Game {
     proof: ((0x3A, 0x4000), &[0x91, 0x87, 0x98, 0x83, 0x8E, 0x8D]),
@@ -74,6 +78,7 @@ const YELLOW: Game = Game {
     map: 0xD35D, at: 0xD360, size: 0xD367, tileset: 0xD52A, party: 0xD162, party_names: 0xD2B4, battle: 0xD056,
     mine: 0xD013, mine_name: 0xD008, enemy: 0xCFE4, enemy_name: 0xCFD9, money: 0xD346, badges: (0xD355, 0),
     caught: 0xD2F6, time: 0xDA40, bag: 0xD31C, wild: (0x03, 0x4B95), evolutions: (0x0E, 0x71E5),
+    world: [(0x1C, 0x518A), (0, 0), (0x04, 0x5138), (0, 0), (0, 0)],
     ..RED
 };
 const CRYSTAL: Game = Game {
@@ -85,6 +90,7 @@ const CRYSTAL: Game = Game {
     tilemap: 0xC4A0, blocks: 0xC800, map: 0xDCB5, at: 0xDCB7, size: 0xD19E, tileset: 0xD1D9, colors: (0xD1E6, 0x13), palettes: (5, 0xD000),
     party: 0xDCD7, party_names: 0xDE41, battle: 0xD22D, mine: 0xC62C, mine_name: 0xC621, enemy: 0xD206, enemy_name: 0xC616,
     money: 0xD84E, badges: (0xD857, 0xD858), caught: 0xDE99, time: 0xD4C4, bag: 0xD892, balls: 0xD8D7, wild: (0x0A, 0x65E9), evolutions: (0x10, 0x65B1),
+    world: [(0x24, 0x5FFF), (0x24, 0x6168), (0x3E, 0x4BA0), (0x24, 0x5F4B), (0x02, 0x7729)],
 };
 const GOLD: Game = Game {
     proof: ((0x6C, 0x4B74), &[0x81, 0x94, 0x8B, 0x81, 0x80, 0x92]),
@@ -94,6 +100,7 @@ const GOLD: Game = Game {
     tilemap: 0xC3A0, blocks: 0xC700, map: 0xDA00, at: 0xDA02, size: 0xD087, tileset: 0xD0C2, colors: (0xD0CF, 0x02), palettes: (1, 0xC200),
     party: 0xDA22, party_names: 0xDB8C, battle: 0xD116, mine: 0xCB0C, mine_name: 0xCB01, enemy: 0xD0EF, enemy_name: 0xCAF6,
     money: 0xD573, badges: (0xD57C, 0xD57D), caught: 0xDBE4, time: 0xD1EB, bag: 0xD5B7, balls: 0xD5FC, wild: (0x0A, 0x6B35), evolutions: (0x10, 0x67BD),
+    world: [(0x24, 0x5F52), (0x24, 0x60BB), (0x3E, 0x4C92), (0x24, 0x5EAC), (0x02, 0x7B6E)],
     ..CRYSTAL
 };
 
@@ -104,7 +111,7 @@ pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
     }
     let game = [RED, YELLOW, CRYSTAL, GOLD].into_iter()
         .find(|g| g.proof.1.iter().enumerate().all(|(i, b)| gb.rom(g.proof.0.0, g.proof.0.1 + i as u16) == *b))?;
-    Some(Box::new(Pokemon { game, status: Status::default(), corner: (0, 0), map_key: 0, map_base: 0, moved: (0, 0), settled: 0, calm: (0, 0), place: (0, 0), since: 0, pictures: HashMap::new(), pilot: None, go: None, walk: None, flags: vec![], wild_at: (0, 0) }))
+    Some(Box::new(Pokemon { game, status: Status::default(), corner: (0, 0), map_key: 0, map_base: 0, moved: (0, 0), settled: 0, calm: (0, 0), place: (0, 0), since: 0, pictures: HashMap::new(), pilot: None, go: None, walk: None, flags: vec![], wild_at: (0, 0), regions: [None, None], seen: None }))
 }
 
 struct Pilot {
@@ -143,6 +150,9 @@ pub struct Pokemon {
     /// Drapeaux du Pokédex déjà traduits.
     flags: Vec<u8>,
     wild_at: (u8, u8),
+    /// Cartes de région déjà dessinées, avec leurs lieux ; dernière position connue.
+    regions: [Option<(Arc<Picture>, Arc<Vec<(String, [f32; 2])>>)>; 2],
+    seen: Option<(usize, [f32; 2])>,
 }
 
 pub(crate) fn kind(id: u8) -> Type {
@@ -566,6 +576,79 @@ impl Pokemon {
         }
     }
 
+    // --- Carte de région ---
+
+    /// Première génération : l'octet de position d'un lieu, et son nom.
+    fn town(&self, gb: Gb, map: u8) -> (u8, String) {
+        let [a, b] = self.game.places;
+        let at = if map < 0x25 { a.1 + map as u16 * 3 } else {
+            let mut at = b.1;
+            while gb.rom(b.0, at) != 0xFF && map >= gb.rom(b.0, at) {
+                at += 4;
+            }
+            at + 1
+        };
+        (gb.rom(a.0, at), self.place_name(gb, map, 0))
+    }
+    /// Seconde génération : rang du lieu dans la carte de région.
+    fn landmark(&self, gb: Gb, group: u8, n: u8) -> u8 {
+        let a = self.game.places[0];
+        if group == 0 || n == 0 {
+            return 0;
+        }
+        gb.rom(a.0, gb.rom16(a.0, a.1 + (group as u16 - 1) * 2).wrapping_add((n as u16 - 1) * 9 + 5))
+    }
+
+    fn update_world(&mut self, gb: Gb) {
+        // Premier lieu de Kanto dans la seconde génération.
+        const KANTO: u8 = 0x2F;
+        let g = &self.game;
+        let (map, n) = (gb.ram(g.map), gb.ram(g.map + 1));
+        let mut here = self.place(gb);
+        if g.second {
+            // Le Centre Pokémon et ses semblables renvoient au lieu d'où l'on vient.
+            let back = g.map - if g.map == CRYSTAL.map { 8 } else { 10 };
+            let mark = match self.landmark(gb, map, n) {
+                0 => {
+                    here = self.place_name(gb, gb.ram(back), gb.ram(back + 1));
+                    self.landmark(gb, gb.ram(back), gb.ram(back + 1))
+                }
+                m => m,
+            };
+            if (1..0x5F).contains(&mark) {
+                let (bank, at) = g.places[1];
+                let at = at + mark as u16 * 4;
+                self.seen = Some(((mark >= KANTO) as usize, region::second_at(gb.rom(bank, at), gb.rom(bank, at + 1))));
+            }
+        } else if map < 0xF8 {
+            self.seen = Some((1, region::first_at(self.town(gb, map).0)));
+        }
+        let Some((which, at)) = self.seen else { return };
+        if self.regions[which].is_none() {
+            let w = g.world;
+            let image = if g.second {
+                region::second(gb, w[which], w[3], w[4], &gfx::unpack_lz(gb, w[2].0, w[2].1, 0x300))
+            } else {
+                region::first(gb, w[0].0, w[0].1, w[2])
+            };
+            let Some(image) = image else { return };
+            let mut spots: Vec<(String, [f32; 2])> = if g.second {
+                let (bank, at) = g.places[1];
+                (if which == 0 { 1..KANTO } else { KANTO..0x5E }).map(|i| at + i as u16 * 4)
+                    .map(|a| (text(|i| gb.rom(bank, gb.rom16(bank, a + 2).wrapping_add(i)), 24), region::second_at(gb.rom(bank, a), gb.rom(bank, a + 1)))).collect()
+            } else {
+                (0..0x25).filter(|i| *i != 0x0B).map(|i| self.town(gb, i)).map(|(c, name)| (name, region::first_at(c))).collect()
+            };
+            spots.retain(|s| !s.0.is_empty());
+            self.regions[which] = Some((Arc::new(image), Arc::new(spots)));
+        }
+        if let Some((image, spots)) = &self.regions[which] {
+            self.status.world = Some(World {
+                title: ["Johto", "Kanto"][which], image: image.clone(), key: which as u64, at: Some(at), here, spots: spots.clone(),
+            });
+        }
+    }
+
     // --- Pokédex ---
 
     /// Numéro interne d'une espèce, d'après celui du Pokédex.
@@ -893,6 +976,10 @@ impl Guide for Pokemon {
         self.status.battle = self.battle(gb);
         if gb.ram(self.game.battle) == 0 {
             self.update_map(gb, core.colors());
+        }
+        // Avant de charger la partie, le lieu ne veut rien dire.
+        if self.status.map.is_some() || !self.status.team.is_empty() {
+            self.update_world(gb);
         }
         self.update_facts(gb);
         self.update_dex(gb);

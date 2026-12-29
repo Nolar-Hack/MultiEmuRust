@@ -4,7 +4,7 @@ use super::menu::cover;
 use super::{Action, BAD, GOOD, Images, Look, Tile, WARN, ago, bar, body, bold, icon, icons, label, mix, picture, picture_rounded, presets, slid, tile, title};
 use crate::keys::{self, Key, Mode};
 use crate::{game::Slot, pins::Pin};
-use companion::{Icon, Map, MarkKind, Monster, Move, Order, Species, Status, Type};
+use companion::{World, Icon, Map, MarkKind, Monster, Move, Order, Species, Status, Type};
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use emu_core::{Button, Settings, Value};
 
@@ -69,6 +69,11 @@ pub struct Dash {
     /// Boutons gardés enfoncés, et touche en préparation.
     kept: u16,
     draft: Key,
+    /// La carte montre toute la région, et le lieu qu'on y a touché.
+    region: bool,
+    spot: Option<usize>,
+    /// Joueur affiché : il glisse d'une case à l'autre. Lieu, position, instant.
+    glide: Option<(u64, Pos2, f64)>,
 }
 
 pub struct View<'a> {
@@ -120,7 +125,7 @@ fn times(q: u8) -> &'static str {
 
 impl Default for Dash {
     fn default() -> Self {
-        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press } }
+        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None }
     }
 }
 
@@ -227,6 +232,12 @@ impl Dash {
         if self.places.is_some() {
             return self.visited(ui, r, v, images, out);
         }
+        if self.region && let Some(w) = status.and_then(|s| s.world.as_ref()) {
+            self.world(ui, r, v, w, images);
+            let down = if r.width() < 620.0 { 46.0 } else { 0.0 };
+            self.scope(ui, pos2(r.center().x, r.top() + 29.0 + down), &look);
+            return;
+        }
         let Some(m) = status.and_then(|s| s.map.as_ref()) else {
             let p = ui.painter();
             p.text(r.center() - vec2(0.0, 40.0), Align2::CENTER_CENTER, icon::MAP, icons(64.0), look.raised);
@@ -238,7 +249,8 @@ impl Dash {
         let size = t.resolution_vec2();
         let resp = ui.interact(r, ui.scope_id().with("carte"), Sense::click_and_drag());
 
-        let target = Self::follow(m, size);
+        let target = self.follow(ui, m, size);
+        let shift = target - Self::aim(m, size);
         let auto = match v.now.text("map.zoom") {
             "fit" => (r.width() / size.x).min(r.height() / size.y),
             z => {
@@ -287,13 +299,13 @@ impl Dash {
         let p = ui.painter_at(r);
         picture(&p, &t, Rect::from_two_pos(at(0.0, 0.0), at(size.x, size.y)));
         if let Some([x, y, w, h]) = m.view {
-            let q = Rect::from_two_pos(at(x, y), at(x + w, y + h));
+            let q = Rect::from_two_pos(at(x + shift.x, y + shift.y), at(x + w + shift.x, y + h + shift.y));
             p.rect_stroke(q, 4.0, Stroke::new(4.0, Color32::from_black_alpha(110)), StrokeKind::Outside);
             p.rect_stroke(q, 4.0, Stroke::new(2.0, look.accent), StrokeKind::Outside);
         }
         let beat = (ui.input(|i| i.time) * 2.4).sin() as f32 * 0.5 + 0.5;
         for k in &m.marks {
-            let c = at(k.x, k.y);
+            let c = if k.kind == MarkKind::Player { at(k.x + shift.x, k.y + shift.y) } else { at(k.x, k.y) };
             match k.kind {
                 MarkKind::Person if v.now.bool("map.people") => {
                     p.circle(c, (5.0 * zoom.sqrt()).clamp(3.0, 9.0), WARN, Stroke::new(1.5, Color32::from_black_alpha(160)));
@@ -389,6 +401,11 @@ impl Dash {
         if moved && round(2.0, icon::FOCUS) {
             (self.center, self.zoom) = (None, None);
         }
+        if status.is_some_and(|s| s.world.is_some()) {
+            // Sur un écran étroit, sous le titre et l'heure.
+            let down = if r.width() < 620.0 { 46.0 } else { 0.0 };
+            self.scope(ui, pos2(r.center().x, r.top() + 29.0 + down), &look);
+        }
         // Repères et lieux, de l'autre côté.
         let button = |i: f32, ico: &str, on: bool| {
             let c = pos2(r.left() + 32.0, r.top() + 78.0 + i * 50.0);
@@ -431,9 +448,25 @@ impl Dash {
     // --- Accueil du jeu ---
 
     /// Petite carte centrée sur le joueur.
+    /// Bouton de la mini-carte qui passe du lieu à la région.
+    fn flip(&mut self, ui: &mut Ui, at: Pos2, look: &Look) {
+        ui.painter().circle_filled(at, 18.0, look.panel.gamma_multiply(0.92));
+        ui.painter().text(at, Align2::CENTER_CENTER, if self.region { icon::PLACE } else { icon::GLOBE }, icons(19.0), look.accent);
+        if ui.interact(Rect::from_center_size(at, vec2(48.0, 48.0)), ui.scope_id().with("étendue"), Sense::click()).clicked() {
+            (self.region, self.spot) = (!self.region, None);
+        }
+    }
+
     fn mini(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Action>) {
         let look = v.look;
         ui.painter().rect_filled(r, 16.0, look.card);
+        let world = v.status.and_then(|s| s.world.as_ref());
+        let corner = pos2(r.right() - 26.0, r.top() + 26.0);
+        if self.region && let Some(w) = world {
+            self.world(ui, r, v, w, images);
+            self.flip(ui, corner, &look);
+            return;
+        }
         let Some(m) = v.status.and_then(|s| s.map.as_ref()) else {
             let p = ui.painter();
             p.text(r.center() - vec2(0.0, 20.0), Align2::CENTER_CENTER, icon::MAP, icons(44.0), look.raised);
@@ -446,7 +479,8 @@ impl Dash {
         let zoom = (r.width() / size.x).max(r.height() / size.y).clamp(0.75, 1.5);
         let half = r.size() / zoom / 2.0;
         let mid = |c: f32, half: f32, all: f32| if half * 2.0 >= all { all / 2.0 } else { c.clamp(half, all - half) };
-        let c = Self::follow(m, size);
+        let c = self.follow(ui, m, size);
+        let shift = c - Self::aim(m, size);
         let c = pos2(mid(c.x, half.x, size.x), mid(c.y, half.y, size.y));
         let at = |x: f32, y: f32| r.center() + (pos2(x, y) - c) * zoom;
         // Seule la partie visible est dessinée, pour garder les coins ronds.
@@ -456,11 +490,11 @@ impl Dash {
         picture_rounded(ui.painter(), &t, seen, Rect::from_min_max(uv(seen.min), uv(seen.max)), 16);
         let p = ui.painter_at(r);
         if let Some([x, y, w, h]) = m.view {
-            p.rect_stroke(Rect::from_two_pos(at(x, y), at(x + w, y + h)), 3.0, Stroke::new(2.0, look.accent), StrokeKind::Outside);
+            p.rect_stroke(Rect::from_two_pos(at(x + shift.x, y + shift.y), at(x + w + shift.x, y + h + shift.y)), 3.0, Stroke::new(2.0, look.accent), StrokeKind::Outside);
         }
         for k in &m.marks {
             if k.kind == MarkKind::Player {
-                p.circle(at(k.x, k.y), 7.0, look.accent, Stroke::new(2.5, Color32::WHITE));
+                p.circle(at(k.x + shift.x, k.y + shift.y), 7.0, look.accent, Stroke::new(2.5, Color32::WHITE));
             } else if v.now.bool("map.people") {
                 p.circle(at(k.x, k.y), 4.5, WARN, Stroke::new(1.5, Color32::from_black_alpha(160)));
             }
@@ -490,6 +524,9 @@ impl Dash {
             let b = Rect::from_min_size(r.min + vec2(8.0, 8.0), g.size() + vec2(18.0, 8.0));
             p.rect_filled(b, 10.0, veil);
             p.galley(b.min + vec2(9.0, 4.0), g, look.text);
+        }
+        if world.is_some() {
+            self.flip(ui, corner, &look);
         }
         // Grande carte.
         let q = Rect::from_center_size(r.right_bottom() - vec2(26.0, 26.0), vec2(46.0, 46.0));
@@ -956,11 +993,84 @@ impl Dash {
         }
     }
 
-    fn follow(m: &Map, size: Vec2) -> Pos2 {
+    /// Ce que la vue suit : le joueur, ou à défaut la partie visible.
+    fn aim(m: &Map, size: Vec2) -> Pos2 {
         if let Some(k) = m.marks.iter().find(|k| k.kind == MarkKind::Player) {
             return pos2(k.x, k.y);
         }
         m.view.map_or((size / 2.0).to_pos2(), |[x, y, w, h]| pos2(x + w / 2.0, y + h / 2.0))
+    }
+    /// La même chose, sans à-coups : le jeu ne donne que la case, une fois par pas.
+    fn follow(&mut self, ui: &Ui, m: &Map, size: Vec2) -> Pos2 {
+        let (aim, clock) = (Self::aim(m, size), ui.input(|i| i.time));
+        let at = match self.glide {
+            Some((place, from, then)) if place == m.place && (aim - from).length() < 72.0 => {
+                let (way, dt) = (aim - from, (clock - then).clamp(0.0, 0.1) as f32);
+                // Un pas dure seize images ; plus loin, on se rapproche plus vite.
+                let walks = m.marks.iter().any(|k| k.kind == MarkKind::Player);
+                let speed = if walks { 64.0f32.max((way.length() - 16.0) * 10.0) } else { way.length() * 15.0 };
+                let go = speed * dt;
+                if way.length() <= go.max(0.05) { aim } else { from + way.normalized() * go }
+            }
+            _ => aim,
+        };
+        self.glide = Some((m.place, at, clock));
+        at
+    }
+
+    /// Choix entre le lieu et la région, centré sur ce point.
+    fn scope(&mut self, ui: &mut Ui, at: Pos2, look: &Look) {
+        let all = Rect::from_center_size(at, vec2(196.0, 38.0));
+        ui.painter().rect_filled(all, 19.0, look.panel.gamma_multiply(0.92));
+        for (i, (ico, name)) in [(icon::PLACE, "Lieu"), (icon::GLOBE, "Région")].into_iter().enumerate() {
+            let q = Rect::from_min_size(all.min + vec2(i as f32 * 98.0, 0.0), vec2(98.0, 38.0));
+            let on = self.region == (i == 1);
+            if on {
+                ui.painter().rect_filled(q.shrink(3.0), 16.0, look.accent);
+            }
+            let ink = if on { look.over(look.accent) } else { look.text };
+            ui.painter().text(pos2(q.left() + 21.0, q.center().y), Align2::CENTER_CENTER, ico, icons(16.0), ink);
+            ui.painter().text(pos2(q.left() + 34.0, q.center().y), Align2::LEFT_CENTER, name, bold(13.5), ink);
+            if ui.interact(q, ui.scope_id().with(("étendue", i)), Sense::click()).clicked() {
+                (self.region, self.spot) = (i == 1, None);
+            }
+        }
+    }
+
+    /// Toute la région, comme sur la Carte ou le Pokématos ; toucher un lieu donne son nom.
+    fn world(&mut self, ui: &mut Ui, r: Rect, v: &View, w: &World, images: &mut Images) {
+        let look = v.look;
+        ui.painter().rect_filled(r, 16.0, look.card);
+        let t = images.get(ui.ctx(), "région", w.key, true, || (w.image.width, w.image.height, w.image.rgba.clone()));
+        let size = t.resolution_vec2();
+        let zoom = (r.width() / size.x).min(r.height() / size.y);
+        let whole = Rect::from_center_size(r.center(), size * zoom);
+        picture_rounded(ui.painter(), &t, whole, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), 16);
+        let at = |[x, y]: [f32; 2]| whole.min + vec2(x, y) * zoom;
+        let resp = ui.interact(r, ui.scope_id().with("région"), Sense::click());
+        if resp.clicked() && let Some(t) = resp.interact_pointer_pos() {
+            let near = w.spots.iter().enumerate().map(|(i, s)| ((at(s.1) - t).length(), i)).min_by(|a, b| a.0.total_cmp(&b.0));
+            self.spot = near.filter(|n| n.0 < 40.0).map(|n| n.1).filter(|i| self.spot != Some(*i));
+        }
+        let p = ui.painter_at(r);
+        let beat = (ui.input(|i| i.time) * 2.4).sin() as f32 * 0.5 + 0.5;
+        if let Some(c) = w.at.map(at) {
+            p.circle_filled(c, 12.0 + 8.0 * beat, look.accent.gamma_multiply(0.5 * (1.0 - beat)));
+            p.circle(c, 8.0, look.accent, Stroke::new(2.5, Color32::WHITE));
+        }
+        let chosen = self.spot.and_then(|i| w.spots.get(i));
+        if let Some(s) = chosen {
+            p.circle_stroke(at(s.1), 13.0, Stroke::new(5.0, Color32::from_black_alpha(150)));
+            p.circle_stroke(at(s.1), 13.0, Stroke::new(2.5, Color32::WHITE));
+        }
+        let name = chosen.map_or(&w.here, |s| &s.0);
+        if !name.is_empty() {
+            let g = p.layout_no_wrap(nice(name), bold(15.0), look.text);
+            let b = Rect::from_min_size(pos2(r.left() + 10.0, r.bottom() - g.size().y - 22.0), g.size() + vec2(40.0, 12.0));
+            p.rect_filled(b, 12.0, look.panel.gamma_multiply(0.92));
+            p.text(pos2(b.left() + 16.0, b.center().y), Align2::CENTER_CENTER, icon::PLACE, icons(15.0), if chosen.is_some() { look.text } else { look.accent });
+            p.galley(b.min + vec2(29.0, 6.0), g, look.text);
+        }
     }
 
     // --- Équipe et combat ---

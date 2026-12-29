@@ -8,6 +8,7 @@ mod facts;
 mod pokemon;
 mod pokemon3;
 mod pokemon_gfx;
+mod region;
 mod walk;
 mod zelda;
 
@@ -156,9 +157,24 @@ pub enum Order {
     Pick(usize, Button),
 }
 
+/// Carte de toute la région, celle que le jeu cache derrière plusieurs menus.
+#[derive(Clone)]
+pub struct World {
+    pub title: &'static str,
+    pub image: Arc<Picture>,
+    /// Change avec l'image.
+    pub key: u64,
+    /// Le joueur, en pixels de l'image ; dans une grotte, la dernière position connue.
+    pub at: Option<[f32; 2]>,
+    pub here: String,
+    /// Lieux nommés, et leur centre.
+    pub spots: Arc<Vec<(String, [f32; 2])>>,
+}
+
 #[derive(Default, Clone)]
 pub struct Status {
     pub map: Option<Map>,
+    pub world: Option<World>,
     pub team: Vec<Monster>,
     pub battle: Option<Battle>,
     pub facts: Vec<Fact>,

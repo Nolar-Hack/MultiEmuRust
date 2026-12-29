@@ -95,6 +95,7 @@ pub mod icon {
     pub const CHECK: &str = "\u{e182}";
     pub const CROSS: &str = "\u{e4f6}";
     pub const MAP: &str = "\u{e31a}";
+    pub const GLOBE: &str = "\u{e288}";
     pub const TEAM: &str = "\u{e68e}";
     pub const SWORD: &str = "\u{e5ba}";
     pub const BAG: &str = "\u{e922}";
