@@ -6,7 +6,7 @@ use emu_core::Frame;
 
 const W: usize = 16;
 const H: usize = 12;
-const BANDS: usize = 20;
+const BANDS: usize = 14;
 
 #[derive(Default)]
 pub struct Stage {
@@ -51,6 +51,8 @@ impl Stage {
             let hz = 70.0 * (90f64).powf(b as f64 / (BANDS - 1) as f64);
             let k = 2.0 * (std::f64::consts::TAU * hz / rate.max(1.0)).cos();
             let (mut s1, mut s2) = (0.0f64, 0.0f64);
+            // Une fenêtre courte dans l'aigu entend toute la bande, pas une seule note.
+            let n = n.min((rate / hz * 5.0) as usize).max(64.min(n));
             for a in &f.audio[..n] {
                 let s = (a[0] + a[1]) as f64 * 0.5 + k * s1 - s2;
                 (s2, s1) = (s1, s);
@@ -82,7 +84,7 @@ impl Stage {
         for (i, v) in self.bands.iter().enumerate() {
             let h = (r.height() * v).max(2.0);
             let ink = mix(look.accent, Color32::WHITE, 0.35 * v);
-            mesh.add_colored_rect(Rect::from_min_size(pos2(r.left() + i as f32 * step, r.bottom() - h), vec2(step - 3.0, h)), ink);
+            mesh.add_colored_rect(Rect::from_min_size(pos2(r.left() + i as f32 * step, r.bottom() - h), vec2(step * 0.62, h)), ink);
         }
         ui.painter().add(mesh);
     }
@@ -102,6 +104,6 @@ mod tests {
             assert!(s.glow[0][0] > 190.0 && s.glow[0][1] < 20.0);
             (0..BANDS).max_by(|a, b| s.bands[*a].total_cmp(&s.bands[*b])).unwrap()
         };
-        assert!(tone(120.0) < 6 && tone(3000.0) > 13);
+        assert!(tone(120.0) < 5 && tone(3000.0) > 8);
     }
 }

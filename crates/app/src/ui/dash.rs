@@ -632,7 +632,9 @@ impl Dash {
                 self.picks(ui, &look, s, out);
                 self.nearby(ui, v, s, images);
             }
+            boosts(ui, v, &look, out);
             if bare || v.status.is_some_and(|s| s.facts.len() < 3 && s.wild.is_empty()) {
+                ui.add_space(4.0);
                 let w = (ui.available_width() - 8.0) / 2.0;
                 let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 66.0), Sense::hover());
                 for (i, (ico, name, t)) in [(icon::CLOCK, "Cette partie", super::span(v.session)), (icon::PAD, "Au total", super::span(v.played))].into_iter().enumerate() {
@@ -644,7 +646,6 @@ impl Dash {
                     label(p, pos2(b.left() + 46.0, b.center().y + 10.0), Align2::LEFT_CENTER, &t, bold(16.0), look.text, w - 52.0);
                 }
             }
-            boosts(ui, v, &look, out);
         });
     }
 
