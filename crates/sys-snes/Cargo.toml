@@ -1,0 +1,9 @@
+[package]
+name = "sys-snes"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+emu-core.workspace = true
+cpu-65816.workspace = true
+cpu-spc700.workspace = true

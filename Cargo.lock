@@ -717,6 +717,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpu-65816"
+version = "0.1.0"
+dependencies = [
+ "emu-core",
+]
+
+[[package]]
 name = "cpu-m68000"
 version = "0.1.0"
 dependencies = [
@@ -732,6 +739,13 @@ dependencies = [
 
 [[package]]
 name = "cpu-sm83"
+version = "0.1.0"
+dependencies = [
+ "emu-core",
+]
+
+[[package]]
+name = "cpu-spc700"
 version = "0.1.0"
 dependencies = [
  "emu-core",
@@ -3696,6 +3710,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sys-snes"
+version = "0.1.0"
+dependencies = [
+ "cpu-65816",
+ "cpu-spc700",
+ "emu-core",
+]
+
+[[package]]
 name = "systems"
 version = "0.1.0"
 dependencies = [
@@ -3704,6 +3727,7 @@ dependencies = [
  "sys-md",
  "sys-nes",
  "sys-sms",
+ "sys-snes",
 ]
 
 [[package]]

@@ -15,9 +15,12 @@ cpu-z80 = { path = "crates/cpu-z80" }
 snd-sn76489 = { path = "crates/snd-sn76489" }
 cpu-m68000 = { path = "crates/cpu-m68000" }
 cpu-mos6502 = { path = "crates/cpu-mos6502" }
+cpu-65816 = { path = "crates/cpu-65816" }
+cpu-spc700 = { path = "crates/cpu-spc700" }
 snd-ym2612 = { path = "crates/snd-ym2612" }
 sys-md = { path = "crates/sys-md" }
 sys-nes = { path = "crates/sys-nes" }
+sys-snes = { path = "crates/sys-snes" }
 snd-ym2413 = { path = "crates/snd-ym2413" }
 sys-gb = { path = "crates/sys-gb" }
 sys-sms = { path = "crates/sys-sms" }

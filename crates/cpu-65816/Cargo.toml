@@ -1,0 +1,7 @@
+[package]
+name = "cpu-65816"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+emu-core.workspace = true
