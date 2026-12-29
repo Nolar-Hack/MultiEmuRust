@@ -219,7 +219,6 @@ impl Core for Gba {
         }
         out.audio.clear();
         out.audio.extend_from_slice(&self.hw.apu.out);
-        if std::env::var_os("TRACE").is_some() { let h = &self.hw; eprintln!("pc {:08x} t{} lr {:08x} sp {:08x} cpsr {:x} halt {} stop {} {} r {:x?}", self.cpu.pc(), self.cpu.cpsr.t, self.cpu.r[14], self.cpu.r[13], self.cpu.cpsr.bits(), h.halted, h.stopped, h.debug(), &self.cpu.r[..8]); }
         self.follow_scroll();
     }
 

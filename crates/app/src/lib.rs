@@ -6,6 +6,7 @@
 pub mod android;
 mod audio;
 mod bezel;
+mod clock;
 mod config;
 mod game;
 mod input;

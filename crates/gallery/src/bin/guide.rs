@@ -119,7 +119,7 @@ fn main() {
     f.read_to_end(&mut rom).unwrap();
     let ext = name.rsplit('.').next().unwrap().to_lowercase();
     let sys = systems::all().find(|s| s.info.extensions.contains(&ext.as_str())).unwrap();
-    let core = (sys.load)(Media { rom, name, ..Default::default() }, &Settings::with_defaults(sys.info.settings)).unwrap();
+    let core = (sys.load)(Media { rom, name, firmware: std::env::var_os("BIOS").map(|p| (sys.info.firmware[0].id, std::fs::read(p).unwrap())).into_iter().collect() }, &Settings::with_defaults(sys.info.settings)).unwrap();
     let guide = companion::detect(core.as_ref());
     let out = PathBuf::from(&a[1]);
     std::fs::create_dir_all(&out).unwrap();

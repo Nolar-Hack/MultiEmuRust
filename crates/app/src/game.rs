@@ -134,6 +134,7 @@ impl Game {
             bios.insert(0, s.text("emu.bios_dir").into());
         }
         let firmware = find_firmware(system, &bios);
+        crate::clock::set();
         if let Some(f) = system.info.firmware.iter().find(|f| f.required && !firmware.contains_key(f.id)) {
             return Err(format!("bios nécessaire introuvable : {}, à placer dans {}", f.names.join(" ou "), bios[0].display()));
         }

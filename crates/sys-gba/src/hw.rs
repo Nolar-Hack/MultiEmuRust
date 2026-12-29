@@ -198,9 +198,6 @@ impl Hw {
         }
         self.ppu.write(0, 0x80);
     }
-    pub fn debug(&self) -> String {
-        format!("ie {:x} if {:x} ime {} v {} dispcnt {:x} dma {:?}", self.enable[0], self.flags[0], self.master[0], self.vcount, self.ppu.read(0).unwrap() as u16 | (self.ppu.read(1).unwrap() as u16) << 8, self.dma.map(|c| (c.active, c.control)))
-    }
     pub fn iwram(&self) -> &[u8] {
         &self.iwram
     }

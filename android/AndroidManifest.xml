@@ -35,6 +35,7 @@
                 <data android:mimeType="application/vnd.nintendo.snes.rom" />
                 <data android:mimeType="application/x-snes-rom" />
                 <data android:mimeType="application/x-sfc-rom" />
+                <data android:mimeType="application/x-gba-rom" />
             </intent-filter>
         </activity>
         <activity android:name=".RestartActivity" android:exported="false" android:process=":restart"
