@@ -506,6 +506,8 @@ struct Md {
     stretch: bool,
     /// Chemin parcouru par chaque plan : le décor du jeu est celui qui défile le plus.
     travel: [f32; 2],
+    /// Chemin de l'un par rapport à l'autre : nul quand ils forment un seul décor.
+    apart: f32,
     last_scroll: [[i32; 2]; 2],
 }
 
@@ -545,7 +547,7 @@ impl Md {
         };
         let mut c = Self {
             cpu: M68000::new(), board: Board { hw, z80: Z80::new(), open: 0 }, high_pass: [[0.0; 2]; 2],
-            low_pass: [0.0; 2], smooth: 1.0, colors: vec![], auto_six, swap: false, stretch: true, travel: [0.0; 2],
+            low_pass: [0.0; 2], smooth: 1.0, colors: vec![], auto_six, swap: false, stretch: true, travel: [0.0; 2], apart: 0.0,
             last_scroll: [[0; 2]; 2],
         };
         c.configure(s);
@@ -555,23 +557,35 @@ impl Md {
 
     /// Plan qui porte le décor : le plus mobile, le plan A à égalité.
     fn ground(&self) -> usize {
-        (self.travel[1] > self.travel[0] * 1.05 + 64.0) as usize
+        (self.travel[1] > self.travel[0] * 1.5 + 200.0) as usize
     }
     fn follow_scroll(&mut self) {
         let v = &self.board.hw.vdp;
-        let wrap = v.wrap();
+        let (wrap, height) = (v.wrap(), v.height());
+        // Écran éteint : un autre lieu va s'afficher.
+        if v.planes.iter().all(|p| p[..height * vdp::WIDTH].iter().step_by(61).all(|c| *c == vdp::HIDDEN)) {
+            (self.travel, self.apart) = ([0.0; 2], 0.0);
+        }
+        let mut moves = [[0; 2]; 2];
         for i in 0..2 {
-            let now = emu_core::main_scroll(&v.scrolls[i][..v.height()]);
-            let step = |k: usize| {
+            let lines = &v.scrolls[i][..height];
+            let now = emu_core::main_scroll(lines);
+            // Un arrière-plan défile souvent par bandes, à des vitesses différentes.
+            let share = lines.iter().filter(|l| **l == now).count() as f32 / height as f32;
+            moves[i] = [0, 1].map(|k| {
                 let d = (now[k] - self.last_scroll[i][k]).rem_euclid(wrap[k]);
-                d.min(wrap[k] - d)
-            };
-            let d = step(0) + step(1);
+                if d > wrap[k] / 2 { d - wrap[k] } else { d }
+            });
+            let d = moves[i][0].abs() + moves[i][1].abs();
             // Un saut est un changement d'écran, pas un mouvement.
             if d < 40 {
-                self.travel[i] = self.travel[i] * 0.9998 + d as f32;
+                self.travel[i] = self.travel[i] * 0.9998 + d as f32 * share * share;
             }
             self.last_scroll[i] = now;
+        }
+        let gap = (moves[0][0] - moves[1][0]).abs() + (moves[0][1] - moves[1][1]).abs();
+        if gap < 40 {
+            self.apart = self.apart * 0.9998 + gap as f32;
         }
     }
 }
@@ -664,12 +678,16 @@ impl Core for Md {
         let width = v.widths[height / 2] as usize;
         let lines = &v.scrolls[i][..height];
         let main = emu_core::main_scroll(lines);
+        let together = self.travel[0] > 24.0 && self.apart < self.travel[0] * 0.05;
         (out.width, out.height, out.wrap, out.scroll) = (width, height, v.wrap(), main);
         out.pixels.clear();
         for (y, line) in lines.iter().enumerate() {
-            let row = &v.planes[i][y * vdp::WIDTH..][..width];
-            out.pixels.extend(row.iter().map(|c| {
-                if *line == main && *c != vdp::HIDDEN { self.colors[(1 << 9 | v.cram[*c as usize & 63]) as usize] } else { [0; 4] }
+            let row = |i: usize| &v.planes[i][y * vdp::WIDTH..][..width];
+            out.pixels.extend(row(i).iter().zip(row(1 - i)).map(|(c, other)| {
+                let hidden = |c: u8| c == vdp::HIDDEN;
+                let behind = hidden(*c) || !hidden(*other) && i == 0 && c & vdp::PRIORITY < other & vdp::PRIORITY;
+                let c = if together && behind { *other } else { *c };
+                if *line == main && !hidden(c) { self.colors[(1 << 9 | v.cram[c as usize & 63]) as usize] } else { [0; 4] }
             }));
         }
         true

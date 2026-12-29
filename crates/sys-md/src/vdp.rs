@@ -76,7 +76,7 @@ struct Object {
 persist!(Object { y, link, width, height });
 
 /// Un pixel : couleur sur 6 bits, priorité au-dessus.
-const PRIORITY: u8 = 0x40;
+pub const PRIORITY: u8 = 0x40;
 fn solid(p: u8) -> bool {
     p & 15 != 0
 }
@@ -311,7 +311,7 @@ pub struct Vdp {
     /// Couleur et mode de chaque pixel, `WIDTH` par ligne.
     pub pixels: Vec<u16>,
     pub widths: [u16; LINES],
-    /// Les deux plans seuls : couleur de palette ou `HIDDEN`, et défilement de chaque ligne.
+    /// Les deux plans seuls : couleur de palette et priorité, ou `HIDDEN`, et défilement de chaque ligne.
     pub planes: [Vec<u8>; 2],
     pub scrolls: [Vec<[i32; 2]>; 2],
 }
@@ -1143,7 +1143,7 @@ impl Vdp {
         let show_a = if windowed { v.window } else { v.plane_a };
         for x in x0..x0 + 16 {
             let (ra, rb) = (self.a.pixels[16 + x], self.b.pixels[16 + x]);
-            let hide = |p: u8| if solid(p) { p & 0x3F } else { HIDDEN };
+            let hide = |p: u8| if solid(p) { p } else { HIDDEN };
             self.planes[0][plain * WIDTH + x] = if windowed { HIDDEN } else { hide(ra) };
             self.planes[1][plain * WIDTH + x] = hide(rb);
             let a = if show_a { ra } else { 0 };
