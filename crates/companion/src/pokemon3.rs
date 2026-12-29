@@ -246,6 +246,10 @@ struct Game {
     coins: u32,
     /// Écran de l'équipe, où se lit le membre pointé ; 0 : inconnu.
     party_menu: u32,
+    /// Écran du sac : poche ouverte, puis curseur et défilement de chacune ; 0 : inconnu.
+    sack: [u32; 3],
+    /// Rang à l'écran des poches de `pockets` ; 9 : rangée ailleurs.
+    shown: [u8; 5],
 }
 const EMERALD: Game = Game {
     hoenn: true, party: 0x0202_44EC, fighters: 0x0202_4084, battle_kind: 0x0202_2FEC, in_battle: 0x0300_22C0 + 0x439, keys: 0x0300_22C0,
@@ -253,6 +257,7 @@ const EMERALD: Game = Game {
     money: 0x490, badges: 0x1270 * 8 + 0x867, key: 0xAC,
     pockets: [(0x560, 30), (0x650, 16), (0x790, 46), (0x690, 64), (0x5D8, 30)],
     waits: 0x0300_5D60, cursors: [0x0202_44AC, 0x0202_44B0], party_menu: 0x0203_CEC8,
+    sack: [0x0203_CE5D, 0x0203_CE60, 0x0203_CE6A], shown: [0, 1, 3, 2, 4],
     pc: (0x498, 50), coins: 0x494,
 };
 const RUBY: Game = Game {
@@ -260,7 +265,7 @@ const RUBY: Game = Game {
     map: 0x0202_E828, grid: 0x0300_4870, people: 0x0300_48A0, saves: [0x0202_5734, 0x0202_4EA4], pointers: false,
     badges: 0x1220 * 8 + 0x807, key: 0,
     pockets: [(0x560, 20), (0x600, 16), (0x740, 46), (0x640, 64), (0x5B0, 20)],
-    waits: 0x0300_4330, cursors: [0x0202_4E60, 0x0202_4E64], party_menu: 0,
+    waits: 0x0300_4330, cursors: [0x0202_4E60, 0x0202_4E64], party_menu: 0, sack: [0; 3],
     ..EMERALD
 };
 const FIRE: Game = Game {
@@ -269,6 +274,7 @@ const FIRE: Game = Game {
     money: 0x290, badges: 0xEE0 * 8 + 0x820, key: 0xF20,
     pockets: [(0x310, 42), (0x430, 13), (0x54C, 43), (0x464, 58), (0x3B8, 30)],
     waits: 0x0300_4FE0, cursors: [0x0202_3FF8, 0x0202_3FFC], party_menu: 0x0203_B0A0,
+    sack: [0x0203_AD02, 0x0203_AD04, 0x0203_AD0A], shown: [0, 2, 9, 9, 1],
     pc: (0x298, 30), coins: 0x294,
 };
 
@@ -289,7 +295,9 @@ pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
     }))
 }
 
-struct Pilot { order: Order, held: u8, rest: u8, button: Button, left: u16, done: bool, target: Option<u32>, opened: bool }
+struct Pilot { order: Order, held: u8, rest: u8, button: Button, left: u16, done: bool, target: Option<u32>, opened: bool,
+    /// Objet voulu : poche, rang dedans ; puis les appuis de confirmation déjà faits.
+    item: Option<(u8, u32)>, sure: u8 }
 
 struct Pokemon {
     game: Game,
@@ -874,6 +882,17 @@ impl Pokemon {
     }
 }
 
+impl Pokemon {
+    /// Où se trouve, à l'écran du sac, l'objet de ce rang dans `Status::bag`.
+    fn shelf(&self, m: Mem, n: usize) -> Option<(u8, u32)> {
+        let one = self.saves(m)[0];
+        let g = &self.game;
+        g.pockets.iter().zip(g.shown).flat_map(|((at, n), page)| {
+            (0..*n).map(move |i| one + at + i * 4).filter(|p| (1..=376).contains(&m.h(*p))).enumerate().map(move |(i, _)| (page, i as u32))
+        }).nth(n)
+    }
+}
+
 impl Guide for Pokemon {
     fn update(&mut self, core: &dyn Core, screen: &Frame) {
         let m = Mem::new(core);
@@ -883,7 +902,7 @@ impl Guide for Pokemon {
         if !ready && self.key == 0 {
             self.auto.update(core, screen);
             self.status.map = self.auto.status().map.clone();
-        } else if self.key != 0 {
+        } else if self.key != 0 || self.status.battle.is_some() {
             self.update_facts(m);
             self.update_dex(m);
             self.update_world(m);
@@ -930,7 +949,7 @@ impl Guide for Pokemon {
         if let Order::Go(x, y) = order {
             self.go = Some((x, y));
         } else if self.status.battle.as_ref().is_some_and(|b| b.ready) {
-            self.pilot = Some(Pilot { order, held: 0, rest: 0, button: Button::A, left: 600, done: false, target: None, opened: false });
+            self.pilot = Some(Pilot { order, held: 0, rest: 0, button: Button::A, left: if matches!(order, Order::Item(_)) { 1500 } else { 600 }, done: false, target: None, opened: false, item: None, sure: 0 });
         }
     }
     fn drive(&mut self, core: &dyn Core, pad: &mut Pad) -> bool {
@@ -947,12 +966,32 @@ impl Guide for Pokemon {
         if let (Order::Switch(n), None) = (p.order, p.target) {
             p.target = Some(m.w(g.party + n as u32 * 100));
         }
+        if let (Order::Item(n), None) = (p.order, p.item) {
+            p.item = Some(self.shelf(m, n).unwrap_or((9, 0)));
+        }
+        let g = &self.game;
         let screen = g.party_menu;
         if p.held > 0 {
             p.held -= 1;
             pad.set(p.button, true);
         } else if p.rest > 0 {
             p.rest -= 1;
+        } else if !p.done && p.opened && let Some((pocket, rank)) = p.item {
+            let [open, cursor, scroll] = g.sack;
+            let now = m.b(open);
+            let at = (m.h(cursor + now as u32 * 2) + m.h(scroll + now as u32 * 2)) as u32;
+            (p.button, p.held, p.rest) = match p.sure {
+                0 if now != pocket => (if now < pocket { Button::Right } else { Button::Left }, 4, 40),
+                0 if at != rank => (if at < rank { Button::Down } else { Button::Up }, 4, 10),
+                // Le choisir, « utiliser », puis sur celui qui se bat, en tête de l'équipe.
+                0 => (Button::A, 4, 40),
+                1 => (Button::A, 4, 130),
+                _ => (Button::A, 4, 8),
+            };
+            if p.button == Button::A {
+                p.sure += 1;
+                p.done = p.sure == if pocket == g.shown[1] { 2 } else { 3 };
+            }
         } else if !p.done && p.opened {
             let at = m.b(screen + 9) as u32;
             let want = (0..6).find(|i| Some(m.w(g.party + i * 100)) == p.target);
@@ -978,6 +1017,10 @@ impl Guide for Pokemon {
             if p.done && matches!(p.order, Order::Switch(_)) && screen != 0 {
                 // L'écran de l'équipe met un bon moment à s'ouvrir.
                 (p.done, p.opened, p.rest, p.button) = (false, true, 110, Button::A);
+            }
+            // Le sac de même. Une poche rangée ailleurs reste au joueur.
+            if p.done && matches!(p.order, Order::Item(_)) && self.game.sack[0] != 0 && p.item.is_some_and(|i| i.0 < 9) {
+                (p.done, p.opened, p.rest) = (false, true, 140);
             }
         }
         p.left = p.left.saturating_sub(1);

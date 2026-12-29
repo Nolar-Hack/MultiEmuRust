@@ -199,6 +199,24 @@ fn main() {
                 b.core.set_cheats(&[]);
                 b.run(None, 8);
             }
+            // `peek=adresse,octets` : montre la mémoire. `give=objet,nombre,poche` : garnit un sac de GBA, poche en décalage.
+            "peek" => {
+                let (at, n) = (u32::from_str_radix(two().0, 16).unwrap(), two().1.parse::<usize>().unwrap());
+                let m = b.core.memory(if at >> 24 == 3 { emu_core::Region::High } else { emu_core::Region::Ram });
+                println!("[{}] {at:X} : {:02x?}", b.tick, &m[at as usize & (m.len() - 1)..][..n]);
+            }
+            "give" => {
+                let n: Vec<u32> = v.split(',').map(|x| u32::from_str_radix(x, 16).unwrap()).collect();
+                let [item, count, pocket, pointer, key] = n[..] else { panic!("objet,nombre,poche,pointeur,clé") };
+                let word = |r, a: u32| { let m = b.core.memory(r); u32::from_le_bytes(m[a as usize & (m.len() - 1)..][..4].try_into().unwrap()) };
+                let (one, two) = (word(emu_core::Region::High, pointer), word(emu_core::Region::High, pointer + 4));
+                let code = word(emu_core::Region::Ram, two + key) as u16;
+                let list: Vec<_> = [(0, item as u16), (2, count as u16 ^ code)].map(|(o, v)| emu_core::cheat::Patch { addr: one + pocket + o, value: v, compare: None, wide: true }).into();
+                b.core.set_cheats(&list);
+                b.run(None, 1);
+                b.core.set_cheats(&[]);
+                b.run(None, 8);
+            }
             // GBA : double le premier Pokémon de l'équipe, sous un autre numéro.
             "clone" => {
                 let at = u32::from_str_radix(v, 16).unwrap();
