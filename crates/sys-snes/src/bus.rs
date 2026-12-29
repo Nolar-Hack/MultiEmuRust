@@ -47,7 +47,8 @@ pub struct Hw {
     interlace: bool,
     next: u32,
     clock: u32,
-    behind: u32,
+    /// Instants jusqu'auxquels le son et la cartouche ont tourné.
+    done: [u32; 2],
     pub frame_done: bool,
 
     irq_lock: bool,
@@ -101,7 +102,7 @@ pub struct Hw {
     shift: u32,
     channels: [Channel; 8],
 }
-persist!(Hw { ppu, apu, cart, wram, ports, open, h, v, period, lines, field, interlace, next, clock, behind, irq_lock, refresh_at, refreshed,
+persist!(Hw { ppu, apu, cart, wram, ports, open, h, v, period, lines, field, interlace, next, clock, done, irq_lock, refresh_at, refreshed,
     setup_at, setup_done, hdma_done, nmi_valid, nmi_line, nmi_edge, nmi, nmi_hold, irq_valid, irq_line, irq_edge, irq, irq_hold, pending,
     wake, cycle, dma_clock, dma_active, dma_pending, hdma_pending, hdma_run, copying, joy_step, joy_bits, cpu_latch, joy_latch, wram_at,
     irq_mode, nmi_on, joy_on, pio, mul, div, htime, vtime, speed, rddiv, rdmpy, joy, mul_left, div_left, shift, channels });
@@ -116,7 +117,7 @@ impl Hw {
         };
         Self {
             ppu: Ppu::new(pal), apu: Apu::new(clock), cart, wram: vec![0x55; 0x20000], ports: Default::default(), open: 0, aim: None,
-            h: 0, v: 0, period: 1364, lines: if pal { 312 } else { 262 }, field: false, interlace: false, next: 0, clock: 0, behind: 0,
+            h: 0, v: 0, period: 1364, lines: if pal { 312 } else { 262 }, field: false, interlace: false, next: 0, clock: 0, done: [0; 2],
             frame_done: false, irq_lock: false, refresh_at: 538, refreshed: false, setup_at: 12, setup_done: false, hdma_done: false,
             nmi_valid: false, nmi_line: false, nmi_edge: false, nmi: false, nmi_hold: false, irq_valid: false, irq_line: false,
             irq_edge: false, irq: false, irq_hold: false, pending: false, wake: false, cycle: 6, dma_clock: 0,
@@ -139,14 +140,13 @@ impl Hw {
     /// Fait avancer la console de `clocks` cycles de l'horloge principale.
     pub fn step(&mut self, clocks: u32) {
         self.irq_lock = false;
-        self.behind += clocks;
         if self.h + clocks < self.next {
             self.h += clocks;
             self.clock = self.clock.wrapping_add(clocks);
         } else {
             self.careful(clocks);
         }
-        if self.behind >= self.cart.patience {
+        if self.clock.wrapping_sub(self.done[1]) >= self.cart.patience {
             self.sync_cart();
         }
     }
@@ -228,6 +228,7 @@ impl Hw {
         if self.ppu.pal && self.interlace && self.field && self.v == 311 { self.period += 4 }
         self.ppu.v = self.v;
 
+        self.sync_sound();
         self.sync_cart();
         if let Some([x, y]) = self.aim && y + 1 == self.v && self.pio & 0x80 != 0 {
             // Le faisceau passe sous le pistolet.
@@ -251,9 +252,12 @@ impl Hw {
     }
 
     pub fn sync_cart(&mut self) {
-        let n = std::mem::take(&mut self.behind);
-        self.apu.run(n);
-        self.cart.run(n);
+        self.cart.run(self.clock.wrapping_sub(self.done[1]));
+        self.done[1] = self.clock;
+    }
+    pub fn sync_sound(&mut self) {
+        self.apu.run(self.clock.wrapping_sub(self.done[0]));
+        self.done[0] = self.clock;
     }
 
     fn poll_nmi(&mut self) {
@@ -448,7 +452,6 @@ impl Hw {
         let b = 0x2100 | c.target.wrapping_add(step) as u32;
         let valid = b != 0x2180 || a & 0xFE0000 != 0x7E0000 && a & 0x40E000 != 0;
         if c.control & 0x80 == 0 {
-            self.cart.dma(i, a);
             let v = self.read_a(a);
             if valid {
                 self.set(b, v);
@@ -543,6 +546,7 @@ impl Hw {
             cart::WRAM => self.wram[at],
             cart::RAM => self.cart.ram[at & self.cart.ram_mask],
             cart::IO => self.get_io(a),
+            cart::VECTOR => self.cart.vector(a, at),
             cart::CHIP => {
                 self.sync_cart();
                 self.cart.chip_read(a, self.open)
@@ -577,7 +581,7 @@ impl Hw {
                 self.ppu.read(r as u8, open)
             }
             r @ 0x2140..=0x217F => {
-                self.sync_cart();
+                self.sync_sound();
                 self.apu.smp.to_cpu[r as usize & 3]
             }
             0x2180 => {
@@ -644,7 +648,7 @@ impl Hw {
                 }
             }
             r @ 0x2140..=0x217F => {
-                self.sync_cart();
+                self.sync_sound();
                 self.apu.smp.from_cpu[r as usize & 3] = v;
             }
             0x2180 => {
@@ -766,6 +770,7 @@ impl Hw {
 impl Bus for Hw {
     fn read(&mut self, a: u32) -> u8 {
         self.cycle = self.wait(a);
+        self.cart.mar = a;
         self.dma_edge();
         self.step(self.cycle - 4);
         let v = self.get(a);
@@ -780,6 +785,7 @@ impl Bus for Hw {
     fn write(&mut self, a: u32, v: u8) {
         self.arithmetic();
         self.cycle = self.wait(a);
+        self.cart.mar = a;
         self.dma_edge();
         self.step(self.cycle);
         self.open = v;

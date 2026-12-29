@@ -1,5 +1,6 @@
 //! Cartouche : en-tête, plan mémoire et puces supplémentaires.
 
+use crate::chip::{self, Chip, Mem};
 use emu_core::{Persist, StateIo};
 
 // Une page de 8 Kio du plan mémoire : sa nature (0 : rien), et sa place dans la mémoire visée.
@@ -8,6 +9,8 @@ pub const RAM: u32 = 2;
 pub const WRAM: u32 = 3;
 pub const IO: u32 = 4;
 pub const CHIP: u32 = 5;
+/// Page de ROM dont les vecteurs d'interruption peuvent être détournés.
+pub const VECTOR: u32 = 6;
 pub const OFFSET: u32 = 0x0FFF_FFFF;
 
 pub struct Cart {
@@ -24,18 +27,20 @@ pub struct Cart {
     /// Cycles que les puces peuvent laisser passer avant de rattraper le processeur.
     pub patience: u32,
     pub chip: Chip,
+    /// Cycles de Super FX et de SA-1 par cycle de la console, en 1/65536.
+    pub speed: u32,
+    /// Dernière adresse demandée par le processeur.
+    pub mar: u32,
+    /// Fil d'adresse qui choisit l'état ou les données du DSP.
+    select: u32,
 }
 impl Persist for Cart {
     fn persist(&mut self, s: &mut StateIo) {
         self.ram.persist(s);
         self.irq.persist(s);
         self.chip.persist(s);
+        self.banks();
     }
-}
-
-pub enum Chip { None }
-impl Persist for Chip {
-    fn persist(&mut self, _s: &mut StateIo) {}
 }
 
 /// Vraisemblance d'un en-tête à cette adresse.
@@ -120,6 +125,9 @@ impl Cart {
         };
         if at == 0x407FB0 { mode = "EXLOROM" }
         if title == "YUYU NO QUIZ DE GO!GO" { mode = "LOROM" }
+        // Des Super FX d'avant l'en-tête étendu ne déclarent pas leur mémoire de travail.
+        if chip == 1 { size = size.max(0x8000) }
+        if chip == 2 { size = size.max(0x2000) }
         let ram = if size > 0 { "-RAM" } else { "" };
         let board = match (chip, h[0x0F]) {
             (0, _) => format!("NEC-{mode}{ram}"),
@@ -127,10 +135,10 @@ impl Cart {
             (2, _) => "OBC1".into(),
             (3, _) => "SA1".into(),
             (4, _) => "SDD1".into(),
-            (5, _) => format!("{mode}{ram}-SHARPRTC"),
-            (15, 0) => "SPC7110".into(),
-            (15, 1) => "EXNEC".into(),
-            (15, 2) => "ARM".into(),
+            (5, _) if kind == 0x55 => format!("{mode}{ram}-SHARPRTC"),
+            (15, 0) if kind & 15 != 3 => "SPC7110".into(),
+            (15, 1) => format!("EXNEC{ram}"),
+            (15, 2) => "ST018".into(),
             (15, 0x10) => "CX4".into(),
             _ => format!("{mode}{ram}"),
         };
@@ -142,7 +150,7 @@ impl Cart {
             else { !matches!(region, 0 | 1 | 0x0B | 0x0D | 0x0F | 0x10) };
         let mut c = Self {
             rom, ram: vec![0xFF; size], ram_mask: 0, pages: vec![0; 2048], board, title, pal,
-            battery: size > 0, dirty: false, irq: false, patience: u32::MAX, chip: Chip::None,
+            battery: size > 0 && !matches!(kind & 15, 0 | 1 | 3 | 4), dirty: false, irq: false, patience: u32::MAX, chip: Chip::None, speed: 0x10000, mar: 0, select: 0,
         };
         c.wire()?;
         Ok(c)
@@ -152,7 +160,7 @@ impl Cart {
     pub fn empty() -> Self {
         Self {
             rom: vec![], ram: vec![], ram_mask: 0, pages: vec![], board: String::new(), title: String::new(), pal: false, battery: false,
-            dirty: false, irq: false, patience: u32::MAX, chip: Chip::None,
+            dirty: false, irq: false, patience: u32::MAX, chip: Chip::None, speed: 0x10000, mar: 0, select: 0,
         }
     }
 
@@ -189,11 +197,21 @@ impl Cart {
         let b = self.board.clone();
         let small = self.rom.len() <= if b.starts_with("NEC") { 0x100000 } else { 0x200000 };
         let has_ram = !self.ram.is_empty();
-        self.ram_mask = self.ram.len().max(1).next_power_of_two() - 1;
-        if self.ram.is_empty() {
-            self.ram = vec![0; 1];
-        }
+        self.ram.resize(self.ram.len().max(1).next_power_of_two(), 0xFF);
+        self.ram_mask = self.ram.len() - 1;
         let base = b.trim_end_matches("-SHARPRTC").trim_end_matches("-RAM");
+        if !matches!(base, "LOROM" | "HIROM" | "EXHIROM" | "EXLOROM" | "NEC-LOROM" | "NEC-HIROM" | "EXNEC" | "SPC7110") {
+            // Les puces lisent la ROM avec un simple masque.
+            let n = self.rom.len() as u32;
+            self.rom = (0..n.next_power_of_two()).map(|a| self.rom[mirror(a, n) as usize]).collect();
+        }
+        let dsp = match self.title.as_str() {
+            "PILOTWINGS" => include_bytes!("firmware/dsp1.rom"),
+            "DUNGEON MASTER" => include_bytes!("firmware/dsp2.rom"),
+            "TOP GEAR 3000" | "PLANETS CHAMP TG3000" => include_bytes!("firmware/dsp4.rom"),
+            t if t.starts_with("SD") && t.contains("GX") => include_bytes!("firmware/dsp3.rom"),
+            _ => include_bytes!("firmware/dsp1b.rom"),
+        };
         match base {
             "LOROM" => {
                 self.map(ROM, if small && has_ram { "00-6f,80-ef:8000-ffff" } else { "00-7d,80-ff:8000-ffff" }, 0x8000, 0, 0);
@@ -204,10 +222,14 @@ impl Cart {
                     self.map(RAM, if small { "70-7d,f0-ff:0000-ffff" } else { "70-7d,f0-ff:0000-7fff" }, 0x8000, 0, 0);
                 }
             }
-            "HIROM" => {
+            "HIROM" | "NEC-HIROM" => {
                 self.map(ROM, "00-3f,80-bf:8000-ffff", 0, 0, 0);
                 self.map(ROM, "40-7d,c0-ff:0000-ffff", 0, 0, 0);
                 if has_ram { self.map(RAM, "20-3f,a0-bf:6000-7fff", 0xE000, 0, 0) }
+                if base == "NEC-HIROM" {
+                    self.map(CHIP, "00-1f,80-9f:6000-7fff", 0, 0, 0);
+                    self.nec(dsp, 7.6e6, 1 << 12);
+                }
             }
             "EXHIROM" => {
                 self.map(ROM, "00-3f:8000-ffff", 0, 0x400000, 0);
@@ -221,7 +243,69 @@ impl Cart {
                 self.map(ROM, "80-ff:8000-ffff", 0x808000, 0, 0);
                 if has_ram { self.map(RAM, "70-7d,f0-ff:0000-7fff", 0x8000, 0, 0) }
             }
+            "NEC-LOROM" => {
+                self.map(ROM, "00-3f,80-bf:8000-ffff", 0x8000, 0, 0);
+                if has_ram { self.map(RAM, if small { "70-7d,f0-ff:0000-ffff" } else { "70-7d,f0-ff:0000-7fff" }, 0x8000, 0, 0) }
+                self.map(CHIP, match (has_ram, small) {
+                    (false, _) => "30-3f,b0-bf:8000-ffff",
+                    (true, true) => "20-3f,a0-bf:8000-ffff",
+                    (true, false) => "60-6f,e0-ef:0000-7fff",
+                }, 0, 0, 0);
+                self.nec(dsp, 7.6e6, 1 << 14);
+            }
+            "EXNEC" => {
+                self.map(ROM, "00-7d,80-ff:8000-ffff", 0x8000, 0, 0);
+                self.map(CHIP, "60-6f,e0-ef:0000-7fff", 0, 0, 0);
+                let two = self.title.starts_with("2DAN");
+                let chip: &[u8] = if two { include_bytes!("firmware/st011.rom") } else { include_bytes!("firmware/st010.rom") };
+                self.nec(chip, if two { 15.0e6 } else { 11.0e6 }, 1);
+                (self.battery, self.ram) = (true, vec![0; 1]);
+            }
+            "GSU" => {
+                self.map(ROM, "00-3f,80-bf:8000-ffff", 0x8000, 0, 0);
+                self.map(ROM, "40-5f,c0-df:0000-ffff", 0, 0, 0);
+                self.map(RAM, "00-3f,80-bf:6000-7fff", 0xFFE000, 0, 0);
+                self.map(RAM, "70-71,f0-f1:0000-ffff", 0xFE0000, 0, 0);
+                self.chip = Chip::Gsu(Box::new(chip::gsu::Gsu::new()));
+                self.patience = 200;
+            }
+            "OBC1-LOROM" | "OBC1-HIROM" | "OBC1" => {
+                self.map(ROM, "00-3f,80-bf:8000-ffff", 0x8000, 0, 0);
+                self.map(CHIP, "00-3f,80-bf:6000-7fff", 0, 0, 0);
+                self.map(CHIP, "70-71,f0-f1:6000-7fff,e000-ffff", 0, 0, 0);
+                self.chip = Chip::Obc1;
+            }
+            "SA1" => {
+                self.map(CHIP, "00-3f,80-bf:6000-7fff", 0, 0, 0);
+                self.map(CHIP, "40-4f:0000-ffff", 0, 0, 0);
+                self.chip = Chip::Sa1(Box::new(chip::sa1::Sa1::new(self.pal)));
+                self.patience = 24;
+            }
+            "SDD1" => {
+                if has_ram {
+                    self.map(RAM, "00-3f,80-bf:6000-7fff", 0xE000, 0, 0);
+                    self.map(RAM, "70-73:0000-ffff", 0x8000, 0, 0);
+                }
+                self.chip = Chip::Sdd1(Box::new(chip::sdd1::Sdd1::new()));
+            }
+            "CX4" => {
+                self.map(ROM, "00-3f,80-bf:8000-ffff", 0x8000, 0, 0);
+                self.map(CHIP, "00-3f,80-bf:6000-7fff", 0, 0, 0);
+                if has_ram { self.map(RAM, "70-77:0000-7fff", 0x8000, 0, 0) }
+                self.chip = Chip::Cx4(Box::new(chip::cx4::Cx4::new()));
+                self.patience = 200;
+            }
+            "SPC7110" => {
+                self.map(CHIP, "50,58:0000-ffff", 0, 0, 0);
+                self.chip = Chip::Spc7110(Box::new(chip::spc7110::Spc7110::new()));
+            }
             _ => return Err(format!("la puce de cette cartouche ({b}) n'est pas encore émulée")),
+        }
+        self.banks();
+        if matches!(self.chip, Chip::Sa1(_) | Chip::Gsu(_) | Chip::Cx4(_)) {
+            for page in [0x007, 0x407] {
+                self.pages[page] = self.pages[page] & OFFSET | VECTOR << 28;
+            }
         }
         // La mémoire et les registres de la console passent devant.
         self.map(WRAM, "00-3f,80-bf:0000-1fff", 0, 0, 0x2000);
@@ -229,21 +313,196 @@ impl Cart {
         self.map(IO, "00-3f,80-bf:2000-5fff", 0, 0, 0);
         Ok(())
     }
+    fn nec(&mut self, firmware: &[u8], hz: f64, select: u32) {
+        self.chip = Chip::Nec(Box::new(chip::nec::Nec::new(firmware, hz)));
+        (self.select, self.patience) = (select, 2000);
+    }
+
+    /// Refait les pages de ROM que la puce déplace.
+    fn banks(&mut self) {
+        let len = self.rom.len();
+        let page = |at: Option<usize>, kind: u32| at.map_or(0, |at| kind << 28 | at as u32);
+        match &self.chip {
+            Chip::Sa1(c) => {
+                for bank in 0..256u32 {
+                    for p in 0..8 {
+                        if let Some(at) = c.rom_page(bank, p >= 4) {
+                            let kind = if bank & 0x7F == 0 && p == 7 { VECTOR } else { ROM };
+                            self.pages[(bank << 3 | p) as usize] = kind << 28 | ((at & (len - 1)) as u32 + (p & 3) * 0x2000);
+                        }
+                    }
+                }
+            }
+            Chip::Sdd1(c) => {
+                let kind = if c.active() { CHIP } else { ROM };
+                for p in 0..0x200u32 {
+                    self.pages[0x600 + p as usize] = kind << 28 | (c.rom_at(p << 13) & (len - 1)) as u32;
+                }
+                for bank in (0..0x40u32).chain(0x80..0xC0) {
+                    for p in 4..8 {
+                        self.pages[(bank << 3 | p) as usize] = ROM << 28 | ((c.low_bank(bank) as usize * 0x8000) & (len - 1)) as u32 + (p & 3) * 0x2000;
+                    }
+                }
+            }
+            Chip::Spc7110(c) => {
+                for p in 0..0x200u32 {
+                    let at = page(c.window(p << 13, len), ROM);
+                    self.pages[0x600 + p as usize] = at;
+                    if p & 4 != 0 {
+                        self.pages[p as usize] = at;
+                        self.pages[0x400 + p as usize] = at;
+                    }
+                }
+                let ram = if c.ram_on() { RAM } else { 0 };
+                self.map(ram, "00-3f,80-bf:6000-7fff", 0x80E000, 0, 0);
+            }
+            _ => {}
+        }
+    }
 
     pub fn reset(&mut self) {
         self.irq = false;
+        let saved = self.nec_ram();
+        // La puce repart de zéro, la mémoire sauvegardée reste.
+        let (ram, battery) = (self.ram.clone(), self.battery);
+        _ = self.wire();
+        (self.ram, self.battery) = (ram, battery);
+        if let (Chip::Nec(c), Some(d)) = (&mut self.chip, saved) {
+            c.restore(&d);
+        }
     }
+    fn nec_ram(&self) -> Option<Vec<u8>> {
+        match &self.chip { Chip::Nec(c) if self.select == 1 => Some(c.saved()), _ => None }
+    }
+    pub fn saved(&self) -> Vec<u8> {
+        self.nec_ram().unwrap_or_else(|| self.ram.clone())
+    }
+    pub fn restore(&mut self, data: &[u8]) {
+        if self.select == 1 {
+            if let Chip::Nec(c) = &mut self.chip {
+                c.restore(data);
+            }
+            return;
+        }
+        let n = data.len().min(self.ram.len());
+        self.ram[..n].copy_from_slice(&data[..n]);
+    }
+
     /// Fait avancer les puces.
-    pub fn run(&mut self, _clocks: u32) {}
-    pub fn chip_read(&mut self, _a: u32, open: u8) -> u8 {
-        open
+    pub fn run(&mut self, clocks: u32) {
+        let mut m = Mem { rom: &self.rom, ram: &mut self.ram, dirty: &mut self.dirty };
+        match &mut self.chip {
+            Chip::Sa1(c) => {
+                c.run(&mut m, self.mar, clocks, self.speed);
+                self.irq = c.irq();
+            }
+            Chip::Gsu(c) => {
+                c.run(&mut m, clocks, self.speed);
+                self.irq = c.irq;
+            }
+            Chip::Cx4(c) => {
+                c.run(&mut m, clocks);
+                self.irq = c.irq;
+            }
+            Chip::Nec(c) => c.run(clocks),
+            _ => {}
+        }
     }
-    pub fn chip_write(&mut self, _a: u32, _v: u8) {}
-    pub fn io_read(&mut self, _a: u32, open: u8) -> u8 {
-        open
+    /// Page de ROM où les vecteurs peuvent venir de la puce.
+    pub fn vector(&mut self, a: u32, at: usize) -> u8 {
+        let other = match &mut self.chip {
+            Chip::Sa1(c) => c.vector(a),
+            Chip::Gsu(c) if a & 0xFFE0 == 0xFFE0 && c.owns_rom() => Some([0, 1, 0, 1, 4, 1, 0, 1, 0, 1, 8, 1, 0, 1, 12, 1][a as usize & 15]),
+            Chip::Cx4(c) if a & 0xFFE0 == 0xFFE0 => c.stolen(a),
+            _ => None,
+        };
+        other.unwrap_or(self.rom[at])
     }
-    pub fn io_write(&mut self, _a: u32, _v: u8) {}
-    /// Une copie va lire à cette adresse.
-    pub fn dma(&mut self, _channel: usize, _a: u32) {}
-    pub fn dma_register(&mut self, _r: u32, _v: u8) {}
+    pub fn chip_read(&mut self, a: u32, open: u8) -> u8 {
+        let mut m = Mem { rom: &self.rom, ram: &mut self.ram, dirty: &mut self.dirty };
+        match &mut self.chip {
+            Chip::Sa1(c) => c.ram_read(&mut m, a),
+            Chip::Cx4(c) => c.get(a, open),
+            Chip::Nec(c) if self.select == 1 => match a & 0x7FFF {
+                n if a & 0x80000 != 0 => c.ram_read(n & 0xFFF),
+                n @ 0..0x4000 => c.read(n & 1 != 0),
+                _ => open,
+            },
+            Chip::Nec(c) => c.read(a & self.select != 0),
+            Chip::Obc1 => m.ram(chip::obc1(&m, a).0),
+            Chip::Spc7110(c) => c.read(&m, a, open),
+            Chip::Sdd1(c) => {
+                let v = c.stream(&m, a);
+                if !c.active() {
+                    self.banks();
+                }
+                v
+            }
+            _ => open,
+        }
+    }
+    pub fn chip_write(&mut self, a: u32, v: u8) {
+        let mut m = Mem { rom: &self.rom, ram: &mut self.ram, dirty: &mut self.dirty };
+        match &mut self.chip {
+            Chip::Sa1(c) => c.ram_write(&mut m, a, v),
+            Chip::Cx4(c) => {
+                c.set(a, v);
+                self.irq = c.irq;
+            }
+            Chip::Nec(c) if self.select == 1 => match a & 0x7FFF {
+                n if a & 0x80000 != 0 => {
+                    c.ram_write(n & 0xFFF, v);
+                    self.dirty = true;
+                }
+                n @ 0..0x4000 => c.write(n & 1 != 0, v),
+                _ => {}
+            },
+            Chip::Nec(c) => c.write(a & self.select != 0, v),
+            Chip::Obc1 => chip::obc1_write(&mut m, a, v),
+            _ => {}
+        }
+    }
+    pub fn io_read(&mut self, a: u32, open: u8) -> u8 {
+        let m = Mem { rom: &self.rom, ram: &mut self.ram, dirty: &mut self.dirty };
+        match (&mut self.chip, a & 0xFFFF) {
+            (Chip::Sa1(c), 0x2200..=0x23FF | 0x3000..=0x37FF) => c.read(a, open),
+            (Chip::Gsu(c), 0x3000..=0x34FF) => {
+                let v = c.get(a);
+                self.irq = c.irq;
+                v
+            }
+            (Chip::Sdd1(c), 0x4800..=0x480F) => c.read(a, &m),
+            (Chip::Spc7110(c), 0x4800..=0x483F) => c.read(&m, a, open),
+            _ => open,
+        }
+    }
+    pub fn io_write(&mut self, a: u32, v: u8) {
+        let mut m = Mem { rom: &self.rom, ram: &mut self.ram, dirty: &mut self.dirty };
+        let moved = match (&mut self.chip, a & 0xFFFF) {
+            (Chip::Sa1(c), 0x2200..=0x23FF | 0x3000..=0x37FF) => {
+                let moved = c.write(&mut m, a, v);
+                self.irq = c.irq();
+                moved
+            }
+            (Chip::Gsu(c), 0x3000..=0x34FF) => {
+                c.put(a, v);
+                self.irq = c.irq;
+                false
+            }
+            (Chip::Sdd1(c), 0x4800..=0x480F) => {
+                c.write(a, v);
+                true
+            }
+            (Chip::Spc7110(c), 0x4800..=0x483F) => c.write(&m, a, v),
+            _ => false,
+        };
+        if moved {
+            self.banks();
+        }
+    }
+    pub fn dma_register(&mut self, r: u32, v: u8) {
+        if let Chip::Sdd1(c) = &mut self.chip {
+            c.dma_register(r, v);
+        }
+    }
 }

@@ -5,6 +5,7 @@
 mod apu;
 mod bus;
 mod cart;
+mod chip;
 mod pad;
 mod ppu;
 
@@ -242,6 +243,7 @@ impl Core for Snes {
         while !self.hw.frame_done {
             self.step();
         }
+        self.hw.sync_sound();
         self.hw.sync_cart();
         out.audio.clear();
         out.audio.append(&mut self.hw.apu.smp.dsp.audio);
@@ -349,6 +351,7 @@ impl Core for Snes {
             backgrounds: ["1", "2", "3", "4"].map(|n| s.bool(&format!("snes.show_bg{n}"))), sprites: s.bool("snes.show_sprites"),
             sprite_limit: s.bool("snes.sprite_limit"), color_math: s.bool("snes.color_math"), windows: s.bool("snes.windows"), mosaic: s.bool("snes.mosaic"),
         };
+        self.hw.cart.speed = (s.int("snes.overclock") * 0x10000 / 100) as u32;
         let dsp = &mut self.hw.apu.smp.dsp;
         dsp.volumes = std::array::from_fn(|i| s.int(&format!("snes.vol_{}", i + 1)) as f32 / 100.0);
         dsp.echo_gain = s.int("snes.vol_echo") as f32 / 100.0;
@@ -369,12 +372,10 @@ impl Core for Snes {
 
     fn save_ram(&self) -> Option<Vec<u8>> {
         let c = &self.hw.cart;
-        c.battery.then(|| c.ram.clone())
+        c.battery.then(|| c.saved())
     }
     fn load_save_ram(&mut self, data: &[u8]) {
-        let ram = &mut self.hw.cart.ram;
-        let n = data.len().min(ram.len());
-        ram[..n].copy_from_slice(&data[..n]);
+        self.hw.cart.restore(data);
     }
     fn take_save_dirty(&mut self) -> bool {
         std::mem::take(&mut self.hw.cart.dirty) && self.hw.cart.battery

@@ -406,6 +406,20 @@ impl Cpu {
         self.pc = u16::from_le_bytes([low, b.read(vector as u32 + 1)]);
         self.pb = 0;
     }
+    /// Interruption dont l'adresse vient d'un registre, comme sur le SA-1.
+    pub fn interrupt_at(&mut self, b: &mut impl Bus, to: u16) {
+        b.read(self.at());
+        b.idle();
+        let p = if self.e { self.p & !0x10 } else { self.p };
+        if !self.e {
+            self.push(b, self.pb);
+        }
+        self.push(b, (self.pc >> 8) as u8);
+        self.push(b, self.pc as u8);
+        self.push(b, p);
+        self.p = self.p & !D | I;
+        (self.pb, self.pc) = (0, to);
+    }
     pub fn interrupt(&mut self, b: &mut impl Bus, vector: u16) {
         b.read(self.at());
         b.idle();
