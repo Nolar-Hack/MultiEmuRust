@@ -121,7 +121,20 @@ fn main() {
     let ext = name.rsplit('.').next().unwrap().to_lowercase();
     let sys = systems::all().find(|s| s.info.extensions.contains(&ext.as_str())).unwrap();
     let core = (sys.load)(Media { rom, name, firmware: std::env::var_os("BIOS").map(|p| (sys.info.firmware[0].id, std::fs::read(p).unwrap())).into_iter().collect() }, &Settings::with_defaults(sys.info.settings)).unwrap();
-    let guide = companion::detect(core.as_ref());
+    // CODES : dossier des bases de codes, pour les relevés déduits.
+    let title = PathBuf::from(&a[0]).file_stem().unwrap().to_string_lossy().into_owned();
+    let mut hints = vec![];
+    if let Some(d) = std::env::var_os("CODES") {
+        let mut keep = false;
+        for l in std::fs::read_to_string(PathBuf::from(d).join(format!("{}.txt", sys.info.id))).unwrap().lines() {
+            if let Some(g) = l.strip_prefix('#') {
+                keep = companion::key(g) == companion::key(&title);
+            } else if keep && let Some((n, c)) = l.split_once('\t') && let Ok(patches) = emu_core::cheat::parse(sys.info.id, c) {
+                hints.push(companion::Hint { name: n.into(), patches });
+            }
+        }
+    }
+    let guide = companion::detect(core.as_ref(), &title, &hints);
     let out = PathBuf::from(&a[1]);
     std::fs::create_dir_all(&out).unwrap();
     let mut b = Bot { core, guide, frame: Frame::default(), tick: 0, out, walls: HashSet::new() };

@@ -104,6 +104,12 @@ pub mod icon {
     pub const WARNING: &str = "\u{e4e0}";
     pub const LIST: &str = "\u{e2f0}";
     pub const RUN: &str = "\u{e730}";
+    pub const LIFE: &str = "\u{e436}";
+    pub const BOMB: &str = "\u{ee0a}";
+    pub const AMMO: &str = "\u{e3fc}";
+    pub const COIN: &str = "\u{e60e}";
+    pub const RING: &str = "\u{e3ee}";
+    pub const ENERGY: &str = "\u{e2ac}";
     pub const COPY: &str = "\u{e1ca}";
 }
 

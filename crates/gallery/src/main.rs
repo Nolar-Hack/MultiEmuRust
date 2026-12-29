@@ -150,7 +150,7 @@ fn play(path: &Path, frames: usize, film: usize) -> Result<Report, String> {
     let mut f = Frame::default();
     let (mut problems, mut shots) = (vec![], vec![]);
     let (mut sound, mut last, mut changed, mut seen) = (false, 0, 0, false);
-    let mut guide = std::env::var_os("CARTE").map(|_| companion::detect(core.as_ref()));
+    let mut guide = std::env::var_os("CARTE").map(|_| companion::detect(core.as_ref(), "", &[]));
     for n in 0..frames {
         core.run_frame(&adapt(buttons(n), system.info.id, n), &mut f);
         if let Some(g) = guide.as_mut().filter(|_| n % 4 == 0) {

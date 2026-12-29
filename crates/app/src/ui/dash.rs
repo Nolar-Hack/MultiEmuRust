@@ -389,7 +389,7 @@ impl Dash {
             if !s.bag.is_empty() {
                 ui.add_space(8.0);
                 let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
-                label(ui.painter(), q.left_center() + vec2(4.0, 0.0), Align2::LEFT_CENTER, "Sac", title(18.0), look.text, 200.0);
+                label(ui.painter(), q.left_center() + vec2(4.0, 0.0), Align2::LEFT_CENTER, if s.team.is_empty() { "Objets" } else { "Sac" }, title(18.0), look.text, 200.0);
             }
             for (name, n) in &s.bag {
                 let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
@@ -500,6 +500,18 @@ impl Dash {
                 let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
                 label(ui.painter(), q.left_bottom() + vec2(4.0, -4.0), Align2::LEFT_BOTTOM, text, title(16.0), look.text, q.width());
             };
+            head(ui, "Style tout prêt");
+            let w = (ui.available_width() - 8.0) / 2.0;
+            let style = presets::style_now(v.now).map(|s| s.0);
+            for pair in presets::STYLES.chunks(2) {
+                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+                for (i, (name, _, keys)) in pair.iter().enumerate() {
+                    let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 46.0));
+                    if tile(ui, b, &look, Tile { icon: icon::WAND, text: name, on: style == Some(*name), enabled: true, hold: false }).clicked() {
+                        out.extend(keys.iter().map(|(k, x)| Action::Tune(k, presets::style_value(x))));
+                    }
+                }
+            }
             head(ui, "Bordure");
             let Some(emu_core::Kind::Choice(list)) = crate::options::OPTIONS.iter().find(|d| d.key == "bezel.mode").map(|d| &d.kind) else { return };
             let w = (ui.available_width() - 8.0) / 2.0;
@@ -541,6 +553,7 @@ fn fact_icon(i: Icon) -> &'static str {
     match i {
         Icon::Heart => icon::HEART, Icon::Money => icon::MONEY, Icon::Time => icon::CLOCK, Icon::Badge => icon::BADGE,
         Icon::Book => icon::BOOK, Icon::Key => icon::KEY, Icon::Star => icon::STAR, Icon::Place => icon::PLACE,
+        Icon::Life => icon::LIFE, Icon::Energy => icon::ENERGY, Icon::Ammo => icon::AMMO, Icon::Bomb => icon::BOMB, Icon::Coin => icon::COIN, Icon::Ring => icon::RING,
     }
 }
 

@@ -2,6 +2,7 @@
 //! et ceux de la base livrée avec l'application.
 
 use crate::config::write_atomic;
+use companion::{Hint, key};
 use emu_core::cheat::{Patch, parse};
 use std::io::Read;
 use std::path::PathBuf;
@@ -66,12 +67,6 @@ fn write(list: &[Cheat]) -> String {
     out
 }
 
-/// Titre sans région, ponctuation ni article : « Legend of Zelda, The - X (USA) » et « The Legend of Zelda X » se valent.
-fn title(name: &str) -> String {
-    let t = name.split([' ', '_']).take_while(|w| !w.starts_with(['(', '['])).collect::<Vec<_>>().join(" ");
-    crate::ui::plan::plain(&t).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty() && *w != "the").collect()
-}
-
 fn base(system: &str) -> &'static [&'static [u8]] {
     macro_rules! codes { ($($f:literal),*) => { &[$(include_bytes!(concat!("../assets/codes/", $f, ".txt.gz"))),*] } }
     match system {
@@ -89,7 +84,7 @@ fn base(system: &str) -> &'static [&'static [u8]] {
 }
 
 fn known(system: &str, name: &str) -> Vec<Known> {
-    let want = title(name);
+    let want = key(name);
     let mut out: Vec<Known> = vec![];
     if want.is_empty() {
         return out;
@@ -102,7 +97,7 @@ fn known(system: &str, name: &str) -> Vec<Known> {
         let mut keep = false;
         for l in text.lines() {
             if let Some(game) = l.strip_prefix('#') {
-                keep = title(game) == want;
+                keep = key(game) == want;
                 if keep {
                     let what: Vec<_> = game.split(['(', '[']).skip(1).map(|p| p.trim_end_matches([')', ']', ' '])).collect();
                     out.push(Known { title: if what.is_empty() { game.into() } else { what.join(" — ") }, list: vec![] });
@@ -121,6 +116,11 @@ impl Cheats {
     pub fn load(path: PathBuf, system: &'static str, extra: Vec<String>, name: &str) -> Self {
         let list = std::fs::read(&path).map(|d| read(&String::from_utf8_lossy(&d))).unwrap_or_default();
         Self { system, path, list, extra, known: known(system, name) }
+    }
+
+    /// De quoi apprendre au compagnon où sont les vies, l'énergie, l'argent.
+    pub fn hints(&self) -> Vec<Hint> {
+        self.known.iter().flat_map(|k| &k.list).filter_map(|(n, c)| Some(Hint { name: n.clone(), patches: parse(self.system, c).ok()? })).collect()
     }
 
     /// Retouches à donner à la console. Un code illisible est ignoré.
@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn titles_agree() {
-        assert_eq!(title("Legend of Zelda, The - A Link to the Past (USA)"), title("The Legend of Zelda - A Link to the Past"));
-        assert_ne!(title("Mega Man 2"), title("Mega Man 3"));
+        assert_eq!(key("Legend of Zelda, The - A Link to the Past (USA)"), key("The Legend of Zelda - A Link to the Past"));
+        assert_ne!(key("Mega Man 2"), key("Mega Man 3"));
     }
 }

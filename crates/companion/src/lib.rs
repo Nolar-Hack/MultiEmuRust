@@ -4,10 +4,13 @@
 //! elle-même : rien n'est distribué avec l'application.
 
 mod automap;
+mod facts;
 mod pokemon;
 mod pokemon3;
 mod pokemon_gfx;
 mod zelda;
+
+pub use facts::{Hint, key};
 
 use emu_core::{Core, Frame, Pad};
 use std::sync::Arc;
@@ -87,7 +90,7 @@ pub struct Battle {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Fact { pub icon: Icon, pub label: &'static str, pub value: String }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Icon { Heart, Money, Time, Badge, Book, Key, Star, Place }
+pub enum Icon { Heart, Money, Time, Badge, Book, Key, Star, Place, Life, Energy, Ammo, Bomb, Coin, Ring }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Order { Attack(usize), Run }
@@ -120,9 +123,11 @@ pub trait Guide: Send {
 }
 
 /// Le compagnon du jeu en cours : le sien s'il est connu, sinon la carte
-/// assemblée au fil du défilement, qui vaut pour toute console.
-pub fn detect(core: &dyn Core) -> Box<dyn Guide> {
-    pokemon::detect(core).or_else(|| pokemon3::detect(core)).or_else(|| zelda::detect(core)).unwrap_or_else(|| Box::new(automap::Automap::default()))
+/// assemblée au fil du défilement, qui vaut pour toute console, avec ce que le
+/// nom du jeu et ses codes connus permettent de lire.
+pub fn detect(core: &dyn Core, name: &str, hints: &[Hint]) -> Box<dyn Guide> {
+    pokemon::detect(core).or_else(|| pokemon3::detect(core)).or_else(|| zelda::detect(core))
+        .unwrap_or_else(|| facts::wrap(Box::new(automap::Automap::default()), core, name, hints))
 }
 
 /// Accès par adresse aux mémoires d'une Game Boy.

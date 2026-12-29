@@ -136,6 +136,10 @@ pub struct Game {
     pub cheats: Cheats,
     /// Nom du fichier de modification appliqué.
     pub patched: Option<String>,
+    /// Nom du jeu d'origine.
+    title: String,
+    /// Les relevés déduits des codes sont voulus.
+    guess: bool,
 }
 
 impl Drop for Game {
@@ -189,13 +193,13 @@ impl Game {
             emu_core::cheat::parse(id, c)?;
         }
         core.set_cheats(&cheats.patches());
-        let mut guide = companion::detect(core.as_ref());
+        let mut guide = companion::detect(core.as_ref(), &title, &if s.bool("map.guess") { cheats.hints() } else { vec![] });
         let map_path = dirs.sub("maps").join(id).join(format!("{name}.map"));
         if s.bool("map.keep") && let Some(d) = std::fs::read(&map_path).ok().and_then(|d| unpack(&d)) {
             guide.load(&d);
         }
         let mut game = Self {
-            cheats, patched, guide, map_path, slots: vec![],
+            guess: s.bool("map.guess"), cheats, patched, title, guide, map_path, slots: vec![],
             system, core, frame: Frame::default(), raw: Frame::default(), ahead: Frame::default(),
             picture: Picture::new(&s), slot: 0, save_path, save_dirty: false,
             state_dir: place("dir.states", "states").join(id), screenshot_dir: place("dir.screenshots", "screenshots"), name,
@@ -347,7 +351,7 @@ impl Game {
         }
     }
     pub fn forget_map(&mut self) {
-        self.guide = companion::detect(self.core.as_ref());
+        self.guide = companion::detect(self.core.as_ref(), &self.title, &if self.guess { self.cheats.hints() } else { vec![] });
         let _ = std::fs::remove_file(&self.map_path);
     }
     pub fn load_state(&mut self, slot: &str) -> Result<(), String> {

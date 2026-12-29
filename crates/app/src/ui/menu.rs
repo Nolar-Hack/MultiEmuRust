@@ -40,6 +40,7 @@ enum Sub {
     /// Groupe de réglages propre à la console.
     Core(&'static str),
     Shader,
+    Styles,
     Profiles,
     /// Réglages trouvés par la recherche.
     Search,
@@ -328,6 +329,7 @@ impl Menu {
                 Sub::Section(s) => s.name.into(),
                 Sub::Core(g) => g.to_string(),
                 Sub::Shader => "Shader".into(),
+                Sub::Styles => "Styles tout prêts".into(),
                 Sub::Profiles => "Profils".into(),
                 Sub::Search => format!("« {} »", self.wanted),
                 Sub::Cheats | Sub::Known(_) => "Codes de triche".into(),
@@ -439,6 +441,7 @@ impl Menu {
                 self.settings(r, v, &list, out);
                 return self.restore(r, v, &list, out);
             }
+            Some(Sub::Styles) => return self.styles(r, v, out),
             Some(Sub::Shader) => return self.shader(r, v, out),
             Some(Sub::Profiles) => return self.profiles(r, v, out),
             Some(Sub::Search) => return self.found(r, v, out),
@@ -470,6 +473,9 @@ impl Menu {
             Page::States => self.states(r, v, images, out),
             Page::Image => {
                 self.scope_row(r, v);
+                if r.button(icon::WAND, "Style tout prêt", "", presets::style_now(v.now).map_or("À ma façon", |s| s.0), true).ok {
+                    return self.open(Sub::Styles, 0);
+                }
                 self.front(r, v, out);
                 r.title("Habillage");
                 let shader = if v.now.bool("shader.enabled") { presets::name(v.now.text("shader.preset")) } else { "" };
@@ -1190,6 +1196,23 @@ impl Menu {
                 out.push(Action::Set(self.scope, "shader.preset".into(), Some(Value::Text(path.into()))));
             }
         }
+    }
+
+    fn styles(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        self.scope_row(r, v);
+        let now = presets::style_now(v.now).map(|s| s.0);
+        for (name, under, list) in presets::STYLES {
+            let need = list.iter().find(|x| x.0 == "shader.preset").map(|x| x.1);
+            let have = need.is_none_or(|p| self.presets.all.iter().any(|a| a == p));
+            let h = r.button("", name, under, "", have);
+            if now == Some(*name) && let Some(b) = h.rect {
+                r.ui.painter().text(pos2(b.right() - 24.0, b.center().y), Align2::CENTER_CENTER, icon::CHECK, icons(18.0), r.look.accent);
+            }
+            if h.ok {
+                out.extend(list.iter().map(|(k, x)| Action::Set(self.scope, k.to_string(), Some(presets::style_value(x)))));
+            }
+        }
+        r.note("Un style règle d'un coup le shader, la bordure et le cadrage. Tout reste modifiable ensuite.");
     }
 
     fn shader(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
