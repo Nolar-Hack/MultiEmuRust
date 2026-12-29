@@ -2,7 +2,7 @@
 //! Les grands classiques ont leur fiche ; pour les autres jeux, l'adresse est
 //! déduite des codes de triche connus : « Infinite Lives » dit où sont les vies.
 
-use crate::{Fact, Guide, Icon, Order, Pick, Shelf, Status, Thing, stock};
+use crate::{learn, Fact, Guide, Icon, Order, Pick, Shelf, Status, Thing, stock};
 use std::sync::Arc;
 use emu_core::cheat::Patch;
 use emu_core::{Button, Core, Frame, Pad, Region};
@@ -242,17 +242,36 @@ fn number(core: &dyn Core, at: u32, how: As) -> Option<u32> {
 
 /// Mots des codes publics, et ce qu'ils désignent.
 const WORDS: &[(&[&str], Icon, &str, u32)] = &[
-    (&["lives", "life counter"], Life, "Vies", 99),
-    (&["health", "energy", "life", "hp", "hit points", "power", "vitality", "stamina"], Energy, "Énergie", 65_000),
+    (&["lives", "life counter", "ships", "tries", "extra lives", "men", "lifes"], Life, "Vies", 99),
+    (&["health", "energy", "life", "hp", "hit points", "power", "vitality", "stamina", "hits", "life energy", "health energy", "energy bar", "life bar", "health bar", "damage", "current hp", "hitpoints", "strength"], Energy, "Énergie", 65_000),
     (&["rings"], Ring, "Anneaux", 999),
-    (&["money", "gold", "cash", "gil", "rupees", "gp", "zenny", "dollars", "credits (money)"], Money, "Argent", 9_999_999),
+    (&["money", "gold", "cash", "gil", "rupees", "gp", "zenny", "dollars", "credits (money)", "meseta", "g", "yen", "rupies", "gold pieces"], Money, "Argent", 9_999_999),
     (&["coins"], Coin, "Pièces", 9999),
-    (&["bombs", "bomb", "grenades", "smart bombs"], Bomb, "Bombes", 999),
-    (&["ammo", "bullets", "missiles", "arrows", "shurikens", "rockets", "shots", "weapon energy", "weapon power"], Ammo, "Munitions", 999),
-    (&["magic", "mp", "magic power", "mana", "psi"], Energy, "Magie", 9999),
+    (&["gems", "diamonds", "emeralds", "jewels", "crystals"], Coin, "Gemmes", 9999),
+    (&["bombs", "bomb", "grenades", "smart bombs", "hand grenades", "super bombs", "mega bombs"], Bomb, "Bombes", 999),
+    (&["dynamite"], Bomb, "Dynamite", 999),
+    (&["ammo", "bullets", "shots", "ammunition", "special ammo", "weapon ammo"], Ammo, "Munitions", 9999),
+    (&["missiles", "rockets", "torpedoes"], Ammo, "Missiles", 999),
+    (&["arrows"], Ammo, "Flèches", 999),
+    (&["shurikens", "stars", "throwing stars", "ninja stars"], Ammo, "Étoiles", 999),
+    (&["knives", "daggers", "kunai", "axes"], Ammo, "Lames", 999),
+    (&["batarangs"], Ammo, "Batarangs", 999),
+    (&["weapon energy", "weapon power", "weapons", "weapon", "special weapons", "special weapon", "sub weapon"], Ammo, "Arme spéciale", 999),
+    (&["magic", "mp", "magic power", "mana", "psi", "magic points", "sp", "current mp", "spells", "ki", "chi"], Energy, "Magie", 9999),
+    (&["special", "special attacks", "specials", "special power", "special moves", "super", "dash"], Star, "Attaque spéciale", 999),
     (&["hearts"], Heart, "Cœurs", 999),
-    (&["keys"], Key, "Clés", 99),
-    (&["credits", "continues"], Badge, "Crédits", 99),
+    (&["keys", "key", "magic keys", "small keys"], Key, "Clés", 99),
+    (&["credits", "continues", "continue", "credit"], Badge, "Crédits", 99),
+    (&["fuel", "gas", "gasoline"], Flask, "Carburant", 65_000),
+    (&["nitro", "turbo", "turbos", "boost", "nitros"], Flask, "Turbo", 999),
+    (&["air", "oxygen", "breath"], Flask, "Air", 65_000),
+    (&["armor", "armour", "shield", "shields", "shield energy"], Shield, "Protection", 9999),
+    (&["potions", "potion", "herbs", "herb", "medicine", "elixirs", "first aid kits", "medkits"], Flask, "Soins", 999),
+    (&["food", "apples", "bananas", "meat"], Leaf, "Nourriture", 9999),
+    (&["seeds"], Leaf, "Graines", 999),
+    (&["balls"], Ball, "Balles", 99),
+    (&["items", "item", "tools"], Bag, "Objets", 99),
+    (&["time", "timer"], Time, "Temps", 9999),
 ];
 
 fn is_ram(system: &str, a: u32) -> bool {
@@ -268,28 +287,25 @@ fn is_ram(system: &str, a: u32) -> bool {
 }
 
 /// Déduit des codes connus où le jeu range ses valeurs.
-fn guess(system: &str, hints: &[Hint]) -> Vec<Watch> {
-    let mut out = vec![];
-    for (words, icon, label, limit) in WORDS {
-        // Adresse, forme, voix.
-        let mut seen: Vec<(u32, As, u32, u32)> = vec![];
-        for h in hints {
-            let name = h.name.to_lowercase();
-            let name = name.trim().trim_end_matches("(p1)").trim_end_matches("(player 1)").trim_end_matches(" p1").trim_end_matches(" player 1").trim_start_matches("p1 ").trim();
-            let what = ["infinite ", "inf. ", "inf ", "unlimited "].iter().find_map(|p| name.strip_prefix(p));
-            if !what.is_some_and(|x| words.contains(&x)) || h.patches.is_empty() || h.patches.len() > 4 {
-                continue;
+fn guess(system: &str, hints: &[Hint], rom: &[u8]) -> Vec<Watch> {
+    // Ce que chaque code désigne : intitulé, adresse, forme, plus grand octet écrit, lu en mémoire.
+    let mut clues: Vec<(String, u32, As, bool)> = vec![];
+    for h in hints {
+        let Some((topic, keeps)) = learn::topic(&h.name) else { continue };
+        if h.patches.is_empty() || h.patches.len() > 4 || !WORDS.iter().any(|w| w.0.contains(&topic.as_str())) {
+            continue;
+        }
+        let mut bytes: Vec<(u32, u8)> = vec![];
+        for p in &h.patches {
+            match (p.wide, system) {
+                (false, _) => bytes.push((p.addr, p.value as u8)),
+                (_, "md") => bytes.extend([(p.addr, (p.value >> 8) as u8), (p.addr + 1, p.value as u8)]),
+                _ => bytes.extend([(p.addr, p.value as u8), (p.addr + 1, (p.value >> 8) as u8)]),
             }
-            let mut bytes: Vec<(u32, u8)> = vec![];
-            for p in &h.patches {
-                match (p.wide, system) {
-                    (false, _) => bytes.push((p.addr, p.value as u8)),
-                    (_, "md") => bytes.extend([(p.addr, (p.value >> 8) as u8), (p.addr + 1, p.value as u8)]),
-                    _ => bytes.extend([(p.addr, p.value as u8), (p.addr + 1, (p.value >> 8) as u8)]),
-                }
-            }
-            bytes.sort();
-            if !bytes.iter().all(|b| is_ram(system, b.0)) || !bytes.windows(2).all(|p| p[1].0 == p[0].0 + 1) || bytes.len() > 4 {
+        }
+        bytes.sort();
+        if bytes.iter().all(|b| is_ram(system, b.0)) {
+            if !bytes.windows(2).all(|p| p[1].0 == p[0].0 + 1) || bytes.len() > 4 {
                 continue;
             }
             let n = bytes.len() as u32;
@@ -297,28 +313,67 @@ fn guess(system: &str, hints: &[Hint]) -> Vec<Watch> {
                 Digits(n)
             } else if bytes.iter().any(|b| b.1 == 0x99) && bytes.iter().all(|b| b.1 & 15 < 10 && b.1 >> 4 < 10) {
                 Bcd(n)
-            } else if *label == "Énergie" {
-                Gauge(n)
             } else {
                 Num(n)
             };
-            let code = bytes.iter().fold(0, |v, b| v.max(b.1 as u32));
-            match seen.iter_mut().find(|s| s.0 == bytes[0].0) {
-                Some(s) => {
-                    s.2 += 1;
-                    // Un 99 en décimal codé tranche ; un code plus long aussi.
-                    if matches!(how, Bcd(_)) { s.1 = how }
+            clues.push((topic, bytes[0].0, how, true));
+        } else if keeps {
+            // Le code change le jeu : l'instruction qu'il neutralise dit où est la valeur.
+            for p in &h.patches {
+                if let Some((at, n, bcd)) = learn::trace(system, rom, p.addr, p.value, p.compare).filter(|f| is_ram(system, f.0) || system == "nes") {
+                    clues.push((topic.clone(), at, if bcd { Bcd(n) } else { Num(n) }, false));
                 }
-                None => seen.push((bytes[0].0, how, 1, code)),
+            }
+        }
+    }
+    let mut out: Vec<Watch> = vec![];
+    for (words, icon, label, limit) in WORDS {
+        // Adresse, forme, voix.
+        let mut seen: Vec<(u32, As, u32)> = vec![];
+        for (_, at, how, direct) in clues.iter().filter(|c| words.contains(&c.0.as_str())) {
+            // Une adresse écrite noir sur blanc compte plus qu'une adresse déduite.
+            let votes = if *direct { 3 } else { 2 };
+            // Un code peut n'écrire que l'octet faible d'un mot de la Mega Drive.
+            let same = |s: &(u32, As, u32)| s.0 == *at || system == "md" && s.0 & !1 == *at & !1 && (s.1 == Num(2) && s.0 & 1 == 0 || *how == Num(2) && *at & 1 == 0);
+            match seen.iter_mut().find(|s| same(s)) {
+                Some(s) => {
+                    if *how == Num(2) && *at < s.0 { (s.0, s.1) = (*at, *how) }
+                    s.2 += votes;
+                    // Un 99 en décimal codé tranche ; un code plus long aussi.
+                    if matches!(how, Bcd(_)) { s.1 = *how }
+                }
+                None => seen.push((*at, *how, votes)),
             }
         }
         // À voix égales, le premier : les listes les plus fournies viennent d'abord.
         let best = seen.iter().map(|s| s.2).max().unwrap_or(0);
-        if let Some(s) = seen.iter().find(|s| s.2 == best) {
-            out.push(w(*icon, label, s.0, s.1).limit(*limit));
+        if let Some(s) = seen.iter().find(|s| s.2 == best) && !out.iter().any(|w| w.at == s.0) {
+            let how = match s.1 { Num(n) if matches!(*label, "Énergie" | "Carburant" | "Air") => Gauge(n), h => h };
+            out.push(w(*icon, label, s.0, how).limit(*limit));
         }
     }
     out
+}
+
+/// Un chrono deviné n'est montré qu'après avoir avancé d'une unité par seconde
+/// environ : les compteurs internes, eux, courent bien plus vite.
+#[derive(Clone, Copy, Default)]
+struct Clock { last: Option<u32>, since: u32, good: u8, fast: u8 }
+impl Clock {
+    /// À appeler quinze fois par seconde ; vrai si c'est bien un chrono.
+    fn sees(&mut self, v: Option<u32>) -> bool {
+        self.since = self.since.saturating_add(1);
+        if let (Some(a), Some(b)) = (self.last, v) && a != b {
+            match (a.abs_diff(b), self.since) {
+                (1, 8..=45) => self.good = self.good.saturating_add(1),
+                (_, 0..6) => self.fast = self.fast.saturating_add(1),
+                _ => {}
+            }
+            self.since = 0;
+        }
+        self.last = v;
+        self.good >= 3 && self.fast < 3
+    }
 }
 
 /// Carte automatique, plus ce qu'on sait lire de ce jeu.
@@ -335,6 +390,8 @@ pub struct Known {
     last: Vec<Option<u32>>,
     status: Status,
     arsenal: Option<&'static Arsenal>,
+    /// Chrono deviné, à vérifier avant de le montrer.
+    clock: Option<Clock>,
     /// Rang dans `Arsenal::list` de chaque objet proposé.
     owned: Vec<usize>,
     fetch: Option<Fetch>,
@@ -343,17 +400,18 @@ pub struct Known {
 /// Ajoute au compagnon ce qu'on sait lire du jeu, s'il ne le dit pas déjà.
 pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) -> Box<dyn Guide> {
     let (id, title) = (core.info().id, key(name));
+    let mut clock = Some(Clock::default());
     let (list, items) = match SHEETS.iter().find(|s| s.system.contains(&id) && s.title.contains(&title.as_str())) {
-        Some(s) => (s.list.to_vec(), s.items),
+        Some(s) => { clock = None; (s.list.to_vec(), s.items) }
         // Une compilation a plusieurs jeux, dont les adresses se mélangent.
         None if name.contains(" + ") => (vec![], &[][..]),
-        None => (guess(id, hints), &[][..]),
+        None => (guess(id, hints, core.memory(Region::Rom)), &[][..]),
     };
     let gear = stock::GEARS.iter().find(|g| g.system.contains(&id) && g.title.contains(&title.as_str())).map_or(&[][..], |g| g.shelves);
     if list.is_empty() && gear.is_empty() {
         return inner;
     }
-    Box::new(Known { gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], last: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
+    Box::new(Known { clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], last: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
         arsenal: ARSENALS.iter().find(|a| a.system == id && a.title.contains(&title.as_str())) })
 }
 
@@ -392,6 +450,10 @@ impl Guide for Known {
         self.inner.update(core, screen);
         self.status = self.inner.status().clone();
         for i in 0..self.list.len() {
+            let x = self.list[i];
+            if x.icon == Icon::Time && let Some(c) = &mut self.clock && !c.sees(number(core, x.at, x.how)) {
+                continue;
+            }
             if let Some(value) = self.read(core, i) {
                 self.status.facts.push(Fact { icon: self.list[i].icon, label: self.list[i].label, value });
             }
@@ -504,8 +566,14 @@ mod tests {
     #[test]
     fn learns_from_codes() {
         let l = guess("nes", &[hint("Infinite Lives", "nes", "0075:63"), hint("Infinite Lives", "nes", "0040:09"), hint("Infinite Lives P1", "nes", "0040:03"),
-            hint("Infinite Lives", "nes", "SXIOPO"), hint("Start With 9 Lives", "nes", "0011:09"), hint("Infinite Gold", "nes", "0050:99+0051:99")]);
+            hint("Infinite Lives", "nes", "SXIOPO"), hint("Start With 9 Lives", "nes", "0011:09"), hint("Infinite Gold", "nes", "0050:99+0051:99")], &[]);
         assert_eq!(l.iter().map(|w| (w.label, w.at, w.how)).collect::<Vec<_>>(), [("Vies", 0x40, Num(1)), ("Argent", 0x50, Bcd(2))]);
+    }
+
+    #[test]
+    fn believes_only_real_clocks() {
+        let run = |step: u32| { let mut c = Clock::default(); (0..200u32).map(|i| c.sees(Some(300 - i / step))).last().unwrap() };
+        assert!(run(15) && !run(1) && !run(120));
     }
 
     #[test]

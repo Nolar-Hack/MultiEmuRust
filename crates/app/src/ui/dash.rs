@@ -1644,7 +1644,7 @@ fn fact_icon(i: Icon) -> &'static str {
 }
 /// Ce qui se dépense ou se ramasse, par opposition à la vie ou au lieu.
 fn carried(i: Icon) -> bool {
-    matches!(i, Icon::Money | Icon::Ammo | Icon::Bomb | Icon::Key | Icon::Coin | Icon::Ring)
+    matches!(i, Icon::Money | Icon::Ammo | Icon::Bomb | Icon::Key | Icon::Coin | Icon::Ring | Icon::Bag | Icon::Flask | Icon::Shield | Icon::Leaf)
 }
 
 /// Les vieux jeux écrivent tout en capitales : « PALLET TOWN » devient « Pallet Town ».

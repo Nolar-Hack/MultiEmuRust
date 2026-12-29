@@ -109,7 +109,7 @@ pub struct View<'a> {
     pub cheats: Option<&'a Cheats>,
     /// Un chargement peut être annulé ; une sauvegarde, dans tel emplacement.
     pub undo: (bool, Option<u32>),
-    pub backup: Option<&'a Slot>,
+    pub backups: Option<&'a [Option<Slot>; 3]>,
     /// Temps passé sur ce jeu, en secondes.
     pub played: Option<u64>,
     pub recents: &'a [std::path::PathBuf],
@@ -1035,8 +1035,10 @@ impl Menu {
         if v.undo.1.is_some() && self.confirm(r, icon::BACK, "Annuler la dernière sauvegarde", true) {
             out.push(Action::UndoSave);
         }
-        if let Some(b) = v.backup && r.button(icon::CLOCK, "Sauvegarde de secours", "", &ago(b.age()), true).ok {
-            out.push(Action::LoadBackup);
+        for (i, (b, name)) in v.backups.into_iter().flatten().zip(["Sauvegarde de secours", "Secours de la partie précédente", "Secours de la partie d'avant"]).enumerate() {
+            if let Some(b) = b && r.button(icon::CLOCK, name, "", &ago(b.age()), true).ok {
+                out.push(Action::LoadBackup(i));
+            }
         }
         for (i, s) in v.slots.iter().enumerate() {
             let slot = i as u32;

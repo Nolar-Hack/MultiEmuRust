@@ -22,6 +22,8 @@ fn extension(p: &Path) -> String {
 
 /// Nom de l'état de secours, parmi les fichiers d'état.
 pub const BACKUP: &str = "secours";
+/// La partie en cours, puis les deux précédentes.
+pub const BACKUPS: [&str; 3] = [BACKUP, "secours-2", "secours-3"];
 
 const MAX_ROM: u64 = 64 << 20;
 
@@ -150,8 +152,10 @@ pub struct Game {
     before_load: Option<Vec<u8>>,
     /// Emplacement écrasé en dernier, avec son contenu et sa vignette.
     before_save: Option<(u32, Vec<u8>, Option<Vec<u8>>)>,
-    /// Dernière sauvegarde de secours.
-    pub backup: Option<Slot>,
+    /// Sauvegardes de secours, dans l'ordre de `BACKUPS`.
+    pub backups: [Option<Slot>; 3],
+    /// Celle de cette partie est faite : les autres ont déjà été décalées.
+    backed: bool,
     /// Nom du jeu d'origine.
     title: String,
     /// Les relevés déduits des codes sont voulus.
@@ -220,14 +224,14 @@ impl Game {
             keys: crate::keys::Keys::load(dirs.sub("maps").join(id).join(format!("{name}.touches.txt")), system.info.buttons),
             pins: crate::pins::Pins::load(dirs.sub("maps").join(id).join(format!("{name}.reperes.txt"))),
             played, played_path,
-            shake: [false; 2], before_load: None, before_save: None, backup: None, guess: s.bool("map.guess"), cheats, patched, title, guide, map_path, slots: vec![],
+            shake: [false; 2], before_load: None, before_save: None, backups: [None, None, None], backed: false, guess: s.bool("map.guess"), cheats, patched, title, guide, map_path, slots: vec![],
             system, core, frame: Frame::default(), raw: Frame::default(), ahead: Frame::default(),
             picture: Picture::new(&s), slot: 0, save_path, save_dirty: false,
             state_dir: place("dir.states", "states").join(id), screenshot_dir: place("dir.screenshots", "screenshots"), name,
             rewind: VecDeque::new(), rewind_bytes: 0, tick: 0,
         };
         game.slots = (0..10).map(|n| game.look(&n.to_string())).collect();
-        game.backup = game.look(BACKUP);
+        game.backups = BACKUPS.map(|n| game.look(n));
         Ok(game)
     }
 
@@ -427,8 +431,21 @@ impl Game {
     pub fn keep_backup(&mut self) {
         let (d, path, f) = (self.core.save_state(), self.state_path(BACKUP), &self.frame);
         let picture = (bytemuck::cast_slice::<_, u8>(&f.pixels).to_vec(), f.width as u32, f.height as u32);
-        self.backup = Some(Slot { time: std::time::SystemTime::now(), picture: None });
+        // La première de la partie ne doit pas effacer celle de la partie d'avant.
+        let shift = !std::mem::replace(&mut self.backed, true) && path.exists();
+        let old = BACKUPS.map(|n| self.state_path(n));
+        if shift {
+            self.backups.rotate_right(1);
+        }
+        self.backups[0] = Some(Slot { time: std::time::SystemTime::now(), picture: None });
         std::thread::spawn(move || {
+            if shift {
+                for i in [1, 0] {
+                    for ext in ["state", "png"] {
+                        let _ = std::fs::rename(old[i].with_extension(ext), old[i + 1].with_extension(ext));
+                    }
+                }
+            }
             let r = write_atomic(&path, &d);
             if let Err(e) = r {
                 crate::log(&format!("sauvegarde de secours : {e}"));
@@ -436,8 +453,12 @@ impl Game {
             let _ = image::save_buffer(path.with_extension("png"), &picture.0, picture.1, picture.2, image::ColorType::Rgba8);
         });
     }
-    pub fn has_state(&self, slot: &str) -> bool {
-        self.state_path(slot).exists()
+    /// Vrai si l'état laissé en quittant est au moins aussi récent que la
+    /// sauvegarde du jeu : le recharger ne doit jamais faire perdre celle-ci.
+    pub fn can_resume(&self) -> bool {
+        let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        let Some(state) = time(&self.state_path("auto")) else { return false };
+        time(&self.save_path).is_none_or(|save| state + std::time::Duration::from_secs(10) >= save)
     }
 }
 
@@ -528,10 +549,31 @@ mod tests {
         assert_eq!(g.core.save_state(), a);
         g.keep_backup();
         for _ in 0..100 {
-            if g.has_state(BACKUP) { break }
+            if g.state_path(BACKUP).exists() { break }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         g.load_state(BACKUP).unwrap();
+        // Une nouvelle partie garde la sauvegarde de secours de la précédente.
+        let first = std::fs::read(g.state_path(BACKUP)).unwrap();
+        run(&mut g);
+        g.backed = false;
+        g.keep_backup();
+        for _ in 0..100 {
+            if g.state_path(BACKUPS[1]).exists() && g.state_path(BACKUP).exists() { break }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(std::fs::read(g.state_path(BACKUPS[1])).unwrap(), first);
+        assert!(g.backups[1].is_some());
+        // Reprise : jamais avec un état plus ancien que la sauvegarde du jeu.
+        assert!(!g.can_resume());
+        g.save_state("auto").unwrap();
+        assert!(g.can_resume());
+        std::fs::create_dir_all(g.save_path.parent().unwrap()).unwrap();
+        let f = std::fs::File::create(&g.save_path).unwrap();
+        f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60)).unwrap();
+        assert!(!g.can_resume());
+        drop(f);
+        std::fs::remove_file(&g.save_path).unwrap();
         // Le temps de jeu se retrouve à la réouverture.
         g.played += 125.0;
         g.keep_time();

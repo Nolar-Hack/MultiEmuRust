@@ -256,10 +256,13 @@ impl App {
         match opened {
             Ok(mut g) => {
                 self.settings = self.cfg.effective();
-                let auto = self.settings.bool("emu.auto_state") && g.has_state("auto");
+                let auto = launch.state.is_none() && self.settings.bool("emu.auto_state") && g.can_resume();
                 if let Some(slot) = launch.state.as_deref().or(auto.then_some("auto")) {
                     g.slot = slot.parse().unwrap_or(0);
                     let r = g.load_state(slot);
+                    if auto && r.is_ok() {
+                        self.tell("Partie reprise où vous l'aviez laissée");
+                    }
                     self.check(r);
                 }
                 match (&g.patched, g.cheats.active()) {
@@ -544,10 +547,10 @@ impl App {
                     self.keep_recents();
                 }
             }
-            Action::LoadBackup | Action::UndoLoad | Action::UndoSave => {
+            Action::LoadBackup(_) | Action::UndoLoad | Action::UndoSave => {
                 let Some(g) = &mut self.game else { return };
                 let (r, text) = match a {
-                    Action::LoadBackup => (g.load_state(crate::game::BACKUP), "Sauvegarde de secours chargée"),
+                    Action::LoadBackup(i) => (g.load_state(crate::game::BACKUPS[i]), "Sauvegarde de secours chargée"),
                     Action::UndoLoad => (g.undo_load(), "Retour avant le chargement"),
                     _ => (g.undo_save(), "Ancien état remis en place"),
                 };
@@ -1180,7 +1183,7 @@ impl App {
                 actions.extend(menu.show(ui, &menu::View {
                     cfg: &self.cfg, now: s, look, game: g, core_defs: game.map_or(&[], |g| g.system.info.settings),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
-                    shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: &self.recents, undo: game.map_or((false, None), |g| g.can_undo()), backup: game.and_then(|g| g.backup.as_ref()), launch: &self.launch, fast: self.fast,
+                    shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: &self.recents, undo: game.map_or((false, None), |g| g.can_undo()), backups: game.map(|g| &g.backups), launch: &self.launch, fast: self.fast,
                 }, &mut images, slide));
             }
             if let Some((text, since, error)) = &self.message {

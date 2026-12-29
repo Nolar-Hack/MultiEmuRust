@@ -5,6 +5,7 @@
 
 mod automap;
 mod facts;
+mod learn;
 mod pokemon;
 mod pokemon3;
 mod pokemon_gfx;

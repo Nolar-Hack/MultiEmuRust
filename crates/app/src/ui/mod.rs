@@ -30,7 +30,7 @@ pub enum Action {
     Load(u32),
     Erase(u32),
     Slot(u32),
-    LoadBackup,
+    LoadBackup(usize),
     /// Pose un repère sur la carte ; `false` : l'enlève.
     Pin(crate::pins::Pin, bool),
     Keys(Vec<crate::keys::Key>),
