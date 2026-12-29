@@ -37,7 +37,8 @@ impl Bot {
     fn at(&self) -> Option<(String, i32, i32)> {
         let m = self.guide.status().map.as_ref()?;
         let p = m.marks.iter().find(|m| m.kind == MarkKind::Player)?;
-        Some((format!("{} {:x}", m.title, m.image.rgba.iter().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(*b as u32))), (p.x as i32 - 96) >> 4, (p.y as i32 - 96) >> 4))
+        let off = if self.core.info().id == "gba" { 16 } else { 96 };
+        Some((format!("{} {:x}", m.title, m.image.rgba.iter().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(*b as u32))), (p.x as i32 - off) >> 4, (p.y as i32 - off) >> 4))
     }
     fn go(&mut self, to: (i32, i32)) {
         let mut last: Option<(i32, i32)> = None;

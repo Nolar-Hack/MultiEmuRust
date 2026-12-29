@@ -123,7 +123,7 @@ pub struct Pokemon {
     pilot: Option<Pilot>,
 }
 
-fn kind(id: u8) -> Type {
+pub(crate) fn kind(id: u8) -> Type {
     let (name, color) = match id {
         0 => ("Normal", [0x9A, 0x9B, 0x86]),
         1 => ("Combat", [0xC8, 0x4A, 0x42]),

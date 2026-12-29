@@ -5,6 +5,7 @@
 
 mod automap;
 mod pokemon;
+mod pokemon3;
 mod pokemon_gfx;
 mod zelda;
 
@@ -121,7 +122,7 @@ pub trait Guide: Send {
 /// Le compagnon du jeu en cours : le sien s'il est connu, sinon la carte
 /// assemblée au fil du défilement, qui vaut pour toute console.
 pub fn detect(core: &dyn Core) -> Box<dyn Guide> {
-    pokemon::detect(core).or_else(|| zelda::detect(core)).unwrap_or_else(|| Box::new(automap::Automap::default()))
+    pokemon::detect(core).or_else(|| pokemon3::detect(core)).or_else(|| zelda::detect(core)).unwrap_or_else(|| Box::new(automap::Automap::default()))
 }
 
 /// Accès par adresse aux mémoires d'une Game Boy.
