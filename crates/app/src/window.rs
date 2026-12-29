@@ -30,6 +30,8 @@ struct Pane {
     canvas: Canvas,
     /// Depuis quand la surface refuse de donner une image.
     failing: Option<Instant>,
+    /// La surface est réglée. Dessiner sans cela arrêterait le programme.
+    ready: bool,
     window: Option<Arc<Window>>,
 }
 
@@ -1268,7 +1270,7 @@ impl Pane {
             color_space: wgpu::SurfaceColorSpace::Auto,
             view_formats: vec![],
         };
-        let mut p = Self { canvas: Canvas::new(gpu, format), surface, config, failing: None, window };
+        let mut p = Self { canvas: Canvas::new(gpu, format), surface, config, failing: None, window, ready: false };
         p.set_vsync(gpu, adapter, vsync);
         Ok(p)
     }
@@ -1277,16 +1279,23 @@ impl Pane {
         let modes = self.surface.get_capabilities(adapter).present_modes;
         let free = [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate].into_iter().find(|m| modes.contains(m));
         self.config.present_mode = free.filter(|_| !on).unwrap_or(wgpu::PresentMode::Fifo);
-        self.surface.configure(&gpu.device, &self.config);
+        self.ready = gpu.configure(&self.surface, &self.config);
     }
 
     fn resize(&mut self, gpu: &Gpu, size: (u32, u32)) {
         (self.config.width, self.config.height) = size;
-        self.surface.configure(&gpu.device, &self.config);
+        self.ready = gpu.configure(&self.surface, &self.config);
     }
 
     fn acquire(&mut self, gpu: &Gpu) -> Option<wgpu::SurfaceTexture> {
         use wgpu::CurrentSurfaceTexture as T;
+        if !self.ready {
+            self.failing.get_or_insert_with(Instant::now);
+            self.ready = gpu.configure(&self.surface, &self.config);
+            if !self.ready {
+                return None;
+            }
+        }
         match self.surface.get_current_texture() {
             T::Success(t) | T::Suboptimal(t) => {
                 self.failing = None;
@@ -1294,7 +1303,7 @@ impl Pane {
             }
             T::Lost | T::Outdated | T::Validation => {
                 self.failing.get_or_insert_with(Instant::now);
-                self.surface.configure(&gpu.device, &self.config);
+                self.ready = gpu.configure(&self.surface, &self.config);
                 None
             }
             // Fenêtre cachée : on évite de tourner à vide.

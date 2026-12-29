@@ -273,10 +273,12 @@ pub fn main(app: AndroidApp) {
     crate::log_panics(root.clone());
     install_shaders(app.clone(), root.clone());
     let dirs = Dirs { root };
-    let r = std::panic::catch_unwind(|| {
+    // `ACTIVITY` appartient à l'application : elle doit vivre jusqu'au dernier message.
+    let alive = app.clone();
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let cfg = Config::load(&dirs)?;
         crate::window::run(Args::default(), dirs, cfg, app)
-    });
+    }));
     match r.unwrap_or_else(|_| Err("Erreur interne. Les détails sont dans plantage.txt.".into())) {
         Ok(()) => ask("quit", ""),
         Err(e) => {
@@ -284,6 +286,7 @@ pub fn main(app: AndroidApp) {
             ask("fail", &e);
         }
     }
+    drop(alive);
 }
 
 #[cfg(test)]

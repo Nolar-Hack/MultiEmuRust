@@ -25,6 +25,8 @@ pub struct Trouble {
     /// Pilote mis à jour ou planté : il faut tout recréer.
     pub lost: bool,
     pub error: Option<String>,
+    /// La dernière surface à régler ne l'a pas été.
+    refused: bool,
 }
 
 impl Gpu {
@@ -62,6 +64,10 @@ impl Gpu {
             let t = trouble.clone();
             device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
                 let text = e.to_string();
+                // Celle-ci a son propre remède : voir `configure`.
+                if text.contains("Surface::configure") {
+                    return lock(&t, &|t| t.refused = true);
+                }
                 crate::log(&text);
                 lock(&t, &|t| t.error = Some(format!("affichage : {}", text.lines().next().unwrap_or_default())));
             }));
@@ -69,6 +75,21 @@ impl Gpu {
             device.set_device_lost_callback(move |_, _| lock(&t, &|t| t.lost = true));
             Ok((Self { device, queue, trouble }, adapter))
         })
+    }
+
+    /// Règle une surface. Faux si la carte l'a refusé : elle le fait quand un
+    /// autre fil lui donne du travail au même moment, un shader en préparation par exemple.
+    pub fn configure(&self, surface: &wgpu::Surface, config: &wgpu::SurfaceConfiguration) -> bool {
+        let refused = || std::mem::take(&mut self.trouble.lock().unwrap_or_else(|e| e.into_inner()).refused);
+        refused();
+        for i in 0..12 {
+            surface.configure(&self.device, config);
+            if !refused() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1 + i));
+        }
+        false
     }
 
     pub fn trouble(&self) -> Trouble {
