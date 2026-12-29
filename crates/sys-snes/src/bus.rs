@@ -582,7 +582,7 @@ impl Hw {
             }
             r @ 0x2140..=0x217F => {
                 self.sync_sound();
-                self.apu.smp.to_cpu[r as usize & 3]
+                self.apu.port(r as usize & 3)
             }
             0x2180 => {
                 let v = self.wram[self.wram_at as usize];

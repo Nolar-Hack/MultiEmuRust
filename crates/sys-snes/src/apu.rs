@@ -55,6 +55,9 @@ pub struct Smp {
     /// Ports vus du processeur principal, puis du processeur sonore.
     pub to_cpu: [u8; 4],
     pub from_cpu: [u8; 4],
+    /// Écrits par l'instruction en cours : valeur, et moment où elle devient visible.
+    late: [u8; 4],
+    late_at: [u32; 4],
     timers: [Timer; 3],
     test: u8,
     ipl: bool,
@@ -65,7 +68,7 @@ pub struct Smp {
     clocks: u32,
     half: u32,
 }
-persist!(Smp { dsp, to_cpu, from_cpu, timers, test, ipl, address, aux, locked, half });
+persist!(Smp { dsp, to_cpu, from_cpu, late, late_at, timers, test, ipl, address, aux, locked, clocks, half });
 
 impl Smp {
     fn timers_on(&self) -> bool {
@@ -142,7 +145,7 @@ impl Bus for Smp {
             }
             2 => self.address = v,
             3 if self.address < 0x80 => self.dsp.write(self.address as usize, v),
-            4..=7 => self.to_cpu[r - 4] = v,
+            4..=7 => (self.late[r - 4], self.late_at[r - 4]) = (v, self.clocks),
             8 | 9 => self.aux[r - 8] = v,
             10..=12 => self.timers[r - 10].target = v,
             _ => {}
@@ -166,17 +169,30 @@ impl Apu {
     pub fn new(cpu_clock: f64) -> Self {
         let timer = |period| Timer { period, ..Timer::default() };
         let smp = Smp {
-            dsp: Dsp::new(), to_cpu: [0; 4], from_cpu: [0; 4], timers: [timer(128), timer(128), timer(16)], test: 0x0A, ipl: true,
+            dsp: Dsp::new(), to_cpu: [0; 4], from_cpu: [0; 4], late: [0; 4], late_at: [0; 4], timers: [timer(128), timer(128), timer(16)], test: 0x0A, ipl: true,
             address: 0, aux: [0; 2], locked: false, clocks: 0, half: 0,
         };
         let cpu = Spc700 { pc: u16::from_le_bytes([IPL[62], IPL[63]]), ..Spc700::default() };
         Self { cpu, smp, lag: 0.0, ratio: CLOCK / 12.0 / cpu_clock }
+    }
+    /// Port lu par le processeur principal. L'instruction sonore en cours a déjà été
+    /// exécutée en entier : ce qu'elle écrit n'apparaît qu'au bon cycle, sans quoi des
+    /// jeux enverraient la suite avant que la donnée précédente soit lue.
+    pub fn port(&self, i: usize) -> u8 {
+        let s = &self.smp;
+        let seen = s.late_at[i] != 0 && s.late_at[i] as f64 <= s.clocks as f64 + self.lag;
+        if seen { s.late[i] } else { s.to_cpu[i] }
     }
     /// Rattrape le processeur principal, qui vient d'avancer de `clocks`.
     pub fn run(&mut self, clocks: u32) {
         self.lag += clocks as f64 * self.ratio;
         while self.lag > 0.0 {
             self.smp.locked = self.cpu.p & 0x20 != 0;
+            for i in 0..4 {
+                if std::mem::take(&mut self.smp.late_at[i]) != 0 {
+                    self.smp.to_cpu[i] = self.smp.late[i];
+                }
+            }
             self.smp.clocks = 0;
             self.cpu.step(&mut self.smp);
             self.lag -= self.smp.clocks as f64;
