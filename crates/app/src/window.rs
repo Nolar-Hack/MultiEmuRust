@@ -600,7 +600,7 @@ impl App {
             Action::Tune(k, v) => {
                 // Au niveau le plus précis qui le règle déjà : ailleurs, le changement ne se verrait pas.
                 let usual = if k.starts_with("audio.") || !self.cfg.has_scope(Scope::System) { Scope::Global } else { Scope::System };
-                let scope = [Scope::Game, Scope::System].into_iter().find(|s| self.cfg.is_set(*s, k)).unwrap_or(usual);
+                let scope = [Scope::Game, Scope::Folder, Scope::System].into_iter().find(|s| self.cfg.is_set(*s, k)).unwrap_or(usual);
                 self.set(scope, k, Some(v));
             }
             Action::Profile(name) => {
@@ -1366,6 +1366,7 @@ impl Rehearsal {
             "menu" => self.app.show_menu(!self.app.menu_open),
             "wait" => std::thread::sleep(Duration::from_millis(number as u64)),
             "say" => self.app.tell(v),
+            "save" => self.app.save_settings(),
             "code" => { self.app.menu.answered(TextFor::Code, v.into()); }
             "tap" | "tap2" => {
                 let at = v.split_once('x').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))).ok_or("tap=XxY")?;

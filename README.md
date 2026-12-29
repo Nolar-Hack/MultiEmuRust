@@ -42,7 +42,7 @@ clavier AZERTY, « KeyZ » est la touche W.
 
 Un **profil** est un ensemble complet de réglages, enregistré depuis la page
 « Profils » du menu, qui montre aussi la commande de lancement du jeu en cours.
-Du moins au plus prioritaire : tous les jeux, console, jeu, profil, options de lancement.
+Du moins au plus prioritaire : tous les jeux, console, dossier du jeu, jeu, profil, options de lancement.
 
 | Option | Effet |
 |---|---|
@@ -82,7 +82,7 @@ Avec un fichier `portable.txt` à côté de l'exécutable, tout reste dans ce do
 sinon les données vont dans le dossier de l'utilisateur. Sur Android :
 `Android/data/org.multirust.app/files`, que la désinstallation efface.
 
-- `config.toml` : réglages pour tous les jeux ; ceux d'une console ou d'un jeu les remplacent
+- `config.toml` : réglages pour tous les jeux ; ceux d'une console (`systems/`), d'un dossier de jeux (`folders/`) ou d'un jeu (`games/`) les remplacent
 - `profiles/` : profils enregistrés
 - `saves/`, `states/` : sauvegardes des jeux et états, dont `secours`, refait toutes les cinq minutes
 - `derniers-jeux.txt` : jeux proposés au démarrage

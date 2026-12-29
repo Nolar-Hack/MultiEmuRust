@@ -1,4 +1,4 @@
-//! Configuration à trois niveaux : globale, par console, par jeu. Chaque fichier
+//! Configuration à quatre niveaux : globale, par console, par dossier de jeux, par jeu. Chaque fichier
 //! ne contient que ce qui diffère du niveau supérieur.
 
 use emu_core::{SettingDef, Settings, Value};
@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 pub const SHADER_PARAM: &str = "shader.param.";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Scope { Global, System, Game }
+pub enum Scope { Global, System, Folder, Game }
 
 impl Scope {
-    pub const ALL: [Scope; 3] = [Scope::Global, Scope::System, Scope::Game];
+    pub const ALL: [Scope; 4] = [Scope::Global, Scope::System, Scope::Folder, Scope::Game];
 }
 
 pub struct Dirs {
@@ -41,6 +41,35 @@ impl Dirs {
     pub fn sub(&self, name: &str) -> PathBuf {
         self.root.join(name)
     }
+}
+
+/// Dossier d'où vient un jeu. Android recopie parfois le jeu chez nous : un petit
+/// fichier `.dossier` posé à côté dit alors d'où il venait, ou rien si on l'ignore.
+pub fn folder_of(rom: &Path) -> Option<PathBuf> {
+    let mut note = rom.as_os_str().to_owned();
+    note.push(".dossier");
+    let d = match std::fs::read_to_string(note) {
+        Ok(t) => PathBuf::from(t.trim()),
+        Err(_) => std::path::absolute(rom).ok()?.parent()?.to_path_buf(),
+    };
+    if d.as_os_str().is_empty() {
+        return None;
+    }
+    // Sous Android, `/sdcard` et `/storage/emulated/0` sont le même endroit.
+    #[cfg(unix)]
+    let d = std::fs::canonicalize(&d).unwrap_or(d);
+    Some(d)
+}
+
+/// Fichier de réglages d'un dossier : son nom, puis une empreinte de son chemin complet.
+fn folder_file(d: &Path) -> String {
+    let full = d.to_string_lossy();
+    let full = if cfg!(windows) { full.to_lowercase().replace('/', "\\") } else { full.into_owned() };
+    let mark = full.trim_end_matches(['/', '\\']).bytes().fold(0xCBF2_9CE4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3));
+    format!("{}-{mark:016x}.toml", folder_name(d))
+}
+fn folder_name(d: &Path) -> String {
+    d.file_name().map_or("racine".into(), |n| n.to_string_lossy().into_owned())
 }
 
 /// Écrit d'abord à côté puis renomme : une coupure n'abîme jamais l'ancien fichier.
@@ -134,8 +163,10 @@ fn flatten(prefix: &str, t: &toml::Table, out: &mut BTreeMap<String, Value>) {
 
 pub struct Config {
     dirs_root: PathBuf,
-    layers: [Layer; 3],
-    /// Profil choisi au lancement ou dans le menu : passe avant les trois niveaux.
+    layers: [Layer; 4],
+    /// Nom du dossier du jeu en cours.
+    folder: String,
+    /// Profil choisi au lancement ou dans le menu : passe avant les autres niveaux.
     profile: Option<(String, Layer)>,
     /// Valeurs passées en ligne de commande : prioritaires, jamais enregistrées.
     pub forced: BTreeMap<String, Value>,
@@ -149,7 +180,8 @@ impl Config {
         let mut warnings = vec![];
         Ok(Self {
             dirs_root: dirs.root.clone(),
-            layers: [Layer::load(dirs.root.join("config.toml"), &mut warnings)?, Layer::default(), Layer::default()],
+            layers: [Layer::load(dirs.root.join("config.toml"), &mut warnings)?, Layer::default(), Layer::default(), Layer::default()],
+            folder: String::new(),
             profile: None,
             forced: BTreeMap::new(),
             defs: crate::options::OPTIONS.iter().collect(),
@@ -157,17 +189,26 @@ impl Config {
         })
     }
 
-    pub fn open_game(&mut self, system: &str, game: &str, core: &'static [SettingDef]) -> Result<(), String> {
+    pub fn open_game(&mut self, system: &str, game: &str, folder: Option<&Path>, core: &'static [SettingDef]) -> Result<(), String> {
         self.flush()?;
         let w = &mut self.warnings;
         self.layers[1] = Layer::load(self.dirs_root.join("systems").join(format!("{system}.toml")), w)?;
-        self.layers[2] = Layer::load(self.dirs_root.join("games").join(system).join(format!("{game}.toml")), w)?;
+        self.layers[2] = match folder {
+            Some(d) => Layer::load(self.dirs_root.join("folders").join(folder_file(d)), w)?,
+            None => Layer::default(),
+        };
+        self.folder = folder.map(folder_name).unwrap_or_default();
+        self.layers[3] = Layer::load(self.dirs_root.join("games").join(system).join(format!("{game}.toml")), w)?;
         self.defs = crate::options::OPTIONS.iter().chain(core).collect();
         Ok(())
     }
 
     pub fn def(&self, key: &str) -> Option<&'static SettingDef> {
         self.defs.iter().copied().find(|d| d.key == key)
+    }
+
+    pub fn folder(&self) -> &str {
+        &self.folder
     }
 
     pub fn has_scope(&self, s: Scope) -> bool {
@@ -318,7 +359,7 @@ mod tests {
         let core = systems::all().next().unwrap().info.settings;
         let open = || {
             let mut c = Config::load(&dirs).unwrap();
-            c.open_game("gb", "Jeu", core).unwrap();
+            c.open_game("gb", "Jeu", None, core).unwrap();
             c
         };
         let mut c = open();
@@ -337,6 +378,41 @@ mod tests {
         let e = open().effective();
         assert_eq!((e.int("audio.volume"), e.0.contains_key("shader.param.X")), (50, false));
         assert!(c.force("gb.palette=rien").is_err() && c.force("gb.palette=grey").is_ok());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn folder_sits_between_system_and_game() {
+        let root = std::env::temp_dir().join(format!("multirust-dossier-{}", std::process::id()));
+        let dirs = Dirs { root: root.clone() };
+        let core = systems::all().next().unwrap().info.settings;
+        let open = |game: &str, d: Option<&str>| {
+            let mut c = Config::load(&dirs).unwrap();
+            c.open_game("gb", game, d.map(Path::new), core).unwrap();
+            c
+        };
+        let volume = |c: &Config| c.effective().int("audio.volume");
+        let mut c = open("A", Some("/jeux/Hacks"));
+        assert_eq!(c.folder(), "Hacks");
+        c.set(Scope::System, "audio.volume", Some(Value::Int(20))).unwrap();
+        c.set(Scope::Folder, "audio.volume", Some(Value::Int(30))).unwrap();
+        c.flush().unwrap();
+        // Un autre jeu du dossier en profite ; un dossier de même nom ailleurs, non.
+        assert_eq!(volume(&open("B", Some("/jeux/Hacks/"))), 30);
+        assert_eq!(volume(&open("B", Some("/autre/Hacks"))), 20);
+        let mut c = open("B", None);
+        assert!(volume(&c) == 20 && !c.has_scope(Scope::Folder) && c.has_scope(Scope::Game));
+        c = open("B", Some("/jeux/Hacks"));
+        c.set(Scope::Game, "audio.volume", Some(Value::Int(40))).unwrap();
+        assert_eq!((volume(&c), c.view(Scope::Folder).int("audio.volume")), (40, 30));
+        // Copie faite par Android : le dossier d'origine est noté à côté.
+        std::fs::create_dir_all(&root).unwrap();
+        let rom = root.join("a.gb");
+        assert_eq!(folder_of(&rom).unwrap().file_name(), root.file_name());
+        std::fs::write(root.join("a.gb.dossier"), "/jeux/Hacks").unwrap();
+        assert_eq!(folder_of(&rom).unwrap(), Path::new("/jeux/Hacks"));
+        std::fs::write(root.join("a.gb.dossier"), "").unwrap();
+        assert!(folder_of(&rom).is_none());
         std::fs::remove_dir_all(root).unwrap();
     }
 

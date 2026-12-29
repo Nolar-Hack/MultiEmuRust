@@ -169,7 +169,32 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
             byte[] b = new byte[1 << 16];
             for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
         }
+        // Pour les réglages par dossier : la copie doit se souvenir d'où elle vient.
+        try (OutputStream o = new FileOutputStream(out.getPath() + ".dossier")) {
+            o.write(folderOf(uri).getBytes("UTF-8"));
+        }
         return out.getPath();
+    }
+
+    /** Dossier d'origine d'une adresse content://, ou vide si elle ne le dit pas. */
+    private String folderOf(Uri uri) {
+        String p = null;
+        try {
+            p = android.provider.DocumentsContract.getDocumentId(uri);
+        } catch (RuntimeException e) {
+            // Pas l'adresse d'un document : le chemin parle peut-être.
+        }
+        if (p == null) p = uri.getPath() == null ? "" : uri.getPath();
+        if (p.startsWith("raw:")) p = p.substring(4);
+        int real = p.indexOf("/storage/"), volume = p.indexOf(':');
+        if (real >= 0) p = p.substring(real);
+        else if (volume > 0 && p.indexOf('/') > volume) {
+            String v = p.substring(0, volume);
+            p = (v.equals("primary") ? "/storage/emulated/0" : "/storage/" + v) + "/" + p.substring(volume + 1);
+        }
+        int cut = p.lastIndexOf('/');
+        // Sans vrai chemin, un numéro ne dit rien du dossier.
+        return cut > 0 && p.startsWith("/storage/") ? p.substring(0, cut) : "";
     }
 
     // --- Second écran ---

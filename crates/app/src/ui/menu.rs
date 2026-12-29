@@ -679,6 +679,7 @@ impl Menu {
             (Scope::Global, _) => "Tous les jeux".to_string(),
             (Scope::System, Some((_, sys, _))) => sys.to_string(),
             (Scope::System, None) => "Console".into(),
+            (Scope::Folder, _) => format!("Dossier {}", v.cfg.folder()),
             (Scope::Game, _) => "Ce jeu".into(),
         };
         let h = r.row(ROW);
@@ -687,7 +688,7 @@ impl Menu {
             self.arrows(r, b, &name(self.scope), v.game.is_some(), r.look.accent);
         }
         if h.focused {
-            r.help = Some("Un réglage de ce jeu passe avant celui de la console, qui passe avant celui de tous les jeux.".into());
+            r.help = Some("Le plus précis l'emporte : ce jeu, puis les jeux de son dossier, puis la console, puis tous les jeux.".into());
             r.hints.push(("◀ ▶", "Changer"));
         }
         if h.step != 0 || h.ok {

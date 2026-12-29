@@ -179,7 +179,7 @@ impl Game {
             name = stem(&file);
             patched = Some(name.clone());
         }
-        cfg.open_game(id, &name, system.info.settings)?;
+        cfg.open_game(id, &name, crate::config::folder_of(path).as_deref(), system.info.settings)?;
         cfg.forced.clear();
         cfg.use_profile(launch.profile.as_deref())?;
         launch.set.iter().try_for_each(|t| cfg.force(t))?;
