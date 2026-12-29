@@ -99,7 +99,8 @@ fn reduce(mut a: u32, mut mask: u32) -> u32 {
 impl Cart {
     pub fn new(mut rom: Vec<u8>, name: &str) -> Result<Self, String> {
         // Certaines copies commencent par 512 octets ajoutés par l'appareil qui les a faites.
-        if rom.len() & 0x7FFF == 512 {
+        let best = |rom: &[u8]| [0x7FB0, 0xFFB0, 0x407FB0, 0x40FFB0].map(|a| score(rom, a)).into_iter().max();
+        if rom.len() & 0x7FFF == 512 && best(&rom[512..]) >= best(&rom) {
             rom.drain(..512);
         }
         if rom.len() < 0x8000 {
@@ -151,7 +152,7 @@ impl Cart {
             else if any(&["(europe", "(france", "(germany", "(spain", "(italy", "(australia", "(sweden", "(scandinavia"]) { true }
             else { !matches!(region, 0 | 1 | 0x0B | 0x0D | 0x0F | 0x10) };
         let mut c = Self {
-            rom, ram: vec![0xFF; size], ram_mask: 0, pages: vec![0; 2048], board, title, pal,
+            rom, ram: vec![0x00; size], ram_mask: 0, pages: vec![0; 2048], board, title, pal,
             battery: size > 0 && !matches!(kind & 15, 0 | 1 | 3 | 4), dirty: false, irq: false, patience: u32::MAX, chip: Chip::None, speed: 0x10000, mar: 0, select: 0,
         };
         c.wire()?;
@@ -199,7 +200,7 @@ impl Cart {
         let b = self.board.clone();
         let small = self.rom.len() <= if b.starts_with("NEC") { 0x100000 } else { 0x200000 };
         let has_ram = !self.ram.is_empty();
-        self.ram.resize(self.ram.len().max(1).next_power_of_two(), 0xFF);
+        self.ram.resize(self.ram.len().max(1).next_power_of_two(), 0);
         self.ram_mask = self.ram.len() - 1;
         let base = b.trim_end_matches("-SHARPRTC").trim_end_matches("-RAM");
         if !matches!(base, "LOROM" | "HIROM" | "EXHIROM" | "EXLOROM" | "NEC-LOROM" | "NEC-HIROM" | "EXNEC" | "SPC7110") {
