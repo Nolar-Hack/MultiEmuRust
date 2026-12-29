@@ -724,6 +724,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpu-arm7tdmi"
+version = "0.1.0"
+dependencies = [
+ "emu-core",
+]
+
+[[package]]
 name = "cpu-m68000"
 version = "0.1.0"
 dependencies = [
@@ -3680,6 +3687,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sys-gba"
+version = "0.1.0"
+dependencies = [
+ "cpu-arm7tdmi",
+ "emu-core",
+]
+
+[[package]]
 name = "sys-md"
 version = "0.1.0"
 dependencies = [
@@ -3724,6 +3739,7 @@ version = "0.1.0"
 dependencies = [
  "emu-core",
  "sys-gb",
+ "sys-gba",
  "sys-md",
  "sys-nes",
  "sys-sms",

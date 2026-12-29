@@ -2,6 +2,7 @@
 //! sauvegardes d'état, rééchantillonnage audio.
 
 pub mod audio;
+pub mod clock;
 pub mod eeprom;
 pub mod i2c;
 pub mod settings;

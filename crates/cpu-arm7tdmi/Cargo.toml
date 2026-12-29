@@ -1,0 +1,7 @@
+[package]
+name = "cpu-arm7tdmi"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+emu-core.workspace = true

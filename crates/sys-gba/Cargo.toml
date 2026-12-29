@@ -1,0 +1,8 @@
+[package]
+name = "sys-gba"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+emu-core.workspace = true
+cpu-arm7tdmi.workspace = true
