@@ -9,6 +9,7 @@ pub mod menu;
 pub mod plan;
 pub mod presets;
 pub mod start;
+pub mod words;
 
 use crate::video::Gpu;
 use egui::{Align2, Color32, CornerRadius, Event, FontFamily, FontId, Pos2, Rect, Ui, Vec2, pos2, vec2};
@@ -300,6 +301,10 @@ pub struct Tile<'a> { pub icon: &'a str, pub text: &'a str, pub on: bool, pub en
     pub hold: bool }
 
 pub fn tile(ui: &mut Ui, r: Rect, look: &Look, t: Tile) -> egui::Response {
+    tile_as(ui, r, look, t, false)
+}
+/// `stack` : l'icône toujours au-dessus du nom.
+pub fn tile_as(ui: &mut Ui, r: Rect, look: &Look, t: Tile, stack: bool) -> egui::Response {
     let resp = ui.interact(r, ui.scope_id().with((t.icon, t.text)), match (t.enabled, t.hold) {
         (false, _) => egui::Sense::hover(),
         // Capter le glissement empêcherait de faire défiler la liste sous le bouton.
@@ -318,7 +323,7 @@ pub fn tile(ui: &mut Ui, r: Rect, look: &Look, t: Tile) -> egui::Response {
     let tint = if t.on || !t.enabled { ink } else { look.accent };
     if t.text.is_empty() {
         p.text(r.center(), Align2::CENTER_CENTER, t.icon, icons(big), tint);
-    } else if r.width() > r.height() * 1.9 {
+    } else if !stack && r.width() > r.height() * 1.9 {
         p.text(pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER, t.icon, icons(big), tint);
         label(p, pos2(r.left() + 20.0 + big, r.center().y), Align2::LEFT_CENTER, t.text, bold(14.0), ink, r.width() - big - 24.0);
     } else {

@@ -638,7 +638,7 @@ impl App {
                 let r = if saving { g.save_state(&slot.to_string()) } else { g.load_state(&slot.to_string()) };
                 match r {
                     Ok(()) => {
-                        self.tell(format!("{} (emplacement {slot})", if saving { "État sauvegardé" } else { "État chargé" }));
+                        self.tell(format!("{} (emplacement {slot})", if saving { "Partie sauvegardée" } else { "Partie retrouvée" }));
                         self.show_menu(false);
                     }
                     Err(e) => self.say(e),
@@ -740,7 +740,7 @@ impl App {
                     Action::LoadBackup(i) => (g.load_state(crate::game::BACKUPS[i]), "Sauvegarde de secours chargée"),
                     Action::Moment(id) => (g.load_moment(id), "Retour à ce moment"),
                     Action::UndoLoad => (g.undo_load(), "Retour avant le chargement"),
-                    _ => (g.undo_save(), "Ancien état remis en place"),
+                    _ => (g.undo_save(), "Ancienne sauvegarde remise en place"),
                 };
                 match r {
                     Ok(()) => {
@@ -1423,7 +1423,7 @@ impl App {
                 cfg: &self.cfg, now: s, look, game: g, core_defs: game.map(|g| g.system).or(target.map(|t| t.1)).map_or(&[], |s| s.info.settings), library: &self.library, covers: &self.covers, lasts: &self.lasts, live: game.is_some(),
                 slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
                 shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: self.shown.as_deref().unwrap_or(&[]), undo: game.map_or((false, None), |g| g.can_undo()), backups: game.map(|g| &g.backups), launch: &self.launch, fast: self.fast,
-                frame: game.map(|g| (&g.frame, g.tick)), hole, helped: role.helped,
+                frame: game.map(|g| (&g.frame, g.tick)), hole, helped: role.helped, sheet: role.detail && role.dash.is_some(),
             };
             if role.detail && let Some(f) = &menu.focus {
                 actions.extend(ui::detail::show(ui, f, &view, menu.picture(&view), &mut images));
@@ -1491,6 +1491,7 @@ fn share((main, other): (Role, Option<Role>), menu: &Menu, open: bool, game: boo
                 Below::Companion => (main, Some(o)),
                 // Un seul écran dessine le jeu.
                 Below::Game => (Role { game: false, ..main }, Some(Role { game: true, dash: None, detail: true, ..o })),
+                Below::Sheet => (main, Some(Role { detail: true, ..o })),
                 Below::Detail => (main, Some(Role { dash: None, detail: true, ..o })),
             }
         }

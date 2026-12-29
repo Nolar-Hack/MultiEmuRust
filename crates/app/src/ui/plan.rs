@@ -9,37 +9,39 @@ use emu_core::{Kind, SettingDef, Settings};
 pub struct Section {
     pub icon: &'static str,
     pub name: &'static str,
+    /// À quoi elle sert, en une phrase.
+    pub help: &'static str,
     /// Groupes de réglages montrés, dans l'ordre.
     pub groups: &'static [&'static str],
 }
 
-const fn s(icon: &'static str, name: &'static str, groups: &'static [&'static str]) -> Section {
-    Section { icon, name, groups }
+const fn s(icon: &'static str, name: &'static str, help: &'static str, groups: &'static [&'static str]) -> Section {
+    Section { icon, name, help, groups }
 }
 
-pub static BEZEL: Section = s(icon::FRAME, "Bordure", &["Bordure", "Bordure dessinée", "Bordure en fichier", "Autour de l'image"]);
-pub static FOLDERS: Section = s(icon::FOLDER, "Dossiers", &["Dossiers"]);
+pub static BEZEL: Section = s(icon::FRAME, "Bordure", "Le cadre autour du jeu : coque de la console, télévision, ou votre propre image.", &["Bordure", "Bordure dessinée", "Bordure en fichier", "Autour de l'image"]);
+pub static FOLDERS: Section = s(icon::FOLDER, "Dossiers", "Où MultiRust range les sauvegardes, les captures et les bios.", &["Dossiers"]);
 
 /// Ce qu'une rubrique montre tout de suite, puis ce qu'elle range derrière une ligne.
 pub fn sections(p: Page) -> (&'static [&'static str], &'static [Section]) {
-    static IMAGE: [Section; 3] = [
-        s(icon::SUN, "Couleurs", &["Couleurs"]),
-        s(icon::FOCUS, "Position et découpe", &["Position", "Bords coupés"]),
-        s(icon::GEAR, "Écran", &["Écran"]),
+    static IMAGE: [Section; 2] = [
+        s(icon::SUN, "Lumière et couleurs", "Luminosité, contraste et teinte de l'image, comme sur une télévision.", &["Couleurs"]),
+        s(icon::FOCUS, "Position et bords", "Déplacer, agrandir, tourner l'image, ou cacher ses bords.", &["Position", "Bords coupés"]),
     ];
     static CONTROLS: [Section; 5] = [
-        s(icon::PAD, "Boutons de la manette", &["Joueur 1, manette"]),
-        s(icon::BOLT, "Raccourcis de la manette", &["Raccourcis, manette"]),
-        s(icon::KEYS, "Clavier du joueur 1", &["Joueur 1, clavier"]),
-        s(icon::KEYS, "Clavier du joueur 2", &["Joueur 2, clavier"]),
-        s(icon::BOLT, "Raccourcis du clavier", &["Raccourcis, clavier"]),
+        s(icon::PAD, "Boutons de la manette", "Quel bouton de votre manette joue quel bouton de la console.", &["Joueur 1, manette"]),
+        s(icon::BOLT, "Raccourcis de la manette", "Menu, avance rapide, retour en arrière… sans quitter le jeu.", &["Raccourcis, manette"]),
+        s(icon::KEYS, "Clavier du joueur 1", "Les touches du premier joueur, si vous jouez au clavier.", &["Joueur 1, clavier"]),
+        s(icon::KEYS, "Clavier du joueur 2", "Les touches du second joueur sur le même clavier.", &["Joueur 2, clavier"]),
+        s(icon::BOLT, "Raccourcis du clavier", "Menu, avance rapide, sauvegarde… au clavier.", &["Raccourcis, clavier"]),
     ];
     match p {
         Page::Image => (&["Image"], &IMAGE),
         Page::Sound => (&["Son", "Rendu du son"], &[]),
         Page::Controls => (&["Manette", "Vibrations", "Écran tactile"], &CONTROLS),
-        Page::Second => (&["Compagnon", "Carte", "Pokémon"], &[]),
-        Page::Emulation => (&["Vitesse", "Rembobinage", "Parties"], &[]),
+        Page::Second => (&["Compagnon", "Aides", "Carte", "Pokémon"], &[]),
+        Page::Core => (&["Vitesse", "Retour en arrière"], &[]),
+        Page::States => (&["Automatique"], &[]),
         Page::General => (&["Apparence", "Pendant le jeu"], &[]),
         _ => (&[], &[]),
     }
@@ -68,10 +70,21 @@ pub fn core_groups(defs: &[SettingDef]) -> Vec<&'static str> {
     seen
 }
 
+/// La seule rubrique où ce groupe d'une console se trouve.
+pub fn home(group: &str) -> &'static str {
+    match group {
+        "Couleurs" | "Couleurs des sprites" | "Affichage" | "Calques" => "Image",
+        "Son" | "Volumes" => "Son",
+        "Commandes" => "Commandes",
+        "Carte automatique" => "Compagnon",
+        _ => "Console",
+    }
+}
+
 /// Chemin d'un réglage dans le menu, pour la recherche.
 pub fn place(d: &SettingDef, core: bool) -> String {
     if core {
-        return format!("Console › {}", d.group);
+        return format!("{} › {}", home(d.group), super::words::group(d.group).0);
     }
     if d.group == "Shader" {
         return "Image › Shader".into();
@@ -107,6 +120,7 @@ pub fn useful(key: &str, s: &Settings) -> bool {
         "bezel.opacity" | "bezel.brightness" => !is("bezel.mode", &["none"]),
         "video.surround_light" => is("video.surround", &["blur"]),
         "video.background" => is("video.surround", &["color"]),
+        "video.filter" => !on("shader.enabled") || !has("shader.preset") || s.text("shader.preset").is_empty(),
         "shader.area" => on("shader.enabled") && !s.text("shader.preset").is_empty(),
         "audio.balance" => !s.bool("audio.mono"),
         "emu.rewind_step" | "emu.rewind_mb" => on("emu.rewind"),
@@ -150,7 +164,7 @@ pub fn plain(t: &str) -> String {
 
 /// Vrai si chaque mot cherché se trouve dans le nom, l'aide, le chemin ou les choix.
 pub fn matches(d: &SettingDef, place: &str, query: &str) -> bool {
-    let mut text = format!("{} {} {place}", d.label, d.help);
+    let mut text = format!("{} {} {} {place}", d.label, super::words::help(d), super::words::also(d.key));
     if let Kind::Choice(list) = d.kind {
         list.iter().for_each(|c| { text.push(' '); text.push_str(c.1); });
     }
@@ -175,6 +189,6 @@ mod tests {
     fn search_ignores_accents() {
         let d = crate::options::OPTIONS.iter().find(|d| d.key == "video.scale").unwrap();
         assert!(matches(d, "Image", "ECHELLE image"));
-        assert!(!matches(d, "Image", "echelle son"));
+        assert!(!matches(d, "Image", "echelle vibration"));
     }
 }

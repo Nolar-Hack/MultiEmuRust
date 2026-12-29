@@ -3,7 +3,7 @@
 //! construites à partir des définitions : un nouveau réglage dans un cœur
 //! apparaît ici sans rien ajouter.
 
-use super::{Action, BAD, BrowseFor, Images, Look, TextFor, WARN, ago, body, bold, icon, icons, label, mix, picture_rounded, plan::{self, Section}, presets, slid, Tile, tile, title};
+use super::{words, Action, BAD, BrowseFor, Images, Look, TextFor, WARN, ago, body, bold, icon, icons, label, mix, picture_rounded, plan::{self, Section}, presets, slid, Tile, tile, title};
 use crate::cheats::{self, Cheats};
 use crate::config::{Config, SHADER_PARAM, Scope};
 use crate::game::Slot;
@@ -17,17 +17,16 @@ use std::path::Path;
 pub enum Key { Up, Down, Left, Right, Ok, Back, Prev, Next, Reset, Alt }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
-pub enum Page { Game, States, Image, Sound, Core, Controls, Second, Emulation, General }
+pub enum Page { Game, States, Image, Sound, Core, Controls, Second, General }
 
-pub const PAGES: [(Page, &str, &str); 9] = [
+pub const PAGES: [(Page, &str, &str); 8] = [
     (Page::Game, icon::PAD, "Jeu"),
-    (Page::States, icon::STATES, "États"),
+    (Page::States, icon::STATES, "Sauvegardes"),
     (Page::Image, icon::SCREEN, "Image"),
     (Page::Sound, icon::SOUND, "Son"),
-    (Page::Core, icon::CHIP, "Console"),
     (Page::Controls, icon::KEYS, "Commandes"),
     (Page::Second, icon::TABLET, "Compagnon"),
-    (Page::Emulation, icon::FAST, "Émulation"),
+    (Page::Core, icon::CHIP, "Console"),
     (Page::General, icon::GEAR, "Général"),
 ];
 
@@ -71,8 +70,8 @@ enum Sub {
 pub struct Menu {
     pub page: Page,
     pub scope: Scope,
-    /// La portée a été choisie à la main ; sinon elle dépend de la rubrique.
-    picked: bool,
+    /// Portée choisie à la main ; sinon elle dépend de la rubrique.
+    picked: Option<Scope>,
     subs: Vec<(Sub, usize)>,
     cursor: usize,
     /// Commandes reçues, une par image.
@@ -134,6 +133,8 @@ pub struct View<'a> {
     pub hole: Option<Rect>,
     /// Un second écran donne le détail de la ligne choisie.
     pub helped: bool,
+    /// Le compagnon reste visible au-dessus du détail.
+    pub sheet: bool,
 }
 
 /// La ligne choisie, pour l'écran du bas.
@@ -150,11 +151,14 @@ pub struct Focus {
     pub inside: Vec<&'static SettingDef>,
     pub slot: Option<usize>,
     pub scope: Scope,
+    /// Peut-on choisir pour qui ?
+    pub scoped: bool,
 }
 
 /// Ce que montre l'écran du bas pendant qu'on est dans le menu.
 #[derive(Clone, Copy, PartialEq)]
-pub enum Below { Companion, Game, Detail }
+pub enum Below { Companion, Game, Detail, /// Le compagnon, avec l'explication par-dessus.
+    Sheet }
 
 pub fn scope_name(s: Scope, v: &View) -> String {
     match (s, v.game) {
@@ -246,8 +250,8 @@ fn tell(row: &str, p: Page) -> &'static str {
     match row {
         "" => about(p),
         "Reprendre" => "Revenir au jeu, là où il s'est arrêté.",
-        "Sauvegarder l'état" => "Garde une copie de la partie à cet instant précis.",
-        "Charger l'état" => "Revient à la copie gardée. Un chargement peut s'annuler.",
+        "Sauvegarder ici" => "Garde une copie de la partie à cet instant précis.",
+        "Reprendre la sauvegarde" => "Revient au moment de la dernière sauvegarde de cet emplacement. On peut ensuite annuler.",
         "Autres actions" => "Avance rapide, capture d'écran, redémarrage, traduction, autre jeu.",
         "Avance rapide" => "Le jeu accélère jusqu'à ce qu'on la coupe.",
         "Capture d'écran" => "Enregistre l'image du jeu.",
@@ -257,6 +261,20 @@ fn tell(row: &str, p: Page) -> &'static str {
         "Quitter" => "Ferme MultiRust.",
         "Shader" => "Imite un vieil écran : télévision, Game Boy, borne d'arcade…",
         "Style tout prêt" => "Règle d'un coup le shader, la bordure et le cadrage.",
+        "Chercher un réglage…" => "Écrivez un mot : volume, carte, vibration…",
+        "Réglages modifiés" => "Tout ce que vous avez changé, au même endroit, pour le revoir ou le remettre d'origine.",
+        "Mes jeux" => "Vos dossiers de jeux, les jaquettes et le lien avec Cocoon.",
+        "Annuler le chargement" => "Revient à la partie telle qu'elle était juste avant.",
+        "Annuler la dernière sauvegarde" => "Remet la copie que la dernière sauvegarde a remplacée.",
+        "Oublier la carte assemblée" => "Efface les lieux déjà dessinés de ce jeu. La partie n'est pas touchée.",
+        "Paramètres du shader" => "Les réglages fins prévus par l'auteur du shader.",
+        "Réglages avancés" => "Un autre fichier de shader, et la zone qu'il couvre.",
+        "Favoris" => "Les shaders que vous avez marqués avec Y.",
+        "Toute la bibliothèque" => "Tous les shaders, dossier par dossier.",
+        "Relire le dossier" => "À faire après avoir copié des shaders.",
+        "Rétablir toute cette page" | "Tout rétablir à ce niveau" => "Retrouve les réglages d'origine.",
+        "Tout couper" => "Arrête tous les codes de triche.",
+        "Chercher les nouveaux jeux" => "Relit vos dossiers.",
         "Profils" => "Garde plusieurs jeux de réglages, et passe de l'un à l'autre.",
         _ if is("Ouvrir un jeu") => "Choisir un autre jeu dans les dossiers.",
         _ if is("Appliquer une traduction") => "Un fichier IPS, UPS ou BPS : le jeu d'origine n'est pas modifié.",
@@ -276,10 +294,9 @@ fn about(p: Page) -> &'static str {
         Page::States => "Des copies de la partie, à reprendre quand on veut.",
         Page::Image => "Taille, couleurs, shaders et bordures.",
         Page::Sound => "Volume et rendu du son.",
-        Page::Core => "Ce qui est propre à cette console.",
+        Page::Core => "Vitesse, retour en arrière et matériel de la console.",
         Page::Controls => "Manette, clavier, raccourcis et écran tactile.",
         Page::Second => "Ce que montre le second écran.",
-        Page::Emulation => "Vitesse, rembobinage et reprise des parties.",
         Page::General => "Apparence, profils et dossiers.",
     }
 }
@@ -422,7 +439,7 @@ fn code_row(r: &mut Rows, v: &View, (i, j): (usize, usize), (name, code): &(Stri
 impl Menu {
     pub fn new() -> Self {
         Self {
-            page: Page::Game, scope: Scope::Global, picked: false, subs: vec![], cursor: 0, keys: vec![], boost: 1, follow: false, armed: None,
+            page: Page::Game, scope: Scope::Global, picked: None, subs: vec![], cursor: 0, keys: vec![], boost: 1, follow: false, armed: None,
             presets: Default::default(), search: String::new(), wanted: String::new(), code: String::new(), wanted_code: String::new(), profile_name: String::new(), capture: None, last_capture: None, start: Default::default(), focus: None,
         }
     }
@@ -432,9 +449,10 @@ impl Menu {
         match self.page {
             Page::Game if !game && self.subs.is_empty() => Below::Companion,
             _ if !game => Below::Detail,
-            Page::Second => Below::Companion,
-            _ if self.shows_game() => Below::Game,
-            _ => Below::Detail,
+            Page::Second => Below::Sheet,
+            // La sauvegarde choisie se montre en grand, à la place du jeu.
+            Page::States if self.focus.as_ref().is_some_and(|f| f.slot.is_some()) => Below::Detail,
+            _ => Below::Game,
         }
     }
     /// Ces rubriques changent l'image : autant la voir.
@@ -459,7 +477,26 @@ impl Menu {
     /// Règle un jeu, son dossier ou sa console sans le lancer.
     pub fn aim(&mut self, scope: Scope) {
         self.go(Page::Image);
-        (self.scope, self.picked) = (scope, true);
+        (self.scope, self.picked) = (scope, Some(scope));
+    }
+    /// Cette page règle-t-elle quelque chose qui peut dépendre du jeu ?
+    fn scoped(&self, v: &View) -> bool {
+        let choice = Scope::ALL.into_iter().any(|s| s != Scope::Global && v.cfg.has_scope(s));
+        choice && match self.subs.last().map(|s| &s.0) {
+            Some(Sub::Cheats | Sub::Known(_) | Sub::Codes | Sub::Library | Sub::More | Sub::Profiles | Sub::Frontend | Sub::Text(_)) => false,
+            Some(Sub::Search | Sub::Changed) => true,
+            _ => !matches!(self.page, Page::Game | Page::States | Page::General),
+        }
+    }
+    /// Y sert déjà à autre chose sur ces listes.
+    fn alt_taken(&self) -> bool {
+        matches!(self.subs.last(), Some((Sub::Family(_) | Sub::Shaders(_) | Sub::Favorites | Sub::Found | Sub::Shader | Sub::Group(_), _)))
+    }
+    fn next_scope(&mut self, v: &View, step: i64) {
+        let all: Vec<_> = Scope::ALL.into_iter().filter(|s| v.cfg.has_scope(*s)).collect();
+        let at = all.iter().position(|s| *s == self.scope).unwrap_or(0) as i64;
+        self.scope = all[(at + step).rem_euclid(all.len() as i64) as usize];
+        self.picked = Some(self.scope);
     }
     pub fn typing(&self) -> bool {
         matches!(self.subs.last(), Some((Sub::Text(_), _)))
@@ -480,9 +517,8 @@ impl Menu {
         true
     }
 
-    fn pages(v: &View) -> impl Iterator<Item = (Page, &'static str, &'static str)> {
-        let (live, known) = (v.live, v.game.is_some());
-        PAGES.into_iter().filter(move |p| match p.0 { Page::States => live, Page::Core => known, _ => true })
+    fn pages() -> [(Page, &'static str, &'static str); 8] {
+        PAGES
     }
 
     /// Place de la grande image à droite, en points ; `None` sur un écran étroit.
@@ -502,16 +538,20 @@ impl Menu {
         if key.is_some() {
             self.follow = true;
         }
-        if !self.picked || !v.cfg.has_scope(self.scope) {
-            // Une bordure ou un shader de Game Boy n'a rien à faire sur une autre console.
-            let console = matches!(self.page, Page::Image | Page::Core) && v.game.is_some();
-            self.scope = if console { Scope::System } else { Scope::Global };
-        }
+        let scoped = self.scoped(v);
+        // Une bordure ou un shader de Game Boy n'a rien à faire sur une autre console.
+        let console = matches!(self.page, Page::Image | Page::Core) && v.game.is_some();
+        self.scope = match self.picked.filter(|s| v.cfg.has_scope(*s)) {
+            _ if !scoped => Scope::Global,
+            Some(s) => s,
+            None if console => Scope::System,
+            None => Scope::Global,
+        };
         let look = v.look;
         if !v.live && self.page == Page::Game && self.subs.is_empty() {
             if v.game.is_some() {
                 out.push(Action::Untarget);
-                self.picked = false;
+                self.picked = None;
             }
             match self.start.show(ui, v, key, images, &mut out) {
                 Some(super::start::Go::Settings) => self.go(Page::Image),
@@ -543,17 +583,14 @@ impl Menu {
         let area = full.shrink2(vec2(margin(full.size()), 22.0));
 
         // Rubriques, en tuiles comme en bas de l'accueil.
-        let pages: Vec<_> = Self::pages(v).collect();
-        if !pages.iter().any(|p| p.0 == self.page) {
-            self.go(Page::Game);
-        }
+        let pages = Self::pages();
         let at = pages.iter().position(|p| p.0 == self.page).unwrap_or(0);
         let gap = if area.width() < 640.0 { 5.0 } else { 8.0 };
         let tw = (area.width() + gap) / pages.len() as f32 - gap;
         for (i, (page, ico, name)) in pages.iter().enumerate() {
             let (ico, name) = if *page == Page::Game && !v.live { (icon::HOME, "Accueil") } else { (*ico, *name) };
             let b = Rect::from_min_size(pos2(area.left() + i as f32 * (tw + gap), 66.0), vec2(tw, 58.0));
-            if tile(ui, b, &look, Tile { icon: ico, text: name, on: i == at, enabled: true, hold: false }).clicked() {
+            if super::tile_as(ui, b, &look, Tile { icon: ico, text: name, on: i == at, enabled: true, hold: false }, true).clicked() {
                 self.go(*page);
                 self.capture = None;
             }
@@ -563,9 +600,9 @@ impl Menu {
         let name = match self.subs.last() {
             None => "Réglages".to_string(),
             Some((s, _)) => match s {
-                Sub::Choice(d) | Sub::Color(d) => d.label.into(),
+                Sub::Choice(d) | Sub::Color(d) => words::name(d).into(),
                 Sub::Section(s) => s.name.into(),
-                Sub::Core(g) => g.to_string(),
+                Sub::Core(g) => words::group(g).0.into(),
                 Sub::Shader => "Shader".into(),
                 Sub::ShaderMore => "Réglages avancés".into(),
                 Sub::Group(g) => g.to_string(),
@@ -598,11 +635,29 @@ impl Menu {
         }
         let x = area.left() + 36.0;
         let used = label(&p, pos2(x, line), Align2::LEFT_CENTER, &name, title(23.0), look.text, area.width() - 40.0);
+        // Pour qui l'on règle : toujours à la même place, jamais parmi les réglages.
+        let mut right = area.right();
+        if scoped {
+            let text = scope_name(self.scope, v);
+            let g = p.layout_no_wrap(text, bold(14.0), look.text);
+            let most = area.width() * 0.34;
+            let w = g.size().x.min(most) + 102.0;
+            let b = Rect::from_min_size(pos2(right - w, line - 20.0), vec2(w, 40.0));
+            let resp = ui.interact(b, egui::Id::unique("pour qui"), Sense::click());
+            p.rect(b, 20.0, if resp.hovered() { look.raised } else { look.card }, Stroke::new(1.5, look.accent), StrokeKind::Inside);
+            p.text(pos2(b.left() + 16.0, line), Align2::LEFT_CENTER, "Pour :", body(13.5), look.dim);
+            label(&p, pos2(b.left() + 62.0, line), Align2::LEFT_CENTER, &scope_name(self.scope, v), bold(14.0), look.accent, most);
+            p.text(pos2(b.right() - 14.0, line), Align2::RIGHT_CENTER, icon::RIGHT, icons(13.0), look.dim);
+            if resp.clicked() || key == Some(Key::Alt) && !self.alt_taken() {
+                self.next_scope(v, 1);
+            }
+            right = b.left() - 16.0;
+        }
         if let Some((g, sys, _)) = v.game {
-            let room = area.right() - (x + used + 24.0);
+            let room = right - (x + used + 24.0);
             if room > 60.0 {
-                label(&p, pos2(area.right(), line - 9.0), Align2::RIGHT_CENTER, sys, bold(12.5), look.accent, room);
-                label(&p, pos2(area.right(), line + 9.0), Align2::RIGHT_CENTER, g, body(13.5), look.dim, room);
+                label(&p, pos2(right, line - 9.0), Align2::RIGHT_CENTER, sys, bold(12.5), look.accent, room);
+                label(&p, pos2(right, line + 9.0), Align2::RIGHT_CENTER, g, body(13.5), look.dim, room);
             }
         }
 
@@ -679,7 +734,7 @@ impl Menu {
         let help = help.filter(|h| !h.is_empty()).unwrap_or_else(|| if def.is_some() || !inside.is_empty() { String::new() } else { tell(&named, self.page).into() });
         self.focus = Some(Focus {
             page: self.page, icon: pages[at].1, section: if self.subs.is_empty() { pages[at].2.into() } else { format!("{} › {name}", pages[at].2) },
-            title: named.clone(), help: help.clone(), value, def, inside, slot, scope: self.scope,
+            title: named.clone(), help: help.clone(), value, def, inside, slot, scope: self.scope, scoped,
         });
         if v.helped {
         } else if let Some(h) = hero {
@@ -712,6 +767,9 @@ impl Menu {
             hint(k, t);
         }
         hint("B", match (self.subs.is_empty(), v.live) { (false, _) => "Retour", (_, true) => "Reprendre", _ => "Accueil" });
+        if scoped && !self.alt_taken() {
+            hint("Y", "Pour qui");
+        }
         hint("L1 R1", "Rubrique");
         out
     }
@@ -722,7 +780,6 @@ impl Menu {
             Some(Sub::Color(d)) => return self.color(r, v, d, out),
             Some(Sub::Section(s)) => return self.section(r, v, s, out),
             Some(Sub::Core(g)) => {
-                self.scope_row(r, v);
                 let list: Vec<_> = v.core_defs.iter().filter(|d| d.group == g).collect();
                 self.settings(r, v, &list, out);
                 return self.restore(r, v, &list, out);
@@ -765,12 +822,9 @@ impl Menu {
             Page::Game => self.game(r, v, out),
             Page::States => self.states(r, v, images, out),
             Page::Image => {
-                self.scope_row(r, v);
                 if r.button(icon::WAND, "Style tout prêt", "", presets::style_now(v.now).map_or("À ma façon", |s| s.1), true).ok {
                     return self.open(Sub::Styles, 0);
                 }
-                self.front(r, v, out);
-                r.title("Habillage");
                 let shader = if v.now.bool("shader.enabled") { presets::name(v.now.text("shader.preset")) } else { "" };
                 if r.button(icon::BRUSH, "Shader", "", if shader.is_empty() { "Aucun" } else { shader }, true).ok {
                     return self.open(Sub::Shader, 0);
@@ -778,43 +832,40 @@ impl Menu {
                 let bezel = crate::options::OPTIONS.iter().find(|d| d.key == "bezel.mode").map_or("", |d| shown(d, v.now));
                 let h = r.button(plan::BEZEL.icon, plan::BEZEL.name, "", bezel, true);
                 if h.focused {
-                    r.inside = crate::options::OPTIONS.iter().filter(|d| plan::BEZEL.groups.contains(&d.group) && plan::useful(d.key, v.now)).collect();
+                    r.help = Some(plan::BEZEL.help.into());
+                    r.inside = within(&plan::BEZEL, |d| plan::useful(d.key, v.now));
                 }
                 if h.ok {
                     return self.open(Sub::Section(&plan::BEZEL), 0);
                 }
-                r.title("Réglages fins");
+                r.title("Taille et forme");
+                self.front(r, v, out);
+                r.title("Plus de réglages");
                 self.cards(r, v);
-                self.core_cards(r, v, &["Couleurs", "Couleurs des sprites", "Affichage", "Calques"]);
+                self.core_cards(r, v);
             }
             Page::Sound => {
-                self.scope_row(r, v);
                 self.front(r, v, out);
-                self.core_cards(r, v, &["Son", "Volumes"]);
+                self.core_cards(r, v);
             }
             Page::Controls => {
-                r.title("Boutons et touches");
-                self.cards(r, v);
-                self.core_cards(r, v, &["Commandes"]);
-                r.title("Réglages");
-                self.scope_row(r, v);
+                let all = plan::sections(Page::Controls).1;
+                let pad = |s: &&'static Section| s.name.contains("manette");
+                let (first, then): (Vec<_>, Vec<_>) = all.iter().partition(pad);
+                r.title("Manette");
+                self.card_list(r, v, &first);
+                self.core_cards(r, v);
+                r.title("Clavier");
+                self.card_list(r, v, &then);
+                r.title("Confort");
                 self.front(r, v, out);
             }
             Page::Core => {
-                self.scope_row(r, v);
-                let mut long = vec![];
-                for g in plan::core_groups(v.core_defs) {
-                    let list = v.core_defs.iter().filter(|d| d.group == g).collect::<Vec<_>>();
-                    if list.len() > 4 {
-                        long.push(g);
-                    } else {
-                        r.title(g);
-                        self.settings(r, v, &list, out);
-                    }
-                }
-                if !long.is_empty() {
-                    r.title("Tout le reste");
-                    long.iter().for_each(|g| self.core_card(r, v, g, g));
+                self.core_rows(r, v, out);
+                r.title("Vitesse");
+                self.front(r, v, out);
+                if v.game.is_none() {
+                    r.note("Les réglages propres à une console se trouvent ici quand un de ses jeux tourne, ou depuis les options d'un jeu, sur l'accueil.");
                 }
             }
             Page::General => {
@@ -845,8 +896,8 @@ impl Menu {
                 self.front(r, v, out);
             }
             _ => {
-                self.scope_row(r, v);
                 self.front(r, v, out);
+                self.core_rows(r, v, out);
                 if self.page == Page::Second && v.live {
                     r.title("Ce jeu");
                     if self.confirm(r, icon::TRASH, "Oublier la carte assemblée", true) {
@@ -864,8 +915,11 @@ impl Menu {
 
     /// Une ligne par sous-rubrique, avec le nombre de réglages changés.
     fn cards(&mut self, r: &mut Rows, v: &View) {
-        for s in plan::sections(self.page).1 {
-            let list: Vec<_> = crate::options::OPTIONS.iter().filter(|d| s.groups.contains(&d.group) && !plan::absent(d)).collect();
+        self.card_list(r, v, &plan::sections(self.page).1.iter().collect::<Vec<_>>());
+    }
+    fn card_list(&mut self, r: &mut Rows, v: &View, list: &[&'static Section]) {
+        for s in list {
+            let list = within(s, |d| !plan::absent(d));
             if list.is_empty() {
                 continue;
             }
@@ -874,38 +928,50 @@ impl Menu {
                 self.open(Sub::Section(s), 0);
             }
             if h.focused {
+                r.help = Some(s.help.into());
                 r.inside = list;
             }
         }
     }
 
-    /// Les mêmes, pour les réglages propres à la console en cours.
-    fn core_cards(&mut self, r: &mut Rows, v: &View, wanted: &[&'static str]) {
+    /// Les mêmes, pour les réglages propres à la console en cours : chacun dans une seule rubrique.
+    fn core_groups(&self, v: &View) -> Vec<&'static str> {
+        let here = PAGES.iter().find(|p| p.0 == self.page).map_or("", |p| p.2);
+        plan::core_groups(v.core_defs).into_iter().filter(|g| plan::home(g) == here).collect()
+    }
+    fn core_cards(&mut self, r: &mut Rows, v: &View) {
         let Some((_, sys, _)) = v.game else { return };
-        let list: Vec<_> = plan::core_groups(v.core_defs).into_iter().filter(|g| wanted.contains(g)).collect();
+        let list = self.core_groups(v);
         if list.is_empty() {
             return;
         }
         r.title(sys);
-        list.into_iter().for_each(|g| self.core_card(r, v, g, g));
-    }
-
-    fn core_card(&mut self, r: &mut Rows, v: &View, g: &'static str, name: &str) {
-        let list: Vec<_> = v.core_defs.iter().filter(|d| d.group == g).collect();
-        let h = r.button(plan::core_icon(g), name, "", &changed(&list, v.now), true);
-        if h.ok {
-            self.open(Sub::Core(g), 0);
+        for g in list {
+            let list: Vec<_> = v.core_defs.iter().filter(|d| d.group == g).collect();
+            let (name, help) = words::group(g);
+            let h = r.button(plan::core_icon(g), name, "", &changed(&list, v.now), true);
+            if h.ok {
+                self.open(Sub::Core(g), 0);
+            }
+            if h.focused {
+                r.help = Some(help.into());
+                r.inside = list;
+            }
         }
-        if h.focused {
-            r.inside = list;
+    }
+    /// Quand ils sont peu nombreux, directement sur la page.
+    fn core_rows(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        for g in self.core_groups(v) {
+            r.title(words::group(g).0);
+            let list = v.core_defs.iter().filter(|d| d.group == g).collect::<Vec<_>>();
+            self.settings(r, v, &list, out);
         }
     }
 
     fn section(&mut self, r: &mut Rows, v: &View, s: &'static Section, out: &mut Vec<Action>) {
         if s.groups.iter().any(|g| g.contains(", ")) {
-            r.note("Choisissez une commande puis appuyez sur la touche voulue. Échap efface. Pour une combinaison, tenez la première touche et appuyez sur la suivante.");
+            r.note(if cfg!(target_os = "android") { "Pour une combinaison, tenez le premier bouton et appuyez sur le suivant." } else { "Échap efface. Pour une combinaison, tenez la première touche et appuyez sur la suivante." });
         }
-        self.scope_row(r, v);
         self.groups(r, v, s.groups, out);
         let list: Vec<_> = crate::options::OPTIONS.iter().filter(|d| s.groups.contains(&d.group)).collect();
         self.restore(r, v, &list, out);
@@ -924,7 +990,6 @@ impl Menu {
     }
 
     fn found(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
-        self.scope_row(r, v);
         let all = crate::options::OPTIONS.iter().map(|d| (d, false)).chain(v.core_defs.iter().map(|d| (d, true)));
         let list: Vec<_> = all.map(|(d, core)| (d, plan::place(d, core)))
             .filter(|(d, place)| !plan::absent(d) && plan::matches(d, place, &self.wanted)).collect();
@@ -941,7 +1006,6 @@ impl Menu {
     }
 
     fn changed(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
-        self.scope_row(r, v);
         let list = self.changes(v);
         if list.is_empty() {
             return r.note("Rien n'a été changé à ce niveau.");
@@ -962,30 +1026,6 @@ impl Menu {
                 last = place;
             }
             self.setting(r, v, d, out);
-        }
-    }
-
-    fn scope_row(&mut self, r: &mut Rows, v: &View) {
-        // Sans jeu, il n'y a qu'un niveau : rien à choisir.
-        if !v.cfg.has_scope(Scope::System) && !v.cfg.has_scope(Scope::Game) {
-            return;
-        }
-        let h = r.row(ROW);
-        if let Some(b) = h.rect {
-            r.name(b, "", "S'applique à", "", b.width() * 0.6, false);
-            self.arrows(r, b, &scope_name(self.scope, v), v.game.is_some(), r.look.accent);
-        }
-        if h.focused {
-            r.inside = self.changes(v).into_iter().map(|c| c.0).filter(|d| v.cfg.is_set(self.scope, d.key)).collect();
-            r.help = Some("Le plus précis l'emporte : ce jeu, puis les jeux de son dossier, puis la console, puis tous les jeux.".into());
-            r.hints.push(("◀ ▶", "Changer"));
-        }
-        if h.step != 0 || h.ok {
-            let all: Vec<_> = Scope::ALL.into_iter().filter(|s| v.cfg.has_scope(*s)).collect();
-            let at = all.iter().position(|s| *s == self.scope).unwrap_or(0) as i64;
-            let step = if h.ok { 1 } else { h.step };
-            self.picked = true;
-            self.scope = all[(at + step).rem_euclid(all.len() as i64) as usize];
         }
     }
 
@@ -1027,11 +1067,12 @@ impl Menu {
         let mine = v.cfg.is_set(self.scope, d.key);
         if h.focused {
             r.def = Some(d);
-            let mut t = d.help.to_string();
-            if d.restart {
-                t += if t.is_empty() { "Au prochain lancement du jeu." } else { " Au prochain lancement du jeu." };
+            let mut t = words::help(d);
+            // Sans second écran, l'explication du choix en cours suit celle du réglage.
+            if !v.helped && matches!(d.kind, Kind::Choice(_)) {
+                t = format!("{t} {}", words::choice(d.key, s.text(d.key)));
             }
-            if v.cfg.effective().0.get(d.key) != s.0.get(d.key) {
+            if !v.helped && v.cfg.effective().0.get(d.key) != s.0.get(d.key) {
                 t = format!("En ce moment, un réglage plus précis l'emporte. {t}");
             }
             r.help = Some(t);
@@ -1054,17 +1095,17 @@ impl Menu {
         match d.kind {
             Kind::Bool(_) => {
                 let on = s.bool(d.key);
-                r.name(b, "", d.label, "", 70.0, false);
+                r.name(b, "", words::name(d), "", 70.0, false);
                 r.switch(b, on, id);
                 if h.ok || h.step != 0 {
                     set(Some(Value::Bool(if h.step != 0 { h.step > 0 } else { !on })));
                 }
             }
             Kind::Int { min, max, .. } => {
-                r.name(b, "", d.label, "", half, false);
+                r.name(b, "", words::name(d), "", half, false);
                 let x = s.int(d.key);
                 let step = match max - min { 0..=40 => 1, 41..=120 => 1, 121..=400 => 5, _ => 16 };
-                if let Some(f) = self.slider(r, b, id, x as f64, min as f64, max as f64, 1.0, &x.to_string()) {
+                if let Some(f) = self.slider(r, b, id, x as f64, min as f64, max as f64, 1.0, &words::number(d, x)) {
                     set(Some(Value::Int(f.round() as i64)));
                 } else if h.step != 0 {
                     set(Some(Value::Int((x + h.step * step * if step == 1 && max - min > 40 { self.boost } else { 1 }).clamp(min, max))));
@@ -1072,7 +1113,7 @@ impl Menu {
                 if h.focused { r.hints.push(("◀ ▶", "Régler")); }
             }
             Kind::Float { min, max, .. } => {
-                r.name(b, "", d.label, "", half, false);
+                r.name(b, "", words::name(d), "", half, false);
                 let x = s.float(d.key);
                 if let Some(f) = self.slider(r, b, id, x, min, max, 0.0, &format!("{x:.2}")) {
                     set(Some(Value::Float(f)));
@@ -1083,7 +1124,7 @@ impl Menu {
             }
             Kind::Choice(list) => {
                 let at = list.iter().position(|c| c.0 == s.text(d.key)).unwrap_or(0);
-                r.name(b, "", d.label, "", half + 30.0, false);
+                r.name(b, "", words::name(d), "", half + 30.0, false);
                 self.arrows(r, b, list[at].1, true, r.look.text);
                 if h.step != 0 {
                     let to = (at as i64 + h.step).rem_euclid(list.len() as i64) as usize;
@@ -1094,7 +1135,7 @@ impl Menu {
                 if h.focused { r.hints.extend([("◀ ▶", "Changer"), ("A", "Liste")]); }
             }
             Kind::Color(_) => {
-                r.name(b, "", d.label, "", 80.0, false);
+                r.name(b, "", words::name(d), "", 80.0, false);
                 let c = parse_color(s.text(d.key)).unwrap_or_default();
                 let q = Rect::from_center_size(pos2(b.right() - 36.0, b.center().y), vec2(44.0, 24.0));
                 r.ui.painter().rect(q, 7.0, Color32::from_rgb(c[0], c[1], c[2]), Stroke::new(1.5, r.look.dim), StrokeKind::Inside);
@@ -1105,7 +1146,7 @@ impl Menu {
             Kind::Path(ext) => {
                 let t = s.text(d.key);
                 let name = if ext == ["slangp"] { presets::name(t).to_string() } else { Path::new(t).file_name().unwrap_or_default().to_string_lossy().into_owned() };
-                r.name(b, "", d.label, "", half, false);
+                r.name(b, "", words::name(d), "", half, false);
                 let name = if name.is_empty() { "Choisir…".into() } else { name };
                 label(r.ui.painter(), pos2(b.right() - 14.0, b.center().y), Align2::RIGHT_CENTER, &name, body(14.0), r.look.dim, half);
                 if h.ok {
@@ -1114,7 +1155,7 @@ impl Menu {
             }
             Kind::Bind(_) => {
                 let waiting = self.capture == Some(d.key);
-                r.name(b, "", d.label, "", half, false);
+                r.name(b, "", words::name(d), "", half, false);
                 let t = s.text(d.key);
                 let text = if waiting { "Appuyez…".into() } else { readable(t) };
                 let ink = if waiting { r.look.accent } else if t.is_empty() { r.look.dim } else { r.look.text };
@@ -1133,7 +1174,7 @@ impl Menu {
     /// Curseur au doigt ou à la souris. Rend la nouvelle valeur s'il a bougé.
     #[allow(clippy::too_many_arguments)]
     fn slider(&self, r: &Rows, b: Rect, id: egui::Id, x: f64, min: f64, max: f64, step: f64, text: &str) -> Option<f64> {
-        let track = Rect::from_min_max(pos2(b.center().x + 2.0, b.center().y - 2.5), pos2(b.right() - 66.0, b.center().y + 2.5));
+        let track = Rect::from_min_max(pos2(b.center().x + 2.0, b.center().y - 2.5), pos2(b.right() - 100.0, b.center().y + 2.5));
         let resp = r.ui.interact(track.expand2(vec2(10.0, 18.0)), id, Sense::click_and_drag());
         let t = if max > min { ((x - min) / (max - min)).clamp(0.0, 1.0) as f32 } else { 0.0 };
         let p = r.ui.painter();
@@ -1142,7 +1183,7 @@ impl Menu {
         p.rect_filled(Rect::from_min_max(track.min, pos2(knob.x, track.bottom())), 2.5, r.look.accent);
         p.circle_filled(knob, if resp.is_pointer_button_down_on() { 10.0 } else { 7.5 }, Color32::WHITE);
         p.circle_stroke(knob, 7.5, Stroke::new(1.5, r.look.accent));
-        label(p, pos2(b.right() - 14.0, b.center().y), Align2::RIGHT_CENTER, text, bold(14.0), r.look.text, 46.0);
+        label(p, pos2(b.right() - 14.0, b.center().y), Align2::RIGHT_CENTER, text, bold(14.0), r.look.text, 78.0);
         let at = slid(r.ui, &resp)?;
         let f = ((at.x - track.left()) / track.width()).clamp(0.0, 1.0) as f64 * (max - min) + min;
         let f = if step > 0.0 { min + ((f - min) / step).round() * step } else { f };
@@ -1168,10 +1209,10 @@ impl Menu {
             out.push(Action::Resume);
         }
         let used = v.slots.get(v.slot as usize).and_then(|s| s.as_ref());
-        if r.button(icon::SAVE, "Sauvegarder l'état", "", &format!("Emplacement {}", v.slot), true).ok {
+        if r.button(icon::SAVE, "Sauvegarder ici", "", &format!("Emplacement {}", v.slot), true).ok {
             out.push(Action::Save(v.slot));
         }
-        if r.button(icon::LOAD, "Charger l'état", "", &used.map_or("Vide".into(), |s| ago(s.age())), used.is_some()).ok {
+        if r.button(icon::LOAD, "Reprendre la sauvegarde", "", &used.map_or("Vide".into(), |s| ago(s.age())), used.is_some()).ok {
             out.push(Action::Load(v.slot));
         }
         if v.undo.0 && r.button(icon::BACK, "Annuler le chargement", "", "", true).ok {
@@ -1305,6 +1346,10 @@ impl Menu {
                 out.push(Action::LoadBackup(i));
             }
         }
+        if !v.live {
+            self.front(r, v, out);
+            return r.note("Les dix emplacements d'un jeu apparaissent ici quand il tourne.");
+        }
         for (i, s) in v.slots.iter().enumerate() {
             let slot = i as u32;
             let h = r.row(76.0);
@@ -1313,7 +1358,7 @@ impl Menu {
                 r.hop |= h.step != 0;
                 *r.named.borrow_mut() = format!("Emplacement {i}");
                 r.hints.extend(if s.is_some() { &[("A", "Charger"), ("Y", "Sauvegarder"), ("X", "Effacer")][..] } else { &[("A", "Sauvegarder ici")] }.iter().copied());
-                r.help = Some("L'emplacement utilisé en dernier est celui des raccourcis.".into());
+                r.help = Some(if s.is_some() { "Choisissez-le pour revenir à ce moment de la partie. Y le remplace par la partie en cours." } else { "Choisissez-le pour garder la partie telle qu'elle est maintenant." }.into());
             }
             let mut save = h.ok && s.is_none() || h.alt;
             let mut load = h.ok && s.is_some();
@@ -1365,6 +1410,8 @@ impl Menu {
                 out.push(Action::Load(slot));
             }
         }
+        r.title("Automatique");
+        self.front(r, v, out);
     }
 
     fn library_page(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
@@ -1556,12 +1603,15 @@ impl Menu {
             if on && let Some(b) = h.rect {
                 r.ui.painter().text(pos2(b.right() - 24.0, b.center().y), Align2::CENTER_CENTER, icon::CHECK, icons(18.0), r.look.accent);
             }
+            if h.focused {
+                let t = words::choice(d.key, k);
+                r.help = Some(if t.is_empty() { words::help(d) } else { t.into() });
+            }
             if h.ok {
                 out.push(Action::Set(self.scope, d.key.into(), Some(Value::Text(k.to_string()))));
                 self.back();
             }
         }
-        r.help = Some(d.help.into());
     }
 
     fn color(&mut self, r: &mut Rows, v: &View, d: &'static SettingDef, out: &mut Vec<Action>) {
@@ -1623,7 +1673,10 @@ impl Menu {
         }
         if h.focused {
             r.hints.extend([("A", if on { "Retirer" } else { "Essayer" }), ("Y", if loved { "Oublier" } else { "Favori" })]);
-            r.help = Some(path.into());
+            r.help = Some(match (v.helped, under) {
+                (true, u) if u != path && !u.is_empty() => format!("{u}. Le jeu montre le résultat dès qu'on le choisit."),
+                _ => path.into(),
+            });
         }
         if h.alt {
             out.push(Action::Favorite(path.into()));
@@ -1636,7 +1689,6 @@ impl Menu {
     }
 
     fn styles(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
-        self.scope_row(r, v);
         let now = presets::style_now(v.now).map(|s| s.1);
         for (_, name, under, list) in presets::STYLES {
             let need = list.iter().find(|x| x.0 == "shader.preset").map(|x| x.1);
@@ -1653,7 +1705,6 @@ impl Menu {
     }
 
     fn shader(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
-        self.scope_row(r, v);
         if let Some(d) = v.cfg.def("shader.enabled") {
             self.setting(r, v, d, out);
         }
@@ -1687,7 +1738,6 @@ impl Menu {
     }
 
     fn shader_more(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
-        self.scope_row(r, v);
         let list: Vec<_> = crate::options::OPTIONS.iter().filter(|d| d.group == "Shader" && d.key != "shader.enabled").collect();
         self.settings(r, v, &list, out);
         if let Some(sh) = v.shader.filter(|s| !s.params.is_empty())
@@ -1706,7 +1756,6 @@ impl Menu {
     }
 
     fn family(&mut self, r: &mut Rows, v: &View, i: usize, out: &mut Vec<Action>) {
-        self.scope_row(r, v);
         let picks: Vec<_> = self.presets.picks(i).collect();
         for (path, name, under) in picks {
             self.preset(r, v, path, name, under, out);
@@ -1733,7 +1782,6 @@ impl Menu {
 
     fn params(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
         let Some(sh) = v.shader else { return r.note("Le shader se prépare…") };
-        self.scope_row(r, v);
         let s = v.cfg.view(self.scope);
         for p in &sh.params {
             // Certains shaders utilisent de faux paramètres comme titres.
@@ -1778,6 +1826,11 @@ impl Menu {
 fn shown(d: &'static SettingDef, s: &Settings) -> &'static str {
     let Kind::Choice(list) = d.kind else { return "" };
     list.iter().find(|c| c.0 == s.text(d.key)).map_or("", |c| c.1)
+}
+
+/// Réglages d'une sous-rubrique, dans l'ordre où elle les montre.
+fn within(s: &Section, keep: impl Fn(&SettingDef) -> bool) -> Vec<&'static SettingDef> {
+    s.groups.iter().flat_map(|g| crate::options::OPTIONS.iter().filter(move |d| d.group == *g)).filter(|d| keep(d)).collect()
 }
 
 /// « 3 modifiés », ou rien.

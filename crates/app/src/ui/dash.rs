@@ -1972,7 +1972,7 @@ impl Dash {
                         if !matches!(v.now.text("bezel.mode"), "auto" | "builtin") {
                             continue;
                         }
-                        head(ui, &look, d.label);
+                        head(ui, &look, super::words::name(d));
                     }
                     if let Some(i) = chips(ui, &look, key, &list.iter().map(|c| (c.1, v.now.text(key) == c.0)).collect::<Vec<_>>()) {
                         out.push(Action::Tune(d.key, Value::Text(list[i].0.into())));
@@ -2029,6 +2029,9 @@ impl Dash {
             if resp.clicked() {
                 self.pic = to;
             }
+        }
+        if let Some(s) = crate::game::systems().find(|s| s.info.id == v.system) {
+            note(ui, &look, &format!("Vaut pour tous les jeux {}. Pour un seul jeu, ou pour plus de choix : Menu, puis Image.", s.info.name));
         }
     }
 
