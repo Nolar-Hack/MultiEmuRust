@@ -13,6 +13,8 @@ pub struct Touch {
     fingers: HashMap<u64, (Option<Spot>, Pos2)>,
     /// Vrai si la dernière action venait de l'écran, et non d'une manette.
     pub last: bool,
+    /// Il y a de vrais boutons : en automatique, rien ne se dessine sur le jeu.
+    pub padded: bool,
 }
 
 struct Place { spot: Spot, at: Pos2, radius: f32, label: &'static str }
@@ -61,7 +63,7 @@ impl Touch {
         match s.text("touch.controls") {
             "on" => true,
             "off" => false,
-            _ => self.last,
+            _ => self.last && !self.padded,
         }
     }
 
@@ -153,6 +155,18 @@ impl Touch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Une console à vrais boutons ne montre les autres que si on les demande.
+    #[test]
+    fn real_buttons_hide_the_drawn_ones() {
+        let mut s = Settings(crate::options::OPTIONS.iter().map(|d| (d.key.to_string(), d.default())).collect());
+        let mut t = Touch { last: true, ..Default::default() };
+        assert!(t.visible(&s));
+        t.padded = true;
+        assert!(!t.visible(&s));
+        s.0.insert("touch.controls".into(), emu_core::Value::Text("on".into()));
+        assert!(t.visible(&s));
+    }
 
     #[test]
     fn thumbs_press_what_they_touch() {

@@ -4,12 +4,16 @@ import android.app.AlertDialog;
 import android.app.NativeActivity;
 import android.app.Presentation;
 import android.content.ClipData;
+import android.content.BroadcastReceiver;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.database.Cursor;
 import android.hardware.display.DisplayManager;
 import android.hardware.input.InputManager;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
@@ -24,6 +28,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import java.io.File;
 import java.io.FileInputStream;
@@ -75,7 +80,6 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         used = true;
         // Sans file d'entrée native, Android livre tout aux méthodes dispatch ci-dessous.
         getWindow().takeInputQueue(null);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getSystemService(InputManager.class).registerInputDeviceListener(this, null);
         getSystemService(DisplayManager.class).registerDisplayListener(displays, null);
         // Après une recréation par Android, l'ancienne demande ne doit pas relancer le jeu.
@@ -273,8 +277,29 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         @Override public void onDisplayChanged(int id) {}
     };
 
-    @Override protected void onStart() { super.onStart(); visible = true; updateBelow(); }
-    @Override protected void onStop() { visible = false; updateBelow(); super.onStop(); }
+    @Override protected void onStart() {
+        super.onStart();
+        visible = true;
+        updateBelow();
+        pads();
+        // Android répond aussitôt avec la charge actuelle, puis à chaque changement.
+        registerReceiver(battery, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+    }
+    @Override protected void onStop() {
+        visible = false;
+        unregisterReceiver(battery);
+        updateBelow();
+        super.onStop();
+    }
+
+    /** L'application cache la barre d'Android : elle montre la charge elle-même. */
+    private final BroadcastReceiver battery = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            if (level < 0 || scale <= 0 || !i.getBooleanExtra(BatteryManager.EXTRA_PRESENT, true)) return;
+            send("battery", Math.min(100, level * 100 / scale), i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0 ? 1 : 0);
+        }
+    };
 
     // --- Demandes de Rust ---
 
@@ -299,7 +324,11 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
                 case "tree": tree(); break;
                 case "scan": new Thread(() -> scan(arg.split(String.valueOf(SEP), 2))).start(); break;
                 case "open": openFor(arg); break;
-                case "text": write(arg); break;
+                case "lit":
+                    if (arg.equals("1")) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    break;
+                case "text": write(arg.split(String.valueOf(SEP), 3)); break;
                 case "second": wantBelow = arg.equals("1"); updateBelow(); break;
                 case "copy":
                     getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("MultiRust", arg));
@@ -472,13 +501,34 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         }).start();
     }
 
-    private void write(String text) {
+    /** Titre, exemple et texte déjà écrit. Le clavier s'ouvre tout seul, et sa touche « OK » valide. */
+    private void write(String[] a) {
         EditText e = new EditText(this);
-        e.setText(text);
+        e.setHint(a[1]);
+        e.setText(a[2]);
         e.setSingleLine();
-        new AlertDialog.Builder(this).setView(e)
-            .setPositiveButton(android.R.string.ok, (d, w) -> send("text", e.getText().toString().replace(SEP, ' ')))
-            .setNegativeButton(android.R.string.cancel, null).show();
+        e.setSelectAllOnFocus(true);
+        e.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        android.widget.FrameLayout box = new android.widget.FrameLayout(this);
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad / 2, pad, 0);
+        box.addView(e);
+        AlertDialog d = new AlertDialog.Builder(this).setTitle(a[0]).setView(box)
+            .setPositiveButton("Valider", (x, w) -> send("text", e.getText().toString().replace(SEP, ' ')))
+            .setNegativeButton("Annuler", null).create();
+        e.setOnEditorActionListener((v, action, key) -> {
+            // Un vrai clavier envoie l'appui puis le relâchement : un seul compte.
+            if (d.isShowing()) d.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            return true;
+        });
+        d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        // Les couleurs des menus de l'application, plutôt que le gris d'Android.
+        android.graphics.drawable.GradientDrawable back = new android.graphics.drawable.GradientDrawable();
+        back.setColor(0xFF1A1D27);
+        back.setCornerRadius(pad);
+        d.getWindow().setBackgroundDrawable(new android.graphics.drawable.InsetDrawable(back, pad));
+        d.show();
+        e.requestFocus();
     }
 
     // --- Manettes, clavier, écran tactile ---
@@ -533,7 +583,20 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         send(screen, e.getPointerId(i), phase, e.getX(i), e.getY(i));
     }
 
-    @Override public void onInputDeviceRemoved(int id) { send("unplugged", id & 0xFFFF); }
-    @Override public void onInputDeviceAdded(int id) {}
-    @Override public void onInputDeviceChanged(int id) {}
+    @Override public void onInputDeviceRemoved(int id) { send("unplugged", id & 0xFFFF); pads(); }
+    @Override public void onInputDeviceAdded(int id) { pads(); }
+    @Override public void onInputDeviceChanged(int id) { pads(); }
+
+    /** Dit s'il y a de vrais boutons, intégrés ou branchés : ceux dessinés à l'écran sont alors inutiles. */
+    private void pads() {
+        boolean found = false;
+        for (int id : InputDevice.getDeviceIds()) {
+            InputDevice d = InputDevice.getDevice(id);
+            if (d == null || d.isVirtual() || (d.getSources() & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD) continue;
+            // Certains téléphones déclarent leur lecteur d'empreintes comme une manette.
+            boolean[] keys = d.hasKeys(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B);
+            found |= keys[0] && keys[1];
+        }
+        send("pads", found ? 1 : 0);
+    }
 }

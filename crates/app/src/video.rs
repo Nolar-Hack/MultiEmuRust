@@ -3,7 +3,7 @@
 use crate::bezel::{self, Bezel, Rect, Source};
 use crate::config::SHADER_PARAM;
 use emu_core::{Frame, Settings, Value};
-use librashader::presets::{ShaderFeatures, ShaderPreset, get_parameter_meta};
+use librashader::presets::{ParameterMeta, ShaderFeatures, ShaderPreset, get_parameter_meta};
 use librashader::preprocess::ShaderParameter;
 use librashader::runtime::wgpu::{FilterChain, FrameOptions, WgpuOutputView};
 use librashader::runtime::{FilterChainParameters, Size, Viewport};
@@ -204,6 +204,35 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
     return vec4f(sum / total * u.tint.rgb + n / 255.0, u.tint.a);
 }";
 
+/// Reflet du jeu dans le bord du cadre : l'image retournée comme dans un miroir, de plus en plus floue.
+const MIRROR: &str = "
+struct U { rect: vec4f, tint: vec4f, sharp: vec4f }
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var tex: texture_2d<f32>;
+@group(0) @binding(2) var smp: sampler;
+struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> V {
+    let uv = vec2f(f32(i & 1u), f32(i >> 1u));
+    let p = u.rect.xy + uv * u.rect.zw;
+    return V(vec4f(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), uv);
+}
+@fragment fn fs(v: V) -> @location(0) vec4f {
+    // Zéro et un tombent sur les bords de l'image.
+    let p = (v.uv - u.sharp.xy) / (1.0 - 2.0 * u.sharp.xy);
+    let out = max(-p, p - 1.0) / u.sharp.xy;
+    let far = clamp(max(out.x, out.y), 0.0, 1.0);
+    if far <= 0.0 { return vec4f(0.0, 0.0, 0.0, 1.0); }
+    let q = clamp(1.0 - abs(1.0 - abs(p)), vec2f(0.0), vec2f(1.0));
+    let r = (0.007 + 0.026 * far) * vec2f(1.0, 1.4);
+    var sum = vec3f(0.0);
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            sum += textureSampleLevel(tex, smp, clamp(q + vec2f(f32(x), f32(y)) * r, vec2f(0.01), vec2f(0.99)), 0.0).rgb;
+        }
+    }
+    return vec4f(sum / 9.0 * u.tint.rgb * (1.0 - 0.45 * far), 1.0);
+}";
+
 /// Netteté demandée à un rectangle : échantillonnage et taille des pixels d'origine à l'écran.
 #[derive(Clone, Copy)]
 enum Sample { Nearest, Linear, Sharp([f32; 2]) }
@@ -212,7 +241,7 @@ struct Quad {
     layout: wgpu::BindGroupLayout,
     opaque: wgpu::RenderPipeline,
     blended: wgpu::RenderPipeline,
-    blur: wgpu::RenderPipeline,
+    mirror: wgpu::RenderPipeline,
     /// Vers la petite image intermédiaire, toujours en RGBA8.
     shrink: wgpu::RenderPipeline,
     nearest: wgpu::Sampler,
@@ -277,7 +306,7 @@ impl Quad {
         Self {
             opaque: pipe(&module, format, None),
             blended: pipe(&module, format, Some(wgpu::BlendState::ALPHA_BLENDING)),
-            blur: pipe(&blur, format, None),
+            mirror: pipe(&compile(MIRROR), format, None),
             shrink: pipe(&blur, wgpu::TextureFormat::Rgba8Unorm, None),
             layout,
             nearest: sampler(wgpu::FilterMode::Nearest),
@@ -329,6 +358,20 @@ fn stretch_last(preset: &mut ShaderPreset, path: &Path) {
     }
 }
 
+/// Réglages qui coûtent très cher à une puce de portable sans que l'œil voie la différence.
+/// La correction des gris de la famille « Game Boy » divisait à elle seule la cadence par deux.
+/// On peut la rallumer dans les paramètres du shader.
+const HEAVY: &[(&str, f32)] = &[("fullscreen_matching", 0.0)];
+
+fn spare(preset: &mut ShaderPreset) {
+    for (name, value) in HEAVY {
+        // Ce qu'un préréglage demande lui-même reste comme il l'a voulu.
+        if !preset.parameters.iter().any(|p| p.name.as_str() == *name) {
+            preset.parameters.push(ParameterMeta { name: (*name).into(), value: *value });
+        }
+    }
+}
+
 fn load_shader(path: &Path, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Shader, String> {
     // Le message utile est souvent tout au bout de la chaîne des causes.
     let err = |e: &dyn std::error::Error| {
@@ -343,6 +386,9 @@ fn load_shader(path: &Path, device: &wgpu::Device, queue: &wgpu::Queue) -> Resul
     let features = ShaderFeatures::ORIGINAL_ASPECT_UNIFORMS | ShaderFeatures::FRAMETIME_UNIFORMS;
     let mut preset = ShaderPreset::try_parse(path, features).map_err(|e| err(&e))?;
     stretch_last(&mut preset, path);
+    if cfg!(target_os = "android") {
+        spare(&mut preset);
+    }
     let mut params: Vec<_> = get_parameter_meta(&preset).map_err(|e| err(&e))?.collect();
     params.sort_by(|a, b| a.id.cmp(&b.id));
     let chain = FilterChain::load_from_preset(preset, device, queue, None).map_err(|e| err(&e))?;
@@ -401,7 +447,11 @@ pub struct Renderer {
     /// Le shader ou ses réglages ont changé : l'image est à refaire même en pause.
     stale: bool,
     small: Option<wgpu::Texture>,
-    bezel: Option<(wgpu::Texture, Rect)>,
+    /// Fond flou déjà étalé, et image réduite que reflète le cadre quand un shader change les couleurs.
+    glow: Option<wgpu::Texture>,
+    mirrored: Option<wgpu::Texture>,
+    /// Image, emplacement de l'écran, largeur du reflet, et vrai si on l'a dessinée nous-mêmes.
+    bezel: Option<(wgpu::Texture, Rect, f32, bool)>,
     bezel_key: Option<(Source, u32, u32, u32)>,
     frame_count: usize,
 }
@@ -411,7 +461,7 @@ impl Renderer {
         Self {
             format, quad: Quad::new(gpu, format), source: None, output: None, shader: None, shader_path: None,
             shader_since: None,
-            pending: None, applied: BTreeMap::new(), stale: true, small: None, bezel: None, bezel_key: None, frame_count: 0,
+            pending: None, applied: BTreeMap::new(), stale: true, small: None, glow: None, mirrored: None, bezel: None, bezel_key: None, frame_count: 0,
         }
     }
 
@@ -483,7 +533,8 @@ impl Renderer {
         }
         self.bezel_key = Some(key);
         self.bezel = None;
-        let Bezel { width, height, rgba, hole } = match src {
+        let ours = matches!(src, Source::Builtin(_));
+        let Bezel { width, height, rgba, hole, band } = match src {
             Source::None => return Ok(()),
             Source::Builtin(st) => bezel::builtin(&st, w, h, aspect),
             Source::File(p) => bezel::load(&p)?,
@@ -493,7 +544,7 @@ impl Renderer {
         }
         let t = gpu.texture(width, height, wgpu::TextureFormat::Rgba8Unorm);
         gpu.upload(&t, &rgba);
-        self.bezel = Some((t, hole));
+        self.bezel = Some((t, hole, band, ours));
         Ok(())
     }
 
@@ -524,7 +575,7 @@ impl Renderer {
         }
         let (area, bezel) = match &self.bezel {
             None => (full, None),
-            Some((t, hole)) => {
+            Some((t, hole, ..)) => {
                 let (tw, th) = (t.width() as f32, t.height() as f32);
                 // Ce qui dépasse est coupé.
                 let (kx, ky) = match s.text("bezel.fit") {
@@ -571,8 +622,7 @@ impl Renderer {
         &mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView,
         size: (u32, u32), place: Place, frame: Option<&Frame>, aspect: f32, s: &Settings, fresh: bool,
     ) -> Result<(), String> {
-        // Rectangle, et vrai s'il se mélange à ce qui est dessous.
-        let mut quads: Vec<(&wgpu::RenderPipeline, wgpu::BindGroup)> = vec![];
+        let mut quads: Vec<Layer> = vec![];
         let (tw, th) = (size.0 as f32, size.1 as f32);
         let Place { scene: (w, h), view } = place;
         let shrunk = (view.w - w).abs() > 0.5;
@@ -580,6 +630,7 @@ impl Renderer {
             let k = view.w / w;
             [(view.x + r.x * k) / tw, (view.y + r.y * k) / th, r.w * k / tw, r.h * k / th]
         };
+        let at = |r: Rect| { let [x, y, w, h] = norm(r); Rect { x: x * tw, y: y * th, w: w * tw, h: h * th } };
         let mut result = Ok(());
         if let Some(f) = frame.filter(|f| f.width > 0) {
             let (fw, fh) = (f.width as u32, f.height as u32);
@@ -595,15 +646,34 @@ impl Renderer {
             let (game, bezel) = self.layout(f, s, aspect, w, h);
             let visible = game.x > 0.5 || game.y > 0.5 || game.x + game.w < w - 0.5 || game.y + game.h < h - 0.5;
             if s.text("video.surround") == "blur" && (visible && bezel.is_none() || shrunk) {
+                // L'étalement coûte 81 lectures par point : il se fait en petit, une fois par image du jeu.
                 let small = self.small.get_or_insert_with(|| gpu.texture(48, 32, wgpu::TextureFormat::Rgba8Unorm));
                 let all = [0.0, 0.0, 1.0, 1.0];
-                if fresh || new || self.stale {
+                if fresh || new || self.stale || self.glow.is_none() {
                     let group = self.quad.bind(gpu, src, Sample::Sharp([0.022, 0.03]), all, [1.0; 4]);
                     let view = small.create_view(&Default::default());
-                    pass(enc, &view, wgpu::Color::BLACK, &[(&self.quad.shrink, group)]);
+                    pass(enc, &view, wgpu::Color::BLACK, &[(&self.quad.shrink, group, None)]);
+                    let glow = self.glow.get_or_insert_with(|| gpu.texture(240, 136, wgpu::TextureFormat::Rgba8Unorm));
+                    let group = self.quad.bind(gpu, small, Sample::Sharp([0.05, 0.07]), all, [1.0; 4]);
+                    pass(enc, &glow.create_view(&Default::default()), wgpu::Color::BLACK, &[(&self.quad.shrink, group, None)]);
                 }
                 let k = s.int("video.surround_light") as f32 / 100.0;
-                quads.push((&self.quad.blur, self.quad.bind(gpu, small, Sample::Sharp([0.05, 0.07]), all, [k, k, k, 1.0])));
+                if let Some(glow) = &self.glow {
+                    let part = (!shrunk).then(|| ring(at(Rect { x: 0.0, y: 0.0, w, h }), at(game), size));
+                    quads.push((&self.quad.opaque, self.quad.bind(gpu, glow, Sample::Linear, all, [k, k, k, 1.0]), part));
+                }
+            }
+            let tinted = self.shader.is_some().then(|| &*self.mirrored.get_or_insert_with(|| gpu.texture(48, 36, wgpu::TextureFormat::Rgba8Unorm)));
+            // Le reflet passe sous la bordure, dont le bord est à demi transparent.
+            if let (Some(_), Some((t, hole, band, _))) = (bezel, &self.bezel) && *band > 0.5 && t.width() as f32 == w {
+                let (bx, by) = (band + (game.x - hole.x).max(0.0), band + (game.y - hole.y).max(0.0));
+                let r = Rect { x: game.x - bx, y: game.y - by, w: game.w + 2.0 * bx, h: game.h + 2.0 * by };
+                let k = s.int("bezel.brightness") as f32 / 100.0 * 1.15;
+                quads.push((&self.quad.mirror, self.quad.bind(gpu, tinted.unwrap_or(src), Sample::Sharp([bx / r.w, by / r.h]), norm(r), [k, k, k, 1.0]), Some(ring(at(r), at(game), size))));
+                // Entre le jeu et le cadre, la vitre éteinte.
+                if bx > band + 1.0 || by > band + 1.0 {
+                    quads.push((&self.quad.opaque, self.quad.bind(gpu, src, Sample::Linear, norm(*hole), [0.0, 0.0, 0.0, 1.0]), Some(ring(at(*hole), at(game), size))));
+                }
             }
             if let Some(sh) = &mut self.shader {
                 let (gw, gh) = ((game.w as u32).max(1), (game.h as u32).max(1));
@@ -618,9 +688,14 @@ impl Renderer {
                     let vp = Viewport { x: 0.0, y: 0.0, mvp: None, size, output: WgpuOutputView::new_from_raw(&view, size, self.format) };
                     let opt = FrameOptions { aspect_ratio: aspect, frames_per_second: 60.0, ..Default::default() };
                     result = sh.chain.frame(src, &vp, enc, self.frame_count, Some(&opt)).map_err(|e| format!("shader : {e}"));
+                    // Le shader change souvent les couleurs : c'est son image que le cadre reflète.
+                    if let Some(small) = tinted.filter(|_| matches!(self.bezel, Some((_, _, band, _)) if band > 0.5)) {
+                        let group = self.quad.bind(gpu, out, Sample::Sharp([0.006, 0.008]), [0.0, 0.0, 1.0, 1.0], [1.0; 4]);
+                        pass(enc, &small.create_view(&Default::default()), wgpu::Color::BLACK, &[(&self.quad.shrink, group, None)]);
+                    }
                 }
                 let sample = if shrunk { Sample::Linear } else { Sample::Nearest };
-                quads.push((&self.quad.opaque, self.quad.bind(gpu, out, sample, norm(game), [1.0; 4])));
+                quads.push((&self.quad.opaque, self.quad.bind(gpu, out, sample, norm(game), [1.0; 4]), None));
             } else {
                 let r = norm(game);
                 let sample = match s.text("video.filter") {
@@ -628,13 +703,18 @@ impl Renderer {
                     "nearest" if !shrunk => Sample::Nearest,
                     _ => Sample::Sharp([r[2] * tw / fw as f32, r[3] * th / fh as f32]),
                 };
-                quads.push((&self.quad.opaque, self.quad.bind(gpu, src, sample, r, [1.0; 4])));
+                quads.push((&self.quad.opaque, self.quad.bind(gpu, src, sample, r, [1.0; 4]), None));
             }
             self.stale = false;
-            if let (Some(r), Some((t, _))) = (bezel, &self.bezel) {
+            if let (Some(r), Some((t, hole, _, ours))) = (bezel, &self.bezel) {
                 let b = s.int("bezel.brightness") as f32 / 100.0;
                 let tint = [b, b, b, s.int("bezel.opacity") as f32 / 100.0];
-                quads.push((&self.quad.blended, self.quad.bind(gpu, t, Sample::Linear, norm(r), tint)));
+                // Au milieu, notre bordure est vide : seuls ses coins arrondis touchent l'écran.
+                let part = ours.then(|| {
+                    let c = hole.h * 0.04;
+                    ring(at(r), at(Rect { x: r.x + hole.x + c, y: r.y + hole.y + c, w: hole.w - 2.0 * c, h: hole.h - 2.0 * c }), size)
+                });
+                quads.push((&self.quad.blended, self.quad.bind(gpu, t, Sample::Linear, norm(r), tint), part));
             }
         }
         let [r, g, b] = s.color("video.background").map(|v| v as f64 / 255.0);
@@ -653,7 +733,23 @@ impl Place {
     }
 }
 
-fn pass(enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, back: wgpu::Color, quads: &[(&wgpu::RenderPipeline, wgpu::BindGroup)]) {
+/// Un rectangle à dessiner, limité s'il le faut à quelques zones de la cible.
+type Layer<'a> = (&'a wgpu::RenderPipeline, wgpu::BindGroup, Option<Vec<[u32; 4]>>);
+
+/// Le tour de `inner` dans `outer`, en quatre bandes de pixels. Peindre sous le jeu
+/// ce qu'il recouvre coûterait autant que le jeu lui-même.
+fn ring(outer: Rect, inner: Rect, (w, h): (u32, u32)) -> Vec<[u32; 4]> {
+    let cut = |v: f32, max: u32| v.clamp(0.0, max as f32) as u32;
+    let (x0, y0) = (cut(outer.x.floor(), w), cut(outer.y.floor(), h));
+    let (x3, y3) = (cut((outer.x + outer.w).ceil(), w), cut((outer.y + outer.h).ceil(), h));
+    // Arrondi vers l'intérieur : un pixel partagé est peint, jamais oublié.
+    let (x1, y1) = (cut(inner.x.ceil(), w).clamp(x0, x3.max(x0)), cut(inner.y.ceil(), h).clamp(y0, y3.max(y0)));
+    let (x2, y2) = (cut((inner.x + inner.w).floor(), w).clamp(x1, x3.max(x1)), cut((inner.y + inner.h).floor(), h).clamp(y1, y3.max(y1)));
+    [(x0, y0, x3, y1), (x0, y2, x3, y3), (x0, y1, x1, y2), (x2, y1, x3, y2)].into_iter()
+        .filter(|(a, b, c, d)| c > a && d > b).map(|(a, b, c, d)| [a, b, c - a, d - b]).collect()
+}
+
+fn pass(enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, back: wgpu::Color, quads: &[Layer]) {
     let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("composition"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -664,10 +760,20 @@ fn pass(enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, back: wgpu::
         })],
         ..Default::default()
     });
-    for (pipe, group) in quads {
+    let (w, h) = (target.texture().width(), target.texture().height());
+    for (pipe, group, part) in quads {
         pass.set_pipeline(pipe);
         pass.set_bind_group(0, group, &[]);
-        pass.draw(0..4, 0..1);
+        match part {
+            None => {
+                pass.set_scissor_rect(0, 0, w, h);
+                pass.draw(0..4, 0..1);
+            }
+            Some(list) => for [x, y, w, h] in list {
+                pass.set_scissor_rect(*x, *y, *w, *h);
+                pass.draw(0..4, 0..1);
+            },
+        }
     }
 }
 
@@ -706,5 +812,29 @@ pub fn aspect(s: &Settings, f: &Frame) -> f32 {
         "4:3" => 4.0 / 3.0,
         "16:9" => 16.0 / 9.0,
         _ => square * f.pixel_aspect as f32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Les quatre bandes couvrent tout le tour, sans se chevaucher ni sortir de la cible.
+    #[test]
+    fn ring_covers_all_but_the_middle() {
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        for (outer, inner) in [(r(0.0, 0.0, 60.0, 40.0), r(10.5, 4.2, 30.0, 30.0)), (r(-5.0, -5.0, 90.0, 90.0), r(8.0, 0.0, 40.0, 40.0)), (r(4.0, 4.0, 20.0, 20.0), r(0.0, 0.0, 60.0, 40.0)), (r(3.0, 3.0, 30.0, 30.0), r(50.0, 30.0, 4.0, 4.0)), (r(70.0, 50.0, 9.0, 9.0), r(72.0, 52.0, 2.0, 2.0))] {
+            let bands = ring(outer, inner, (60, 40));
+            for y in 0..40u32 {
+                for x in 0..60u32 {
+                    let n = bands.iter().filter(|b| x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3]).count();
+                    let (a, b) = (x as f32, y as f32);
+                    let whole = |r: Rect| a >= r.x && a + 1.0 <= r.x + r.w && b >= r.y && b + 1.0 <= r.y + r.h;
+                    let touch = |r: Rect| a + 1.0 > r.x && a < r.x + r.w && b + 1.0 > r.y && b < r.y + r.h;
+                    assert_eq!(n, (touch(outer) && !whole(inner)) as usize, "{outer:?} {inner:?} {x} {y}");
+                }
+            }
+            assert!(bands.iter().all(|b| b[0] + b[2] <= 60 && b[1] + b[3] <= 40));
+        }
     }
 }

@@ -15,6 +15,7 @@ impl Scope {
     pub const ALL: [Scope; 4] = [Scope::Global, Scope::System, Scope::Folder, Scope::Game];
 }
 
+#[derive(Clone)]
 pub struct Dirs {
     pub root: PathBuf,
 }

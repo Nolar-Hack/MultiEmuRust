@@ -13,9 +13,10 @@ pub mod words;
 
 use crate::video::Gpu;
 use egui::{Align2, Color32, CornerRadius, Event, FontFamily, FontId, Pos2, Rect, Ui, Vec2, pos2, vec2};
-use std::collections::HashMap;
-use std::sync::Arc;
-use std::time::Instant;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc::{Receiver, Sender, channel}};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum TextFor { Game, Profile, Search, Setting, Cheat, Code }
@@ -302,6 +303,33 @@ pub fn fit(p: &egui::Painter, at: Pos2, align: Align2, text: &str, font: FontId,
     label(p, at, align, text, FontId { size, ..font }, color, width)
 }
 
+/// Une touche dans sa pastille, puis ce qu'elle fait. Rend l'endroit où poser la suivante.
+pub fn hint(p: &egui::Painter, at: Pos2, look: &Look, key: &str, text: &str) -> Pos2 {
+    // Les flèches n'existent que dans la police d'icônes.
+    let g = if key == "◀ ▶" { p.layout_no_wrap(format!("{} {}", icon::LEFT, icon::RIGHT), icons(10.0), look.panel) } else { p.layout_no_wrap(key.into(), bold(11.0), look.panel) };
+    let b = Rect::from_min_size(pos2(at.x, at.y - 9.0), vec2((g.size().x + 10.0).max(18.0), 18.0));
+    p.rect_filled(b, 9.0, look.dim);
+    p.galley(b.center() - g.size() / 2.0, g, look.panel);
+    let x = b.right() + 5.0;
+    pos2(x + label(p, pos2(x, at.y), Align2::LEFT_CENTER, text, body(12.0), look.dim, 200.0) + 12.0, at.y)
+}
+
+/// L'heure et la batterie, calées à droite de `at` : en plein écran, Android cache les siennes.
+/// Rend la largeur prise, ou zéro sur un appareil sans batterie.
+pub fn vitals(p: &egui::Painter, at: Pos2, look: &Look, battery: Option<(u8, bool)>) -> f32 {
+    let Some((level, plugged)) = battery else { return 0.0 };
+    let ink = if plugged { GOOD } else if level <= 15 { BAD } else { look.dim };
+    let b = Rect::from_center_size(at - vec2(16.0, 0.0), vec2(26.0, 13.0));
+    p.rect_stroke(b, 4.0, egui::Stroke::new(1.5, ink), egui::StrokeKind::Inside);
+    p.rect_filled(Rect::from_center_size(pos2(b.right() + 2.0, at.y), vec2(2.0, 5.0)), 1.0, ink);
+    let room = b.shrink(3.0);
+    p.rect_filled(Rect::from_min_size(room.min, vec2(room.width() * level.min(100) as f32 / 100.0, room.height())), 1.5, ink);
+    let mut x = b.left() - 6.0;
+    x -= label(p, pos2(x, at.y), Align2::RIGHT_CENTER, &format!("{level} %"), bold(13.0), look.dim, 60.0) + 14.0;
+    x -= label(p, pos2(x, at.y), Align2::RIGHT_CENTER, &crate::clock::now(), bold(15.0), look.text, 60.0);
+    at.x - x
+}
+
 /// Barre remplie de 0 à 1.
 pub fn bar(p: &egui::Painter, r: Rect, v: f32, back: Color32, fill: Color32) {
     let round = r.height() / 2.0;
@@ -375,6 +403,8 @@ pub struct Canvas {
     finger: Option<u64>,
     start: Instant,
     scale: f32,
+    /// Quand egui veut être redessiné ; d'ici là rien ne bouge.
+    due: Instant,
 }
 
 pub struct Drawn {
@@ -392,10 +422,17 @@ impl Canvas {
             s.spacing.item_spacing = vec2(8.0, 6.0);
             s.spacing.scroll = egui::style::ScrollStyle::floating();
         });
+        // Un appui long doit répondre sans faire attendre.
+        ctx.options_mut(|o| o.input_options.max_click_duration = 0.5);
         Self {
             ctx, renderer: egui_wgpu::Renderer::new(&gpu.device, format, Default::default()), events: vec![],
-            modifiers: Default::default(), pointer: Pos2::ZERO, finger: None, start: Instant::now(), scale: 1.0,
+            modifiers: Default::default(), pointer: Pos2::ZERO, finger: None, start: Instant::now(), scale: 1.0, due: Instant::now(),
         }
+    }
+
+    /// Rien ne bouge ici : ni doigt posé, ni animation, ni entrée à traiter.
+    pub fn resting(&self) -> bool {
+        self.finger.is_none() && self.events.is_empty() && Instant::now() < self.due
     }
 
     fn at(&self, x: f64, y: f64) -> Pos2 {
@@ -469,6 +506,8 @@ impl Canvas {
             ..Default::default()
         };
         let mut full = self.ctx.run_ui(input, ui);
+        let wait = full.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::ZERO, |v| v.repaint_delay);
+        self.due = Instant::now() + wait.min(Duration::from_secs(60));
         for (id, deltas) in &full.textures_delta.set {
             for d in deltas {
                 self.renderer.update_texture(&gpu.device, &gpu.queue, *id, d);
@@ -487,6 +526,8 @@ impl Canvas {
     pub fn paint(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, d: &Drawn, clear: Option<Color32>) -> Vec<wgpu::CommandBuffer> {
         let cmds = self.renderer.update_buffers(&gpu.device, &gpu.queue, enc, &d.jobs, &d.size);
         let load = match clear {
+            // Rien à poser sur le jeu : relire tout l'écran pour ne rien y changer coûte cher à une puce de portable.
+            None if d.jobs.is_empty() => return cmds,
             None => wgpu::LoadOp::Load,
             Some(c) => {
                 let f = |v: u8| v as f64 / 255.0;
@@ -512,46 +553,114 @@ impl Canvas {
 
 /// Images envoyées à la carte graphique, refaites quand leur version change.
 #[derive(Default)]
-pub struct Images(HashMap<String, (u64, egui::TextureHandle)>);
+pub struct Images {
+    ready: HashMap<String, Texture>,
+    /// Compte les images dessinées, pour savoir lesquelles ne servent plus.
+    turn: u64,
+    reader: Option<Reader>,
+}
+struct Texture { version: u64, used: u64, handle: egui::TextureHandle }
+
+/// Lit les jaquettes en fond : les ouvrir au moment de dessiner ferait des à-coups.
+struct Reader { ask: Sender<(String, PathBuf, bool)>, got: Receiver<(String, egui::ColorImage)>, waiting: HashSet<String> }
+
+/// Lectures demandées à la fois. Au-delà, une liste qui défile vite en laisserait trop derrière elle.
+const READS: usize = 12;
+
+impl Reader {
+    fn new() -> Self {
+        let ((ask, todo), (done, got)) = (channel::<(String, PathBuf, bool)>(), channel());
+        let todo = Arc::new(std::sync::Mutex::new(todo));
+        for _ in 0..2 {
+            let (todo, done) = (todo.clone(), done.clone());
+            std::thread::spawn(move || loop {
+                // Le verrou est rendu avant de lire le fichier.
+                let next = todo.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                let Ok((name, file, haze)) = next else { return };
+                if done.send((name, read(&file, haze))).is_err() { return }
+            });
+        }
+        Self { ask, got, waiting: HashSet::new() }
+    }
+}
+
+/// Une image illisible devient un point transparent : elle n'est pas redemandée sans fin.
+fn read(file: &Path, haze: bool) -> egui::ColorImage {
+    let Ok(i) = image::open(file).map(|i| i.to_rgba8()) else { return egui::ColorImage::from_rgba_unmultiplied([1, 1], &[0; 4]) };
+    let (w, h, px) = (i.width() as usize, i.height() as usize, i.into_raw());
+    let (w, h, px) = if haze { tiny((w, h), |k| [px[k * 4], px[k * 4 + 1], px[k * 4 + 2]], (12, 8)) } else { (w, h, px) };
+    egui::ColorImage::from_rgba_unmultiplied([w, h], &px)
+}
 
 impl Images {
+    fn find(&mut self, name: &str, version: u64) -> Option<egui::TextureHandle> {
+        let t = self.ready.get_mut(name).filter(|t| t.version == version)?;
+        t.used = self.turn;
+        Some(t.handle.clone())
+    }
+    fn put(&mut self, ctx: &egui::Context, name: &str, version: u64, img: egui::ColorImage, opt: egui::TextureOptions) -> egui::TextureHandle {
+        let handle = ctx.load_texture(name, img, opt);
+        self.ready.insert(name.into(), Texture { version, used: self.turn, handle: handle.clone() });
+        handle
+    }
     pub fn get(&mut self, ctx: &egui::Context, name: &str, version: u64, sharp: bool, make: impl FnOnce() -> (usize, usize, Vec<u8>)) -> egui::TextureHandle {
-        if let Some((v, t)) = self.0.get(name) && *v == version {
-            return t.clone();
+        if let Some(t) = self.find(name, version) {
+            return t;
         }
         let (w, h, rgba) = make();
         let img = egui::ColorImage::from_rgba_unmultiplied([w.max(1), h.max(1)], if w * h == 0 { &[0; 4] } else { &rgba });
-        let opt = if sharp { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR };
-        let t = ctx.load_texture(name, img, opt);
-        self.0.insert(name.into(), (version, t.clone()));
-        t
+        self.put(ctx, name, version, img, if sharp { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR })
     }
     pub fn has(&self, name: &str, version: u64) -> bool {
-        self.0.get(name).is_some_and(|t| t.0 == version)
+        self.ready.get(name).is_some_and(|t| t.version == version)
     }
     pub fn picture(&mut self, ctx: &egui::Context, name: &str, p: &Arc<companion::Picture>) -> egui::TextureHandle {
         self.get(ctx, name, Arc::as_ptr(p) as u64, true, || (p.width, p.height, p.rgba.clone()))
     }
-    /// Une jaquette.
-    pub fn art(&mut self, ctx: &egui::Context, name: &str, file: &std::path::Path) -> egui::TextureHandle {
-        self.get(ctx, name, 0, false, || image::open(file).map_or((0, 0, vec![]), |i| { let i = i.to_rgba8(); (i.width() as usize, i.height() as usize, i.into_raw()) }))
+
+    /// À appeler avant de dessiner : prend ce qui a été lu en fond.
+    pub fn collect(&mut self, ctx: &egui::Context) {
+        self.turn += 1;
+        let Some(r) = &mut self.reader else { return };
+        let got: Vec<_> = r.got.try_iter().collect();
+        got.iter().for_each(|g| { r.waiting.remove(&g.0); });
+        for (name, img) in got {
+            let _ = self.put(ctx, &name, 0, img, egui::TextureOptions::LINEAR);
+        }
+    }
+    /// Des images sont encore en train d'être lues.
+    pub fn waiting(&self) -> bool {
+        self.reader.as_ref().is_some_and(|r| !r.waiting.is_empty())
+    }
+    fn later(&mut self, name: String, file: &Path, haze: bool) -> Option<egui::TextureHandle> {
+        if let Some(t) = self.find(&name, 0) {
+            return Some(t);
+        }
+        let r = self.reader.get_or_insert_with(Reader::new);
+        if r.waiting.len() < READS && !r.waiting.contains(&name) && r.ask.send((name.clone(), file.into(), haze)).is_ok() {
+            r.waiting.insert(name);
+        }
+        None
+    }
+    /// Une jaquette, désignée par « console/jeu ». Rien tant qu'elle n'est pas lue.
+    pub fn art(&mut self, id: &str, file: &Path) -> Option<egui::TextureHandle> {
+        self.later(format!("jaquette {id}"), file, false)
     }
     /// La même réduite à quelques taches, pour le fond.
-    pub fn haze(&mut self, ctx: &egui::Context, name: &str, file: &std::path::Path) -> egui::TextureHandle {
-        self.get(ctx, &format!("flou {name}"), 0, false, || image::open(file).map_or((0, 0, vec![]), |i| {
-            let i = i.to_rgba8();
-            let px = i.as_raw();
-            tiny((i.width() as usize, i.height() as usize), |k| [px[k * 4], px[k * 4 + 1], px[k * 4 + 2]], (12, 8))
-        }))
+    pub fn haze(&mut self, id: &str, file: &Path) -> Option<egui::TextureHandle> {
+        self.later(format!("flou {id}"), file, true)
     }
-    /// Au-delà de `max` images de cette sorte, ne garde que celles de `keep`.
-    pub fn trim(&mut self, kind: &str, keep: &[String], max: usize) {
-        if self.0.keys().filter(|k| k.starts_with(kind)).count() > max {
-            self.0.retain(|k, _| !k.starts_with(kind) || keep.contains(k));
+    /// Garde au plus `max` images de cette sorte : les dernières qui ont servi, et toujours celles à l'écran.
+    pub fn trim(&mut self, kind: &str, max: usize) {
+        let mut all: Vec<u64> = self.ready.iter().filter(|k| k.0.starts_with(kind)).map(|k| k.1.used).collect();
+        if all.len() > max {
+            all.sort_unstable_by(|a, b| b.cmp(a));
+            let oldest = all[max].min(self.turn.saturating_sub(2));
+            self.ready.retain(|k, t| !k.starts_with(kind) || t.used > oldest);
         }
     }
     pub fn clear(&mut self) {
-        self.0.clear();
+        self.ready.clear();
     }
 }
 
@@ -643,13 +752,13 @@ pub fn blurred(images: &mut Images, ctx: &egui::Context, img: &Arc<companion::Pi
     images.get(ctx, "fond", Arc::as_ptr(img) as u64, false, || tiny((img.width, img.height), |i| [img.rgba[i * 4], img.rgba[i * 4 + 1], img.rgba[i * 4 + 2]], (12, 8)))
 }
 
-/// Il y a combien de temps, en mots.
 /// Une durée en clair : « 3 h 05 », « 12 min ».
 pub fn span(seconds: u64) -> String {
     let m = seconds / 60;
     if m < 60 { format!("{m} min") } else { format!("{} h {:02}", m / 60, m % 60) }
 }
 
+/// Il y a combien de temps, en mots.
 pub fn ago(seconds: u64) -> String {
     match seconds {
         0..60 => "à l'instant".into(),

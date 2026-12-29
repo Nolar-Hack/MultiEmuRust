@@ -79,6 +79,24 @@ struct Role {
 #[derive(Clone, Copy, PartialEq)]
 enum DashAt { Whole, Side }
 
+/// Le jeu désigné sur l'accueil. Ses fichiers sont lus en fond, une fois le choix
+/// posé : sur une carte mémoire, les ouvrir à chaque pas ferait des à-coups.
+struct Picked {
+    source: String,
+    recent: Option<crate::recents::Recent>,
+    past: Vec<crate::moments::Moment>,
+    since: Instant,
+    job: Option<std::sync::mpsc::Receiver<(Option<crate::recents::Recent>, Vec<crate::moments::Moment>)>>,
+    known: bool,
+}
+
+/// Temps passé sur un jeu avant de lire ses fichiers.
+const SETTLED: Duration = Duration::from_millis(90);
+/// Après un geste, l'interface se dessine en continu pendant ce temps.
+const AWAKE: Duration = Duration::from_millis(350);
+/// Au repos, elle se redessine quand même de temps en temps : l'heure tourne, une recherche avance.
+const RESTING: Duration = Duration::from_millis(500);
+
 /// Direction tenue dans le menu : elle se répète.
 struct Repeat { name: String, next: Instant, count: u32 }
 
@@ -131,9 +149,17 @@ pub struct App {
     covers: crate::covers::Covers,
     /// Jeu qu'on règle sans le lancer : son titre et sa console.
     target: Option<(String, &'static emu_core::System)>,
-    /// Jeu montré en bas : source, et ce qu'on en sait.
-    picked: Option<(String, crate::recents::Recent)>,
-    past: Option<(std::path::PathBuf, crate::moments::Moments)>,
+    /// Jeu montré en bas.
+    picked: Option<Picked>,
+    /// Jusqu'à quand dessiner en continu, et dernier dessin.
+    awake: Instant,
+    drawn: Instant,
+    /// Charge de l'appareil, et s'il est branché.
+    battery: Option<(u8, bool)>,
+    by_touch: bool,
+    /// L'écran d'Android a l'ordre de rester allumé.
+    #[cfg(target_os = "android")]
+    lit: bool,
     /// Images de chaque écran.
     images: [Images; 2],
     /// Le bouton Rembobiner du compagnon est tenu.
@@ -195,14 +221,36 @@ impl App {
         let library = crate::library::Library::load(&dirs.root);
         let recents = std::fs::read_to_string(dirs.sub("derniers-jeux.txt")).unwrap_or_default().lines().map(std::path::PathBuf::from).filter(|p| library.source(p).is_some()).collect();
         Self {
-            lasts: vec![], library, covers: crate::covers::Covers::load(&dirs.root), target: None, picked: None,
-            recents, shown: None, past: None, settings: cfg.effective(), args, dirs, cfg, game: None, screen: None, blocked: HashSet::new(), inputs: Inputs::new(),
+            lasts: vec![], library, covers: crate::covers::Covers::load(&dirs.root), target: None, picked: None, awake: now + AWAKE, drawn: now, battery: None, by_touch: false,
+            #[cfg(target_os = "android")]
+            lit: false,
+            recents, shown: None, settings: cfg.effective(), args, dirs, cfg, game: None, screen: None, blocked: HashSet::new(), inputs: Inputs::new(),
             touch: Touch::default(), pressed: (0, 0, now), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu: Menu::new(),
             menu_open: true, slide: 0.0, whole: (16, 9), repeat: None, dash: Dash::default(), favorites, images: Default::default(),
             rewinding: false, last_map: now, backup_at: 0, fingers: HashSet::new(), paused: false, focused: true, message: None, clock: now,
             owed: 0.0, last_flush: now, unsaved: None, screenshot: false, fast: false, step_one: false, pointer: None,
             clicked: false, aiming: None, shot: None, fps: (0, now, 0.0), launch: Launch::default(), failed: None, quit: false, fatal: None,
         }
+    }
+
+    /// Quelque chose vient de changer : on redessine.
+    fn stir(&mut self) {
+        self.awake = Instant::now() + AWAKE;
+    }
+
+    /// Dans les menus, rien ne bouge la plupart du temps. Redessiner la même image
+    /// soixante fois par seconde viderait la batterie pour rien.
+    fn still(&self) -> bool {
+        let Some(sc) = &self.screen else { return false };
+        let at_rest = |p: &Pane, r: &Renderer| p.failing.is_none() && p.canvas.resting() && !r.loading();
+        (self.game.is_none() || self.menu_open)
+            && Instant::now() > self.awake && self.drawn.elapsed() < RESTING
+            && self.slide == if self.menu_open { 1.0 } else { 0.0 }
+            && self.repeat.is_none() && !self.screenshot
+            && self.message.as_ref().is_none_or(|m| m.1.elapsed() > SHOWN)
+            && self.picked.as_ref().is_none_or(|p| p.known)
+            && !self.images.iter().any(Images::waiting)
+            && at_rest(&sc.main, &sc.renderer) && sc.second.as_ref().is_none_or(|s| at_rest(&s.pane, &s.renderer))
     }
 
     /// Une erreur : toujours montrée.
@@ -314,6 +362,7 @@ impl App {
     fn follow_library(&mut self) {
         if let Some(r) = self.library.poll() {
             self.told(r);
+            self.stir();
         }
         match self.covers.poll() {
             Some(Ok(t)) => self.tell(t),
@@ -468,6 +517,16 @@ impl App {
     fn receive(&mut self) {
         use crate::android::{self, Message};
         for m in android::take() {
+            // Un stick au repos tremble un peu : cela ne réveille pas l'écran.
+            let idle = matches!(&m, Message::Axes { v, .. } if v.iter().all(|a| a.abs() < 0.3)) || matches!(m, Message::Battery(..) | Message::Pads(_));
+            if !idle {
+                self.stir();
+                match m {
+                    Message::Touch { .. } => self.by_touch = true,
+                    Message::Button { .. } | Message::Axes { .. } | Message::Key { .. } => self.by_touch = false,
+                    _ => {}
+                }
+            }
             match m {
                 Message::Launch(l) if l.rom.is_some() => self.open_game(l),
                 Message::Launch(l) => {
@@ -493,6 +552,8 @@ impl App {
                     self.touch.last &= v.iter().all(|a| a.abs() < 0.5);
                     self.inputs.axes(pad, v);
                 }
+                Message::Battery(level, plugged) => self.battery = Some((level, plugged)),
+                Message::Pads(some) => self.touch.padded = some,
                 Message::Unplugged(pad) => self.inputs.unplug(pad),
                 Message::Key { code, down } => {
                     if let Some(k) = android::key_code(code) {
@@ -877,7 +938,10 @@ impl App {
             Action::AskText(what, now) => {
                 self.writing = what;
                 #[cfg(target_os = "android")]
-                crate::android::ask("text", &now);
+                {
+                    let (title, example) = menu::asked(what);
+                    crate::android::ask("text", &format!("{title}\u{1f}{example}\u{1f}{now}"));
+                }
                 #[cfg(not(target_os = "android"))]
                 {
                     let _ = now;
@@ -890,6 +954,7 @@ impl App {
 
     fn hotkeys(&mut self) {
         for p in self.inputs.take_pressed() {
+            self.stir();
             if let Some(key) = self.menu.capture {
                 let pad = key.starts_with("pad.") || key.ends_with("_pad");
                 if p == "key:Escape" {
@@ -1175,6 +1240,19 @@ impl App {
             self.inputs.seen();
         }
         self.rewinding = false;
+        // Une longue scène sans rien toucher ne doit pas s'éteindre ; un menu oublié, si.
+        #[cfg(target_os = "android")]
+        if self.lit != (self.game.is_some() && !self.menu_open) {
+            self.lit = !self.lit;
+            crate::android::ask("lit", if self.lit { "1" } else { "0" });
+        }
+        if self.still() {
+            // Assez court pour qu'un bouton réponde aussi vite qu'avant.
+            std::thread::sleep(Duration::from_millis(6));
+            if self.quit { events.exit() }
+            return;
+        }
+        self.drawn = Instant::now();
         let actions = match self.draw(fresh) {
             Ok(a) => a,
             Err(e) => {
@@ -1182,6 +1260,7 @@ impl App {
                 vec![]
             }
         };
+        if !actions.is_empty() { self.stir() }
         actions.into_iter().for_each(|a| self.act(a));
         if std::mem::take(&mut self.screenshot) && let Some(g) = &self.game {
             match g.screenshot() {
@@ -1247,6 +1326,7 @@ impl App {
             let Some(sc) = &mut self.screen else { return };
             if sc.second.as_ref().map(|s| s.version) != now.as_ref().map(|n| n.version) {
                 self.images[1].clear();
+                self.awake = Instant::now() + AWAKE;
                 sc.second = None;
                 crate::android::second_released();
                 if let Some(n) = now {
@@ -1263,6 +1343,7 @@ impl App {
                 }
             } else if let (Some(s), Some(n)) = (&mut sc.second, now) && (s.pane.config.width, s.pane.config.height) != n.size {
                 s.pane.resize(&sc.gpu, n.size);
+                self.awake = Instant::now() + AWAKE;
             }
         }
         #[cfg(not(target_os = "android"))]
@@ -1314,7 +1395,8 @@ impl App {
         let mut actions = self.draw_pane(gpu, renderer, pane, main, fresh, &mut errors);
         if let (Some(s), Some(role)) = (second, other) {
             let now = Instant::now();
-            if role.game || now >= s.next {
+            // Ce qui bouge (carte, jauge, doigt) suit la cadence du jeu ; le reste se contente de la moitié.
+            if role.game || now >= s.next || !s.pane.canvas.resting() {
                 s.next = now + Duration::from_millis(30);
                 actions.extend(self.draw_pane(gpu, &mut s.renderer, &mut s.pane, role, fresh, &mut errors));
             }
@@ -1327,7 +1409,10 @@ impl App {
 
     fn draw_pane(&mut self, gpu: &Gpu, renderer: &mut Renderer, pane: &mut Pane, role: Role, fresh: bool, errors: &mut Vec<String>) -> Vec<Action> {
         let size = (pane.config.width, pane.config.height);
-        let Some(output) = pane.acquire(gpu) else { return vec![] };
+        let Some(output) = pane.acquire(gpu) else {
+            self.stir();
+            return vec![];
+        };
         let view = output.texture.create_view(&Default::default());
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         let (actions, drawn, mut cmds) = self.compose(gpu, renderer, &mut pane.canvas, &mut enc, &view, size, role, fresh, errors);
@@ -1414,26 +1499,42 @@ impl App {
         let muted = s.bool("audio.mute");
         // Le jeu mis en avant en haut, décrit en bas.
         let seen = self.shown.as_deref().unwrap_or(&[]);
+        images.collect(&canvas.ctx);
         let choice = menu.home().choice(&self.library, seen).filter(|_| game.is_none());
+        let recent = |c: &ui::start::Choice| c.rank.and_then(|i| seen.get(i));
         match &choice {
-            Some(c) if c.rank.is_none() => {
-                if self.picked.as_ref().is_none_or(|p| p.0 != c.source) {
-                    self.picked = Some((c.source.into(), crate::recents::known(c.source, c.name, c.system, Path::new(c.dir), &self.dirs, s)));
+            Some(c) => {
+                if self.picked.as_ref().is_none_or(|p| p.source != c.source) {
+                    let recent = c.rank.is_none().then(|| crate::recents::bare(c.source, c.name, c.system));
+                    self.picked = Some(Picked { source: c.source.into(), recent, past: vec![], since: Instant::now(), job: None, known: false });
+                }
+                let p = self.picked.as_mut().expect("posé juste au-dessus");
+                if !p.known && p.job.is_none() && p.since.elapsed() > SETTLED {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let (dirs, set, name, system, dir) = (self.dirs.clone(), s.clone(), c.name.to_string(), c.system, PathBuf::from(c.dir));
+                    let (source, moments) = (p.source.clone(), recent(c).map(|r| r.dir.clone()));
+                    std::thread::spawn(move || {
+                        let recent = moments.is_none().then(|| crate::recents::known(&source, &name, system, &dir, &dirs, &set));
+                        let place = moments.or(recent.as_ref().map(|r| r.dir.clone())).unwrap_or_default();
+                        let _ = tx.send((recent, crate::moments::Moments::load(place).list));
+                    });
+                    p.job = Some(rx);
+                }
+                match p.job.as_ref().map(|j| j.try_recv()) {
+                    Some(Ok((r, past))) => (p.recent, p.past, p.job, p.known) = (r, past, None, true),
+                    // La lecture a échoué net : on garde ce qu'on a plutôt que d'attendre sans fin.
+                    Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => (p.job, p.known) = (None, true),
+                    _ => {}
                 }
             }
-            Some(_) => self.picked = None,
-            None => {}
+            None => self.picked = None,
         }
-        let next = choice.as_ref().and_then(|c| match c.rank { Some(i) => seen.get(i), None => self.picked.as_ref().map(|p| &p.1) });
-        match next {
-            Some(r) => if self.past.as_ref().is_none_or(|p| p.0 != r.dir) {
-                self.past = Some((r.dir.clone(), crate::moments::Moments::load(r.dir.clone())));
-            },
-            None => self.past = None,
-        }
+        let picked = self.picked.as_ref();
+        let next = choice.as_ref().and_then(|c| recent(c).or(picked.and_then(|p| p.recent.as_ref())));
+        let known = choice.as_ref().is_none_or(|c| c.rank.is_some()) || picked.is_some_and(|p| p.known);
         let letters = if role.dash.is_some() && game.is_none() { menu.home().letters(&self.library) } else { (vec![], '#') };
         let (art, shelf) = (choice.as_ref().and_then(|c| self.covers.file(c.system, c.name)), choice.as_ref().map_or("", |c| c.shelf));
-        let past = self.past.as_ref().map_or(&[][..], |p| &p.1.list);
+        let past = picked.map_or(&[][..], |p| &p.past);
         let drawn = canvas.run(gpu, size, scale, |ui| {
             let all = ui.ctx().content_rect();
             if let Some(g) = game.filter(|_| role.main && role.game && !self.menu_open && self.touch.visible(s)) {
@@ -1450,7 +1551,7 @@ impl App {
                 actions.extend(dash.show(ui, area, &dash::View {
                     look, now: s, core: game.map(|g| g.core.as_ref()), buttons: game.map_or(&[], |g| g.system.info.buttons), keys: game.map_or(&[], |g| &g.keys.list), system: game.map_or("", |g| g.system.info.id), guide: game.map(|g| g.guide.as_ref()), pins: game.map_or(&[], |g| &g.pins.list), game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), backups: game.map(|g| &g.backups), behind: game.map_or(0.0, |g| g.behind(s)), fast: self.fast, paused: self.paused, muted,
-                    next, first: choice.as_ref().is_some_and(|c| c.rank == Some(0)), console: menu.home().console(&self.library, &self.lasts).filter(|_| game.is_none()), cover: art.clone(), shelf, letters: letters.clone(), moments: game.map_or(past, |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
+                    next, known, first: choice.as_ref().is_some_and(|c| c.rank == Some(0)), console: menu.home().console(&self.library, &self.lasts).filter(|_| game.is_none()), cover: art.clone(), shelf, letters: letters.clone(), moments: game.map_or(past, |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
                     played: game.map_or(0, |g| g.played as u64), cheats: game.map(|g| &g.cheats), journal: game.map(|g| &g.journal), resumed: game.is_some_and(|g| g.resumed), undo: game.is_some_and(|g| g.can_undo().0), favorites: &self.favorites, presets: &menu.presets,
                 }, &mut images));
                 let dark = 1.0 - s.int("second.light") as f32 / 100.0;
@@ -1464,7 +1565,7 @@ impl App {
                 library: &self.library, covers: &self.covers, lasts: &self.lasts, live: game.is_some(),
                 slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
                 shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: self.shown.as_deref().unwrap_or(&[]), undo: game.map_or((false, None), |g| g.can_undo()), backups: game.map(|g| &g.backups), launch: &self.launch, fast: self.fast,
-                frame: game.map(|g| (&g.frame, g.tick)), hole, helped: role.helped, sheet: role.detail && role.dash.is_some(),
+                frame: game.map(|g| (&g.frame, g.tick)), hole, battery: self.battery, by_touch: self.by_touch, helped: role.helped, sheet: role.detail && role.dash.is_some(),
             };
             if role.detail {
                 actions.extend(ui::detail::show(ui, &mut menu, &view, &mut images));
@@ -1564,6 +1665,8 @@ fn menu_key(p: &str) -> Option<Key> {
         "pad:RightTrigger" | "key:PageDown" => Key::Next,
         "pad:West" | "key:Delete" => Key::Reset,
         "pad:North" | "key:Insert" => Key::Alt,
+        "pad:LeftTrigger2" | "key:Home" => Key::Fore,
+        "pad:RightTrigger2" | "key:End" => Key::Aft,
         _ => return None,
     })
 }
@@ -1693,7 +1796,7 @@ impl Rehearsal {
         let key = match k {
             "up" => Some(Key::Up), "down" => Some(Key::Down), "left" => Some(Key::Left), "right" => Some(Key::Right),
             "ok" => Some(Key::Ok), "back" => Some(Key::Back), "prev" => Some(Key::Prev), "next" => Some(Key::Next),
-            "reset" => Some(Key::Reset), "alt" => Some(Key::Alt), _ => None,
+            "reset" => Some(Key::Reset), "alt" => Some(Key::Alt), "fore" => Some(Key::Fore), "aft" => Some(Key::Aft), _ => None,
         };
         if let Some(key) = key {
             for _ in 0..number {
@@ -1759,7 +1862,7 @@ impl Rehearsal {
                 let mut dice = |n: u64| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 20) % n };
                 for i in 0..count {
                     let s = match dice(10) {
-                        0..=2 => ["up", "down", "left", "right", "ok", "back", "prev", "next", "reset", "alt"][dice(10) as usize].to_string(),
+                        0..=2 => ["up", "down", "left", "right", "ok", "back", "prev", "next", "reset", "alt", "fore", "aft"][dice(12) as usize].to_string(),
                         3..=6 => format!("tap={}x{}", dice(1920), dice(1080)),
                         7 if self.app.game.is_some() => "run=3".into(),
                         8 if dice(6) == 0 => if self.app.game.is_some() { "home" } else { "menu" }.into(),
@@ -1859,6 +1962,7 @@ impl ApplicationHandler for App {
             }
         }
         self.clock = Instant::now();
+        self.stir();
         events.set_control_flow(ControlFlow::Poll);
     }
 
@@ -1888,6 +1992,7 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if !matches!(event, WindowEvent::RedrawRequested) { self.stir() }
         let Some(sc) = &mut self.screen else { return };
         let main = sc.window().id() == id;
         let whole = (sc.main.config.width, sc.main.config.height);

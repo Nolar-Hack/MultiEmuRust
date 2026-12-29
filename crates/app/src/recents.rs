@@ -39,6 +39,12 @@ fn time(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
+/// Ce qu'on sait d'un jeu avant d'avoir lu ses fichiers.
+pub fn bare(source: &str, name: &str, system: &str) -> Recent {
+    let system = crate::game::systems().find(|x| x.info.id == system).map(|s| (s.info.id, s.info.name));
+    Recent { path: source.into(), name: name.into(), system, picture: None, played: 0, age: None, moments: 0, dir: PathBuf::new(), resumes: false, own: [None; 3] }
+}
+
 /// Le même, pour un jeu de la bibliothèque dont on connaît la console.
 pub fn known(source: &str, name: &str, system: &str, folder: &Path, dirs: &Dirs, s: &Settings) -> Recent {
     about(Path::new(source), name.into(), |_| crate::game::systems().find(|x| x.info.id == system), Some(folder), dirs, s)

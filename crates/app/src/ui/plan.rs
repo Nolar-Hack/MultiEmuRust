@@ -19,7 +19,7 @@ const fn s(icon: &'static str, name: &'static str, help: &'static str, groups: &
     Section { icon, name, help, groups }
 }
 
-pub static BEZEL: Section = s(icon::FRAME, "Bordure", "Le cadre autour du jeu : coque de la console, télévision, ou votre propre image.", &["Bordure", "Bordure dessinée", "Bordure en fichier", "Autour de l'image"]);
+pub static BEZEL: Section = s(icon::FRAME, "Bordure", "Le cadre autour du jeu : coque de la console, télévision, ou votre propre image.", &["Bordure", "Bordure dessinée", "Bordure en fichier", "Lumière de la bordure", "Autour de l'image"]);
 pub static FOLDERS: Section = s(icon::FOLDER, "Dossiers", "Où MultiRust range les sauvegardes, les captures et les bios.", &["Dossiers"]);
 
 /// Ce qu'une rubrique montre tout de suite, puis ce qu'elle range derrière une ligne.
@@ -125,6 +125,9 @@ pub fn fits(key: &str, a: Aim) -> bool {
         return a.system.map_or(matches!(b, Button::Up | Button::Down | Button::Left | Button::Right | Button::A | Button::B | Button::Start | Button::Select), |s| s.buttons.contains(&b));
     }
     match key {
+        // Les autres coques ne montrent pas de manette.
+        "bezel.pad" => a.system.is_none_or(|s| !matches!(s.id, "fds" | "sms" | "md")),
+        "bezel.version" => a.system.is_some_and(|s| matches!(s.id, "nes" | "snes")),
         "input.rumble" => a.system.is_some_and(|s| matches!(s.id, "gb" | "gbc" | "gba")),
         "second.battle" | "second.hints" | "tab.team" | "tab.battle" | "tab.dex" => a.creatures,
         _ => true,
@@ -160,7 +163,8 @@ pub fn useful(key: &str, s: &Settings) -> bool {
     let is = |k: &str, list: &[&str]| !has(k) || list.contains(&s.text(k));
     let on = |k: &str| !has(k) || s.bool(k);
     match key {
-        "bezel.style" | "bezel.size" | "bezel.led" => is("bezel.mode", &["auto", "builtin"]),
+        "bezel.style" | "bezel.size" | "bezel.led" | "bezel.reflect" => is("bezel.mode", &["auto", "builtin"]),
+        "bezel.shell" | "bezel.version" | "bezel.pad" => is("bezel.mode", &["auto", "builtin"]) && is("bezel.style", &["console"]),
         "bezel.color" => is("bezel.mode", &["auto", "builtin"]) && is("bezel.style", &["color"]),
         "bezel.file" => is("bezel.mode", &["file"]),
         "bezel.fit" => is("bezel.mode", &["auto", "file"]),

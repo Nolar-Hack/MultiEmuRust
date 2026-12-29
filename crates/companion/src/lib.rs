@@ -288,11 +288,15 @@ pub struct Status {
     pub hands: &'static [Button],
     /// Toucher la carte fait marcher le joueur.
     pub walks: bool,
+    /// La position du joueur avance point par point, avec le jeu, et non case par case.
+    pub smooth: bool,
 }
 
 pub trait Guide: Send {
     /// Appelé toutes les quatre images. `screen` : l'image telle que la console la produit.
     fn update(&mut self, core: &dyn Core, screen: &Frame);
+    /// Place les personnages sur la carte. Appelé à chaque image : à garder léger.
+    fn pace(&mut self, _core: &dyn Core) {}
     fn status(&self) -> &Status;
     /// Vrai si une vie ou de l'énergie vient d'être perdue. Appelé toutes les quatre images.
     fn hit(&mut self, _core: &dyn Core) -> bool {

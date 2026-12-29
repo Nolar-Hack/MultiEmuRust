@@ -289,6 +289,8 @@ impl Game {
         }
         if guided && self.tick % 4 == 0 {
             self.guide.update(self.core.as_ref(), &self.raw);
+        } else if guided {
+            self.guide.pace(self.core.as_ref());
         }
         std::mem::swap(&mut self.frame.audio, &mut self.raw.audio);
         let n = set.int("emu.run_ahead");

@@ -33,6 +33,10 @@ pub struct Library {
     told: BTreeMap<String, &'static str>,
     found: BTreeMap<String, Vec<Found>>,
     loved: BTreeSet<String>,
+    /// Change avec la liste ou les favoris : ce qu'on en a tiré est alors à refaire.
+    pub version: u64,
+    /// Un des jeux présents est un favori.
+    fond: bool,
     place: PathBuf,
     jobs: Vec<Receiver<(String, Vec<Found>)>>,
     /// Recherches en cours dans Java.
@@ -147,6 +151,19 @@ impl Library {
     }
 
     fn build(&mut self) {
+        self.sort();
+        self.changed();
+    }
+    fn changed(&mut self) {
+        self.version += 1;
+        self.fond = !self.loved.is_empty() && self.all().any(|a| self.loves(a));
+    }
+    /// Un jeu favori est présent.
+    pub fn fond(&self) -> bool {
+        self.fond
+    }
+
+    fn sort(&mut self) {
         let mut by: BTreeMap<&str, Vec<&Found>> = BTreeMap::new();
         for f in self.roots.iter().filter_map(|r| self.found.get(r)).flatten() {
             by.entry(&f.0).or_default().push(f);
@@ -314,6 +331,7 @@ impl Library {
         if !self.loved.remove(&k) {
             self.loved.insert(k);
         }
+        self.changed();
         let t: String = self.loved.iter().map(|l| format!("{l}\n")).collect();
         crate::config::write_atomic(&self.place.join("jeux-favoris.txt"), t.as_bytes()).map_err(|e| format!("favoris : {e}"))
     }

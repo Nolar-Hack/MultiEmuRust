@@ -35,6 +35,8 @@ struct Game {
     map: u16,
     /// Position : y puis x.
     at: u16,
+    /// Première génération : ce qu'il reste du pas en cours, de 8 à 0. La position ne change qu'à la fin.
+    stride: u16,
     /// Hauteur puis largeur, en blocs.
     size: u16,
     /// Banque des cases, dans la forme propre à chaque génération.
@@ -78,7 +80,7 @@ const RED: Game = Game {
     species: (0x07, 0x421E), moves: (0x0E, 0x4000), move_names: (0x2C, 0x4000), item_names: (0x01, 0x472B),
     stats: (0x0E, 0x43DE), matchups: (0x0F, 0x6474), places: [(0x1C, 0x5313), (0x1C, 0x5382)],
     art: [(0x10, 0x5024), (0x1C, 0x65C8), (0x1C, 0x6660)],
-    tilemap: 0xC3A0, blocks: 0xC6E8, map: 0xD35E, at: 0xD361, size: 0xD368, tileset: 0xD52B, colors: (0, 0), palettes: (0, 0),
+    tilemap: 0xC3A0, blocks: 0xC6E8, map: 0xD35E, at: 0xD361, stride: 0xCFC5, size: 0xD368, tileset: 0xD52B, colors: (0, 0), palettes: (0, 0),
     party: 0xD163, party_names: 0xD2B5, battle: 0xD057, mine: 0xD014, mine_name: 0xD009, enemy: 0xCFE5, enemy_name: 0xCFDA,
     money: 0xD347, badges: (0xD356, 0), caught: 0xD2F7, time: 0xDA41, bag: 0xD31D, balls: 0, wild: (0x03, 0x4EEB), evolutions: (0x0E, 0x705C),
     discs: (0x04, 0x7773), texts: [(0x03, 0x6799), (0, 0)], keep: [0, 0, 0xD53A, 0xD5A4, 0],
@@ -88,7 +90,7 @@ const YELLOW: Game = Game {
     proof: ((0x3A, 0x4000), &[0x91, 0x87, 0x98, 0x83, 0x8E, 0x8D]),
     species: (0x3A, 0x4000), move_names: (0x2F, 0x4000), item_names: (0x01, 0x45B7), matchups: (0x0F, 0x65FA),
     places: [(0x1C, 0x539C), (0x1C, 0x540B)], art: [(0x10, 0x50B1), (0x1C, 0x6921), (0x1C, 0x69B9)],
-    map: 0xD35D, at: 0xD360, size: 0xD367, tileset: 0xD52A, party: 0xD162, party_names: 0xD2B4, battle: 0xD056,
+    map: 0xD35D, at: 0xD360, stride: 0xCFC4, size: 0xD367, tileset: 0xD52A, party: 0xD162, party_names: 0xD2B4, battle: 0xD056,
     mine: 0xD013, mine_name: 0xD008, enemy: 0xCFE4, enemy_name: 0xCFD9, money: 0xD346, badges: (0xD355, 0),
     caught: 0xD2F6, time: 0xDA40, bag: 0xD31C, wild: (0x03, 0x4B95), evolutions: (0x0E, 0x71E5),
     discs: (0x04, 0x632D), texts: [(0x03, 0x66DD), (0, 0)], keep: [0, 0, 0xD539, 0xD5A3, 0],
@@ -101,7 +103,7 @@ const CRYSTAL: Game = Game {
     species: (0x14, 0x7384), moves: (0x10, 0x5AFB), move_names: (0x72, 0x5F29), item_names: (0x72, 0x4000),
     stats: (0x14, 0x5424), matchups: (0x0D, 0x4BB1), places: [(0x25, 0x4000), (0x72, 0x68C3)],
     art: [(0x02, 0x68CE), (0x48, 0x4000), (0, 0)],
-    tilemap: 0xC4A0, blocks: 0xC800, map: 0xDCB5, at: 0xDCB7, size: 0xD19E, tileset: 0xD1D9, colors: (0xD1E6, 0x13), palettes: (5, 0xD000),
+    tilemap: 0xC4A0, blocks: 0xC800, map: 0xDCB5, at: 0xDCB7, stride: 0, size: 0xD19E, tileset: 0xD1D9, colors: (0xD1E6, 0x13), palettes: (5, 0xD000),
     party: 0xDCD7, party_names: 0xDE41, battle: 0xD22D, mine: 0xC62C, mine_name: 0xC621, enemy: 0xD206, enemy_name: 0xC616,
     money: 0xD84E, badges: (0xD857, 0xD858), caught: 0xDE99, time: 0xD4C4, bag: 0xD892, balls: 0xD8D7, wild: (0x0A, 0x65E9), evolutions: (0x10, 0x65B1),
     discs: (0x04, 0x567A), texts: [(0x72, 0x4987), (0x0B, 0x4B52)], keep: [0xD8BC, 0xD859, 0xD8F1, 0xD855, 0xD851],
@@ -595,18 +597,37 @@ impl Pokemon {
             m.marks.clear();
             if g.second {
                 m.marks.extend(folk.iter().map(|(x, y)| at(*x as f32, *y as f32, MarkKind::Person)));
-            } else {
-                // Personnages présents, la place 0 étant celle du joueur.
-                for i in 1..16u16 {
-                    let (pic, my, mx) = (gb.ram(0xC100 + i * 16), gb.ram(0xC204 + i * 16), gb.ram(0xC205 + i * 16));
-                    // 0xFF : personnage retiré ou hors de l'écran, sans position sûre.
-                    if pic != 0 && gb.ram(0xC102 + i * 16) != 0xFF && my >= 4 && mx >= 4 {
-                        m.marks.push(at(mx as f32 - 4.0, my as f32 - 4.0, MarkKind::Person));
-                    }
-                }
+                m.marks.push(at(x as f32, y as f32, MarkKind::Player));
             }
-            m.marks.push(at(x as f32, y as f32, MarkKind::Player));
         }
+        self.advance(gb);
+    }
+
+    /// Première génération : les personnages présents, avec leur case. La place 0 est celle du joueur.
+    fn crowd(gb: Gb) -> impl Iterator<Item = (u16, Cell)> {
+        (1..16u16).filter_map(move |i| {
+            let (pic, y, x) = (gb.ram(0xC100 + i * 16), gb.ram(0xC204 + i * 16) as i32, gb.ram(0xC205 + i * 16) as i32);
+            // 0xFF : personnage retiré ou hors de l'écran, sans position sûre.
+            (pic != 0 && gb.ram(0xC102 + i * 16) != 0xFF && y >= 4 && x >= 4).then_some((i, (x - 4, y - 4)))
+        })
+    }
+
+    /// Première génération : tout le monde à sa place exacte, même au milieu d'un pas.
+    fn advance(&mut self, gb: Gb) {
+        let g = &self.game;
+        let Some(m) = self.status.map.as_mut().filter(|_| !g.second) else { return };
+        let left = gb.ram(g.stride);
+        let done = if (1..8).contains(&left) { (8 - left) as f32 / 8.0 } else { 0.0 };
+        let way = |a: u16| (gb.ram(a) as i8).clamp(-1, 1) as f32 * done;
+        let (x, y) = (gb.ram(g.at + 1) as f32 + way(0xC105), gb.ram(g.at) as f32 + way(0xC103));
+        let (cx, cy) = (104.0 - self.corner.0 as f32, 104.0 - self.corner.1 as f32);
+        let at = |x: f32, y: f32, kind| Mark { x: cx + x * 16.0, y: cy + y * 16.0, kind };
+        m.marks.clear();
+        // Sur l'écran, le joueur ne bouge pas : les autres se placent par rapport à lui.
+        let gap = |a: u16| (gb.ram(a) as f32 - gb.ram(0xC100 + (a & 0xF)) as f32) / 16.0;
+        m.marks.extend(Self::crowd(gb).map(|(i, _)| at(x + gap(0xC106 + i * 16), y + gap(0xC104 + i * 16), MarkKind::Person)));
+        m.marks.push(at(x, y, MarkKind::Player));
+        self.status.smooth = true;
     }
 
     // --- Inventaire ---
@@ -894,14 +915,20 @@ impl Pokemon {
         }
         let tile = gb.rom(gb.ram(t), gb.ram16(t + 1).wrapping_add(block * 16 + (qy * 2 + 1) * 4 + qx * 2));
         let list = gb.ram16(t + 5);
-        (0..64).map(|i| gb.rom(0, list.wrapping_add(i))).take_while(|v| *v != 0xFF).any(|v| v == tile)
+        // La version Jaune range ces listes en banque 1 ; les autres, dans la partie toujours visible.
+        (0..64).map(|i| gb.rom(1, list.wrapping_add(i))).take_while(|v| *v != 0xFF).any(|v| v == tile)
     }
     fn here(&self, gb: Gb) -> (u64, Cell) {
         let g = &self.game;
         let place = (gb.ram(g.map) as u64) << 8 | if g.second { gb.ram(g.map + 1) as u64 } else { 0 };
         (place, (gb.ram(g.at + 1) as i32, gb.ram(g.at) as i32))
     }
-    fn people(&self) -> Vec<Cell> {
+    fn people(&self, gb: Gb) -> Vec<Cell> {
+        if !self.game.second {
+            // Pikachu, toujours à la place 15 dans la version Jaune, laisse passer son dresseur.
+            let yellow = self.game.map == YELLOW.map;
+            return Self::crowd(gb).filter(|(i, _)| !yellow || *i != 15).map(|(_, c)| c).collect();
+        }
         let m = self.status.map.as_ref();
         m.iter().flat_map(|m| &m.marks).filter(|k| k.kind == MarkKind::Person).map(|k| self.cell(k.x as i32, k.y as i32)).collect()
     }
@@ -915,7 +942,7 @@ impl Pokemon {
             (self.walk, self.go) = (None, None);
             return false;
         }
-        let people = self.people();
+        let people = self.people(gb);
         let (place, at) = self.here(gb);
         if let Some((x, y)) = self.go.take() {
             let to = self.cell(x, y);
@@ -1087,6 +1114,12 @@ impl Guide for Pokemon {
         }
         self.ticks = self.ticks.wrapping_add(1);
         self.status.walks = true;
+    }
+
+    fn pace(&mut self, core: &dyn Core) {
+        if let Some(gb) = Gb::new(core).filter(|gb| gb.ram(self.game.battle) == 0) {
+            self.advance(gb);
+        }
     }
 
     fn portrait(&self, core: &dyn Core, number: u16) -> Option<Picture> {

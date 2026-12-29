@@ -15,6 +15,22 @@ shaders et bordures pour toutes les consoles.
 
 Les bios ne sont pas fournis. Ils se placent dans `bios/`, ou s'ouvrent comme un jeu.
 
+## Menus
+
+Tout se fait à la manette comme au doigt. Dans les listes de jeux, un appui long (ou X) ouvre les options d'un jeu,
+et L2 / R2 sautent d'une lettre à l'autre. Dans les menus, l'écran ne se redessine que si quelque chose change,
+et Android peut le mettre en veille : la batterie dure plus longtemps.
+
+## Bordures
+
+Autour du jeu, MultiRust dessine la console d'origine en gros plan : coque, boutons, nom et voyant, avec un cadre qui
+reflète l'image. Chaque console a la sienne. Ces dessins sont faits par le programme, sans image ni logo d'origine.
+La couleur de la coque se choisit, et les jeux japonais de NES et de Super Nintendo ont leur Famicom et leur Super Famicom.
+« Manette dessinée » enlève la croix et les boutons de ce dessin.
+Une bordure en image, ou venue de RetroArch, reste possible.
+
+Les boutons tactiles, eux, ne s'affichent que sur un appareil sans vrais boutons ni manette branchée.
+
 ## Second écran
 
 Sur une console à deux écrans, le compagnon occupe celui du bas : carte qui se dessine

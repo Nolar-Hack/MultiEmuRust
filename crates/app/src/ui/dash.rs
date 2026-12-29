@@ -86,6 +86,8 @@ pub struct Dash {
     spot: Option<usize>,
     /// Joueur affiché : il glisse d'une case à l'autre. Lieu, position, instant.
     glide: Option<(u64, Pos2, f64)>,
+    /// Dernier instant où il a bougé.
+    strode: f64,
     chart: Chart,
     stage: Stage,
     seen: HashMap<&'static str, Seen>,
@@ -154,6 +156,8 @@ pub struct View<'a> {
     pub presets: &'a presets::Presets,
     /// Sans jeu : le rang et le nom de celui mis en avant sur l'accueil.
     pub next: Option<&'a crate::recents::Recent>,
+    /// Ses fichiers ont été lus : ce qu'on en dit est sûr.
+    pub known: bool,
     /// C'est celui montré en grand en haut : inutile de redire son nom.
     pub first: bool,
     /// Sans jeu : la console choisie sur l'accueil, et la dernière partie dessus.
@@ -187,7 +191,7 @@ fn times(q: u8) -> &'static str {
 
 impl Default for Dash {
     fn default() -> Self {
-        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, chart: Chart::default(), stage: Stage::default(), seen: HashMap::new(), hurt: -9.0, shelf: None, missing: true, found: None, hunting: false, zone: (false, String::new()), page: Page::Moves, stored: vec![], own: None, thing: None, low: None, used: 0, armed: ("", -9.0), act: Act::Home, sort_codes: 0, folder: String::new() }
+        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, strode: -9.0, chart: Chart::default(), stage: Stage::default(), seen: HashMap::new(), hurt: -9.0, shelf: None, missing: true, found: None, hunting: false, zone: (false, String::new()), page: Page::Moves, stored: vec![], own: None, thing: None, low: None, used: 0, armed: ("", -9.0), act: Act::Home, sort_codes: 0, folder: String::new() }
     }
 }
 
@@ -347,7 +351,8 @@ impl Dash {
         let size = vec2(m.image.width as f32, m.image.height as f32);
         let resp = ui.interact(r, ui.scope_id().with("carte"), Sense::click_and_drag());
 
-        let target = self.follow(ui, m, size);
+        let smooth = status.is_some_and(|s| s.smooth);
+        let target = self.follow(ui, m, size, smooth);
         let shift = target - Self::aim(m, size);
         let auto = match v.now.text("map.zoom") {
             "fit" => (r.width() / size.x).min(r.height() / size.y),
@@ -362,7 +367,15 @@ impl Dash {
         let center = self.center.unwrap_or(target);
         // La vue glisse vers le joueur au lieu de sauter, sauf quand le lieu change.
         let now = match self.shown {
-            Some((_, at)) if (center - at).length() < 220.0 && self.center.is_none() => at + (center - at) * 0.25,
+            Some((_, at)) if (center - at).length() < 220.0 && self.center.is_none() => {
+                let left = center - at;
+                // Déjà sur le joueur : la vue avance avec lui, sans traîner.
+                if left.length() < if smooth { 5.0 } else { 0.05 } { center } else {
+                    ui.ctx().request_repaint();
+                    // Selon le temps écoulé : la même vitesse quelle que soit la cadence.
+                    at + left * (1.0 - (-9.0 * ui.input(|i| i.unstable_dt.min(0.1))).exp())
+                }
+            }
             _ => center,
         };
         let mut now = now;
@@ -576,7 +589,6 @@ impl Dash {
 
     // --- Accueil du jeu ---
 
-    /// Petite carte centrée sur le joueur.
     /// Bouton de la mini-carte qui passe du lieu à la région.
     fn flip(&mut self, ui: &mut Ui, at: Pos2, look: &Look) {
         ui.painter().circle_filled(at, 18.0, look.panel.gamma_multiply(0.92));
@@ -586,6 +598,7 @@ impl Dash {
         }
     }
 
+    /// Petite carte centrée sur le joueur.
     fn mini(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Action>) {
         let look = v.look;
         ui.painter().rect_filled(r, 16.0, look.card);
@@ -607,7 +620,7 @@ impl Dash {
         let zoom = (r.width() / size.x).max(r.height() / size.y).clamp(0.75, 1.5);
         let half = r.size() / zoom / 2.0;
         let mid = |c: f32, half: f32, all: f32| if half * 2.0 >= all { all / 2.0 } else { c.clamp(half, all - half) };
-        let c = self.follow(ui, m, size);
+        let c = self.follow(ui, m, size, v.status.is_some_and(|s| s.smooth));
         let shift = c - Self::aim(m, size);
         let c = pos2(mid(c.x, half.x, size.x), mid(c.y, half.y, size.y));
         let at = |x: f32, y: f32| r.center() + (pos2(x, y) - c) * zoom;
@@ -867,6 +880,7 @@ impl Dash {
         }
     }
 
+    /// Relevés du jeu : jauges pour ce qui a un maximum, puis petites cartes.
     fn facts(&mut self, ui: &mut Ui, v: &View, look: &Look, s: &Status, out: &mut Vec<Action>) {
         let clock = ui.input(|i| i.time);
         let glow = |d: &Self, f: &companion::Fact| {
@@ -1433,20 +1447,30 @@ impl Dash {
         m.view.map_or((size / 2.0).to_pos2(), |[x, y, w, h]| pos2(x + w / 2.0, y + h / 2.0))
     }
     /// La même chose, sans à-coups : le jeu ne donne que la case, une fois par pas.
-    fn follow(&mut self, ui: &Ui, m: &Map, size: Vec2) -> Pos2 {
+    fn follow(&mut self, ui: &Ui, m: &Map, size: Vec2, smooth: bool) -> Pos2 {
         let (aim, clock) = (Self::aim(m, size), ui.input(|i| i.time));
         let at = match self.glide {
+            // Le jeu donne déjà la position exacte : rien à adoucir.
+            _ if smooth => aim,
             Some((place, from, then)) if place == m.place && (aim - from).length() < 72.0 => {
                 let (way, dt) = (aim - from, (clock - then).clamp(0.0, 0.1) as f32);
                 // Un pas dure seize images ; plus loin, on se rapproche plus vite.
                 let walks = m.marks.iter().any(|k| k.kind == MarkKind::Player);
-                let speed = if walks { 64.0f32.max((way.length() - 16.0) * 10.0) } else { way.length() * 15.0 };
+                // Un rien plus lent que le jeu, puis rattrapé : le point ne s'arrête pas entre deux pas.
+                let speed = if walks { 58.0 + (way.length() - 16.0).max(0.0) * 7.0 } else { way.length() * 15.0 };
                 let go = speed * dt;
                 if way.length() <= go.max(0.05) { aim } else { from + way.normalized() * go }
             }
             _ => aim,
         };
+        if self.glide.is_some_and(|g| g.1 != at) {
+            self.strode = clock;
+        }
         self.glide = Some((m.place, at, clock));
+        // Entre deux points d'un même pas, l'écran garde la cadence du jeu.
+        if at != aim || clock - self.strode < 0.15 {
+            ui.ctx().request_repaint();
+        }
         at
     }
 
@@ -1974,11 +1998,11 @@ impl Dash {
                 if back(ui, &look, "Bordure") {
                     self.pic = Pic::Home;
                 }
-                for key in ["bezel.mode", "bezel.style"] {
+                for key in ["bezel.mode", "bezel.style", "bezel.shell", "bezel.version"] {
                     let Some(d) = crate::options::OPTIONS.iter().find(|d| d.key == key) else { continue };
                     let emu_core::Kind::Choice(list) = d.kind else { continue };
-                    if key == "bezel.style" {
-                        if !matches!(v.now.text("bezel.mode"), "auto" | "builtin") {
+                    if key != "bezel.mode" {
+                        if !super::plan::useful(key, v.now) || !super::plan::fits(key, super::aim(crate::game::systems().find(|s| s.info.id == v.system).map(|s| s.info), None)) {
                             continue;
                         }
                         head(ui, &look, super::words::name(d));
@@ -2280,9 +2304,54 @@ fn gauge(t: &str) -> Option<(f32, f32)> {
     (b > 0.0).then_some((a, b))
 }
 
-pub fn scroll() -> egui::ScrollArea {
-    egui::ScrollArea::vertical().auto_shrink([false; 2])
-        .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Always, ..Default::default() })
+/// Liste qui défile au doigt, ombrée du côté où elle continue.
+pub struct Scroll(egui::ScrollArea);
+
+pub fn scroll() -> Scroll {
+    Scroll(egui::ScrollArea::vertical().auto_shrink([false; 2])
+        .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Always, ..Default::default() }))
+}
+
+impl Scroll {
+    pub fn id_salt(self, id: impl egui::AsIdSalt) -> Self {
+        Self(self.0.id_salt(id))
+    }
+    pub fn show<R>(self, ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> egui::scroll_area::ScrollAreaOutput<R> {
+        let out = self.0.show(ui, add);
+        more(ui, &out);
+        out
+    }
+    pub fn show_rows<R>(self, ui: &mut Ui, high: f32, n: usize, add: impl FnOnce(&mut Ui, std::ops::Range<usize>) -> R) -> egui::scroll_area::ScrollAreaOutput<R> {
+        let out = self.0.show_rows(ui, high, n, add);
+        more(ui, &out);
+        out
+    }
+}
+
+/// Ombre en haut ou en bas d'une liste tant qu'il en reste de ce côté.
+fn more<R>(ui: &Ui, out: &egui::scroll_area::ScrollAreaOutput<R>) {
+    const SIZE: f32 = 34.0;
+    let r = out.inner_rect;
+    let above = out.state.offset().y;
+    let below = out.content_size.y - r.height() - above;
+    let mut mesh = egui::Mesh::default();
+    for (left, edge, way) in [(above, r.top(), 1.0), (below, r.bottom(), -1.0)] {
+        // Elle vient peu à peu : rien ne saute quand on arrive au bout.
+        let k = (left / SIZE).clamp(0.0, 1.0);
+        if k <= 0.02 || r.height() < SIZE * 3.0 {
+            continue;
+        }
+        let n = mesh.vertices.len() as u32;
+        // Fondue aussi au-delà du bord, sinon elle se verrait comme une barre.
+        for (y, a) in [(edge - 12.0 * way, 0.0), (edge, 125.0 * k), (edge + SIZE * way, 0.0)] {
+            for x in [r.left(), r.right()] { mesh.colored_vertex(pos2(x, y), Color32::from_black_alpha(a as u8)); }
+        }
+        for n in [n, n + 2] {
+            mesh.add_triangle(n, n + 1, n + 2);
+            mesh.add_triangle(n + 1, n + 2, n + 3);
+        }
+    }
+    if !mesh.is_empty() { ui.painter().with_clip_rect(ui.clip_rect().expand(12.0)).add(mesh); }
 }
 
 fn fact_icon(i: Icon) -> &'static str {
@@ -2375,8 +2444,6 @@ fn attack(ui: &Ui, r: Rect, look: &Look, a: &Move, on: bool, hints: bool) {
 }
 
 
-/// Relevés du jeu : jauges pour ce qui a un maximum, puis petites cartes.
-/// Points de retour gardés tout seuls, le plus récent d'abord.
 /// Ce que le journal sait de la partie. Il y a toujours quelque chose à dire.
 fn tally(ui: &mut Ui, v: &View, look: &Look) {
     let mut list = vec![(icon::CLOCK, "Cette partie", super::span(v.session)), (icon::PAD, "Au total", super::span(v.played))];
@@ -2430,13 +2497,14 @@ fn spaced(n: u64) -> String {
 /// Aucun jeu ne tourne : les moments de celui choisi sur l'accueil.
 fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Action>) {
     let look = &v.look;
-    let art = v.cover.as_ref().zip(v.next).map(|(f, g)| {
-        let name = format!("{}/{}", g.system.map_or("", |s| s.0), g.name);
-        (images.art(ui.ctx(), &format!("jaquette {name}"), f), images.haze(ui.ctx(), &name, f))
-    });
-    images.trim("jaquette ", &[], 24);
-    images.trim("flou ", &[], 40);
-    let blur = v.next.and_then(|n| n.picture.as_ref()).map(|img| super::blurred(images, ui.ctx(), img)).or(art.as_ref().map(|a| a.1.clone()));
+    let id = v.next.map(|g| format!("{}/{}", g.system.map_or("", |s| s.0), g.name)).unwrap_or_default();
+    let art = v.cover.as_ref().and_then(|f| images.art(&id, f));
+    let blur = match v.next.and_then(|n| n.picture.as_ref()) {
+        Some(img) => Some(super::blurred(images, ui.ctx(), img)),
+        None => v.cover.as_ref().and_then(|f| images.haze(&id, f)),
+    };
+    images.trim("jaquette ", 24);
+    images.trim("flou ", 40);
     super::backdrop(ui.painter(), r, None, look, blur.as_ref());
     let r = letters(ui, r, v, out);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(16.0)).id_salt("ensuite"));
@@ -2453,10 +2521,10 @@ fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Actio
         if v.first {
             head(ui, look, "Où vous en êtes");
         } else {
-        let high = if art.is_some() { 190.0 } else { 58.0 };
+        let high = if v.cover.is_some() { 190.0 } else { 58.0 };
         let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::hover());
         let mut x = q.left();
-        if let Some((t, _)) = &art {
+        if let Some(t) = &art {
             let k = (high / t.resolution_vec2().y).min(q.width() * 0.44 / t.resolution_vec2().x);
             let b = Rect::from_min_size(q.min, t.resolution_vec2() * k);
             ui.painter().rect_filled(b.translate(vec2(0.0, 4.0)), 12.0, Color32::from_black_alpha(90));
@@ -2464,15 +2532,15 @@ fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Actio
             x = b.right() + 18.0;
         }
         label(ui.painter(), pos2(x, q.top() + 10.0), Align2::LEFT_CENTER, v.shelf, bold(14.0), look.accent, q.right() - x);
-        let mut job = egui::text::LayoutJob::simple(super::start::clean(&game.name), title(if art.is_some() { 24.0 } else { 22.0 }), look.text, q.right() - x);
-        job.wrap.max_rows = if art.is_some() { 4 } else { 1 };
+        let mut job = egui::text::LayoutJob::simple(super::start::clean(&game.name), title(if v.cover.is_some() { 24.0 } else { 22.0 }), look.text, q.right() - x);
+        job.wrap.max_rows = if v.cover.is_some() { 4 } else { 1 };
         let g = ui.painter().layout_job(job);
         ui.painter().galley(pos2(x, q.top() + 24.0), g, look.text);
         }
         super::detail::row(ui, look, &[
-            ("Temps de jeu".into(), if game.played < 60 { "—".into() } else { super::span(game.played) }, false),
-            ("Dernière partie".into(), game.age.map_or("Jamais".into(), super::ago), false),
-            ("Moments gardés".into(), v.moments.len().to_string(), false),
+            ("Temps de jeu".into(), if !v.known { "…".into() } else if game.played < 60 { "—".into() } else { super::span(game.played) }, false),
+            ("Dernière partie".into(), if v.known { game.age.map_or("Jamais".into(), super::ago) } else { "…".into() }, false),
+            ("Moments gardés".into(), if v.known { game.moments.to_string() } else { "…".into() }, false),
         ]);
         let to = |k: &'static str, x: &str| Action::Play(game.path.to_string_lossy().into(), vec![(k, x.to_string())]);
         let mut tiles = vec![];
@@ -2490,14 +2558,14 @@ fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Actio
         }
         out.extend(asked.into_iter().filter_map(|a| if let Action::Moment(id) = a { Some(Action::Play(game.path.to_string_lossy().into(), vec![("moment", id.to_string())])) } else { None }));
         // Ce qui changera au lancement, d'ici ou d'un frontend.
-        head(ui, look, "Vous avez changé");
-        let own = |n: Option<usize>| match n { None => "—".into(), Some(0) => "Aucun".into(), Some(n) => format!("{n} réglage{}", if n > 1 { "s" } else { "" }) };
+        head(ui, look, "Ce que vous avez réglé");
+        let own = |n: Option<usize>| match n { _ if !v.known => "…".into(), None => "—".into(), Some(0) => "Rien".into(), Some(n) => format!("{n} réglage{}", if n > 1 { "s" } else { "" }) };
         super::detail::row(ui, look, &[
-            ("De ce jeu".into(), own(game.own[0]), game.own[0].is_some_and(|n| n > 0)),
-            ("De son dossier".into(), own(game.own[1]), game.own[1].is_some_and(|n| n > 0)),
-            ("De sa console".into(), own(game.own[2]), game.own[2].is_some_and(|n| n > 0)),
+            ("Pour ce jeu".into(), own(game.own[0]), game.own[0].is_some_and(|n| n > 0)),
+            ("Pour son dossier".into(), own(game.own[1]), game.own[1].is_some_and(|n| n > 0)),
+            ("Pour sa console".into(), own(game.own[2]), game.own[2].is_some_and(|n| n > 0)),
         ]);
-        if v.moments.is_empty() {
+        if v.known && game.moments == 0 {
             note(ui, look, "Les moments gardés pendant la partie apparaîtront ici, pour repartir de l'un d'eux.");
         }
     });

@@ -11,10 +11,12 @@ use crate::video::Shader;
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use emu_core::{Kind, SettingDef, Settings, Value, settings::parse_color};
 use std::path::Path;
+use std::rc::Rc;
 
 /// Une commande de menu, d'où qu'elle vienne.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Key { Up, Down, Left, Right, Ok, Back, Prev, Next, Reset, Alt }
+pub enum Key { Up, Down, Left, Right, Ok, Back, Prev, Next, Reset, Alt, /// Lettre d'avant ou d'après, dans une liste de jeux.
+    Fore, Aft }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum Page { Speed, Game, States, Image, Sound, Core, Controls, Second, General, /// Dossiers de jeux : fait partie de « Mes jeux », pas des réglages.
@@ -91,6 +93,7 @@ pub struct Menu {
     low: Vec<(Sub, usize)>,
     low_cursor: usize,
     low_follow: bool,
+    values: Option<(Scope, Rc<Settings>)>,
     low_key: Option<Key>,
     low_hints: Vec<(&'static str, &'static str)>,
     /// La manette règle en bas ; sinon elle choisit en haut.
@@ -164,6 +167,10 @@ pub struct View<'a> {
     pub helped: bool,
     /// Le compagnon reste visible au-dessus du détail.
     pub sheet: bool,
+    /// Charge de l'appareil, et s'il est branché.
+    pub battery: Option<(u8, bool)>,
+    /// Le dernier geste venait du doigt.
+    pub by_touch: bool,
 }
 
 /// La ligne choisie, pour l'écran du bas.
@@ -216,7 +223,8 @@ impl Menu {
 /// Ce qui est arrivé à une ligne.
 #[derive(Default)]
 struct Hit { /// Point touché : seul ce qui s'y trouve agit.
-    tap: Option<egui::Pos2>, ok: bool, step: i64, reset: bool, alt: bool, focused: bool, rect: Option<Rect> }
+    tap: Option<egui::Pos2>, ok: bool, step: i64, reset: bool, alt: bool, /// Appui long.
+    long: bool, focused: bool, rect: Option<Rect> }
 
 /// Suite de lignes parcourue au curseur.
 struct Rows<'a> {
@@ -243,6 +251,8 @@ struct Rows<'a> {
     hop: bool,
     /// Écran du bas : chaque réglage porte son explication.
     low: bool,
+    /// La manette est sur l'autre écran : ici, la ligne choisie reste marquée, sans plus.
+    away: bool,
 }
 
 /// Deux colonnes : la première s'arrête avant le bloc `cut`.
@@ -358,6 +368,10 @@ impl Rows<'_> {
             *self.cursor = i;
             h.tap = resp.interact_pointer_pos();
         }
+        if resp.long_touched() {
+            *self.cursor = i;
+            h.long = true;
+        }
         h.focused = *self.cursor == i;
         self.hot = h.focused;
         if h.focused {
@@ -379,7 +393,7 @@ impl Rows<'_> {
             let r = rect.shrink2(vec2(0.0, SPACE));
             p.rect_filled(r, 14.0, mix(self.look.card, self.look.raised, if resp.hovered() { 0.5 } else { on * 0.7 }));
             if on > 0.0 {
-                p.rect_stroke(r, 14.0, Stroke::new(2.5 * on, self.look.accent), StrokeKind::Outside);
+                p.rect_stroke(r, 14.0, Stroke::new(if self.away { 1.5 } else { 2.5 } * on, if self.away { mix(self.look.raised, self.look.accent, 0.45) } else { self.look.accent }), StrokeKind::Outside);
             }
         } else {
             h.rect = None;
@@ -479,7 +493,7 @@ fn code_row(r: &mut Rows, v: &View, (i, j): (usize, usize), (name, code): &(Stri
 impl Menu {
     pub fn new() -> Self {
         Self {
-            page: Page::Game, scope: Scope::Global, picked: None, subs: vec![], cursor: 0, low: vec![], low_cursor: 0, low_follow: false, low_key: None, low_hints: vec![], inside: false, lead: None, keys: vec![], boost: 1, follow: false, armed: None,
+            page: Page::Game, scope: Scope::Global, picked: None, subs: vec![], cursor: 0, low: vec![], low_cursor: 0, low_follow: false, values: None, low_key: None, low_hints: vec![], inside: false, lead: None, keys: vec![], boost: 1, follow: false, armed: None,
             presets: Default::default(), search: String::new(), wanted: String::new(), code: String::new(), wanted_code: String::new(), profile_name: String::new(), capture: None, last_capture: None, doomed: None, owned: None, start: Default::default(), focus: None,
         }
     }
@@ -588,6 +602,7 @@ impl Menu {
 
     /// La page du bas, à régler au doigt ou à la manette.
     pub fn lower_show(&mut self, ui: &mut Ui, v: &View, images: &mut Images) -> Vec<Action> {
+        self.values = None;
         let mut out = vec![];
         let key = self.low_key.take();
         // Les pages ne savent pas sur quel écran elles sont : on leur prête l'autre.
@@ -622,7 +637,7 @@ impl Menu {
         let follow = std::mem::take(&mut self.follow) || key.is_some();
         ui.spacing_mut().item_spacing.y = 0.0;
         let mut rows = Rows { ui, look: v.look, n: 0, cursor: &mut cursor, key: key.filter(|k| !matches!(k, Key::Back)), follow, help: None, hints: vec![], hot: false, named: Default::default(), def: None, slot: None,
-            cols: None, items: vec![], spots: vec![], hop: false, low: true };
+            cols: None, items: vec![], spots: vec![], hop: false, low: true, away: false };
         self.content(&mut rows, v, images, &mut out);
         let (n, hints) = (rows.n, std::mem::take(&mut rows.hints));
         rows.ui.allocate_space(vec2(1.0, 10.0));
@@ -643,6 +658,13 @@ impl Menu {
         self.subs.push((s, self.cursor));
         (self.cursor, self.follow) = (cursor, true);
     }
+    /// Les réglages vus du niveau choisi. Chaque ligne les demande : une image ne les calcule qu'une fois.
+    fn values(&mut self, v: &View) -> Rc<Settings> {
+        let scope = self.scope;
+        if self.values.as_ref().is_some_and(|x| x.0 != scope) { self.values = None }
+        self.values.get_or_insert_with(|| (scope, Rc::new(v.cfg.view(scope)))).1.clone()
+    }
+
     /// Faux s'il n'y avait rien à refermer.
     fn back(&mut self) -> bool {
         let Some((_, c)) = self.subs.pop() else { return false };
@@ -667,6 +689,7 @@ impl Menu {
 
     /// `slide` : de 0, fermé, à 1, ouvert.
     pub fn show(&mut self, ui: &mut Ui, v: &View, images: &mut Images, slide: f32) -> Vec<Action> {
+        self.values = None;
         let mut out = vec![];
         let key = if self.keys.is_empty() || slide < 0.6 { None } else { Some(self.keys.remove(0)) };
         if !v.helped { self.shut() }
@@ -734,13 +757,14 @@ impl Menu {
             let y = area.top() + 15.0;
             p.text(pos2(area.left(), y), Align2::LEFT_CENTER, icon::PAUSE, icons(26.0), look.accent);
             let b = Rect::from_min_size(pos2(area.right() - 150.0, area.top() - 8.0), vec2(150.0, super::start::HIGH));
+            if area.width() > 720.0 { super::vitals(&p, pos2(if self.page == Page::Game { area.right() } else { b.left() - 16.0 }, y), &look, v.battery); }
             // La page « Jeu » a déjà sa ligne « Reprendre ».
             if self.page != Page::Game && tile(ui, b, &look, Tile { icon: icon::PLAY, text: "Reprendre", on: true, enabled: true, hold: false }).clicked() { out.push(Action::Resume) }
             label(&p, pos2(area.left() + 36.0, y - 11.0), Align2::LEFT_CENTER, sys, bold(12.5), look.accent, b.left() - area.left() - 60.0);
             label(&p, pos2(area.left() + 36.0, y + 9.0), Align2::LEFT_CENTER, &super::start::clean(g), title(19.0), look.text, b.left() - area.left() - 60.0);
         } else {
             let here = if shelves { super::start::GAMES } else { super::start::SETTINGS };
-            match super::start::bar(ui, area, &look, here, None) {
+            match super::start::bar(ui, area, &look, here, None, v.battery) {
                 Some(super::start::HOME) => { self.start.go_home(); self.go(Page::Game) }
                 Some(super::start::GAMES) => { self.start.games_tab(v.library); self.go(Page::Game) }
                 Some(super::start::SETTINGS) => self.go(Page::General),
@@ -867,14 +891,12 @@ impl Menu {
         }
         let mut hop = false;
         let (mut def, mut slot) = (None, None);
-        let (help, hints, n, named) = egui::ScrollArea::vertical()
-            .auto_shrink([false; 2])
-            .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Always, ..Default::default() })
+        let (help, hints, n, named) = super::dash::scroll()
             .show(&mut child, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let ui_min = ui.cursor().min;
                 let mut rows = Rows { ui, look, n: 0, cursor: &mut cursor, key, follow, help: None, hints: vec![], hot: false, named: Default::default(), def: None, slot: None,
-                    cols: two.then(|| Cols { at: ui_min, w: (list.width() - GAP) / 2.0, y: [0.0; 2], cut: known.unwrap_or(usize::MAX) }), items: vec![], spots: vec![], hop: false, low: false };
+                    cols: two.then(|| Cols { at: ui_min, w: (list.width() - GAP) / 2.0, y: [0.0; 2], cut: known.unwrap_or(usize::MAX) }), items: vec![], spots: vec![], hop: false, low: false, away: self.inside };
                 self.content(&mut rows, v, images, &mut out);
                 rows.ui.allocate_space(vec2(1.0, 10.0));
                 if two {
@@ -930,17 +952,12 @@ impl Menu {
             let g = p.layout(help, body(13.0), look.dim, area.width() - 4.0);
             p.with_clip_rect(Rect::from_min_max(pos2(area.left(), foot), pos2(area.right(), foot + 38.0))).galley(pos2(area.left() + 2.0, foot + 3.0), g, look.dim);
         }
-        let mut x = area.left() + 2.0;
-        let y = area.bottom() - 4.0;
-        let mut hint = |key: &str, text: &str| {
-            // Les flèches n'existent que dans la police d'icônes.
-            let g = if key == "◀ ▶" { p.layout_no_wrap(format!("{} {}", icon::LEFT, icon::RIGHT), icons(10.0), look.panel) } else { p.layout_no_wrap(key.into(), bold(11.0), look.panel) };
-            let b = Rect::from_min_size(pos2(x, y - 9.0), vec2((g.size().x + 10.0).max(18.0), 18.0));
-            p.rect_filled(b, 9.0, look.dim);
-            p.galley(b.center() - g.size() / 2.0, g, look.panel);
-            x = b.right() + 5.0;
-            x += label(&p, pos2(x, y), Align2::LEFT_CENTER, text, body(12.0), look.dim, 200.0) + 12.0;
-        };
+        // Au doigt, les lettres des boutons ne diraient rien.
+        if v.by_touch {
+            return out;
+        }
+        let mut at = area.left_bottom() + vec2(2.0, -4.0);
+        let mut hint = |key: &str, text: &str| at = super::hint(&p, at, &look, key, text);
         let hints = if self.inside { self.low_hints.clone() } else { hints };
         let precise = |i: usize| !hints[i + 1..].iter().any(|h| h.0 == hints[i].0);
         for (k, t) in (0..hints.len()).filter(|i| precise(*i)).map(|i| hints[i]) {
@@ -1404,7 +1421,7 @@ impl Menu {
     }
 
     fn groups(&mut self, r: &mut Rows, v: &View, wanted: &[&'static str], out: &mut Vec<Action>) {
-        let s = v.cfg.view(self.scope);
+        let s = self.values(v);
         for (i, g) in wanted.iter().enumerate() {
             let list: Vec<_> = crate::options::OPTIONS.iter().filter(|d| d.group == *g && !plan::absent(d) && plan::fits(d.key, v.aim)).collect();
             if (i > 0 || g.contains(", ") && wanted.len() > 1) && list.iter().any(|d| plan::useful(d.key, &s)) {
@@ -1416,7 +1433,7 @@ impl Menu {
 
     /// Une ligne par réglage, sans ceux qui n'auraient aucun effet.
     fn settings(&mut self, r: &mut Rows, v: &View, list: &[&'static SettingDef], out: &mut Vec<Action>) {
-        let s = v.cfg.view(self.scope);
+        let s = self.values(v);
         for d in list {
             if plan::useful(d.key, &s) {
                 self.setting(r, v, d, out);
@@ -1428,7 +1445,7 @@ impl Menu {
         self.setting_row(r, v, d, out);
         // En bas, il y a la place : chaque réglage s'explique sous sa ligne.
         if r.low && !matches!(d.kind, Kind::Bind(_)) {
-            let s = v.cfg.view(self.scope);
+            let s = self.values(v);
             let mut t = words::help(d);
             if matches!(d.kind, Kind::Choice(_)) && s.text(d.key) != "auto" && let about = words::choice(d.key, s.text(d.key)) && !about.is_empty() {
                 t = format!("{t}\n{} : {about}", shown(d, &s));
@@ -1437,7 +1454,7 @@ impl Menu {
         }
     }
     fn setting_row(&mut self, r: &mut Rows, v: &View, d: &'static SettingDef, out: &mut Vec<Action>) {
-        let s = v.cfg.view(self.scope);
+        let s = self.values(v);
         // Sur l'écran du bas, un choix passe au suivant : pas de page à ouvrir.
         let helped = v.helped || r.low;
         let id = egui::Id::unique(("réglage", d.key));
@@ -1964,14 +1981,7 @@ impl Menu {
     }
 
     fn text(&mut self, r: &mut Rows, what: TextFor, out: &mut Vec<Action>) {
-        let hint = match what {
-            TextFor::Game => "zelda, sonic, mario…",
-            TextFor::Profile => "Nom du profil",
-            TextFor::Search => "crt, lcd, scanline…",
-            TextFor::Code => "lives, energy, money…",
-            TextFor::Cheat => "Vies infinies = SXIOPO",
-            TextFor::Setting => "luminosité, bordure, volume…",
-        };
+        let hint = asked(what).1;
         let e = egui::TextEdit::singleline(self.field(what)).font(body(18.0)).desired_width(f32::INFINITY).margin(egui::Margin::same(12)).hint_text(hint);
         r.ui.add_space(8.0);
         r.ui.add(e).request_focus();
@@ -1985,7 +1995,7 @@ impl Menu {
 
     fn choice(&mut self, r: &mut Rows, v: &View, d: &'static SettingDef, out: &mut Vec<Action>) {
         let Kind::Choice(list) = d.kind else { return };
-        let s = v.cfg.view(self.scope);
+        let s = self.values(v);
         for (k, l) in list {
             let on = s.text(d.key) == *k;
             let h = r.button("", l, "", "", true);
@@ -2004,7 +2014,7 @@ impl Menu {
     }
 
     fn color(&mut self, r: &mut Rows, v: &View, d: &'static SettingDef, out: &mut Vec<Action>) {
-        let s = v.cfg.view(self.scope);
+        let s = self.values(v);
         let mut c = parse_color(s.text(d.key)).unwrap_or_default();
         let before = c;
         let (q, _) = r.ui.allocate_exact_size(vec2(r.ui.available_width(), 60.0), Sense::hover());
@@ -2067,7 +2077,7 @@ impl Menu {
                 _ => path.into(),
             });
         }
-        if h.alt {
+        if h.alt || h.long {
             out.push(Action::Favorite(path.into()));
         } else if h.ok {
             out.push(Action::Set(self.scope, "shader.enabled".into(), Some(Value::Bool(!on))));
@@ -2171,7 +2181,7 @@ impl Menu {
 
     fn params(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
         let Some(sh) = v.shader else { return r.note("Le shader se prépare…") };
-        let s = v.cfg.view(self.scope);
+        let s = self.values(v);
         for p in &sh.params {
             // Certains shaders utilisent de faux paramètres comme titres.
             if p.minimum >= p.maximum {
@@ -2228,6 +2238,18 @@ fn changed(list: &[&'static SettingDef], s: &Settings) -> String {
         0 => String::new(),
         1 => "1 modifié".into(),
         n => format!("{n} modifiés"),
+    }
+}
+
+/// Ce qu'on demande d'écrire, et un exemple.
+pub fn asked(what: TextFor) -> (&'static str, &'static str) {
+    match what {
+        TextFor::Game => ("Chercher un jeu", "zelda, sonic, mario…"),
+        TextFor::Profile => ("Nom du profil", "Salon, voyage…"),
+        TextFor::Search => ("Chercher un shader", "crt, lcd, scanline…"),
+        TextFor::Code => ("Chercher un code", "lives, energy, money…"),
+        TextFor::Cheat => ("Écrire un code de triche", "Vies infinies = SXIOPO"),
+        TextFor::Setting => ("Chercher un réglage", "luminosité, bordure, volume…"),
     }
 }
 
