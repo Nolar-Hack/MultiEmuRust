@@ -42,11 +42,13 @@ pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
         else if t.starts_with(b"ZELDA DIN") { Title::Seasons }
         else if t.starts_with(b"ZELDA\0") { Title::Awakening }
         else { return None };
-    Some(Box::new(Zelda { title, status: Status::default(), places: BTreeMap::new(), now: None, stable: 0, dirty: false, changed: false, version: 0, scene: Scenery::default(), owned: vec![], fetch: None }))
+    let chests = match title { Title::Awakening => crate::chests::awakening(gb, dungeon), _ => crate::chests::oracle(gb, title == Title::Ages) };
+    Some(Box::new(Zelda { chests, title, status: Status::default(), places: BTreeMap::new(), now: None, stable: 0, dirty: false, changed: false, version: 0, scene: Scenery::default(), owned: vec![], fetch: None }))
 }
 
 pub struct Zelda {
     title: Title,
+    chests: Vec<crate::chests::Chest>,
     status: Status,
     places: BTreeMap<Area, Place>,
     now: Option<(Area, u8)>,
@@ -60,6 +62,14 @@ pub struct Zelda {
     /// Emplacement de chaque objet proposé : 0 en B, 1 en A, puis le sac.
     owned: Vec<u8>,
     fetch: Option<Fetch>,
+}
+
+fn dungeon(m: u8) -> &'static str {
+    match m {
+        0 => "Cave du Flagello", 1 => "Grotte du Génie", 2 => "Caverne de la Clé", 3 => "Tunnel du Poisson",
+        4 => "Gueule du Poisson-chat", 5 => "Sanctuaire du Visage", 6 => "Tour de l'Aigle", 7 => "Roc de la Tortue",
+        8 => "Œuf du Poisson-Rêve", 0xFF => "Donjon des Couleurs", _ => "Intérieur",
+    }
 }
 
 /// Va chercher un objet dans le sac : son code, le bouton voulu.
@@ -194,7 +204,7 @@ impl Zelda {
         }
     }
 
-    fn draw(&mut self, n: &Now, at: (i16, i16)) {
+    fn draw(&mut self, gb: Gb, n: &Now, at: (i16, i16)) {
         let Some(place) = self.places.get(&n.area) else { return };
         let shown: Vec<_> = place.rooms.iter().filter(|(p, _)| n.grid || island(place, at).contains(p)).collect();
         if shown.is_empty() {
@@ -224,20 +234,21 @@ impl Zelda {
             self.version += 1;
             let title = self.name(n);
             let p = Picture { width: w, height: h, rgba };
-            self.status.map = Some(Map { place: crate::place_id(&title, &p), origin: [0.0; 2], step: 1.0, title, image: Arc::new(p), version: self.version, marks: vec![], view: None });
+            self.status.map = Some(Map { place: crate::place_id(&title, &p), origin: [0.0; 2], step: 1.0, title, image: Arc::new(p), version: self.version, marks: vec![], view: None, spots: Arc::default() });
         }
         if let Some(m) = &mut self.status.map {
             let (ox, oy) = origin(at);
             m.marks = vec![Mark { x: ox as f32 + n.link.0 / 2.0, y: oy as f32 + n.link.1 / 2.0, kind: MarkKind::Player }];
+            // Seuls les coffres des salles déjà placées ont une position connue.
+            let group = if self.title != Title::Awakening { n.area.group } else if n.area.group == 0 { 0 } else if (6..0x1A).contains(&n.area.map) { 2 } else { 1 };
+            m.spots = Arc::new(self.chests.iter().filter(|c| c.group == group).filter_map(|c| {
+                let p = if n.grid { (c.room as i16 & 15, c.room as i16 >> 4) } else { *place.at.get(&c.room)? };
+                place.rooms.contains_key(&p).then(|| { let (ox, oy) = origin(p); let (x, y) = if c.late { (HALF.0 as f32 / 2.0, HALF.1 as f32 / 2.0) } else { (c.x as f32 * 8.0 + 4.0, c.y as f32 * 8.0 + 4.0) }; c.spot(gb, ox as f32 + x, oy as f32 + y) })
+            }).collect());
         }
     }
 
     fn name(&self, n: &Now) -> String {
-        let dungeon = |m: u8| match m {
-            0 => "Cave du Flagello", 1 => "Grotte du Génie", 2 => "Caverne de la Clé", 3 => "Tunnel du Poisson",
-            4 => "Gueule du Poisson-chat", 5 => "Sanctuaire du Visage", 6 => "Tour de l'Aigle", 7 => "Roc de la Tortue",
-            8 => "Œuf du Poisson-Rêve", 0xFF => "Donjon des Couleurs", _ => "Intérieur",
-        };
         match (self.title, n.area.group) {
             (Title::Awakening, 0) => "Île Cocolint".into(),
             (Title::Awakening, _) => dungeon(n.area.map).into(),
@@ -302,6 +313,8 @@ impl Zelda {
             ]
         };
         self.status.stock = Arc::new(all);
+        let here = self.status.map.as_ref().map_or("", |m| &m.title);
+        self.status.zones = Arc::new(crate::chests::zones(&self.chests, here, gb));
     }
 
     fn facts(&mut self, gb: Gb) {
@@ -377,7 +390,7 @@ impl Guide for Zelda {
             }
             self.scene = scene;
         }
-        self.draw(&n, at);
+        self.draw(gb, &n, at);
     }
 
     fn status(&self) -> &Status {

@@ -340,7 +340,7 @@ mod tests {
         let (w, h) = (2048usize, 1024usize);
         let rgba = (0..w * h).flat_map(|i| if (i % w / 64 + i / w / 64) % 3 == 0 { [0; 4] } else { [90, 160, 60, 255] }).collect();
         let image = std::sync::Arc::new(companion::Picture { width: w, height: h, rgba });
-        let m = Map { title: String::new(), image, place: 1, origin: [0.0; 2], step: 1.0, version: 1, marks: vec![], view: None };
+        let m = Map { title: String::new(), image, place: 1, origin: [0.0; 2], step: 1.0, version: 1, marks: vec![], view: None, spots: Default::default() };
         let t = std::time::Instant::now();
         let (tw, th, out) = dress(&m, Style::Glow);
         let first = t.elapsed();

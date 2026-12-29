@@ -10,6 +10,9 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
+#[path = "pokemon_atlas.rs"]
+mod relief;
+
 /// Banque et adresse dans la cartouche.
 type Rom = (u8, u16);
 
@@ -63,6 +66,10 @@ struct Game {
     keep: [u16; 5],
     /// Carte de région : tracés (le second pour Kanto), cases, palette de chaque case, couleurs.
     world: [Rom; 5],
+    extra: relief::Extra,
+    /// Numéro de la boîte ouverte, et son contenu.
+    pc_box: u16,
+    pc_open: u16,
 }
 
 const RED: Game = Game {
@@ -75,7 +82,7 @@ const RED: Game = Game {
     party: 0xD163, party_names: 0xD2B5, battle: 0xD057, mine: 0xD014, mine_name: 0xD009, enemy: 0xCFE5, enemy_name: 0xCFDA,
     money: 0xD347, badges: (0xD356, 0), caught: 0xD2F7, time: 0xDA41, bag: 0xD31D, balls: 0, wild: (0x03, 0x4EEB), evolutions: (0x0E, 0x705C),
     discs: (0x04, 0x7773), texts: [(0x03, 0x6799), (0, 0)], keep: [0, 0, 0xD53A, 0xD5A4, 0],
-    world: [(0x1C, 0x5100), (0, 0), (0x04, 0x65A8), (0, 0), (0, 0)],
+    world: [(0x1C, 0x5100), (0, 0), (0x04, 0x65A8), (0, 0), (0, 0)], extra: relief::RED, pc_box: 0xD5A0, pc_open: 0xDA80,
 };
 const YELLOW: Game = Game {
     proof: ((0x3A, 0x4000), &[0x91, 0x87, 0x98, 0x83, 0x8E, 0x8D]),
@@ -85,7 +92,7 @@ const YELLOW: Game = Game {
     mine: 0xD013, mine_name: 0xD008, enemy: 0xCFE4, enemy_name: 0xCFD9, money: 0xD346, badges: (0xD355, 0),
     caught: 0xD2F6, time: 0xDA40, bag: 0xD31C, wild: (0x03, 0x4B95), evolutions: (0x0E, 0x71E5),
     discs: (0x04, 0x632D), texts: [(0x03, 0x66DD), (0, 0)], keep: [0, 0, 0xD539, 0xD5A3, 0],
-    world: [(0x1C, 0x518A), (0, 0), (0x04, 0x5138), (0, 0), (0, 0)],
+    world: [(0x1C, 0x518A), (0, 0), (0x04, 0x5138), (0, 0), (0, 0)], extra: relief::YELLOW, pc_box: 0xD59F, pc_open: 0xDA7F,
     ..RED
 };
 const CRYSTAL: Game = Game {
@@ -98,7 +105,7 @@ const CRYSTAL: Game = Game {
     party: 0xDCD7, party_names: 0xDE41, battle: 0xD22D, mine: 0xC62C, mine_name: 0xC621, enemy: 0xD206, enemy_name: 0xC616,
     money: 0xD84E, badges: (0xD857, 0xD858), caught: 0xDE99, time: 0xD4C4, bag: 0xD892, balls: 0xD8D7, wild: (0x0A, 0x65E9), evolutions: (0x10, 0x65B1),
     discs: (0x04, 0x567A), texts: [(0x72, 0x4987), (0x0B, 0x4B52)], keep: [0xD8BC, 0xD859, 0xD8F1, 0xD855, 0xD851],
-    world: [(0x24, 0x5FFF), (0x24, 0x6168), (0x3E, 0x4BA0), (0x24, 0x5F4B), (0x02, 0x7729)],
+    world: [(0x24, 0x5FFF), (0x24, 0x6168), (0x3E, 0x4BA0), (0x24, 0x5F4B), (0x02, 0x7729)], extra: relief::CRYSTAL, pc_box: 0xDB72, pc_open: 0xAD10,
 };
 const GOLD: Game = Game {
     proof: ((0x6C, 0x4B74), &[0x81, 0x94, 0x8B, 0x81, 0x80, 0x92]),
@@ -109,7 +116,7 @@ const GOLD: Game = Game {
     party: 0xDA22, party_names: 0xDB8C, battle: 0xD116, mine: 0xCB0C, mine_name: 0xCB01, enemy: 0xD0EF, enemy_name: 0xCAF6,
     money: 0xD573, badges: (0xD57C, 0xD57D), caught: 0xDBE4, time: 0xD1EB, bag: 0xD5B7, balls: 0xD5FC, wild: (0x0A, 0x6B35), evolutions: (0x10, 0x67BD),
     discs: (0x04, 0x5A66), texts: [(0x6E, 0x4000), (0x6D, 0x4000)], keep: [0xD5E1, 0xD57E, 0xD616, 0xD57A, 0xD576],
-    world: [(0x24, 0x5F52), (0x24, 0x60BB), (0x3E, 0x4C92), (0x24, 0x5EAC), (0x02, 0x7B6E)],
+    world: [(0x24, 0x5F52), (0x24, 0x60BB), (0x3E, 0x4C92), (0x24, 0x5EAC), (0x02, 0x7B6E)], extra: relief::GOLD, pc_box: 0xD8BC, pc_open: 0xAD6C,
     ..CRYSTAL
 };
 
@@ -120,7 +127,7 @@ pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
     }
     let game = [RED, YELLOW, CRYSTAL, GOLD].into_iter()
         .find(|g| g.proof.1.iter().enumerate().all(|(i, b)| gb.rom(g.proof.0.0, g.proof.0.1 + i as u16) == *b))?;
-    Some(Box::new(Pokemon { game, status: Status::default(), corner: (0, 0), map_key: 0, map_base: 0, moved: (0, 0), settled: 0, calm: (0, 0), place: (0, 0), since: 0, pictures: HashMap::new(), pilot: None, go: None, walk: None, flags: vec![], wild_at: (0, 0), regions: [None, None], seen: None, ticks: 0 }))
+    Some(Box::new(Pokemon { game, status: Status::default(), corner: (0, 0), map_key: 0, map_base: 0, moved: (0, 0), settled: 0, calm: (0, 0), place: (0, 0), since: 0, pictures: HashMap::new(), pilot: None, go: None, walk: None, flags: vec![], wild_at: (0, 0), regions: [None, None], seen: None, ticks: 0, atlas: None, groves: vec![], marked: 0 }))
 }
 
 struct Pilot {
@@ -163,6 +170,11 @@ pub struct Pokemon {
     regions: [Option<(Arc<Picture>, Arc<Vec<(String, [f32; 2])>>)>; 2],
     seen: Option<(usize, [f32; 2])>,
     ticks: u32,
+    /// Relevé de la cartouche et nom du lieu de chaque ligne ; bosquets du lieu en cours.
+    atlas: Option<Arc<(Vec<crate::atlas::Find>, Vec<String>)>>,
+    groves: Vec<(i32, i32)>,
+    /// Dernière carte garnie.
+    marked: u64,
 }
 
 pub(crate) fn kind(id: u8) -> Type {
@@ -332,6 +344,7 @@ impl Pokemon {
                 accuracy: (acc as u32 * 100).div_ceil(256) as u8,
                 pp: pp & 63, pp_max: base + base / 5 * (pp >> 6),
                 effect: against.filter(|_| power > 0).map(|a| self.effect(gb, t, a)),
+                about: self.about_move(gb, *m),
             }
         }).collect();
         let mut types = vec![kind(r.types[0])];
@@ -352,7 +365,7 @@ impl Pokemon {
         Monster {
             name: if name.is_empty() { species.clone() } else { name },
             species, level: r.level, hp: r.hp, hp_max: r.hp_max, status, types, moves,
-            picture: self.picture(gb, r.species), weak,
+            picture: self.picture(gb, r.species), weak, secret: None,
         }
     }
 
@@ -397,7 +410,9 @@ impl Pokemon {
             }?;
             let n = self.game.party_names + i * 11;
             let name = text(|k| gb.ram(n + k), 11);
-            Some(self.monster(gb, &r, name, None))
+            let mut m = self.monster(gb, &r, name, None);
+            m.secret = Some(Arc::new(self.secret(gb, p, r.species, r.level)));
+            Some(m)
         }).collect()
     }
 
@@ -437,7 +452,11 @@ impl Pokemon {
         let mine = self.monster(gb, &mine, text(|k| gb.ram(mn + k), 11), Some(enemy.types));
         let ready = self.pilot.is_none() && (self.menu(gb).is_some() || self.attack_menu(gb).is_some());
         let choose = self.pilot.is_none() && self.party_menu(gb).is_some();
-        Some(Battle { enemy: foe, mine, trainer: mode == 2, ready, choose, switches: true, items: true })
+        let catch = (mode == 1).then(|| {
+            let (b, s) = self.stats(gb, enemy.species);
+            crate::growth::catch(self.game.second, false, gb.rom(b, s + if self.game.second { 9 } else { 8 }), enemy.hp, enemy.hp_max, foe.status)
+        });
+        Some(Battle { catch, enemy: foe, mine, trainer: mode == 2, ready, choose, switches: true, items: true })
     }
 
     fn place(&self, gb: Gb) -> String {
@@ -564,15 +583,19 @@ impl Pokemon {
                 self.corner = corner;
                 (self.map_key, self.map_base) = (key, base);
                 let title = self.place(gb);
-                self.status.map = Some(Map { place: crate::place_id(&title, &p), origin: [0.0; 2], step: 1.0, title, image: Arc::new(p), version: key, marks: vec![], view: None });
+                self.status.map = Some(Map { place: crate::place_id(&title, &p), origin: [0.0; 2], step: 1.0, title, image: Arc::new(p), version: key, marks: vec![], view: None, spots: Arc::default() });
+                self.groves = crate::atlas::groves(&self.grass(gb));
             }
         }
+        let folk = if self.game.second { self.folk(gb) } else { vec![] };
         let g = &self.game;
         if let Some(m) = &mut self.status.map {
             let (cx, cy) = (104.0 - self.corner.0 as f32, 104.0 - self.corner.1 as f32);
             let at = |x: f32, y: f32, kind| Mark { x: cx + x * 16.0, y: cy + y * 16.0, kind };
             m.marks.clear();
-            if !g.second {
+            if g.second {
+                m.marks.extend(folk.iter().map(|(x, y)| at(*x as f32, *y as f32, MarkKind::Person)));
+            } else {
                 // Personnages présents, la place 0 étant celle du joueur.
                 for i in 1..16u16 {
                     let (pic, my, mx) = (gb.ram(0xC100 + i * 16), gb.ram(0xC204 + i * 16), gb.ram(0xC205 + i * 16));
@@ -1057,6 +1080,11 @@ impl Guide for Pokemon {
         if self.ticks % 8 == 0 {
             if self.status.map.is_some() || !self.status.team.is_empty() { self.update_stock(gb) }
         }
+        // Tout de suite sur une carte neuve, puis deux fois par seconde.
+        if let Some(v) = self.status.map.as_ref().map(|m| m.version) && (self.ticks % 8 == 0 || v != self.marked) {
+            self.marked = v;
+            self.update_atlas(gb);
+        }
         self.ticks = self.ticks.wrapping_add(1);
         self.status.walks = true;
     }
@@ -1066,6 +1094,9 @@ impl Guide for Pokemon {
         self.unpack(gb, self.by_number(gb, number)?)
     }
 
+    fn stored(&self, core: &dyn Core, number: u16) -> Vec<crate::Stored> {
+        Gb::new(core).map_or(vec![], |gb| self.boxes(gb, core.memory(emu_core::Region::SaveRam), number))
+    }
     fn species(&self, core: &dyn Core, number: u16) -> Option<Species> {
         let gb = Gb::new(core)?;
         let id = self.by_number(gb, number)?;
@@ -1094,6 +1125,7 @@ impl Guide for Pokemon {
             stats: names.iter().enumerate().map(|(i, n)| (*n, gb.rom(bank, at + 1 + i as u16))).collect(),
             evolves: self.evolutions(gb, id).into_iter().map(|(to, how)| (self.number(gb, to), how)).collect(),
             from: (1..=last).filter(|i| self.valid(gb, *i, 1)).find(|i| self.evolutions(gb, *i).iter().any(|e| e.0 == id)).map(|i| self.number(gb, i)),
+            learns: self.learns(gb, id), lines: self.lines(gb, id),
         })
     }
 

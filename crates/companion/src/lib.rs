@@ -3,14 +3,18 @@
 //! la mémoire. Tout ce qu'il montre (noms, images, cartes) vient de la cartouche
 //! elle-même : rien n'est distribué avec l'application.
 
+mod atlas;
+mod chests;
 mod automap;
 mod facts;
+pub mod growth;
 mod learn;
 mod pokemon;
 mod pokemon3;
 mod pokemon_gfx;
 mod region;
 mod stock;
+pub mod loot;
 mod walk;
 mod zelda;
 
@@ -40,6 +44,28 @@ pub struct Mark {
     pub kind: MarkKind,
 }
 
+/// Ce qui attend le joueur à un endroit précis de la carte.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SpotKind { Item, Hidden, Chest, Trainer, Monster, Tree, Door, Grass, Person }
+
+#[derive(Clone)]
+pub struct Spot {
+    /// Centre, en pixels de l'image.
+    pub x: f32,
+    pub y: f32,
+    pub kind: SpotKind,
+    pub name: String,
+    /// Équipe d'un dresseur, quantité…
+    pub note: String,
+    /// Déjà pris, ouvert ou battu.
+    pub done: bool,
+    pub picture: Option<Arc<Picture>>,
+}
+
+/// Un lieu du jeu et tout ce qu'on peut y ramasser.
+#[derive(Clone)]
+pub struct Zone { pub name: String, pub here: bool, pub things: Vec<Thing> }
+
 #[derive(Clone, Default)]
 pub struct Map {
     pub title: String,
@@ -52,6 +78,7 @@ pub struct Map {
     /// Change avec l'image.
     pub version: u64,
     pub marks: Vec<Mark>,
+    pub spots: Arc<Vec<Spot>>,
     /// Partie visible à l'écran : gauche, haut, largeur, hauteur.
     pub view: Option<[f32; 4]>,
 }
@@ -71,7 +98,43 @@ pub struct Move {
     pub pp_max: u8,
     /// Contre l'adversaire en cours, en quarts : 4 est neutre. Absent hors combat ou sans dégâts.
     pub effect: Option<u8>,
+    /// Ce qu'elle fait.
+    pub about: String,
 }
+
+/// Une statistique d'un Pokémon du joueur, et ce qui la compose.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Stat {
+    pub name: &'static str,
+    pub value: u16,
+    /// Celle de l'espèce.
+    pub base: u8,
+    /// Valeur de naissance et entraînement, avec leur maximum.
+    pub iv: u8,
+    pub iv_max: u8,
+    pub ev: u16,
+    pub ev_max: u16,
+    /// 1 : la nature la monte ; -1 : elle la baisse.
+    pub lean: i8,
+}
+
+/// Ce que le jeu garde pour lui sur un Pokémon du joueur.
+#[derive(Clone, Default)]
+pub struct Secret {
+    pub stats: Vec<Stat>,
+    /// En pour cent, d'après les valeurs de naissance.
+    pub potential: u32,
+    /// Expérience depuis ce niveau, et celle à gagner pour le suivant.
+    pub exp: Option<(u32, u32)>,
+    /// Nature, talent, objet tenu…
+    pub lines: Vec<(&'static str, String)>,
+    /// Prochaine attaque apprise.
+    pub next: Option<(u8, String)>,
+}
+
+/// Un Pokémon rangé dans une boîte du PC.
+#[derive(Clone)]
+pub struct Stored { pub place: String, pub name: String, pub level: u8, pub moves: Vec<String>, pub secret: Arc<Secret> }
 
 #[derive(Clone)]
 pub struct Monster {
@@ -86,10 +149,13 @@ pub struct Monster {
     pub picture: Option<Arc<Picture>>,
     /// Types qui lui font mal, avec leur effet en quarts.
     pub weak: Vec<(Type, u8)>,
+    pub secret: Option<Arc<Secret>>,
 }
 
 #[derive(Clone)]
 pub struct Battle {
+    /// Chances de l'attraper avec une simple Poké Ball, en pour cent.
+    pub catch: Option<u8>,
     pub enemy: Monster,
     pub mine: Monster,
     pub trainer: bool,
@@ -132,6 +198,10 @@ pub struct Species {
     /// Numéro et condition.
     pub evolves: Vec<(u16, String)>,
     pub from: Option<u16>,
+    /// Attaques apprises : niveau et nom.
+    pub learns: Vec<(u8, String)>,
+    /// Taux de capture, talents…
+    pub lines: Vec<(&'static str, String)>,
 }
 
 /// Arme ou objet que le compagnon peut prendre en main.
@@ -208,6 +278,8 @@ pub struct Status {
     pub bag: Vec<(String, u32)>,
     /// Inventaire complet, rangé.
     pub stock: Arc<Vec<Shelf>>,
+    /// Tout ce qui se ramasse dans le jeu, lieu par lieu.
+    pub zones: Arc<Vec<Zone>>,
     pub dex: Arc<Vec<Entry>>,
     /// Pokémon sauvages du lieu où l'on est.
     pub wild: Vec<Wild>,
@@ -238,6 +310,10 @@ pub trait Guide: Send {
     }
     fn species(&self, _core: &dyn Core, _number: u16) -> Option<Species> {
         None
+    }
+    /// Ceux de cette espèce que le joueur a rangés dans le PC.
+    fn stored(&self, _core: &dyn Core, _number: u16) -> Vec<Stored> {
+        vec![]
     }
     /// Lieux déjà visités, avec leur vignette.
     fn places(&self) -> Vec<(u64, Picture)> {

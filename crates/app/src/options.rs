@@ -104,6 +104,8 @@ pub static OPTIONS: &[SettingDef] = &[
     def("map.style", "Carte", "Style", "Lumineux : bords qui se dissolvent, halo, et découvertes qui s'allument. Parchemin : la même chose à l'encre.",
         Kind::Choice(&[("glow", "Lumineux"), ("paper", "Parchemin"), ("plain", "Simple")])),
     yes("map.people", "Carte", "Montrer les personnages", "Quand le jeu donne leur position.", true),
+    def("map.loot", "Carte", "Objets, coffres, Pokémon à trouver", "Posés sur la carte et dans la liste « À trouver ».",
+        Kind::Choice(&[("all", "Tout, cachettes comprises"), ("seen", "Sans les cachettes"), ("none", "Rien")])),
     yes("map.facts", "Carte", "Argent, badges, cœurs…", "Affichés par-dessus la carte.", true),
     SettingDef { restart: true, ..yes("map.guess", "Carte", "Deviner les vies, l'énergie…", "Pour les jeux sans fiche : leur place en mémoire est déduite des codes de triche connus. À couper si une valeur est fausse.", true) },
     yes("map.keep", "Carte", "Garder la carte entre deux parties", "", true),

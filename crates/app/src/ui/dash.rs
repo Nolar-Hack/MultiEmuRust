@@ -12,12 +12,16 @@ use companion::{Shelf, Thing, World, Icon, Map, MarkKind, Monster, Move, Order, 
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use emu_core::{Button, Settings, Value};
 
+#[path = "find.rs"]
+mod find;
+use find::{Sheet as Page, TO_FIND};
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tab { Home, Map, Team, Battle, Bag, Dex, Actions, Picture, Moments }
 
 /// Choix ouvert par-dessus le combat.
 #[derive(Clone, Copy, PartialEq)]
-enum Over { Team, Bag }
+enum Over { Team, Bag, Info }
 
 /// Pokémon montrés dans le Pokédex.
 const SORTS: [&str; 4] = ["Tous", "Capturés", "Vus", "Manquants"];
@@ -101,6 +105,16 @@ pub struct Dash {
     /// Dossier ouvert dans la bibliothèque de shaders.
     folder: String,
     used: u64,
+    /// Trouvaille touchée sur la carte : lieu et rang. Liste de celles du lieu ouverte.
+    found: Option<(u64, usize)>,
+    hunting: bool,
+    /// Lieu ouvert dans « À trouver », une fois que le joueur en a choisi un.
+    zone: (bool, String),
+    /// Page de la fiche d'équipe.
+    page: Page,
+    /// Pokédex : ceux du PC, et celui dont les statistiques sont ouvertes.
+    stored: Vec<companion::Stored>,
+    own: Option<usize>,
 }
 
 pub struct View<'a> {
@@ -169,7 +183,7 @@ fn times(q: u8) -> &'static str {
 
 impl Default for Dash {
     fn default() -> Self {
-        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, chart: Chart::default(), stage: Stage::default(), seen: HashMap::new(), hurt: -9.0, shelf: None, missing: false, thing: None, low: None, used: 0, armed: ("", -9.0), act: Act::Home, sort_codes: 0, folder: String::new() }
+        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, chart: Chart::default(), stage: Stage::default(), seen: HashMap::new(), hurt: -9.0, shelf: None, missing: true, found: None, hunting: false, zone: (false, String::new()), page: Page::Moves, stored: vec![], own: None, thing: None, low: None, used: 0, armed: ("", -9.0), act: Act::Home, sort_codes: 0, folder: String::new() }
     }
 }
 
@@ -205,7 +219,7 @@ impl Dash {
             if s.is_some_and(|s| !s.team.is_empty()) {
                 t.push((Tab::Team, icon::TEAM, "Équipe"));
             }
-            if s.is_some_and(|s| !s.stock.is_empty() || !s.picks.is_empty() || s.facts.iter().filter(|f| carried(f.icon) && !matches!(f.icon, Icon::Coin | Icon::Ring)).count() > 1) {
+            if s.is_some_and(|s| !s.stock.is_empty() || !s.zones.is_empty() || !s.picks.is_empty() || s.facts.iter().filter(|f| carried(f.icon) && !matches!(f.icon, Icon::Coin | Icon::Ring)).count() > 1) {
                 t.push((Tab::Bag, icon::BAG, "Inventaire"));
             }
             if s.is_some_and(|s| !s.dex.is_empty()) {
@@ -285,6 +299,7 @@ impl Dash {
                 // Toucher l'onglet ouvert ramène à son début.
                 if self.tab == *tab {
                     (self.pic, self.act, self.sheet, self.editing) = (Pic::Home, Act::Home, None, false);
+                    (self.found, self.hunting, self.shelf) = (None, false, None);
                 }
                 (self.tab, self.chosen, self.places) = (*tab, None, None);
             }
@@ -317,6 +332,9 @@ impl Dash {
             p.galley(pos2(r.center().x - g.size().x / 2.0, r.center().y + 10.0), g, look.dim);
             return;
         };
+        if self.hunting {
+            return self.hunt(ui, r, v, images, m);
+        }
         let size = vec2(m.image.width as f32, m.image.height as f32);
         let resp = ui.interact(r, ui.scope_id().with("carte"), Sense::click_and_drag());
 
@@ -389,6 +407,16 @@ impl Dash {
             }
         }
 
+        let touched = resp.interact_pointer_pos().filter(|_| resp.clicked() && !self.pinning && !self.away);
+        let hit = if self.away { None } else { self.spots(ui, &p, v, images, &m.spots, zoom, &at, false, touched) };
+        // Le joueur passe devant.
+        if let Some(k) = m.marks.iter().find(|k| k.kind == MarkKind::Player) {
+            p.circle(at(k.x + shift.x, k.y + shift.y), 7.5, look.accent, Stroke::new(2.5, Color32::WHITE));
+        }
+        if touched.is_some() {
+            self.found = hit.map(|i| (m.place, i));
+        }
+
         // Repères du joueur.
         let world = |x: i32, y: i32| at((x as f32 - m.origin[0]) / m.step, (y as f32 - m.origin[1]) / m.step);
         let mut near: Option<(f32, Pin)> = None;
@@ -416,7 +444,7 @@ impl Dash {
 
         // Toucher la carte y envoie le joueur.
         let clock = ui.input(|i| i.time);
-        if !self.pinning && resp.clicked() && status.is_some_and(|s| s.walks && s.battle.is_none()) && let Some(t) = resp.interact_pointer_pos() {
+        if !self.pinning && hit.is_none() && resp.clicked() && status.is_some_and(|s| s.walks && s.battle.is_none()) && let Some(t) = resp.interact_pointer_pos() {
             let w = now + (t - r.center()) / zoom;
             self.goal = Some((w, clock));
             out.push(Action::Order(Order::Go(w.x as i32, w.y as i32)));
@@ -439,6 +467,8 @@ impl Dash {
         }
         if self.pinning {
             self.palette(ui, r, &look);
+        } else if self.found.is_some() {
+            self.found(ui, r, v, images, m, out);
         } else if v.now.bool("map.facts") {
             let mut x = r.left() + 12.0;
             for f in status.iter().flat_map(|s| &s.facts).take(4) {
@@ -450,6 +480,9 @@ impl Dash {
                 p.rect_filled(b, 15.0, veil);
                 p.text(pos2(b.left() + 17.0, b.center().y), Align2::CENTER_CENTER, fact_icon(f.icon), icons(16.0), look.accent);
                 p.galley(pos2(b.left() + 31.0, b.center().y - g.size().y / 2.0), g, look.text);
+                if let Some(to) = status.and_then(|s| Self::leads(s, f)) && ui.interact(b, ui.scope_id().with(("mène", f.label)), Sense::click()).clicked() {
+                    self.follow_fact(to);
+                }
                 x = b.right() + 7.0;
             }
         }
@@ -498,6 +531,17 @@ impl Dash {
         if button(row, icon::WAND, false) {
             let next = match v.now.text("map.style") { "glow" => "paper", "paper" => "plain", _ => "glow" };
             out.push(Action::Set(crate::config::Scope::Global, "map.style".into(), Some(Value::Text(next.into()))));
+        }
+        let left = Self::waiting(v, m);
+        if !self.away && (left > 0 || !m.spots.is_empty()) {
+            if button(row + 1.0, icon::SEARCH, false) {
+                self.hunting = true;
+            }
+            if left > 0 {
+                let c = pos2(r.left() + 48.0, r.top() + 62.0 + (row + 1.0) * 50.0);
+                p.circle_filled(c, 10.5, look.accent);
+                p.text(c, Align2::CENTER_CENTER, left.min(99).to_string(), bold(12.0), look.over(look.accent));
+            }
         }
         if self.away {
             let w = 230.0f32.min(r.width() - 140.0);
@@ -563,6 +607,7 @@ impl Dash {
         if let Some([x, y, w, h]) = m.view {
             p.rect_stroke(Rect::from_two_pos(at(x + shift.x, y + shift.y), at(x + w + shift.x, y + h + shift.y)), 3.0, Stroke::new(2.0, look.accent), StrokeKind::Outside);
         }
+        self.spots(ui, &p, v, images, &m.spots, zoom, &at, true, None);
         for k in &m.marks {
             if k.kind == MarkKind::Player {
                 p.circle(at(k.x + shift.x, k.y + shift.y), 7.0, look.accent, Stroke::new(2.5, Color32::WHITE));
@@ -606,7 +651,17 @@ impl Dash {
         if ui.interact(q, ui.scope_id().with("grande carte"), Sense::click()).clicked() {
             self.tab = Tab::Map;
         }
-        if walks {
+        let left = Self::waiting(v, m);
+        if left > 0 {
+            let g = p.layout_no_wrap(format!("{left} à trouver ici"), bold(13.0), look.over(look.accent));
+            let b = Rect::from_min_size(pos2(r.left() + 8.0, r.bottom() - 40.0), g.size() + vec2(38.0, 16.0));
+            p.rect_filled(b, 16.0, look.accent);
+            p.text(pos2(b.left() + 17.0, b.center().y), Align2::CENTER_CENTER, icon::SEARCH, icons(15.0), look.over(look.accent));
+            p.galley(pos2(b.left() + 29.0, b.center().y - g.size().y / 2.0), g, look.text);
+            if ui.interact(b.expand(4.0), ui.scope_id().with("à trouver ici"), Sense::click()).clicked() {
+                (self.tab, self.hunting) = (Tab::Map, true);
+            }
+        } else if walks {
             let g = p.layout_no_wrap("Touchez pour marcher".into(), body(12.0), look.text);
             let b = Rect::from_min_size(pos2(r.left() + 8.0, r.bottom() - 30.0), g.size() + vec2(16.0, 7.0));
             p.rect_filled(b, 10.0, veil);
@@ -822,6 +877,7 @@ impl Dash {
             let part = ui.ctx().animate_value_with_time(ui.scope_id().with(("jauge", f.label)), now / max, 0.25);
             let mut b = Rect::from_min_size(q.min, vec2(q.width(), 55.0));
             ui.painter().rect_filled(b, 16.0, mix(look.card, lit.1, lit.0 * 0.4));
+            self.lead(ui, b, look, s, f);
             if endless(ui, b, v, look, f.label, out) {
                 b.max.x -= 42.0;
             }
@@ -854,6 +910,7 @@ impl Dash {
                 let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 62.0));
                 let lit = glow(self, f);
                 ui.painter().rect_filled(b, 14.0, mix(look.card, lit.1, lit.0 * 0.45));
+                self.lead(ui, b, look, s, f);
                 let more = if endless(ui, b, v, look, f.label, out) { 31.0 } else { 0.0 };
                 let p = ui.painter();
                 let left = if more > 0.0 { 37.0 } else { 48.0 };
@@ -873,15 +930,21 @@ impl Dash {
         let ui = &mut child;
         // Un rayon vide n'apparaît que si l'on demande ce qui manque.
         let full: Vec<&Shelf> = s.stock.iter().filter(|x| x.things.iter().any(|t| t.have)).collect();
-        if full.len() > 1 {
+        let hunt = !s.zones.is_empty();
+        if full.len() > 1 || hunt {
             let mut names = vec![("Tout", self.shelf.is_none())];
+            if hunt { names.push((TO_FIND, self.shelf == Some(TO_FIND))) }
             names.extend(full.iter().map(|x| (x.title, self.shelf == Some(x.title))));
             if let Some(i) = chips(ui, &look, "rayons", &names) {
-                (self.shelf, self.thing) = (i.checked_sub(1).map(|i| full[i].title), None);
+                (self.shelf, self.thing) = (match i { 0 => None, 1 if hunt => Some(TO_FIND), i => Some(full[i - 1 - hunt as usize].title) }, None);
             }
         }
-        if self.shelf.is_some_and(|n| !full.iter().any(|x| x.title == n)) {
+        if self.shelf.is_some_and(|n| !(hunt && n == TO_FIND) && !full.iter().any(|x| x.title == n)) {
             self.shelf = None;
+        }
+        if self.shelf == Some(TO_FIND) {
+            scroll().id_salt("à trouver").show(ui, |ui| self.zones(ui, &look, s, images));
+            return;
         }
         scroll().id_salt("sac").show(ui, |ui| {
             if self.shelf.is_none() {
@@ -904,7 +967,7 @@ impl Dash {
             let only = self.shelf;
             for x in s.stock.iter().filter(|x| only.is_none_or(|n| n == x.title)) {
                 let have = x.things.iter().filter(|t| t.have).count();
-                if have == 0 && !self.missing {
+                if x.things.is_empty() || have == 0 && !self.missing {
                     continue;
                 }
                 let closed = x.things.iter().any(|t| !t.have);
@@ -1090,6 +1153,8 @@ impl Dash {
 
     fn open_sheet(&mut self, v: &View, number: u16) {
         self.sheet = v.guide.zip(v.core).and_then(|(g, c)| g.species(c, number)).map(|s| (number, s));
+        self.stored = v.guide.zip(v.core).map_or(vec![], |(g, c)| g.stored(c, number));
+        self.own = None;
     }
 
     /// Dessin d'une espèce. `dark` : en ombre, tant qu'elle n'a pas été vue.
@@ -1200,6 +1265,9 @@ impl Dash {
                     go = to;
                 }
             }
+            let stored = std::mem::take(&mut self.stored);
+            self.mine(ui, &look, s, &e.name, &stored);
+            self.stored = stored;
             if !x.weak.is_empty() {
                 head(ui, &look, "Craint");
                 let (mut row, mut at) = (Rect::NOTHING, f32::MAX);
@@ -1244,13 +1312,32 @@ impl Dash {
                 label(p, pos2(q.left() + 38.0, q.center().y + 10.0), Align2::LEFT_CENTER, &format!("{}{when}  ·  N. {} à {}", w.how, w.low, w.high), body(12.0), look.dim, q.width() - 100.0);
                 label(p, q.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, &format!("{} %", w.chance.min(100)), bold(15.0), look.text, 60.0);
             }
-            head(ui, &look, "Forces");
+            head(ui, &look, "Statistiques de base de l'espèce");
+            note(ui, &look, &format!("Les mêmes pour tous les {}. Les vraies valeurs d'un Pokémon dépendent en plus de son niveau, de ses IV, de ses EV et de sa nature : {}", nice(&e.name), if e.caught { "voyez « Les vôtres » en haut de cette fiche." } else { "elles s'afficheront ici une fois capturé." }));
             for (name, value) in &x.stats {
                 let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
                 let p = ui.painter();
                 label(p, q.left_center() + vec2(4.0, 0.0), Align2::LEFT_CENTER, name, body(13.0), look.dim, 80.0);
                 label(p, pos2(q.left() + 116.0, q.center().y), Align2::RIGHT_CENTER, &value.to_string(), bold(13.5), look.text, 40.0);
                 bar(p, Rect::from_min_max(pos2(q.left() + 126.0, q.center().y - 4.0), pos2(q.right() - 4.0, q.center().y + 4.0)), *value as f32 / 180.0, look.raised, tint);
+            }
+            if !x.lines.is_empty() {
+                head(ui, &look, "À savoir");
+                find::species_lines(ui, &look, &x.lines);
+            }
+            if !x.learns.is_empty() {
+                head(ui, &look, "Attaques apprises");
+                let w = (ui.available_width() - 7.0) / 2.0;
+                for pair in x.learns.chunks(2) {
+                    let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+                    for (i, (l, name)) in pair.iter().enumerate() {
+                        let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 7.0), 0.0), vec2(w, 32.0));
+                        let p = ui.painter();
+                        p.rect_filled(b, 11.0, look.card);
+                        label(p, b.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, name, bold(13.5), look.text, w - 70.0);
+                        label(p, b.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, &format!("N. {l}"), body(12.5), look.dim, 50.0);
+                    }
+                }
             }
         });
         match go {
@@ -1417,18 +1504,14 @@ impl Dash {
         let r = r.shrink(10.0);
         if let Some(m) = self.chosen.and_then(|i| s.team.get(i)) {
             let i = self.chosen.unwrap_or(0);
-            let head = Rect::from_min_size(r.min, vec2(r.width(), 150.0));
-            card(ui, head, &look, m, images, &format!("équipe {i}"), true);
-            let x = Rect::from_center_size(head.right_top() + vec2(-24.0, 24.0), vec2(44.0, 44.0));
+            let head = Rect::from_min_size(r.min, vec2(r.width(), 104.0));
+            card(ui, Rect::from_min_max(head.min, head.max - vec2(52.0, 0.0)), &look, m, images, &format!("équipe {i}"), true);
+            let x = Rect::from_center_size(head.right_center() - vec2(22.0, 0.0), vec2(44.0, 44.0));
             ui.painter().text(x.center(), Align2::CENTER_CENTER, icon::CROSS, icons(20.0), look.dim);
             if ui.interact(head, ui.scope_id().with("fermer"), Sense::click()).clicked() {
                 self.chosen = None;
             }
-            let h = ((r.bottom() - head.bottom() - 10.0) / 4.0 - 8.0).min(74.0);
-            for (k, a) in m.moves.iter().enumerate() {
-                let b = Rect::from_min_size(pos2(r.left(), head.bottom() + 10.0 + k as f32 * (h + 8.0)), vec2(r.width(), h));
-                attack(ui, b, &look, a, true, false);
-            }
+            self.member(ui, Rect::from_min_max(pos2(r.left(), head.bottom() + 8.0), r.max), v, m);
             return;
         }
         let two = r.width() > 380.0;
@@ -1463,6 +1546,12 @@ impl Dash {
         }
         let head = Rect::from_min_size(r.min, vec2(r.width(), (r.height() * 0.27).clamp(104.0, 170.0)));
         card(ui, head, &look, &b.enemy, images, "adversaire", true);
+        if let Some(c) = b.catch.filter(|_| v.now.bool("second.hints")) {
+            let q = Rect::from_min_size(head.right_bottom() - vec2(92.0, 36.0), vec2(82.0, 28.0));
+            ui.painter().rect_filled(q, 14.0, look.panel.gamma_multiply(0.75));
+            ball(ui.painter(), pos2(q.left() + 16.0, q.center().y), 7.5, &look, true);
+            label(ui.painter(), pos2(q.left() + 30.0, q.center().y), Align2::LEFT_CENTER, &format!("{c} %"), bold(14.0), look.text, 50.0);
+        }
         // Ce qui lui fait mal.
         let p = ui.painter().clone();
         let mut y = head.bottom() + 8.0;
@@ -1514,7 +1603,7 @@ impl Dash {
             }
             return;
         }
-        let n = if b.trainer { 2 } else { 3 };
+        let n = if b.trainer { 3 } else { 4 };
         let t = |icon, text| Tile { icon, text, on: false, enabled: true, hold: false };
         if tile(ui, cell(0, n), &look, t(icon::TEAM, "Changer")).clicked() {
             if b.switches { self.over = Some(Over::Team) } else { out.push(Action::Order(Order::Switch(0))) }
@@ -1522,7 +1611,10 @@ impl Dash {
         if tile(ui, cell(1, n), &look, t(icon::BAG, "Objet")).clicked() {
             if b.items { self.over = Some(Over::Bag) } else { out.push(Action::Order(Order::Item(0))) }
         }
-        if !b.trainer && tile(ui, cell(2, n), &look, t(icon::RUN, "Fuir")).clicked() {
+        if tile(ui, cell(2, n), &look, t(icon::INFO, "Infos")).clicked() {
+            self.over = Some(Over::Info);
+        }
+        if !b.trainer && tile(ui, cell(3, n), &look, t(icon::RUN, "Fuir")).clicked() {
             out.push(Action::Order(Order::Run));
         }
     }
@@ -1533,11 +1625,14 @@ impl Dash {
         let Some((s, b)) = v.status.and_then(|s| Some((s, s.battle.as_ref()?))) else { return };
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).id_salt(("choix", over as u8)));
         let ui = &mut child;
-        let name = match over { Over::Team if b.choose => "Qui envoyer ?", Over::Team => "Changer de Pokémon", Over::Bag => "Utiliser un objet" };
+        let name = match over { Over::Team if b.choose => "Qui envoyer ?", Over::Team => "Changer de Pokémon", Over::Bag => "Utiliser un objet", Over::Info => "Tout savoir" };
         if back(ui, &look, name) {
             self.over = None;
         }
         ui.add_space(4.0);
+        if over == Over::Info {
+            return self.briefing(ui, v, b);
+        }
         let area = ui.available_rect_before_wrap();
         if over == Over::Team {
             let (w, h) = ((area.width() - 8.0) / 2.0, ((area.height() - 16.0) / 3.0).min(110.0));

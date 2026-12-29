@@ -198,7 +198,7 @@ impl Automap {
             self.version += 1;
             (self.dirty, self.age) = (false, 0);
             self.status.map = Some(Map {
-                title: format!("Lieu {}", z.id), place: z.id as u64, origin: [x0 as f32, y0 as f32], step: step as f32, version: self.version, marks: vec![], view: None,
+                title: format!("Lieu {}", z.id), place: z.id as u64, origin: [x0 as f32, y0 as f32], step: step as f32, version: self.version, marks: vec![], view: None, spots: Arc::default(),
                 image: Arc::new(Picture { width: w as usize, height: h as usize, rgba }),
             });
         }

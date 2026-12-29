@@ -13,6 +13,9 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
+#[path = "pokemon3_atlas.rs"]
+mod relief;
+
 /// Mémoires vues par adresse.
 #[derive(Clone, Copy)]
 struct Mem<'a> { rom: &'a [u8], ewram: &'a [u8], iwram: &'a [u8] }
@@ -233,6 +236,8 @@ struct Game {
     /// Sauvegardes en mémoire : adresse directe, ou pointeur vers elle.
     saves: [u32; 2],
     pointers: bool,
+    /// Boîtes du PC, ou leur pointeur.
+    boxes: u32,
     /// Dans la première : argent, drapeau du premier badge. Dans la seconde : clé de brouillage.
     money: u32,
     badges: u32,
@@ -244,6 +249,8 @@ struct Game {
     /// Objets rangés au PC, et leur nombre ; jetons.
     pc: (u32, u32),
     coins: u32,
+    /// Drapeaux de l'aventure, dans la première sauvegarde.
+    flags: u32,
     /// Écran de l'équipe, où se lit le membre pointé ; 0 : inconnu.
     party_menu: u32,
     /// Écran du sac : poche ouverte, puis curseur et défilement de chacune ; 0 : inconnu.
@@ -253,29 +260,29 @@ struct Game {
 }
 const EMERALD: Game = Game {
     hoenn: true, party: 0x0202_44EC, fighters: 0x0202_4084, battle_kind: 0x0202_2FEC, in_battle: 0x0300_22C0 + 0x439, keys: 0x0300_22C0,
-    map: 0x0203_7318, grid: 0x0300_5DC0, people: 0x0203_7350, saves: [0x0300_5D8C, 0x0300_5D90], pointers: true,
+    map: 0x0203_7318, grid: 0x0300_5DC0, people: 0x0203_7350, saves: [0x0300_5D8C, 0x0300_5D90], pointers: true, boxes: 0x0300_5D94,
     money: 0x490, badges: 0x1270 * 8 + 0x867, key: 0xAC,
     pockets: [(0x560, 30), (0x650, 16), (0x790, 46), (0x690, 64), (0x5D8, 30)],
     waits: 0x0300_5D60, cursors: [0x0202_44AC, 0x0202_44B0], party_menu: 0x0203_CEC8,
     sack: [0x0203_CE5D, 0x0203_CE60, 0x0203_CE6A], shown: [0, 1, 3, 2, 4],
-    pc: (0x498, 50), coins: 0x494,
+    pc: (0x498, 50), coins: 0x494, flags: 0x1270,
 };
 const RUBY: Game = Game {
     party: 0x0300_4360, fighters: 0x0202_4A80, battle_kind: 0x0202_39F8, in_battle: 0x0300_1770 + 0x43D, keys: 0x0300_1770,
-    map: 0x0202_E828, grid: 0x0300_4870, people: 0x0300_48A0, saves: [0x0202_5734, 0x0202_4EA4], pointers: false,
+    map: 0x0202_E828, grid: 0x0300_4870, people: 0x0300_48A0, saves: [0x0202_5734, 0x0202_4EA4], pointers: false, boxes: 0x0203_00A0,
     badges: 0x1220 * 8 + 0x807, key: 0,
     pockets: [(0x560, 20), (0x600, 16), (0x740, 46), (0x640, 64), (0x5B0, 20)],
-    waits: 0x0300_4330, cursors: [0x0202_4E60, 0x0202_4E64], party_menu: 0, sack: [0; 3],
+    waits: 0x0300_4330, cursors: [0x0202_4E60, 0x0202_4E64], party_menu: 0, sack: [0; 3], flags: 0x1220,
     ..EMERALD
 };
 const FIRE: Game = Game {
     hoenn: false, party: 0x0202_4284, fighters: 0x0202_3BE4, battle_kind: 0x0202_2B4C, in_battle: 0x0300_30F0 + 0x439, keys: 0x0300_30F0,
-    map: 0x0203_6DFC, grid: 0x0300_5040, people: 0x0203_6E38, saves: [0x0300_5008, 0x0300_500C], pointers: true,
+    map: 0x0203_6DFC, grid: 0x0300_5040, people: 0x0203_6E38, saves: [0x0300_5008, 0x0300_500C], pointers: true, boxes: 0x0300_5010,
     money: 0x290, badges: 0xEE0 * 8 + 0x820, key: 0xF20,
     pockets: [(0x310, 42), (0x430, 13), (0x54C, 43), (0x464, 58), (0x3B8, 30)],
     waits: 0x0300_4FE0, cursors: [0x0202_3FF8, 0x0202_3FFC], party_menu: 0x0203_B0A0,
     sack: [0x0203_AD02, 0x0203_AD04, 0x0203_AD0A], shown: [0, 2, 9, 9, 1],
-    pc: (0x298, 30), coins: 0x294,
+    pc: (0x298, 30), coins: 0x294, flags: 0xEE0,
 };
 
 pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
@@ -291,7 +298,7 @@ pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
     };
     let tables = Tables::new(m.rom, game.hoenn)?;
     Some(Box::new(Pokemon {
-        game, tables, status: Status::default(), auto: Automap::default(), tiles: HashMap::new(), pictures: HashMap::new(), key: 0, calm: 0, corner: (0, 0), waits: HashMap::new(), chooses: false, pilot: None, go: None, walk: None, flags: vec![], groups: None, wild_at: None, world: None, seen: None, icons: HashMap::new(), ticks: 0,
+        texts: relief::Texts::new(m.rom), atlas: None, groves: vec![], far: vec![], game, tables, status: Status::default(), auto: Automap::default(), tiles: HashMap::new(), pictures: HashMap::new(), key: 0, calm: 0, corner: (0, 0), waits: HashMap::new(), chooses: false, pilot: None, go: None, walk: None, flags: vec![], groups: None, wild_at: None, world: None, seen: None, icons: HashMap::new(), ticks: 0,
     }))
 }
 
@@ -326,6 +333,11 @@ struct Pokemon {
     seen: Option<(usize, [f32; 2])>,
     icons: HashMap<u16, Option<Arc<Picture>>>,
     ticks: u32,
+    texts: relief::Texts,
+    /// Relevé de la cartouche et nom du lieu de chaque ligne ; bosquets, et personnages hors de vue.
+    atlas: Option<Arc<(Vec<crate::atlas::Find>, Vec<String>)>>,
+    groves: Vec<(i32, i32)>,
+    far: Vec<(i32, i32)>,
 }
 
 struct Raw { species: u16, level: u8, hp: u16, hp_max: u16, status: u32, types: [u8; 2], moves: [u16; 4], pp: [u8; 4], bonus: u8 }
@@ -408,7 +420,7 @@ impl Pokemon {
             Move {
                 name: m.text(t.moves + *id as u32 * 13, 13), kind: typed(kind), power, accuracy,
                 pp: r.pp[i], pp_max: base + base / 5 * (r.bonus >> (i * 2) & 3),
-                effect: against.filter(|_| power > 0).map(|a| self.effect(m, kind, a)),
+                effect: against.filter(|_| power > 0).map(|a| self.effect(m, kind, a)), about: self.about_move(m, *id),
             }
         }).collect();
         let mut types = vec![typed(r.types[0])];
@@ -429,12 +441,13 @@ impl Pokemon {
         let species = self.species_name(m, r.species);
         Monster {
             name: if name.is_empty() { species.clone() } else { name },
-            species, level: r.level, hp: r.hp, hp_max: r.hp_max, status, types, moves, picture: self.picture(m, r.species), weak,
+            species, level: r.level, hp: r.hp, hp_max: r.hp_max, status, types, moves, picture: self.picture(m, r.species), weak, secret: None,
         }
     }
 
     /// Fiche de l'équipe : son contenu est brouillé et rangé dans un ordre variable.
-    fn member(&mut self, m: Mem, p: u32) -> Option<Monster> {
+    /// Fiche déchiffrée, et rang de ses quatre blocs : croissance, attaques, efforts, divers.
+    fn unlock(&self, m: Mem, p: u32) -> Option<(Vec<u16>, [usize; 4])> {
         let (id, owner) = (m.w(p), m.w(p + 4));
         let half: Vec<u16> = (0..12).flat_map(|i| {
             let w = m.w(p + 0x20 + i * 4) ^ id ^ owner;
@@ -456,21 +469,26 @@ impl Pokemon {
             }
             0
         };
-        let (growth, attacks, misc) = (block(0), block(1), block(3));
+        let blocks = [0, 1, 2, 3].map(block);
+        (1..=411).contains(&half[blocks[0]]).then_some((half, blocks))
+    }
+    fn member(&mut self, m: Mem, p: u32) -> Option<Monster> {
+        let (half, blocks) = self.unlock(m, p)?;
+        let [growth, attacks, _, misc] = blocks;
         let species = half[growth];
         let egg = half[misc + 3] & 0x4000 != 0;
-        if !(1..=411).contains(&species) {
-            return None;
-        }
         let pp = [half[attacks + 4].to_le_bytes(), half[attacks + 5].to_le_bytes()].concat();
         let r = Raw {
             species, level: m.b(p + 0x54), hp: m.h(p + 0x56), hp_max: m.h(p + 0x58), status: m.w(p + 0x50), types: self.types(m, species),
             moves: std::array::from_fn(|i| half[attacks + i]), pp: std::array::from_fn(|i| pp[i]), bonus: half[growth + 4] as u8,
         };
         if egg {
-            return Some(Monster { name: "Œuf".into(), species: "Œuf".into(), level: 0, hp: 0, hp_max: 0, status: None, types: vec![], moves: vec![], picture: None, weak: vec![] });
+            return Some(Monster { name: "Œuf".into(), species: "Œuf".into(), level: 0, hp: 0, hp_max: 0, status: None, types: vec![], moves: vec![], picture: None, weak: vec![], secret: None });
         }
-        Some(self.monster(m, &r, m.text(p + 8, 10), None))
+        let secret = self.secret(m, p, &half, blocks);
+        let mut one = self.monster(m, &r, m.text(p + 8, 10), None);
+        one.secret = Some(Arc::new(secret));
+        Some(one)
     }
 
     fn fighter(&self, m: Mem, i: u32) -> Option<Raw> {
@@ -529,7 +547,8 @@ impl Pokemon {
         let mine = self.monster(m, &mine, name(0), Some(enemy.types));
         // À deux contre deux, il faut aussi choisir une cible : le jeu garde la main.
         let ready = flags & 1 == 0 && self.pilot.is_none() && self.menu(m).is_some();
-        Some(Battle { enemy: foe, mine, trainer: flags & 8 != 0, ready, choose: false, switches: self.game.party_menu != 0, items: false })
+        let catch = (flags & 8 == 0).then(|| crate::growth::catch(true, true, m.b(self.tables.stats + enemy.species as u32 * 28 + 8), enemy.hp, enemy.hp_max, foe.status));
+        Some(Battle { catch, enemy: foe, mine, trainer: flags & 8 != 0, ready, choose: false, switches: self.game.party_menu != 0, items: false })
     }
 
     fn place(&self, m: Mem) -> String {
@@ -621,7 +640,8 @@ impl Pokemon {
             let Some((p, corner)) = self.draw(m, colors).map(trim) else { return false };
             (self.corner, self.key, self.calm) = (corner, key, 0);
             let title = self.place(m);
-            self.status.map = Some(Map { place: crate::place_id(&title, &p), origin: [0.0; 2], step: 1.0, title, image: Arc::new(p), version: key, marks: vec![], view: None });
+            self.status.map = Some(Map { place: crate::place_id(&title, &p), origin: [0.0; 2], step: 1.0, title, image: Arc::new(p), version: key, marks: vec![], view: None, spots: Arc::default() });
+            self.groves = crate::atlas::groves(&self.grass(m));
         }
         let at = self.saves(m)[0];
         let g = &self.game;
@@ -636,6 +656,7 @@ impl Pokemon {
                     map.marks.push(mark(m.h(p + 0x10) as i16 as i32, m.h(p + 0x12) as i16 as i32, MarkKind::Person));
                 }
             }
+            map.marks.extend(self.far.iter().map(|(x, y)| mark(x + 7, y + 7, MarkKind::Person)));
             map.marks.push(mark(m.h(at) as i16 as i32 + 7, m.h(at + 2) as i16 as i32 + 7, MarkKind::Player));
         }
         true
@@ -908,6 +929,7 @@ impl Guide for Pokemon {
             self.update_world(m);
             if self.ticks % 8 == 0 {
                 self.update_stock(m);
+                self.update_atlas(m);
             }
             self.ticks = self.ticks.wrapping_add(1);
         }
@@ -916,6 +938,9 @@ impl Guide for Pokemon {
     fn portrait(&self, core: &dyn Core, number: u16) -> Option<Picture> {
         let m = Mem::new(core);
         self.draw_species(m, self.by_number(m, number)?)
+    }
+    fn stored(&self, core: &dyn Core, number: u16) -> Vec<crate::Stored> {
+        self.boxes(Mem::new(core), number)
     }
     fn species(&self, core: &dyn Core, number: u16) -> Option<Species> {
         let m = Mem::new(core);
@@ -940,6 +965,7 @@ impl Guide for Pokemon {
             stats: ["PV", "Attaque", "Défense", "Vitesse", "Att. spé.", "Déf. spé."].iter().enumerate().map(|(i, n)| (*n, m.b(s + i as u32))).collect(),
             evolves: self.evolutions(m, id).into_iter().map(|(to, how)| (self.number(m, to), how)).collect(),
             from: (1..=411).find(|i| self.evolutions(m, *i).iter().any(|e| e.0 == id)).map(|i| self.number(m, i)),
+            learns: self.learns(m, id), lines: self.lines(m, id),
         })
     }
     fn status(&self) -> &Status {

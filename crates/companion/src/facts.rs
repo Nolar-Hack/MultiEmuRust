@@ -2,7 +2,7 @@
 //! Les grands classiques ont leur fiche ; pour les autres jeux, l'adresse est
 //! déduite des codes de triche connus : « Infinite Lives » dit où sont les vies.
 
-use crate::{learn, Fact, Guide, Icon, Order, Pick, Shelf, Status, Thing, stock};
+use crate::{learn, Fact, Guide, Icon, Order, Pick, Shelf, Status, Thing, loot::Bag, stock};
 use std::sync::Arc;
 use emu_core::cheat::Patch;
 use emu_core::{Button, Core, Frame, Pad, Region};
@@ -365,7 +365,7 @@ const WORDS: &[(&[&str], Icon, &str, u32)] = &[
 /// Au-delà, la page serait illisible.
 const MANY: usize = 10;
 
-fn is_ram(system: &str, a: u32) -> bool {
+pub(crate) fn is_ram(system: &str, a: u32) -> bool {
     match system {
         "nes" | "fds" => a < 0x2000,
         "gb" | "gbc" => (0xC000..0xE000).contains(&(a & 0xFFFF)) || a >= 0xFF80 && a < 0x1_0000,
@@ -526,6 +526,8 @@ pub struct Known {
     list: Vec<Watch>,
     items: &'static [(u32, &'static [&'static str])],
     gear: &'static [(&'static str, Icon, &'static [stock::Own])],
+    /// Objets déduits des codes connus.
+    bag: Bag,
     tick: u32,
     stock: Arc<Vec<Shelf>>,
     /// Plus haute valeur vue de chaque jauge.
@@ -557,10 +559,14 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
     };
     let sure = correct(id, &title, &mut list);
     let gear = stock::GEARS.iter().find(|g| g.system.contains(&id) && g.title.contains(&title.as_str())).map_or(&[][..], |g| g.shelves);
-    if list.is_empty() && gear.is_empty() {
+    // Une fiche écrite à la main vaut mieux que ce qu'on déduit des codes.
+    let mut bag = Bag::new(id, if gear.is_empty() && items.is_empty() && !name.contains(" + ") { hints } else { &[] });
+    // Ce qui a déjà sa jauge n'est pas répété.
+    bag.forget(|at| list.iter().any(|w| w.at & !1 == at & !1));
+    if list.is_empty() && gear.is_empty() && bag.is_empty() {
         return inner;
     }
-    Box::new(Known { sure, clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], last: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
+    Box::new(Known { bag, sure, clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], last: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
         arsenal: ARSENALS.iter().find(|a| a.system == id && a.title.contains(&title.as_str())) })
 }
 
@@ -631,6 +637,7 @@ impl Guide for Known {
         if self.tick % 8 == 0 {
             let read = |a| byte(core, a).unwrap_or(0);
             let mut all = stock::fill(self.gear, read);
+            all.extend(self.bag.shelves(read));
             if !self.items.is_empty() {
                 all.insert(all.len().min(1), Shelf { title: "Objets", icon: Icon::Bag, things: self.items.iter().map(|(a, names)| {
                     let v = read(*a) as usize;
@@ -639,8 +646,8 @@ impl Guide for Known {
                     Thing::found(name, v > 0 && v != 0xFF)
                 }).collect() });
             }
-            // Rien du tout : écran titre, ou partie pas encore chargée.
-            if !all.iter().any(|s| s.things.iter().any(|t| t.have)) || (self.status.facts.is_empty() && !self.list.is_empty()) {
+            // Rien du tout : écran titre, ou partie pas encore chargée. Un inventaire vide se montre dès que la partie est lue.
+            if self.status.facts.is_empty() && (!self.list.is_empty() || !all.iter().any(|s| s.things.iter().any(|t| t.have))) {
                 all.clear();
             }
             self.stock = Arc::new(all);
