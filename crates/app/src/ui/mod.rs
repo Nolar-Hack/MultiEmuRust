@@ -78,6 +78,7 @@ pub enum Action {
 }
 
 pub mod icon {
+    pub const INFINITE: &str = "\u{e634}";
     pub const HOME: &str = "\u{e2c2}";
     pub const PAD: &str = "\u{e26e}";
     pub const STATES: &str = "\u{e466}";
@@ -258,6 +259,13 @@ pub fn label(p: &egui::Painter, at: Pos2, align: Align2, text: &str, font: FontI
     let w = g.size().x;
     p.galley(r.min, g, color);
     w
+}
+
+/// Comme `label`, mais réduit un peu les lettres avant de couper.
+pub fn fit(p: &egui::Painter, at: Pos2, align: Align2, text: &str, font: FontId, color: Color32, width: f32) -> f32 {
+    let w = p.layout_no_wrap(text.into(), font.clone(), color).size().x;
+    let size = font.size * (width / w.max(1.0)).clamp(0.74, 1.0);
+    label(p, at, align, text, FontId { size, ..font }, color, width)
 }
 
 /// Barre remplie de 0 à 1.

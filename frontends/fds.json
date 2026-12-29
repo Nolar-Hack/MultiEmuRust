@@ -47,6 +47,26 @@
       "killPackageProcesses": false,
       "killPackageProcessesWarning": false,
       "extra": ""
+    },
+    {
+      "name": "MultiRust (depuis le début)",
+      "uniqueId": "fds.org.multirust.app.neuf",
+      "description": "MultiRust : sans reprendre la partie en cours",
+      "acceptedFilenameRegex": "^(.*)\\.(?:fds|zip)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e state none\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    },
+    {
+      "name": "MultiRust (écrans échangés)",
+      "uniqueId": "fds.org.multirust.app.echange",
+      "description": "MultiRust : le jeu en bas, le compagnon en haut",
+      "acceptedFilenameRegex": "^(.*)\\.(?:fds|zip)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e swap true\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
     }
   ]
 }

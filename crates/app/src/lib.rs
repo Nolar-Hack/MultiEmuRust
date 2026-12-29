@@ -12,6 +12,7 @@ mod config;
 mod frontend;
 mod game;
 mod input;
+mod journal;
 mod keys;
 mod launch;
 mod moments;

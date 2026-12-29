@@ -242,37 +242,59 @@ fn number(core: &dyn Core, at: u32, how: As) -> Option<u32> {
 
 /// Mots des codes publics, et ce qu'ils désignent.
 const WORDS: &[(&[&str], Icon, &str, u32)] = &[
-    (&["lives", "life counter", "ships", "tries", "extra lives", "men", "lifes"], Life, "Vies", 99),
-    (&["health", "energy", "life", "hp", "hit points", "power", "vitality", "stamina", "hits", "life energy", "health energy", "energy bar", "life bar", "health bar", "damage", "current hp", "hitpoints", "strength"], Energy, "Énergie", 65_000),
+    (&["lives", "life counter", "ships", "tries", "extra lives", "men", "lifes", "rests", "retries", "chances", "stock", "guys"], Life, "Vies", 99),
+    (&["health", "energy", "life", "hp", "hit points", "power", "vitality", "stamina", "hits", "life energy", "health energy", "energy bar", "life bar", "health bar", "damage", "current hp", "hitpoints", "lp", "life points", "life force", "main health", "life meter", "health meter", "energy meter", "hp character 1", "character 1 hp"], Energy, "Énergie", 65_000),
     (&["rings"], Ring, "Anneaux", 999),
     (&["money", "gold", "cash", "gil", "rupees", "gp", "zenny", "dollars", "credits (money)", "meseta", "g", "yen", "rupies", "gold pieces"], Money, "Argent", 9_999_999),
     (&["coins"], Coin, "Pièces", 9999),
     (&["gems", "diamonds", "emeralds", "jewels", "crystals"], Coin, "Gemmes", 9999),
-    (&["bombs", "bomb", "grenades", "smart bombs", "hand grenades", "super bombs", "mega bombs"], Bomb, "Bombes", 999),
+    (&["bombs", "bomb", "grenades", "smart bombs", "hand grenades", "super bombs", "mega bombs", "granades", "bombas"], Bomb, "Bombes", 999),
     (&["dynamite"], Bomb, "Dynamite", 999),
     (&["ammo", "bullets", "shots", "ammunition", "special ammo", "weapon ammo"], Ammo, "Munitions", 9999),
-    (&["missiles", "rockets", "torpedoes"], Ammo, "Missiles", 999),
+    (&["missiles", "rockets", "torpedoes", "missles", "hellfires", "rocket ammo", "homing missiles", "guided missiles"], Ammo, "Missiles", 999),
     (&["arrows"], Ammo, "Flèches", 999),
     (&["shurikens", "stars", "throwing stars", "ninja stars"], Ammo, "Étoiles", 999),
     (&["knives", "daggers", "kunai", "axes"], Ammo, "Lames", 999),
     (&["batarangs"], Ammo, "Batarangs", 999),
     (&["weapon energy", "weapon power", "weapons", "weapon", "special weapons", "special weapon", "sub weapon"], Ammo, "Arme spéciale", 999),
-    (&["magic", "mp", "magic power", "mana", "psi", "magic points", "sp", "current mp", "spells", "ki", "chi"], Energy, "Magie", 9999),
-    (&["special", "special attacks", "specials", "special power", "special moves", "super", "dash"], Star, "Attaque spéciale", 999),
+    (&["magic", "mp", "magic power", "mana", "psi", "magic points", "sp", "current mp", "spells", "ki", "chi", "pp", "mp character 1", "character 1 mp"], Energy, "Magie", 9999),
+    (&["special", "special attacks", "specials", "special power", "special moves", "super", "dash", "special meter", "special bar", "super bar", "super meter", "power bar", "power meter", "rage", "mutant power", "special attack", "pow", "gauge", "charge"], Star, "Attaque spéciale", 999),
     (&["hearts"], Heart, "Cœurs", 999),
     (&["keys", "key", "magic keys", "small keys"], Key, "Clés", 99),
     (&["credits", "continues", "continue", "credit"], Badge, "Crédits", 99),
     (&["fuel", "gas", "gasoline"], Flask, "Carburant", 65_000),
-    (&["nitro", "turbo", "turbos", "boost", "nitros"], Flask, "Turbo", 999),
+    (&["nitro", "turbo", "turbos", "boost", "nitros", "boosts"], Flask, "Turbo", 999),
     (&["air", "oxygen", "breath"], Flask, "Air", 65_000),
     (&["armor", "armour", "shield", "shields", "shield energy"], Shield, "Protection", 9999),
     (&["potions", "potion", "herbs", "herb", "medicine", "elixirs", "first aid kits", "medkits"], Flask, "Soins", 999),
-    (&["food", "apples", "bananas", "meat"], Leaf, "Nourriture", 9999),
+    (&["food", "meat"], Leaf, "Nourriture", 9999),
+    (&["fruit", "fruits", "apples", "bananas", "cookies", "nuts", "pies", "acorns"], Leaf, "Fruits", 9999),
+    (&["eggs"], Leaf, "Œufs", 999),
     (&["seeds"], Leaf, "Graines", 999),
     (&["balls"], Ball, "Balles", 99),
     (&["items", "item", "tools"], Bag, "Objets", 99),
     (&["time", "timer"], Time, "Temps", 9999),
+    (&["shotgun ammo", "shotgun shells", "shells", "shotgun"], Ammo, "Fusil", 9999),
+    (&["machine gun ammo", "machinegun ammo", "chaingun ammo", "machine gun"], Ammo, "Mitrailleuse", 9999),
+    (&["pistol ammo", "handgun ammo", "gun ammo"], Ammo, "Pistolet", 9999),
+    (&["secondary weapon", "sub weapons", "subweapon"], Ammo, "Arme secondaire", 999),
+    (&["mines"], Bomb, "Mines", 999),
+    (&["flares", "smoke"], Bomb, "Leurres", 999),
+    (&["boomerangs"], Ammo, "Boomerangs", 999),
+    (&["web", "webbing", "web fluid", "webs"], Ammo, "Toile", 9999),
+    (&["papers"], Bag, "Journaux", 99),
+    (&["energy tanks", "e tanks", "energy tank"], Flask, "Réserves", 99),
+    (&["hp character 2", "character 2 hp"], Energy, "Énergie 2", 65_000),
+    (&["hp character 3", "character 3 hp"], Energy, "Énergie 3", 65_000),
+    (&["hp character 4", "character 4 hp"], Energy, "Énergie 4", 65_000),
+    (&["exp", "exp.", "experience", "experience points", "exp points", "xp"], Star, "Expérience", 9_999_999),
+    (&["ability points", "attribute points", "skill points", "bonus points", "stat points"], Star, "Points à répartir", 9999),
+    (&["team 1 score", "home team score"], Badge, "Score 1", 9999),
+    (&["team 2 score", "away team score"], Badge, "Score 2", 9999),
+    (&["score", "points"], Badge, "Score", 99_999_999),
 ];
+/// Au-delà, la page serait illisible.
+const MANY: usize = 10;
 
 fn is_ram(system: &str, a: u32) -> bool {
     match system {
@@ -348,10 +370,11 @@ fn guess(system: &str, hints: &[Hint], rom: &[u8]) -> Vec<Watch> {
         // À voix égales, le premier : les listes les plus fournies viennent d'abord.
         let best = seen.iter().map(|s| s.2).max().unwrap_or(0);
         if let Some(s) = seen.iter().find(|s| s.2 == best) && !out.iter().any(|w| w.at == s.0) {
-            let how = match s.1 { Num(n) if matches!(*label, "Énergie" | "Carburant" | "Air") => Gauge(n), h => h };
+            let how = match s.1 { Num(n) if matches!(*label, "Énergie" | "Énergie 2" | "Énergie 3" | "Énergie 4" | "Carburant" | "Air") => Gauge(n), h => h };
             out.push(w(*icon, label, s.0, how).limit(*limit));
         }
     }
+    out.truncate(MANY);
     out
 }
 
@@ -393,6 +416,25 @@ impl Clock {
     }
 }
 
+/// Une adresse devinée peut servir à tout autre chose : ce qui change sans
+/// arrêt n'est ni une vie ni une balle. Cela se cache, et revient une fois calmé.
+#[derive(Clone, Copy, Default)]
+struct Calm { last: u32, since: u16, noise: u8 }
+impl Calm {
+    /// À appeler quinze fois par seconde ; vrai si la valeur paraît crédible.
+    fn sees(&mut self, v: u32) -> bool {
+        if v == self.last {
+            self.since = self.since.saturating_add(1);
+            if self.since % 8 == 0 { self.noise = self.noise.saturating_sub(1) }
+        } else {
+            // Quelques changements rapprochés sont normaux : un chargeur vidé, une chute d'énergie.
+            self.noise = if self.since < 3 { (self.noise + 1).min(40) } else { self.noise.saturating_sub(1) };
+            (self.last, self.since) = (v, 0);
+        }
+        self.noise < 24
+    }
+}
+
 /// Carte automatique, plus ce qu'on sait lire de ce jeu.
 pub struct Known {
     inner: Box<dyn Guide>,
@@ -403,6 +445,8 @@ pub struct Known {
     stock: Arc<Vec<Shelf>>,
     /// Plus haute valeur vue de chaque jauge.
     top: Vec<u32>,
+    /// Tenue de chaque valeur devinée.
+    calm: Vec<Calm>,
     /// Dernières valeurs des vies et de l'énergie.
     last: Vec<Option<u32>>,
     status: Status,
@@ -428,7 +472,7 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
     if list.is_empty() && gear.is_empty() {
         return inner;
     }
-    Box::new(Known { clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], last: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
+    Box::new(Known { clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], last: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
         arsenal: ARSENALS.iter().find(|a| a.system == id && a.title.contains(&title.as_str())) })
 }
 
@@ -443,9 +487,12 @@ impl Known {
         Some(match x.how {
             Name(list) => list.get(v as usize)?.to_string(),
             Gauge(_) => {
-                self.top[i] = self.top[i].max(v);
+                // Un maximum aperçu en un éclair vient du démarrage, pas du joueur.
+                if self.calm[i].since >= 6 || self.clock.is_none() {
+                    self.top[i] = self.top[i].max(v);
+                }
                 if self.top[i] == 0 { return None }
-                format!("{} %", (v * 100).div_ceil(self.top[i]))
+                format!("{} %", (v as u64 * 100).div_ceil(self.top[i] as u64).min(100))
             }
             Part(n) => {
                 let max = max.filter(|m| *m > 0 && *m >= v)?;
@@ -469,6 +516,11 @@ impl Guide for Known {
         for i in 0..self.list.len() {
             let x = self.list[i];
             if x.icon == Icon::Time && let Some(c) = &mut self.clock && !c.sees(number(core, x.at, x.how)) {
+                continue;
+            }
+            // Seules les valeurs devinées ont une horloge à vérifier. Un score peut défiler.
+            let calm = number(core, x.at, x.how).is_none_or(|v| self.calm[i].sees(v));
+            if self.clock.is_some() && !calm && !matches!(x.icon, Icon::Time) && x.label != "Score" {
                 continue;
             }
             if let Some(value) = self.read(core, i) {
@@ -600,5 +652,13 @@ mod tests {
             assert_eq!(key(t), *t);
         }
         assert_eq!(key("Legend of Zelda, The - A Link to the Past (USA)"), "legendofzeldaalinktopast");
+    }
+
+    #[test]
+    fn hides_what_never_stops_moving() {
+        let mut c = Calm::default();
+        assert!((0..20).all(|n| c.sees(20 - n)), "un chargeur qui se vide reste affiché");
+        assert!((0..60).map(|n| c.sees(n * 7 % 13)).last() == Some(false));
+        assert!((0..400).map(|_| c.sees(3)).last() == Some(true));
     }
 }

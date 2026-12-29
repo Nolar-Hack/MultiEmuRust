@@ -27,7 +27,8 @@ La carte garde les lieux visités et accepte des repères (trésor, porte fermé
 - **Jeu** : petite carte centrée sur le héros, relevés, objets et touches à composer soi-même
   (un ou plusieurs boutons, gardés enfoncés ou en rafale), pour tous les jeux.
 - **Inventaire** : objets, objets clés, capsules et leur attaque, badges, équipement, réserves ; toucher un objet Pokémon donne sa description, un bouton montre ce qui reste à trouver.
-- **Page Jeu** : carte, derniers moments, valeurs qui s'allument quand elles changent, interrupteurs « Illimité » quand un code connu correspond au jeu, couleurs et son du jeu en fond.
+- **Page Jeu** : carte, derniers moments, valeurs qui s'allument quand elles changent, bouton ∞ sur celles qu'un code connu peut rendre illimitées, couleurs et son du jeu en fond.
+- **Ma partie** : noté tout seul dans tous les jeux : temps, lieux vus, et selon le jeu vies perdues et meilleur score.
 - **Moments** : dans tous les jeux, points de retour en images gardés tout seuls (nouveau lieu, toutes les deux minutes, avant une vie perdue) ; un doigt y ramène.
 - **Style de carte** : lumineux, parchemin ou simple ; les endroits découverts s'allument.
 - **Carte de région** (Pokémon) : Kanto, Johto, Hoenn et les îles Sevii d'un doigt, sans ouvrir de menu ; toucher un lieu donne son nom.
@@ -55,6 +56,10 @@ un jeu sur la fenêtre.
 Les touches sont repérées par leur position sur un clavier QWERTY : sur un
 clavier AZERTY, « KeyZ » est la touche W.
 
+Sans jeu, l'accueil montre les derniers avec leur dernière image : reprendre, ou repartir
+du début (la partie quittée est alors gardée dans les moments). Le second écran montre
+les moments du jeu choisi ; en toucher un relance le jeu à cet instant.
+
 ## Depuis un frontend
 
 Un **profil** est un ensemble complet de réglages, enregistré depuis la page
@@ -64,7 +69,15 @@ Du moins au plus prioritaire : tous les jeux, console, dossier du jeu, jeu, prof
 | Option | Effet |
 |---|---|
 | `--profile NOM` | applique un profil |
-| `--state 0` à `9`, ou `auto` | reprend un état dès le lancement |
+| `--state N` | `0` à `9`, `auto` (partie quittée), `last` (le point le plus récent), `none` (depuis le début) |
+| `--shader FICHIER` ou `none` | shader |
+| `--bezel` | `auto`, `none`, `console`, `wood`, `dark`, `light`, ou un fichier |
+| `--companion` | `auto`, `side`, `window`, `off` |
+| `--swap true` | le jeu en bas, le compagnon en haut |
+| `--tab` | onglet du compagnon : `game`, `map`, `team`, `battle`, `bag`, `dex`, `actions`, `image`, `moments` |
+| `--menu true` | ouvre le menu d'abord |
+| `--resume`, `--rewind`, `--moments`, `--mute`, `--fps`, `--fullscreen` | `true` ou `false` |
+| `--volume`, `--speed`, `--scale`, `--aspect`, `--touch`, `--runahead`, `--bios`, `--saves`, `--states` | voir `--list-options` |
 | `--clé=valeur` | change un réglage pour cette partie |
 | `--cheat "CODE;CODE"` | codes de triche pour cette partie |
 | `--style NOM` | image toute prête : `net`, `grand`, `pixels`, `tele`, `antenne`, `arcade`, `poche`, `dessin` |
@@ -78,10 +91,17 @@ Du moins au plus prioritaire : tous les jeux, console, dossier du jeu, jeu, prof
 l'extra `rom`. Les options ci-dessus deviennent des extras, sans les tirets :
 `profile`, `state`, `set`, ou directement `gb.palette`.
 
-Le dossier `frontends/` contient un fichier par console, au format de Daijishō.
+Une option mal écrite ou un profil effacé n'empêche jamais le jeu de se lancer : un message
+le signale. Une espace dans une valeur s'écrit `%20`. La console peut porter le nom que lui
+donne le frontend (`genesis`, `megadrive`, `sfc`, `gamegear`…).
+
+La page « Cocoon » de l'accueil crée ces fichiers dans Téléchargements/MultiRust, avec une
+entrée de plus par profil enregistré, et copie les options de la partie en cours.
+Le dossier `frontends/` contient les mêmes, sans profil : un par console, au format de Daijishō
+(`multirust --make-frontends DOSSIER` les refait).
 Dans Cocoon : Settings → Library & data → Platforms → Custom players, puis Select
-pour importer. Chaque fichier ajoute « MultiRust » et deux variantes, « télévision » ou
-« console de poche », et « pixels parfaits » ; on choisit ensuite l'une d'elles dans « Default player » de la console.
+pour importer. Chaque fichier ajoute « MultiRust » et ses variantes : « télévision » ou
+« console de poche », « pixels parfaits », « depuis le début », « écrans échangés » ; on choisit ensuite l'une d'elles dans « Default player » de la console.
 
 Pour une autre variante, ajouter une ligne `-e clé valeur` aux arguments de
 lancement d'une entrée, par exemple `-e profile Salon` ou `-e style arcade`.

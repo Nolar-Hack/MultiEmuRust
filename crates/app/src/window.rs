@@ -927,8 +927,10 @@ impl App {
         if fresh && s.bool("emu.moments") {
             g.remember();
         }
+        let mut record = None;
         if fresh {
             g.played += dt;
+            record = g.note();
         }
         if self.last_flush.elapsed() > Duration::from_secs(3) {
             self.last_flush = Instant::now();
@@ -941,6 +943,9 @@ impl App {
                 }
             }
             self.check(r);
+        }
+        if let Some(n) = record {
+            self.tell(format!("Nouveau record : {n} !"));
         }
         fresh
     }
@@ -1226,7 +1231,7 @@ impl App {
                     look, now: s, core: game.map(|g| g.core.as_ref()), buttons: game.map_or(&[], |g| g.system.info.buttons), keys: game.map_or(&[], |g| &g.keys.list), system: game.map_or("", |g| g.system.info.id), guide: game.map(|g| g.guide.as_ref()), pins: game.map_or(&[], |g| &g.pins.list), game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), fast: self.fast, paused: self.paused, muted,
                     next: next.map(|(i, r)| (i, r.name.as_str())), moments: game.map_or(past, |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
-                    played: game.map_or(0, |g| g.played as u64), cheats: game.map(|g| &g.cheats), undo: game.is_some_and(|g| g.can_undo().0), favorites: &self.favorites, presets: &menu.presets,
+                    played: game.map_or(0, |g| g.played as u64), cheats: game.map(|g| &g.cheats), journal: game.map(|g| &g.journal), undo: game.is_some_and(|g| g.can_undo().0), favorites: &self.favorites, presets: &menu.presets,
                 }, &mut images));
                 let dark = 1.0 - s.int("second.light") as f32 / 100.0;
                 if at == DashAt::Whole && !role.main && dark > 0.0 {
@@ -1453,6 +1458,7 @@ impl Rehearsal {
                 if let Some(g) = &mut self.app.game {
                     g.run(&Default::default(), s, false);
                     if s.bool("emu.moments") { g.remember() }
+                    g.note();
                 }
             },
             // `a*5` : cinq appuis sur A, espacés.
@@ -1466,6 +1472,7 @@ impl Rehearsal {
                     input.pads[0].set(button, i % 40 < 8);
                     g.run(&input, s, false);
                     if s.bool("emu.moments") { g.remember() }
+                    g.note();
                 }
             }
             // État brut d'un cœur, hors des emplacements.

@@ -1,7 +1,7 @@
 //! Second écran : carte, équipe, combat, sac, actions et image. Tout se fait au doigt.
 
 use super::menu::cover;
-use super::{Action, BAD, GOOD, Images, Look, Tile, WARN, ago, bar, body, bold, icon, icons, label, mix, picture, picture_rounded, presets, slid, tile, title};
+use super::{fit, Action, BAD, GOOD, Images, Look, Tile, WARN, ago, bar, body, bold, icon, icons, label, mix, picture, picture_rounded, presets, slid, tile, title};
 use crate::keys::{self, Key, Mode};
 use crate::{game::Slot, pins::Pin};
 use super::chart::{Chart, Frame, Style};
@@ -114,6 +114,7 @@ pub struct View<'a> {
     /// Temps passé sur ce jeu, en secondes.
     pub played: u64,
     pub cheats: Option<&'a crate::cheats::Cheats>,
+    pub journal: Option<&'a crate::journal::Journal>,
     /// Un chargement peut être annulé.
     pub undo: bool,
     pub favorites: &'a [String],
@@ -643,24 +644,12 @@ impl Dash {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(right.left(), top.bottom() + 6.0), pos2(right.right(), y - gap))).id_salt("infos"));
         scroll().id_salt("infos").show(&mut child, |ui| {
             if let Some(s) = v.status {
-                self.facts(ui, &look, s);
+                self.facts(ui, v, &look, s, out);
                 self.picks(ui, &look, s, out);
                 self.nearby(ui, v, s, images);
             }
             boosts(ui, v, &look, out);
-            if bare || v.status.is_some_and(|s| s.facts.len() < 3 && s.wild.is_empty()) {
-                ui.add_space(4.0);
-                let w = (ui.available_width() - 8.0) / 2.0;
-                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 66.0), Sense::hover());
-                for (i, (ico, name, t)) in [(icon::CLOCK, "Cette partie", super::span(v.session)), (icon::PAD, "Au total", super::span(v.played))].into_iter().enumerate() {
-                    let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 62.0));
-                    let p = ui.painter();
-                    p.rect_filled(b, 14.0, look.card);
-                    p.text(pos2(b.left() + 25.0, b.center().y), Align2::CENTER_CENTER, ico, icons(24.0), look.accent);
-                    label(p, pos2(b.left() + 46.0, b.center().y - 10.0), Align2::LEFT_CENTER, name, body(12.5), look.dim, w - 52.0);
-                    label(p, pos2(b.left() + 46.0, b.center().y + 10.0), Align2::LEFT_CENTER, &t, bold(16.0), look.text, w - 52.0);
-                }
-            }
+            tally(ui, v, &look);
         });
     }
 
@@ -760,7 +749,7 @@ impl Dash {
         }
     }
 
-    fn facts(&mut self, ui: &mut Ui, look: &Look, s: &Status) {
+    fn facts(&mut self, ui: &mut Ui, v: &View, look: &Look, s: &Status, out: &mut Vec<Action>) {
         let clock = ui.input(|i| i.time);
         let glow = |d: &Self, f: &companion::Fact| {
             let Some(x) = d.seen.get(f.label) else { return (0.0, look.accent, 0) };
@@ -777,9 +766,12 @@ impl Dash {
             let lit = glow(self, f);
             // La jauge glisse vers sa nouvelle valeur.
             let part = ui.ctx().animate_value_with_time(ui.scope_id().with(("jauge", f.label)), now / max, 0.25);
+            let mut b = Rect::from_min_size(q.min, vec2(q.width(), 55.0));
+            ui.painter().rect_filled(b, 16.0, mix(look.card, lit.1, lit.0 * 0.4));
+            if endless(ui, b, v, look, f.label, out) {
+                b.max.x -= 42.0;
+            }
             let p = ui.painter();
-            let b = Rect::from_min_size(q.min, vec2(q.width(), 55.0));
-            p.rect_filled(b, 16.0, mix(look.card, lit.1, lit.0 * 0.4));
             let ink = if matches!(f.icon, Icon::Heart | Icon::Energy | Icon::Life) { life(now / max) } else { look.accent };
             p.text(pos2(b.left() + 24.0, b.center().y), Align2::CENTER_CENTER, fact_icon(f.icon), icons(24.0 + lit.0 * 5.0), ink);
             label(p, pos2(b.left() + 46.0, b.top() + 17.0), Align2::LEFT_CENTER, f.label, body(13.5), look.dim, b.width() * 0.5);
@@ -807,12 +799,14 @@ impl Dash {
             for (i, f) in pair.iter().enumerate() {
                 let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 62.0));
                 let lit = glow(self, f);
+                ui.painter().rect_filled(b, 14.0, mix(look.card, lit.1, lit.0 * 0.45));
+                let more = if endless(ui, b, v, look, f.label, out) { 36.0 } else { 0.0 };
                 let p = ui.painter();
-                p.rect_filled(b, 14.0, mix(look.card, lit.1, lit.0 * 0.45));
-                p.text(pos2(b.left() + 25.0, b.center().y), Align2::CENTER_CENTER, fact_icon(f.icon), icons(25.0 + lit.0 * 6.0), mix(look.accent, lit.1, lit.0));
-                label(p, pos2(b.left() + 48.0, b.center().y - 10.0), Align2::LEFT_CENTER, f.label, body(12.5), look.dim, w - 54.0);
-                label(p, pos2(b.left() + 48.0, b.center().y + 10.0), Align2::LEFT_CENTER, &f.value, bold(17.0), look.text, w - 54.0);
-                rise(p, b, lit);
+                let left = if more > 0.0 { 40.0 } else { 48.0 };
+                p.text(pos2(b.left() + left * 0.52, b.center().y), Align2::CENTER_CENTER, fact_icon(f.icon), icons(25.0 + lit.0 * 6.0), mix(look.accent, lit.1, lit.0));
+                fit(p, pos2(b.left() + left, b.center().y - 10.0), Align2::LEFT_CENTER, f.label, body(12.5), look.dim, w - left - 6.0 - more);
+                fit(p, pos2(b.left() + left, b.center().y + 10.0), Align2::LEFT_CENTER, &grouped(&f.value), bold(17.0), look.text, w - left - 6.0 - more);
+                rise(p, Rect::from_min_max(b.min, pos2(b.right() - more, b.bottom())), lit);
             }
         }
     }
@@ -1934,6 +1928,56 @@ fn attack(ui: &Ui, r: Rect, look: &Look, a: &Move, on: bool, hints: bool) {
 
 /// Relevés du jeu : jauges pour ce qui a un maximum, puis petites cartes.
 /// Points de retour gardés tout seuls, le plus récent d'abord.
+/// Ce que le journal sait de la partie. Il y a toujours quelque chose à dire.
+fn tally(ui: &mut Ui, v: &View, look: &Look) {
+    let mut list = vec![(icon::CLOCK, "Cette partie", super::span(v.session)), (icon::PAD, "Au total", super::span(v.played))];
+    if let Some(j) = v.journal {
+        if j.best > 0 { list.insert(0, (icon::STAR, "Meilleur score", spaced(j.best))) }
+        if j.places() > 0 { list.push((icon::MAP, "Lieux vus", if j.fresh > 0 && j.fresh < j.places() { format!("{}  (+{})", j.places(), j.fresh) } else { j.places().to_string() })) }
+        if j.lost.1 > 0 { list.push((icon::HEART, "Vies perdues", if j.lost.0 == j.lost.1 { j.lost.1.to_string() } else { format!("{}  (+{})", j.lost.1, j.lost.0) })) }
+    }
+    head(ui, look, "Ma partie");
+    let w = (ui.available_width() - 8.0) / 2.0;
+    for pair in list.chunks(2) {
+        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::hover());
+        let w = if pair.len() == 1 { ui.available_width() } else { w };
+        for (i, (ico, name, t)) in pair.iter().enumerate() {
+            let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 56.0));
+            let p = ui.painter();
+            p.rect_filled(b, 14.0, look.card);
+            p.text(pos2(b.left() + 24.0, b.center().y), Align2::CENTER_CENTER, *ico, icons(22.0), look.accent);
+            label(p, pos2(b.left() + 44.0, b.center().y - 10.0), Align2::LEFT_CENTER, name, body(12.5), look.dim, w - 50.0);
+            label(p, pos2(b.left() + 44.0, b.center().y + 10.0), Align2::LEFT_CENTER, t, bold(16.0), look.text, w - 50.0);
+        }
+    }
+}
+
+/// Un long nombre se lit mieux par groupes ; le reste ne change pas.
+fn grouped(t: &str) -> String {
+    t.parse().map_or_else(|_| t.into(), spaced)
+}
+
+/// Bouton « illimité » au bout d'une valeur. Faux si aucun code ne la concerne.
+fn endless(ui: &mut Ui, r: Rect, v: &View, look: &Look, name: &str, out: &mut Vec<Action>) -> bool {
+    let Some((c, b)) = v.cheats.filter(|_| v.now.bool("second.boosts")).and_then(|c| Some((c, c.boosts.iter().find(|b| b.name == name)?))) else { return false };
+    let at = pos2(r.right() - 24.0, r.center().y);
+    let resp = ui.interact(Rect::from_center_size(at, vec2(46.0, r.height())), ui.scope_id().with(("sans fin", name)), Sense::click());
+    let on = ui.ctx().animate_bool_with_time(resp.id, c.boosted(b), 0.15);
+    let p = ui.painter();
+    p.circle_filled(at, if resp.is_pointer_button_down_on() { 18.0 } else { 16.0 }, mix(look.raised, look.accent, on));
+    p.text(at, Align2::CENTER_CENTER, icon::INFINITE, icons(19.0), mix(look.dim, look.over(look.accent), on));
+    if resp.clicked() {
+        out.push(Action::Cheat(crate::cheats::Do::Known(b.at.0, b.at.1)));
+    }
+    true
+}
+
+/// 1234567 devient « 1 234 567 ».
+fn spaced(n: u64) -> String {
+    let t = n.to_string();
+    t.chars().enumerate().flat_map(|(i, c)| (i > 0 && (t.len() - i) % 3 == 0).then_some('\u{a0}').into_iter().chain([c])).collect()
+}
+
 /// Aucun jeu ne tourne : les moments de celui choisi sur l'accueil.
 fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Action>) {
     let Some((rank, name)) = v.next else { return };
@@ -1996,10 +2040,15 @@ fn moment_row(ui: &mut Ui, v: &View, images: &mut Images, out: &mut Vec<Action>,
 
 /// Interrupteurs : vies, énergie ou temps illimités, quand un code connu colle au jeu.
 fn boosts(ui: &mut Ui, v: &View, look: &Look, out: &mut Vec<Action>) {
-    let Some(c) = v.cheats.filter(|c| !c.boosts.is_empty() && v.now.bool("second.boosts")) else { return };
+    let Some(c) = v.cheats.filter(|_| v.now.bool("second.boosts")) else { return };
+    // Une valeur affichée porte déjà son bouton.
+    let rest: Vec<_> = c.boosts.iter().filter(|b| !v.status.is_some_and(|s| s.facts.iter().any(|f| f.label == b.name))).collect();
+    if rest.is_empty() {
+        return;
+    }
     head(ui, look, "Illimité");
     let w = (ui.available_width() - 7.0) / 2.0;
-    for (row, pair) in c.boosts.chunks(2).enumerate() {
+    for (row, pair) in rest.chunks(2).enumerate() {
         let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 47.0), Sense::hover());
         for (i, b) in pair.iter().enumerate() {
             let r = Rect::from_min_size(q.min + vec2(i as f32 * (w + 7.0), 0.0), vec2(w, 40.0));
@@ -2009,7 +2058,7 @@ fn boosts(ui: &mut Ui, v: &View, look: &Look, out: &mut Vec<Action>) {
             let p = ui.painter();
             p.rect_filled(r, 13.0, mix(look.card, look.accent, 0.3 * slide));
             p.text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, fact_icon(b.icon), icons(17.0), look.accent);
-            label(p, pos2(r.left() + 33.0, r.center().y), Align2::LEFT_CENTER, b.name, bold(13.0), look.text, w - 72.0);
+            fit(p, pos2(r.left() + 33.0, r.center().y), Align2::LEFT_CENTER, b.name, bold(13.0), look.text, w - 72.0);
             let s = Rect::from_center_size(pos2(r.right() - 21.0, r.center().y), vec2(28.0, 16.0));
             p.rect_filled(s, 8.0, mix(look.raised, look.accent, slide));
             p.circle_filled(pos2(s.left() + 8.0 + 12.0 * slide, s.center().y), 6.0, Color32::WHITE);

@@ -155,6 +155,9 @@ pub struct Game {
     /// Celle de cette partie est faite : les autres ont déjà été décalées.
     backed: bool,
     pub moments: crate::moments::Moments,
+    pub journal: crate::journal::Journal,
+    /// Le joueur a touché à la manette depuis l'ouverture.
+    active: bool,
     /// Nom du jeu d'origine.
     title: String,
     /// Les relevés déduits des codes sont voulus.
@@ -230,6 +233,7 @@ impl Game {
             system, core, frame: Frame::default(), raw: Frame::default(), ahead: Frame::default(),
             picture: Picture::new(&s), slot: 0, save_path, save_dirty: false,
             moments: crate::moments::Moments::load(place("dir.states", "states").join(id).join(format!("{name}.moments"))),
+            journal: crate::journal::Journal::load(dirs.sub("temps").join(id).join(format!("{name}.journal"))), active: false,
             state_dir: place("dir.states", "states").join(id), screenshot_dir: place("dir.screenshots", "screenshots"), name,
             rewind: VecDeque::new(), rewind_bytes: 0, tick: 0, ignored,
         };
@@ -270,6 +274,7 @@ impl Game {
         }
         self.tick = self.tick.wrapping_add(1);
         self.moments.played |= input.pads[0].0 != 0;
+        self.active |= input.pads[0].0 != 0;
         self.core.run_frame(input, &mut self.raw);
         self.shake[0] |= self.core.take_shake();
         if self.tick % 4 == 0 && set.bool("input.rumble_hit") {
@@ -317,6 +322,7 @@ impl Game {
         let Some(s) = self.rewind.pop_back() else { return false };
         self.rewind_bytes -= s.len();
         self.moments.jumped();
+        self.journal.jumped();
         if self.core.load_state(&s).is_err() {
             return false;
         }
@@ -379,7 +385,8 @@ impl Game {
     }
 
     /// Retient le temps de jeu.
-    pub fn keep_time(&self) {
+    pub fn keep_time(&mut self) {
+        self.journal.save();
         if let Err(e) = write_atomic(&self.played_path, format!("{}\n", self.played as u64).as_bytes()) {
             crate::log(&format!("temps de jeu : {e}"));
         }
@@ -412,6 +419,7 @@ impl Game {
         self.core.load_state(&d)?;
         self.before_load = Some(now);
         self.moments.jumped();
+        self.journal.jumped();
         Ok(())
     }
     /// On repart de zéro : la partie quittée devient un moment, pour ne pas être perdue.
@@ -441,9 +449,14 @@ impl Game {
         self.core.load_state(&d)?;
         self.before_load = Some(now);
         self.moments.jumped();
+        self.journal.jumped();
         Ok(())
     }
     /// Garde un point de retour si c'est le moment.
+    /// Tient le journal. Rend le score s'il bat le record.
+    pub fn note(&mut self) -> Option<u64> {
+        self.journal.watch(self.tick, self.system.info.fps.round() as u32, self.guide.status(), self.active)
+    }
     pub fn remember(&mut self) {
         let core = &mut self.core;
         self.moments.watch(self.tick, self.system.info.fps.round() as u32, self.guide.status(), &self.frame, &mut || core.save_state());
@@ -454,6 +467,7 @@ impl Game {
         let Some(d) = self.before_load.take() else { return Ok(()) };
         self.before_load = Some(self.core.save_state());
         self.moments.jumped();
+        self.journal.jumped();
         self.core.load_state(&d)
     }
     pub fn can_undo(&self) -> (bool, Option<u32>) {
