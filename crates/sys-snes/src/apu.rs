@@ -58,6 +58,11 @@ pub struct Smp {
     /// Écrits par l'instruction en cours : valeur, et moment où elle devient visible.
     late: [u8; 4],
     late_at: [u32; 4],
+    /// Écrits par le processeur principal, pas encore atteints : port, valeur, clocks restants.
+    due: [f64; DUE],
+    due_port: [u8; DUE],
+    due_value: [u8; DUE],
+    dues: u32,
     timers: [Timer; 3],
     test: u8,
     ipl: bool,
@@ -68,9 +73,38 @@ pub struct Smp {
     clocks: u32,
     half: u32,
 }
-persist!(Smp { dsp, to_cpu, from_cpu, late, late_at, timers, test, ipl, address, aux, locked, clocks, half });
+persist!(Smp { dsp, to_cpu, from_cpu, late, late_at, due, due_port, due_value, dues, timers, test, ipl, address, aux, locked, clocks, half });
+
+/// Écritures en attente au plus : bien plus que n'en permet la durée d'une instruction.
+const DUE: usize = 32;
+/// Durée de la plus longue instruction sonore (12 cycles).
+const LONGEST: f64 = 24.0;
 
 impl Smp {
+    /// Le processeur principal écrit un port `after` clocks après l'instant sonore présent.
+    fn post(&mut self, port: usize, v: u8, after: f64) {
+        if self.dues as usize == DUE {
+            self.deliver();
+        }
+        let n = self.dues as usize;
+        (self.due[n], self.due_port[n], self.due_value[n]) = (after, port as u8, v);
+        self.dues += 1;
+    }
+    /// Remet la plus ancienne écriture en attente.
+    fn deliver(&mut self) {
+        self.from_cpu[self.due_port[0] as usize & 3] = self.due_value[0];
+        self.due.copy_within(1.., 0);
+        self.due_port.copy_within(1.., 0);
+        self.due_value.copy_within(1.., 0);
+        self.dues -= 1;
+    }
+    fn elapse(&mut self, clocks: u32) {
+        let n = self.dues as usize;
+        self.due[..n].iter_mut().for_each(|d| *d -= clocks as f64);
+        while self.dues > 0 && self.due[0] <= 0.0 {
+            self.deliver();
+        }
+    }
     fn timers_on(&self) -> bool {
         self.test & 9 == 8
     }
@@ -82,6 +116,9 @@ impl Smp {
         let w = (self.test >> if inner { 6 } else { 4 } & 3) as usize;
         let clocks = [2, 4, 10, 20][w] >> halve;
         self.clocks += clocks;
+        if self.dues > 0 {
+            self.elapse(clocks);
+        }
         self.half += clocks;
         while self.half >= 2 {
             self.half -= 2;
@@ -169,7 +206,7 @@ impl Apu {
     pub fn new(cpu_clock: f64) -> Self {
         let timer = |period| Timer { period, ..Timer::default() };
         let smp = Smp {
-            dsp: Dsp::new(), to_cpu: [0; 4], from_cpu: [0; 4], late: [0; 4], late_at: [0; 4], timers: [timer(128), timer(128), timer(16)], test: 0x0A, ipl: true,
+            dsp: Dsp::new(), to_cpu: [0; 4], from_cpu: [0; 4], late: [0; 4], late_at: [0; 4], due: [0.0; DUE], due_port: [0; DUE], due_value: [0; DUE], dues: 0, timers: [timer(128), timer(128), timer(16)], test: 0x0A, ipl: true,
             address: 0, aux: [0; 2], locked: false, clocks: 0, half: 0,
         };
         let cpu = Spc700 { pc: u16::from_le_bytes([IPL[62], IPL[63]]), ..Spc700::default() };
@@ -184,9 +221,26 @@ impl Apu {
         if seen { s.late[i] } else { s.to_cpu[i] }
     }
     /// Rattrape le processeur principal, qui vient d'avancer de `clocks`.
+    ///
+    /// Une instruction ne se coupe pas : on ne lance que celles qui sont sûrement finies,
+    /// pour que leurs lectures voient les écritures datées d'ici là.
     pub fn run(&mut self, clocks: u32) {
         self.lag += clocks as f64 * self.ratio;
-        while self.lag > 0.0 {
+        self.until(LONGEST);
+    }
+    /// Avant une lecture de port : rattrape tout, instruction en cours comprise.
+    pub fn settle(&mut self) {
+        self.until(0.0);
+    }
+    /// Écriture d'un port par le processeur principal, à l'instant présent.
+    pub fn send(&mut self, i: usize, v: u8) {
+        if self.lag > 0.0 { self.smp.post(i, v, self.lag) } else {
+            while self.smp.dues > 0 { self.smp.deliver() }
+            self.smp.from_cpu[i] = v;
+        }
+    }
+    fn until(&mut self, rest: f64) {
+        while self.lag > rest {
             self.smp.locked = self.cpu.p & 0x20 != 0;
             for i in 0..4 {
                 if std::mem::take(&mut self.smp.late_at[i]) != 0 {

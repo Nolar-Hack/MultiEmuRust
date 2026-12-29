@@ -110,7 +110,7 @@ impl Persist for Snapshot<'_> {
         self.1.persist(s);
     }
 }
-const TAG: &[u8; 8] = b"MRSNES\0\x02";
+const TAG: &[u8; 8] = b"MRSNES\0\x03";
 
 impl Snes {
     fn new(media: Media, s: &Settings) -> Result<Self, String> {

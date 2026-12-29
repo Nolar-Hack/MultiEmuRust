@@ -582,6 +582,7 @@ impl Hw {
             }
             r @ 0x2140..=0x217F => {
                 self.sync_sound();
+                self.apu.settle();
                 self.apu.port(r as usize & 3)
             }
             0x2180 => {
@@ -649,7 +650,7 @@ impl Hw {
             }
             r @ 0x2140..=0x217F => {
                 self.sync_sound();
-                self.apu.smp.from_cpu[r as usize & 3] = v;
+                self.apu.send(r as usize & 3, v);
             }
             0x2180 => {
                 self.wram[self.wram_at as usize] = v;
