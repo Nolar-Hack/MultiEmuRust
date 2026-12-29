@@ -4,6 +4,7 @@
 
 mod cart;
 mod pad;
+mod svp;
 mod vdp;
 
 use cart::Cart;
@@ -114,7 +115,11 @@ struct Mem {
 }
 impl Source for Mem {
     fn fetch(&self, a: u32) -> u16 {
-        if a >= 0xE0_0000 { word(&self.ram, a) } else { self.cart.read(a, 0) }
+        if a >= 0xE0_0000 {
+            return word(&self.ram, a);
+        }
+        let v = self.cart.read(a, 0);
+        self.cart.svp.as_ref().map_or(v, |s| s.delay(v))
     }
 }
 fn word(ram: &[u8], a: u32) -> u16 {
@@ -259,6 +264,7 @@ impl Hw {
                 v as u16 * 0x101
             }
             0xA1_1100..=0xA1_11FF => open & !0x100 | (!(self.bus_granted && self.z80_running) as u16) << 8,
+            0xA1_5000..=0xA1_50FF => self.mem.cart.svp.as_mut().map_or(open, |s| s.read_io(a, open)),
             _ => open,
         }
     }
@@ -282,6 +288,7 @@ impl Hw {
                 }
                 _ => {}
             },
+            0xA1_5000..=0xA1_50FF => if let Some(s) = &mut self.mem.cart.svp { s.write_io(a, v) },
             0xA1_3000..=0xA1_30FF if lower => self.mem.cart.control(a, v),
             0xA1_1100..=0xA1_11FF if upper => self.bus_request = v & 0x100 != 0,
             _ => {}
@@ -355,6 +362,10 @@ impl Board {
         h.stolen %= 7;
         h.refresh.iter_mut().for_each(|r| *r += clocks);
         h.now += clocks as u64 * 7;
+        let Cart { svp, rom, .. } = &mut h.mem.cart;
+        if let Some(s) = svp {
+            s.run(h.now, h.vdp.hblank, rom);
+        }
         h.video();
         if !h.z80_running || h.bus_granted {
             h.z80_time = h.z80_time.max(h.now);

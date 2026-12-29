@@ -279,7 +279,7 @@ pub struct Vdp {
     top: u16,
     bottom: u16,
     field: bool,
-    hblank: bool,
+    pub hblank: bool,
     vblank: bool,
     line_h40: bool,
     line_slow: bool,

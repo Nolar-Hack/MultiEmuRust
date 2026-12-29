@@ -11,7 +11,7 @@ shaders et bordures pour toutes les consoles.
 | Famicom Disk System | jouable ; demande `disksys.rom` |
 | Super Nintendo, Super Famicom | jouable, puces d'extension comprises ; manquent ST018, l'horloge de cartouche et MSU-1 |
 | Master System, Game Gear | jouable, avec son FM, pistolet et molette |
-| Mega Drive | jouable, jusqu'à 4 joueurs (Team Player et 4 Way Play branchées selon le jeu) ; manquent la puce SVP (Virtua Racing), J-Cart et la cartouche de Pier Solar |
+| Mega Drive | jouable, jusqu'à 4 joueurs (Team Player et 4 Way Play branchées selon le jeu) ; puce SVP de Virtua Racing comprise ; manquent la J-Cart et la cartouche de Pier Solar |
 
 Les bios ne sont pas fournis. Ils se placent dans `bios/`, ou s'ouvrent comme un jeu.
 

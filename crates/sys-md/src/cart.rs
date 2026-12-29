@@ -3,7 +3,8 @@
 //! Adapté en Rust d'ares et de sa base de cartouches (voir `THIRD-PARTY.md`).
 
 use emu_core::i2c::I2c;
-use emu_core::persist;
+use crate::svp::Svp;
+use emu_core::state::{Persist, StateIo};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Save {
@@ -85,8 +86,21 @@ pub struct Cart {
     ram_writable: bool,
     serial: I2c,
     serial_on: bool,
+    pub svp: Option<Box<Svp>>,
 }
-persist!(Cart { ram, banks, ram_on, ram_writable, serial, serial_on });
+impl Persist for Cart {
+    fn persist(&mut self, s: &mut StateIo) {
+        self.ram.persist(s);
+        self.banks.persist(s);
+        self.ram_on.persist(s);
+        self.ram_writable.persist(s);
+        self.serial.persist(s);
+        self.serial_on.persist(s);
+        if let Some(p) = &mut self.svp {
+            p.persist(s);
+        }
+    }
+}
 
 impl Cart {
     pub fn new(mut rom: Vec<u8>) -> Result<Self, String> {
@@ -129,7 +143,9 @@ impl Cart {
             Save::None => 0,
             Save::Odd(n) | Save::Even(n) | Save::Word(n) | Save::Serial(n, _) => n.max(2).next_power_of_two(),
         };
+        let svp = (rom[0x150..].starts_with(b"Virtua Racing") && rom[0x1C8..].starts_with(b"SV")).then(|| Box::new(Svp::new()));
         let mut c = Self {
+            svp,
             rom, ram: vec![0xFF; size], dirty: false, save, base, banks: [0; 8], ram_on: false, ram_writable: true,
             serial: I2c::new(size), serial_on: true,
         };
@@ -140,6 +156,7 @@ impl Cart {
     pub fn reset(&mut self) {
         // Une banque au-delà du jeu ne répond pas.
         self.banks = std::array::from_fn(|i| if self.rom.len() > i << 19 { i as u8 } else { 0x7F });
+        self.svp = self.svp.take().map(|_| Box::new(Svp::new()));
         (self.ram_on, self.ram_writable) = (false, true);
         self.serial = I2c::new(self.ram.len());
         // Sur les cartouches Acclaim de 32 Mbit, un interrupteur choisit entre jeu et mémoire.
@@ -175,6 +192,9 @@ impl Cart {
         if a >= 0x40_0000 {
             return word(a as usize);
         }
+        if let Some(s) = self.svp.as_ref().filter(|_| a >= 0x30_0000) {
+            return s.read(a);
+        }
         let bank = self.banks[a as usize >> 19];
         if let Some(i) = self.place(a) {
             let on = self.ram_on || bank > 0x3F;
@@ -194,6 +214,9 @@ impl Cart {
     }
 
     pub fn write(&mut self, upper: bool, lower: bool, a: u32, v: u16) {
+        if let Some(s) = self.svp.as_mut().filter(|_| (0x30_0000..0x40_0000).contains(&a)) {
+            return s.write(upper, lower, a, v);
+        }
         let Some(i) = self.place(a) else { return };
         match self.save {
             Save::Serial(_, [_, _, 8]) if upper && lower => self.serial_on = v & 1 == 0,
