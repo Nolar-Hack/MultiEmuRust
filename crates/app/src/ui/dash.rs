@@ -154,7 +154,7 @@ impl Dash {
             if s.is_some_and(|s| !s.team.is_empty()) {
                 t.push((Tab::Team, icon::TEAM, "Équipe"));
             }
-            if s.is_some_and(|s| !s.stock.is_empty() || !s.picks.is_empty() || s.facts.iter().any(|f| carried(f.icon))) {
+            if s.is_some_and(|s| !s.stock.is_empty() || !s.picks.is_empty() || s.facts.iter().filter(|f| carried(f.icon) && !matches!(f.icon, Icon::Coin | Icon::Ring)).count() > 1) {
                 t.push((Tab::Bag, icon::BAG, "Inventaire"));
             }
             if s.is_some_and(|s| !s.dex.is_empty()) {
@@ -558,12 +558,14 @@ impl Dash {
         let shown = v.keys.len().min(7) + 1;
         let (cols, h) = if wide { (4, 46.0) } else { (shown.min(5), 46.0) };
         let lines = shown.div_ceil(cols);
+        // Sans rien à lire dans le jeu, la carte prend la place.
+        let bare = v.status.is_none_or(|s| s.facts.is_empty() && s.picks.is_empty() && s.wild.is_empty());
         let (map, keys, rest) = if wide {
-            let w = r.width() * 0.52;
+            let w = r.width() * if bare { 0.68 } else { 0.52 };
             let y = r.bottom() - lines as f32 * (h + 7.0) + 7.0;
             (Rect::from_min_max(r.min, pos2(r.left() + w, y - 8.0)), Rect::from_min_max(pos2(r.left(), y), pos2(r.left() + w, r.bottom())), Rect::from_min_max(pos2(r.left() + w + 10.0, r.top()), r.max))
         } else {
-            let y = r.top() + (r.height() * 0.40).min(r.width() * 0.75);
+            let y = r.top() + (r.height() * if bare { 0.5 } else { 0.40 }).min(r.width() * 0.9);
             let z = y + 8.0 + lines as f32 * (h + 7.0);
             (Rect::from_min_max(r.min, pos2(r.right(), y)), Rect::from_min_max(pos2(r.left(), y + 8.0), pos2(r.right(), z)), Rect::from_min_max(pos2(r.left(), z + 2.0), r.max))
         };
@@ -602,10 +604,12 @@ impl Dash {
             let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
             label(ui.painter(), q.left_center() + vec2(2.0, 0.0), Align2::LEFT_CENTER, v.game.unwrap_or(""), title(16.0), look.text, q.width() - 70.0);
             label(ui.painter(), q.right_center() - vec2(2.0, 0.0), Align2::RIGHT_CENTER, &super::span(v.played), bold(13.0), look.dim, 70.0);
-            let Some(s) = v.status else { return };
-            facts(ui, &look, s);
-            self.picks(ui, &look, s, out);
-            self.nearby(ui, v, s, images);
+            if let Some(s) = v.status {
+                facts(ui, &look, s);
+                self.picks(ui, &look, s, out);
+                self.nearby(ui, v, s, images);
+            }
+            quick(ui, v, out);
         });
     }
 
@@ -1764,6 +1768,34 @@ fn facts(ui: &mut Ui, look: &Look, s: &Status) {
             label(p, pos2(b.left() + 52.0, b.center().y + 10.0), Align2::LEFT_CENTER, &f.value, bold(17.0), look.text, w - 60.0);
         }
     }
+}
+
+/// Ce qui sert dans n'importe quel jeu, même sans rien savoir de lui.
+fn quick(ui: &mut Ui, v: &View, out: &mut Vec<Action>) {
+    let look = v.look;
+    if v.game.is_none() {
+        return;
+    }
+    head(ui, &look, "Raccourcis");
+    let used = v.slots.get(v.slot as usize).and_then(|s| s.as_ref());
+    let list = [
+        (Tile { icon: icon::BACK, text: "Reculer", on: false, enabled: v.now.bool("emu.rewind"), hold: true }, Action::Rewind),
+        (Tile { icon: icon::FAST, text: "Accélérer", on: v.fast, enabled: true, hold: false }, Action::Fast),
+        (Tile { icon: icon::SAVE, text: "Sauvegarder", on: false, enabled: true, hold: false }, Action::Save(v.slot)),
+        (Tile { icon: icon::LOAD, text: "Charger", on: false, enabled: used.is_some(), hold: false }, Action::Load(v.slot)),
+    ];
+    let w = (ui.available_width() - 7.0) / 2.0;
+    let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 125.0), Sense::hover());
+    for (i, (t, a)) in list.into_iter().enumerate() {
+        let b = Rect::from_min_size(q.min + vec2((i % 2) as f32 * (w + 7.0), (i / 2) as f32 * 62.0), vec2(w, 55.0));
+        let hold = t.hold;
+        let resp = tile(ui, b, &look, t);
+        if if hold { resp.is_pointer_button_down_on() } else { resp.clicked() } {
+            out.push(a);
+        }
+    }
+    let under = format!("Emplacement {} : {}", v.slot, used.map_or("vide".into(), |s| ago(s.age())));
+    note(ui, &look, &under);
 }
 
 /// Ball pleine si le Pokémon est capturé, vide sinon.
