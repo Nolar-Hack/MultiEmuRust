@@ -357,10 +357,7 @@ impl App {
                     Some(BrowseFor::Setting(k)) if !path.is_empty() => self.set(self.menu.scope, k, Some(Value::Text(path))),
                     _ => {}
                 },
-                Message::Text(t) => match self.writing {
-                    TextFor::Profile => self.menu.answered(false, t),
-                    TextFor::Search => self.menu.answered(true, t),
-                },
+                Message::Text(t) => self.menu.answered(self.writing, t),
             }
         }
     }
@@ -532,6 +529,12 @@ impl App {
                 self.apply();
             }
             Action::Set(scope, k, v) => self.set(scope, &k, v),
+            Action::Tune(k, v) => {
+                // Au niveau le plus précis qui le règle déjà : ailleurs, le changement ne se verrait pas.
+                let usual = if k.starts_with("audio.") || !self.cfg.has_scope(Scope::System) { Scope::Global } else { Scope::System };
+                let scope = [Scope::Game, Scope::System].into_iter().find(|s| self.cfg.is_set(*s, k)).unwrap_or(usual);
+                self.set(scope, k, Some(v));
+            }
             Action::Profile(name) => {
                 let r = self.cfg.use_profile(name.as_deref());
                 self.check(r);
@@ -1285,6 +1288,19 @@ impl Rehearsal {
                     if let Some(p) = p {
                         self.screens[which].1.touch(1, p, at.0, at.1);
                     }
+                    self.draw(which, false)?;
+                }
+            }
+            // Glisse du doigt : drag=XxY>XxY
+            "drag" | "drag2" => {
+                let at = |v: &str| v.split_once('x').and_then(|(x, y)| Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?)));
+                let (a, b) = v.split_once('>').and_then(|(a, b)| Some((at(a)?, at(b)?))).ok_or("drag=XxY>XxY")?;
+                let which = (k == "drag2") as usize;
+                self.draw(which, false)?;
+                for n in 0..=11 {
+                    let t = n.min(10) as f64 / 10.0;
+                    let phase = match n { 0 => egui::TouchPhase::Start, 11 => egui::TouchPhase::End, _ => egui::TouchPhase::Move };
+                    self.screens[which].1.touch(1, phase, a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
                     self.draw(which, false)?;
                 }
             }

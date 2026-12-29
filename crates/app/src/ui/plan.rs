@@ -1,0 +1,179 @@
+//! Rangement des réglages : quelle rubrique, quelle sous-rubrique, et quels
+//! réglages n'ont pas d'effet pour l'instant.
+
+use super::icon;
+use super::menu::Page;
+use emu_core::{Kind, SettingDef, Settings};
+
+/// Ligne d'une rubrique qui ouvre une liste de réglages.
+pub struct Section {
+    pub icon: &'static str,
+    pub name: &'static str,
+    /// Groupes de réglages montrés, dans l'ordre.
+    pub groups: &'static [&'static str],
+}
+
+const fn s(icon: &'static str, name: &'static str, groups: &'static [&'static str]) -> Section {
+    Section { icon, name, groups }
+}
+
+pub static BEZEL: Section = s(icon::FRAME, "Bordure", &["Bordure", "Bordure dessinée", "Bordure en fichier", "Autour de l'image"]);
+pub static FOLDERS: Section = s(icon::FOLDER, "Dossiers", &["Dossiers"]);
+
+/// Ce qu'une rubrique montre tout de suite, puis ce qu'elle range derrière une ligne.
+pub fn sections(p: Page) -> (&'static [&'static str], &'static [Section]) {
+    static IMAGE: [Section; 3] = [
+        s(icon::SUN, "Couleurs", &["Couleurs"]),
+        s(icon::FOCUS, "Position et découpe", &["Position", "Bords coupés"]),
+        s(icon::GEAR, "Écran", &["Écran"]),
+    ];
+    static CONTROLS: [Section; 5] = [
+        s(icon::PAD, "Boutons de la manette", &["Joueur 1, manette"]),
+        s(icon::BOLT, "Raccourcis de la manette", &["Raccourcis, manette"]),
+        s(icon::KEYS, "Clavier du joueur 1", &["Joueur 1, clavier"]),
+        s(icon::KEYS, "Clavier du joueur 2", &["Joueur 2, clavier"]),
+        s(icon::BOLT, "Raccourcis du clavier", &["Raccourcis, clavier"]),
+    ];
+    match p {
+        Page::Image => (&["Image"], &IMAGE),
+        Page::Sound => (&["Son", "Rendu du son"], &[]),
+        Page::Controls => (&["Manette", "Écran tactile"], &CONTROLS),
+        Page::Second => (&["Compagnon", "Carte", "Pokémon"], &[]),
+        Page::Emulation => (&["Vitesse", "Rembobinage", "Parties"], &[]),
+        Page::General => (&["Apparence", "Pendant le jeu"], &[]),
+        _ => (&[], &[]),
+    }
+}
+
+/// Icône d'un groupe de réglages propre à une console.
+pub fn core_icon(group: &str) -> &'static str {
+    match group {
+        "Couleurs" | "Couleurs des sprites" => icon::SUN,
+        "Affichage" => icon::SCREEN,
+        "Calques" => icon::STATES,
+        "Son" => icon::SOUND,
+        "Volumes" => icon::SLIDERS,
+        "Commandes" => icon::PAD,
+        "Carte automatique" => icon::MAP,
+        _ => icon::CHIP,
+    }
+}
+
+/// Groupes d'une console, toujours dans le même ordre d'une console à l'autre.
+pub fn core_groups(defs: &[SettingDef]) -> Vec<&'static str> {
+    const ORDER: [&str; 9] = ["Console", "Commandes", "Couleurs", "Couleurs des sprites", "Affichage", "Calques", "Son", "Volumes", "Carte automatique"];
+    let mut seen: Vec<&'static str> = vec![];
+    defs.iter().for_each(|d| if !seen.contains(&d.group) { seen.push(d.group) });
+    seen.sort_by_key(|g| ORDER.iter().position(|o| o == g).unwrap_or(ORDER.len()));
+    seen
+}
+
+/// Chemin d'un réglage dans le menu, pour la recherche.
+pub fn place(d: &SettingDef, core: bool) -> String {
+    if core {
+        return format!("Console › {}", d.group);
+    }
+    if d.group == "Shader" {
+        return "Image › Shader".into();
+    }
+    if BEZEL.groups.contains(&d.group) {
+        return "Image › Bordure".into();
+    }
+    if FOLDERS.groups.contains(&d.group) {
+        return "Général › Dossiers".into();
+    }
+    for (p, _, name) in super::menu::PAGES {
+        let (front, inside) = sections(p);
+        if front.contains(&d.group) {
+            return if d.group == name { name.into() } else { format!("{name} › {}", d.group) };
+        }
+        if let Some(s) = inside.iter().find(|s| s.groups.contains(&d.group)) {
+            return format!("{name} › {}", s.name);
+        }
+    }
+    d.group.into()
+}
+
+/// Faux quand un autre réglage le rend sans effet : le menu ne le montre pas.
+pub fn useful(key: &str, s: &Settings) -> bool {
+    let has = |k: &str| s.0.contains_key(k);
+    let is = |k: &str, list: &[&str]| !has(k) || list.contains(&s.text(k));
+    let on = |k: &str| !has(k) || s.bool(k);
+    match key {
+        "bezel.style" | "bezel.size" | "bezel.led" => is("bezel.mode", &["auto", "builtin"]),
+        "bezel.color" => is("bezel.mode", &["auto", "builtin"]) && is("bezel.style", &["color"]),
+        "bezel.file" => is("bezel.mode", &["file"]),
+        "bezel.fit" => is("bezel.mode", &["auto", "file"]),
+        "bezel.opacity" | "bezel.brightness" => !is("bezel.mode", &["none"]),
+        "video.surround_light" => is("video.surround", &["blur"]),
+        "video.background" => is("video.surround", &["color"]),
+        "shader.area" => on("shader.enabled") && !s.text("shader.preset").is_empty(),
+        "audio.balance" => !s.bool("audio.mono"),
+        "emu.rewind_step" | "emu.rewind_mb" => on("emu.rewind"),
+        "second.width" => is("second.where", &["side"]),
+        "second.mode" => is("second.where", &["auto"]),
+        "second.light" => is("second.where", &["auto", "window"]),
+        "second.scale" => !is("second.where", &["off"]),
+        "touch.size" | "touch.opacity" => !is("touch.controls", &["off"]),
+        "gb.color0" | "gb.color1" | "gb.color2" | "gb.color3" => is("gb.palette", &["custom"]),
+        k if k.starts_with("gb.obj") => on("gb.sprite_colors"),
+        "gb.tilt_force" => !is("gb.tilt", &["off"]),
+        "nes.saturation" | "nes.hue" => is("nes.palette", &["composite"]),
+        "nes.aim_x" | "nes.aim_y" => is("nes.control", &["auto", "zapper"]),
+        "nes.crosshair" => is("nes.control", &["auto", "zapper"]),
+        "sms.aim_x" | "sms.aim_y" | "sms.crosshair" => is("sms.control", &["auto", "phaser"]),
+        "sms.vol_fm" | "sms.vol_fm_drums" => is("sms.fm", &["auto", "on"]),
+        "snes.turbo" | "snes.crosshair" => is("snes.port2", &["auto", "scope"]),
+        _ => true,
+    }
+}
+
+/// Réglage sans objet sur cet appareil.
+pub fn absent(d: &SettingDef) -> bool {
+    // Android ne donne pas de vrai chemin vers un dossier choisi.
+    cfg!(target_os = "android") && (matches!(d.kind, Kind::Path(["/"])) || matches!(d.key, "video.fullscreen" | "input.hide_cursor"))
+}
+
+/// Minuscules sans accents : « echelle » trouve « Échelle ».
+pub fn plain(t: &str) -> String {
+    t.to_lowercase().chars().map(|c| match c {
+        'à' | 'â' | 'ä' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'î' | 'ï' => 'i',
+        'ô' | 'ö' => 'o',
+        'ù' | 'û' | 'ü' => 'u',
+        'ç' => 'c',
+        '’' => '\'',
+        c => c,
+    }).collect()
+}
+
+/// Vrai si chaque mot cherché se trouve dans le nom, l'aide, le chemin ou les choix.
+pub fn matches(d: &SettingDef, place: &str, query: &str) -> bool {
+    let mut text = format!("{} {} {place}", d.label, d.help);
+    if let Kind::Choice(list) = d.kind {
+        list.iter().for_each(|c| { text.push(' '); text.push_str(c.1); });
+    }
+    let text = plain(&text);
+    plain(query).split_whitespace().all(|w| text.contains(w))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un réglage oublié ici n'apparaîtrait nulle part.
+    #[test]
+    fn every_setting_has_a_place() {
+        for d in crate::options::OPTIONS {
+            assert_ne!(place(d, false), d.group, "{} n'est rangé nulle part", d.key);
+        }
+    }
+
+    #[test]
+    fn search_ignores_accents() {
+        let d = crate::options::OPTIONS.iter().find(|d| d.key == "video.scale").unwrap();
+        assert!(matches(d, "Image", "ECHELLE image"));
+        assert!(!matches(d, "Image", "echelle son"));
+    }
+}

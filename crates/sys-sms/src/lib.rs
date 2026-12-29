@@ -31,15 +31,15 @@ const AIM_Y: SettingDef = def("sms.aim_y", "Commandes", "Pistolet, vertical", ""
 const CROSSHAIR: SettingDef = def("sms.crosshair", "Commandes", "Afficher un viseur", "", Kind::Bool(true));
 const FM: SettingDef = restart(def("sms.fm", "Son", "Module FM", "Musique plus riche dans les jeux compatibles. Automatique : seulement pour les jeux japonais, comme à l'époque.",
     Kind::Choice(&[("auto", "Automatique"), ("on", "Branché"), ("off", "Absent")])));
-const FM_VOL: SettingDef = def("sms.vol_fm", "Son", "Volume FM, mélodie", "", VOL);
-const DRUM_VOL: SettingDef = def("sms.vol_fm_drums", "Son", "Volume FM, percussions", "", VOL);
+const FM_VOL: SettingDef = def("sms.vol_fm", "Volumes", "Volume FM, mélodie", "", VOL);
+const DRUM_VOL: SettingDef = def("sms.vol_fm_drums", "Volumes", "Volume FM, percussions", "", VOL);
 const SPRITE_LIMIT: SettingDef = def("sms.sprite_limit", "Affichage", "Limite de 8 sprites par ligne", "La désactiver supprime des clignotements d'origine.", Kind::Bool(true));
-const SHOW_BG: SettingDef = def("sms.show_bg", "Affichage", "Fond", "", Kind::Bool(true));
-const SHOW_SPRITES: SettingDef = def("sms.show_sprites", "Affichage", "Sprites", "", Kind::Bool(true));
-const VOL1: SettingDef = def("sms.vol_square1", "Son", "Volume carré 1", "", VOL);
-const VOL2: SettingDef = def("sms.vol_square2", "Son", "Volume carré 2", "", VOL);
-const VOL3: SettingDef = def("sms.vol_square3", "Son", "Volume carré 3", "", VOL);
-const VOL4: SettingDef = def("sms.vol_noise", "Son", "Volume bruit", "", VOL);
+const SHOW_BG: SettingDef = def("sms.show_bg", "Calques", "Fond", "", Kind::Bool(true));
+const SHOW_SPRITES: SettingDef = def("sms.show_sprites", "Calques", "Sprites", "", Kind::Bool(true));
+const VOL1: SettingDef = def("sms.vol_square1", "Volumes", "Volume carré 1", "", VOL);
+const VOL2: SettingDef = def("sms.vol_square2", "Volumes", "Volume carré 2", "", VOL);
+const VOL3: SettingDef = def("sms.vol_square3", "Volumes", "Volume carré 3", "", VOL);
+const VOL4: SettingDef = def("sms.vol_noise", "Volumes", "Volume bruit", "", VOL);
 
 static SMS_SETTINGS: &[SettingDef] = &[
     REGION, MAPPER,

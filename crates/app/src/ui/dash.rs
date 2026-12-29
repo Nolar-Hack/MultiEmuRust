@@ -1,8 +1,7 @@
 //! Second écran : carte, équipe, combat, sac, actions et image. Tout se fait au doigt.
 
 use super::menu::cover;
-use super::{Action, BAD, GOOD, Images, Look, Tile, WARN, ago, bar, body, bold, icon, icons, label, mix, picture, picture_rounded, presets, tile, title};
-use crate::config::Scope;
+use super::{Action, BAD, GOOD, Images, Look, Tile, WARN, ago, bar, body, bold, icon, icons, label, mix, picture, picture_rounded, presets, slid, tile, title};
 use crate::game::Slot;
 use companion::{Icon, Map, MarkKind, Monster, Move, Order, Status, Type};
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
@@ -364,7 +363,7 @@ impl Dash {
         }
         if run {
             let q = Rect::from_min_max(pos2(r.left(), r.bottom() - 50.0), r.max);
-            if tile(ui, q, &look, Tile { icon: icon::RUN, text: "Fuir", on: false, enabled: b.ready }).clicked() {
+            if tile(ui, q, &look, Tile { icon: icon::RUN, text: "Fuir", on: false, enabled: b.ready, hold: false }).clicked() {
                 out.push(Action::Order(Order::Run));
             }
         }
@@ -440,10 +439,11 @@ impl Dash {
             }
         }
         y = shot.bottom() + gap;
-        let mut grid = |out: &mut Vec<Action>, y: &mut f32, cols: usize, h: f32, list: Vec<(Tile, Option<Action>, bool)>| {
+        let mut grid = |out: &mut Vec<Action>, y: &mut f32, cols: usize, h: f32, list: Vec<(Tile, Option<Action>)>| {
             let w = (r.width() - gap * (cols - 1) as f32) / cols as f32;
-            for (i, (t, a, hold)) in list.into_iter().enumerate() {
+            for (i, (t, a)) in list.into_iter().enumerate() {
                 let q = Rect::from_min_size(pos2(r.left() + (i % cols) as f32 * (w + gap), *y + (i / cols) as f32 * (h + gap)), vec2(w, h));
+                let hold = t.hold;
                 let resp = tile(ui, q, &look, t);
                 if (if hold { resp.is_pointer_button_down_on() } else { resp.clicked() }) && let Some(a) = a {
                     out.push(a);
@@ -451,21 +451,21 @@ impl Dash {
             }
             *y += h + gap;
         };
-        let t = |icon, text, enabled| Tile { icon, text, on: false, enabled };
+        let t = |icon, text, enabled| Tile { icon, text, on: false, enabled, hold: false };
         grid(out, &mut y, 2, 58.0, vec![
-            (Tile { on: on, ..t(icon::SAVE, "Sauvegarder", on) }, Some(Action::Save(v.slot)), false),
-            (t(icon::LOAD, "Charger", used.is_some()), Some(Action::Load(v.slot)), false),
+            (Tile { on: on, ..t(icon::SAVE, "Sauvegarder", on) }, Some(Action::Save(v.slot))),
+            (t(icon::LOAD, "Charger", used.is_some()), Some(Action::Load(v.slot))),
         ]);
         let h = ((r.bottom() - y - gap) / 2.0).clamp(52.0, 96.0);
         grid(out, &mut y, 3, h, vec![
-            (t(icon::BACK, "Rembobiner", on && v.now.bool("emu.rewind")), Some(Action::Rewind), true),
-            (Tile { on: v.paused, ..t(if v.paused { icon::PLAY } else { icon::PAUSE }, "Pause", on) }, Some(Action::Pause), false),
-            (Tile { on: v.fast, ..t(icon::FAST, "Accélérer", on) }, Some(Action::Fast), false),
+            (Tile { hold: true, ..t(icon::BACK, "Rembobiner", on && v.now.bool("emu.rewind")) }, Some(Action::Rewind)),
+            (Tile { on: v.paused, ..t(if v.paused { icon::PLAY } else { icon::PAUSE }, "Pause", on) }, Some(Action::Pause)),
+            (Tile { on: v.fast, ..t(icon::FAST, "Accélérer", on) }, Some(Action::Fast)),
         ]);
         grid(out, &mut y, 3, h, vec![
-            (t(icon::CAMERA, "Capture", on), Some(Action::Capture), false),
-            (Tile { on: v.muted, ..t(if v.muted { icon::MUTE } else { icon::SOUND }, "Son", true) }, Some(Action::Set(Scope::Global, "audio.mute".into(), Some(Value::Bool(!v.muted)))), false),
-            (t(icon::GEAR, "Menu", true), Some(Action::Menu), false),
+            (t(icon::CAMERA, "Capture", on), Some(Action::Capture)),
+            (Tile { on: v.muted, ..t(if v.muted { icon::MUTE } else { icon::SOUND }, "Son", true) }, Some(Action::Tune("audio.mute", Value::Bool(!v.muted)))),
+            (t(icon::GEAR, "Menu", true), Some(Action::Menu)),
         ]);
     }
 
@@ -473,7 +473,7 @@ impl Dash {
         let look = v.look;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(10.0)));
         scroll().show(&mut child, |ui| {
-            let slide = |ui: &mut Ui, ico: &str, key: &str, min: i64, max: i64, out: &mut Vec<Action>| {
+            let slide = |ui: &mut Ui, ico: &str, key: &'static str, min: i64, max: i64, out: &mut Vec<Action>| {
                 let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
                 let x = v.now.int(key);
                 let p = ui.painter();
@@ -485,11 +485,11 @@ impl Dash {
                 bar(p, t, k, look.raised, look.accent);
                 p.circle_filled(pos2(t.left() + t.width() * k.clamp(0.0, 1.0), t.center().y), 9.0, Color32::WHITE);
                 label(p, q.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, &format!("{x} %"), bold(13.5), look.text, 54.0);
-                if (resp.dragged() || resp.clicked()) && let Some(at) = resp.interact_pointer_pos() {
+                if let Some(at) = slid(ui, &resp) {
                     let f = ((at.x - t.left()) / t.width()).clamp(0.0, 1.0);
                     let to = min + (f * (max - min) as f32).round() as i64;
                     if to != x {
-                        out.push(Action::Set(Scope::Global, key.into(), Some(Value::Int(to))));
+                        out.push(Action::Tune(key, Value::Int(to)));
                     }
                 }
             };
@@ -500,7 +500,6 @@ impl Dash {
                 let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
                 label(ui.painter(), q.left_bottom() + vec2(4.0, -4.0), Align2::LEFT_BOTTOM, text, title(16.0), look.text, q.width());
             };
-            let scope = if v.game.is_some() { Scope::System } else { Scope::Global };
             head(ui, "Bordure");
             let Some(emu_core::Kind::Choice(list)) = crate::options::OPTIONS.iter().find(|d| d.key == "bezel.mode").map(|d| &d.kind) else { return };
             let w = (ui.available_width() - 8.0) / 2.0;
@@ -508,8 +507,8 @@ impl Dash {
                 let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
                 for (i, (k, name)) in pair.iter().enumerate() {
                     let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 46.0));
-                    if tile(ui, b, &look, Tile { icon: icon::FRAME, text: name, on: v.now.text("bezel.mode") == *k, enabled: true }).clicked() {
-                        out.push(Action::Set(scope, "bezel.mode".into(), Some(Value::Text(k.to_string()))));
+                    if tile(ui, b, &look, Tile { icon: icon::FRAME, text: name, on: v.now.text("bezel.mode") == *k, enabled: true, hold: false }).clicked() {
+                        out.push(Action::Tune("bezel.mode", Value::Text(k.to_string())));
                     }
                 }
             }
@@ -522,10 +521,10 @@ impl Dash {
                 let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
                 let ico = if path.is_empty() { icon::CROSS } else if v.favorites.contains(&path) { icon::STAR } else { icon::BRUSH };
                 // La clé d'un bouton est son icône et son texte : tous les noms diffèrent.
-                if tile(ui, q, &look, Tile { icon: ico, text: &name, on: now == path, enabled: true }).clicked() {
-                    out.push(Action::Set(scope, "shader.enabled".into(), Some(Value::Bool(!path.is_empty()))));
+                if tile(ui, q, &look, Tile { icon: ico, text: &name, on: now == path, enabled: true, hold: false }).clicked() {
+                    out.push(Action::Tune("shader.enabled", Value::Bool(!path.is_empty())));
                     if !path.is_empty() {
-                        out.push(Action::Set(scope, "shader.preset".into(), Some(Value::Text(path))));
+                        out.push(Action::Tune("shader.preset", Value::Text(path)));
                     }
                 }
             }

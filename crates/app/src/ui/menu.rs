@@ -3,7 +3,7 @@
 //! construites à partir des définitions : un nouveau réglage dans un cœur
 //! apparaît ici sans rien ajouter.
 
-use super::{Action, BAD, BrowseFor, Images, Look, TextFor, WARN, ago, body, bold, icon, icons, label, mix, picture_rounded, presets, title};
+use super::{Action, BAD, BrowseFor, Images, Look, TextFor, WARN, ago, body, bold, icon, icons, label, mix, picture_rounded, plan::{self, Section}, presets, slid, title};
 use crate::config::{Config, SHADER_PARAM, Scope};
 use crate::game::Slot;
 use crate::video::Shader;
@@ -16,50 +16,40 @@ use std::path::Path;
 pub enum Key { Up, Down, Left, Right, Ok, Back, Prev, Next, Reset, Alt }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
-pub enum Page { Game, States, Image, Shader, Bezel, Sound, Core, Emulation, Controls, Second, Interface, Profiles }
+pub enum Page { Game, States, Image, Sound, Core, Controls, Second, Emulation, General }
 
-const PAGES: [(Page, &str, &str); 12] = [
+pub const PAGES: [(Page, &str, &str); 9] = [
     (Page::Game, icon::PAD, "Jeu"),
     (Page::States, icon::STATES, "États"),
     (Page::Image, icon::SCREEN, "Image"),
-    (Page::Shader, icon::BRUSH, "Shaders"),
-    (Page::Bezel, icon::FRAME, "Bordure"),
     (Page::Sound, icon::SOUND, "Son"),
     (Page::Core, icon::CHIP, "Console"),
-    (Page::Emulation, icon::FAST, "Émulation"),
     (Page::Controls, icon::KEYS, "Commandes"),
     (Page::Second, icon::TABLET, "Compagnon"),
-    (Page::Interface, icon::GEAR, "Interface"),
-    (Page::Profiles, icon::USER, "Profils"),
+    (Page::Emulation, icon::FAST, "Émulation"),
+    (Page::General, icon::GEAR, "Général"),
 ];
-
-/// Groupes de réglages montrés sur chaque page.
-fn groups(p: Page) -> &'static [&'static str] {
-    match p {
-        Page::Image => &["Image", "Cadrage", "Couleurs", "Autour de l'image"],
-        Page::Shader => &["Shader"],
-        Page::Bezel => &["Bordure"],
-        Page::Sound => &["Son"],
-        Page::Emulation => &["Vitesse", "Rembobinage", "Parties", "Dossiers"],
-        Page::Controls => &["Manette", "Joueur 1, manette", "Joueur 1, clavier", "Joueur 2, clavier", "Raccourcis, manette", "Raccourcis, clavier", "Écran tactile"],
-        Page::Second => &["Compagnon", "Carte"],
-        Page::Interface => &["Interface"],
-        _ => &[],
-    }
-}
 
 /// Sous-page ouverte par-dessus une page.
 #[derive(Clone)]
 enum Sub {
     Choice(&'static SettingDef),
     Color(&'static SettingDef),
-    Group(&'static str),
+    Section(&'static Section),
+    /// Groupe de réglages propre à la console.
+    Core(&'static str),
+    Shader,
+    Profiles,
+    /// Réglages trouvés par la recherche.
+    Search,
+    /// Réglages changés à ce niveau.
+    Changed,
     /// Dossier de shaders, `""` pour la racine.
     Shaders(String),
     Favorites,
     Found,
     Params,
-    Text(bool),
+    Text(TextFor),
 }
 
 pub struct Menu {
@@ -78,6 +68,8 @@ pub struct Menu {
     armed: Option<&'static str>,
     pub presets: presets::Presets,
     pub search: String,
+    /// Réglage cherché.
+    pub wanted: String,
     pub profile_name: String,
     /// Réglage en attente d'une touche.
     pub capture: Option<&'static str>,
@@ -120,6 +112,8 @@ struct Rows<'a> {
 }
 
 const ROW: f32 = 46.0;
+/// Largeur de la colonne des rubriques.
+const RAIL: f32 = 72.0;
 
 impl Rows<'_> {
     fn row(&mut self, height: f32) -> Hit {
@@ -220,7 +214,7 @@ impl Menu {
     pub fn new() -> Self {
         Self {
             page: Page::Game, scope: Scope::Global, picked: false, subs: vec![], cursor: 0, keys: vec![], boost: 1, follow: false, armed: None,
-            presets: Default::default(), search: String::new(), profile_name: String::new(), capture: None, last_capture: None,
+            presets: Default::default(), search: String::new(), wanted: String::new(), profile_name: String::new(), capture: None, last_capture: None,
         }
     }
 
@@ -260,7 +254,7 @@ impl Menu {
 
     /// Largeur du tiroir pour un écran de cette taille, en points.
     pub fn width(size: egui::Vec2) -> f32 {
-        if size.x < size.y { size.x } else { (size.x * 0.5).clamp(420.0, 560.0).min(size.x) }
+        if size.x < size.y { size.x } else { (size.x * 0.5).clamp(440.0, 580.0).min(size.x) }
     }
 
     /// `slide` : de 0, fermé, à 1, ouvert.
@@ -272,7 +266,7 @@ impl Menu {
         }
         if !self.picked || !v.cfg.has_scope(self.scope) {
             // Une bordure ou un shader de Game Boy n'a rien à faire sur une autre console.
-            let console = matches!(self.page, Page::Image | Page::Shader | Page::Bezel) && v.game.is_some();
+            let console = matches!(self.page, Page::Image | Page::Core) && v.game.is_some();
             self.scope = if console { Scope::System } else { Scope::Global };
         }
         let look = v.look;
@@ -286,7 +280,7 @@ impl Menu {
             p.rect_filled(Rect::from_min_size(pos2(x, 0.0), vec2(4.0, r.height())), 0.0, Color32::from_black_alpha(90 - i * 9));
         }
         p.rect_filled(r, 0.0, look.panel);
-        let rail = Rect::from_min_max(r.min, pos2(r.left() + 62.0, r.bottom()));
+        let rail = Rect::from_min_max(r.min, pos2(r.left() + RAIL, r.bottom()));
         p.rect_filled(rail, 0.0, mix(look.panel, look.card, 0.75));
 
         // Rubriques.
@@ -294,10 +288,11 @@ impl Menu {
         if !pages.iter().any(|p| p.0 == self.page) {
             self.go(Page::Game);
         }
-        let step = ((r.height() - 24.0) / pages.len() as f32).min(52.0);
+        let step = ((r.height() - 24.0) / pages.len() as f32).min(64.0);
+        let named = step >= 44.0;
         let at = pages.iter().position(|p| p.0 == self.page).unwrap_or(0);
         let shown = ui.ctx().animate_value_with_time(egui::Id::unique("rubrique"), at as f32, 0.12);
-        let cell = |i: f32| Rect::from_center_size(pos2(rail.center().x, 12.0 + step * (i + 0.5)), vec2(44.0, (step - 6.0).min(44.0)));
+        let cell = |i: f32| Rect::from_center_size(pos2(rail.center().x, 12.0 + step * (i + 0.5)), vec2(if named { RAIL - 10.0 } else { 44.0 }, (step - 5.0).min(if named { 56.0 } else { 44.0 })));
         p.rect_filled(cell(shown), 13.0, look.accent);
         for (i, (page, ico, name)) in pages.iter().enumerate() {
             let c = cell(i as f32);
@@ -308,8 +303,13 @@ impl Menu {
             }
             let near = (1.0 - (shown - i as f32).abs()).clamp(0.0, 1.0);
             let ink = mix(if resp.hovered() { look.text } else { look.dim }, look.over(look.accent), near);
-            p.text(c.center(), Align2::CENTER_CENTER, ico, icons((step * 0.46).min(22.0)), ink);
-            resp.on_hover_text(*name);
+            if named {
+                p.text(c.center() - vec2(0.0, 7.5), Align2::CENTER_CENTER, ico, icons((step * 0.40).min(21.0)), ink);
+                p.text(pos2(c.center().x, c.bottom() - 4.0), Align2::CENTER_BOTTOM, name, bold(9.5), ink);
+            } else {
+                p.text(c.center(), Align2::CENTER_CENTER, ico, icons((step * 0.46).min(22.0)), ink);
+                resp.on_hover_text(*name);
+            }
         }
 
         // En-tête.
@@ -318,7 +318,12 @@ impl Menu {
             None => pages[at].2.to_string(),
             Some((s, _)) => match s {
                 Sub::Choice(d) | Sub::Color(d) => d.label.into(),
-                Sub::Group(g) => g.to_string(),
+                Sub::Section(s) => s.name.into(),
+                Sub::Core(g) => g.to_string(),
+                Sub::Shader => "Shader".into(),
+                Sub::Profiles => "Profils".into(),
+                Sub::Search => format!("« {} »", self.wanted),
+                Sub::Changed => "Réglages modifiés".into(),
                 Sub::Shaders(d) if d.is_empty() => "Bibliothèque".into(),
                 Sub::Shaders(d) => d.trim_end_matches('/').rsplit('/').next().unwrap_or(d).into(),
                 Sub::Favorites => "Favoris".into(),
@@ -419,13 +424,17 @@ impl Menu {
         match self.subs.last().map(|s| s.0.clone()) {
             Some(Sub::Choice(d)) => return self.choice(r, v, d, out),
             Some(Sub::Color(d)) => return self.color(r, v, d, out),
-            Some(Sub::Group(g)) => {
-                if g.contains("anette") && g != "Manette" || g.contains("clavier") {
-                    r.note("Choisissez une commande puis appuyez sur la touche voulue. Échap efface. Pour une combinaison, tenez la première touche et appuyez sur la suivante.");
-                }
+            Some(Sub::Section(s)) => return self.section(r, v, s, out),
+            Some(Sub::Core(g)) => {
                 self.scope_row(r, v);
-                return self.options(r, v, &[g], out);
+                let list: Vec<_> = v.core_defs.iter().filter(|d| d.group == g).collect();
+                self.settings(r, v, &list, out);
+                return self.restore(r, v, &list, out);
             }
+            Some(Sub::Shader) => return self.shader(r, v, out),
+            Some(Sub::Profiles) => return self.profiles(r, v, out),
+            Some(Sub::Search) => return self.found(r, v, out),
+            Some(Sub::Changed) => return self.changed(r, v, out),
             Some(Sub::Shaders(dir)) => return self.library(r, v, &dir, out),
             Some(Sub::Favorites) => {
                 if v.favorites.is_empty() {
@@ -443,41 +452,181 @@ impl Menu {
                 return;
             }
             Some(Sub::Params) => return self.params(r, v, out),
-            Some(Sub::Text(search)) => return self.text(r, search, out),
+            Some(Sub::Text(what)) => return self.text(r, what, out),
             None => {}
         }
         match self.page {
             Page::Game => self.game(r, v, out),
             Page::States => self.states(r, v, images, out),
-            Page::Profiles => self.profiles(r, v, out),
-            Page::Shader => self.shader(r, v, out),
-            Page::Controls => {
-                for g in groups(Page::Controls) {
-                    let ico = if g.contains("tactile") { icon::TABLET } else if g.contains("accourcis") { icon::BOLT } else if g.contains("clavier") { icon::KEYS } else { icon::PAD };
-                    if r.button(ico, g, "", "", true).ok {
-                        self.open(Sub::Group(g), 0);
-                    }
+            Page::Image => {
+                self.scope_row(r, v);
+                self.front(r, v, out);
+                r.title("Habillage");
+                let shader = if v.now.bool("shader.enabled") { presets::name(v.now.text("shader.preset")) } else { "" };
+                if r.button(icon::BRUSH, "Shader", "", if shader.is_empty() { "Aucun" } else { shader }, true).ok {
+                    return self.open(Sub::Shader, 0);
                 }
+                let bezel = crate::options::OPTIONS.iter().find(|d| d.key == "bezel.mode").map_or("", |d| shown(d, v.now));
+                if r.button(plan::BEZEL.icon, plan::BEZEL.name, "", bezel, true).ok {
+                    return self.open(Sub::Section(&plan::BEZEL), 0);
+                }
+                r.title("Réglages fins");
+                self.cards(r, v);
+                self.core_cards(r, v, &["Couleurs", "Couleurs des sprites", "Affichage", "Calques"]);
+            }
+            Page::Sound => {
+                self.scope_row(r, v);
+                self.front(r, v, out);
+                self.core_cards(r, v, &["Son", "Volumes"]);
+            }
+            Page::Controls => {
+                r.title("Boutons et touches");
+                self.cards(r, v);
+                self.core_cards(r, v, &["Commandes"]);
+                r.title("Réglages");
+                self.scope_row(r, v);
+                self.front(r, v, out);
             }
             Page::Core => {
                 self.scope_row(r, v);
-                let mut seen: Vec<&'static str> = vec![];
-                v.core_defs.iter().for_each(|d| if !seen.contains(&d.group) { seen.push(d.group) });
-                for g in seen {
-                    r.title(g);
-                    v.core_defs.iter().filter(|d| d.group == g).for_each(|d| self.setting(r, v, d, out));
+                let mut long = vec![];
+                for g in plan::core_groups(v.core_defs) {
+                    let list = v.core_defs.iter().filter(|d| d.group == g).collect::<Vec<_>>();
+                    if list.len() > 4 {
+                        long.push(g);
+                    } else {
+                        r.title(g);
+                        self.settings(r, v, &list, out);
+                    }
+                }
+                if !long.is_empty() {
+                    r.title("Tout le reste");
+                    long.iter().for_each(|g| self.core_card(r, v, g, g));
                 }
             }
-            p => {
+            Page::General => {
+                if r.button(icon::SEARCH, "Chercher un réglage…", "", "", true).ok {
+                    return self.ask(TextFor::Setting, out);
+                }
+                let n = self.changes(v).len();
+                if r.button(icon::SLIDERS, "Réglages modifiés", "", &n.to_string(), true).ok {
+                    return self.open(Sub::Changed, 0);
+                }
+                if r.button(icon::USER, "Profils", "", v.cfg.profile().unwrap_or("Aucun"), true).ok {
+                    return self.open(Sub::Profiles, 0);
+                }
+                if !cfg!(target_os = "android") && r.button(plan::FOLDERS.icon, plan::FOLDERS.name, "", "", true).ok {
+                    return self.open(Sub::Section(&plan::FOLDERS), 0);
+                }
+                self.front(r, v, out);
+            }
+            _ => {
                 self.scope_row(r, v);
-                self.options(r, v, groups(p), out);
-                if p == Page::Second && v.game.is_some() {
+                self.front(r, v, out);
+                if self.page == Page::Second && v.game.is_some() {
                     r.title("Ce jeu");
                     if self.confirm(r, icon::TRASH, "Oublier la carte assemblée", true) {
                         out.push(Action::ForgetMap);
                     }
                 }
             }
+        }
+    }
+
+    /// Réglages montrés d'emblée dans la rubrique.
+    fn front(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        self.groups(r, v, plan::sections(self.page).0, out);
+    }
+
+    /// Une ligne par sous-rubrique, avec le nombre de réglages changés.
+    fn cards(&mut self, r: &mut Rows, v: &View) {
+        for s in plan::sections(self.page).1 {
+            let list: Vec<_> = crate::options::OPTIONS.iter().filter(|d| s.groups.contains(&d.group) && !plan::absent(d)).collect();
+            if !list.is_empty() && r.button(s.icon, s.name, "", &changed(&list, v.now), true).ok {
+                self.open(Sub::Section(s), 0);
+            }
+        }
+    }
+
+    /// Les mêmes, pour les réglages propres à la console en cours.
+    fn core_cards(&mut self, r: &mut Rows, v: &View, wanted: &[&'static str]) {
+        let Some((_, sys, _)) = v.game else { return };
+        let list: Vec<_> = plan::core_groups(v.core_defs).into_iter().filter(|g| wanted.contains(g)).collect();
+        if list.is_empty() {
+            return;
+        }
+        r.title(sys);
+        list.into_iter().for_each(|g| self.core_card(r, v, g, g));
+    }
+
+    fn core_card(&mut self, r: &mut Rows, v: &View, g: &'static str, name: &str) {
+        let list: Vec<_> = v.core_defs.iter().filter(|d| d.group == g).collect();
+        if r.button(plan::core_icon(g), name, "", &changed(&list, v.now), true).ok {
+            self.open(Sub::Core(g), 0);
+        }
+    }
+
+    fn section(&mut self, r: &mut Rows, v: &View, s: &'static Section, out: &mut Vec<Action>) {
+        if s.groups.iter().any(|g| g.contains(", ")) {
+            r.note("Choisissez une commande puis appuyez sur la touche voulue. Échap efface. Pour une combinaison, tenez la première touche et appuyez sur la suivante.");
+        }
+        self.scope_row(r, v);
+        self.groups(r, v, s.groups, out);
+        let list: Vec<_> = crate::options::OPTIONS.iter().filter(|d| s.groups.contains(&d.group)).collect();
+        self.restore(r, v, &list, out);
+    }
+
+    /// Remet d'un coup une sous-rubrique comme à l'origine.
+    fn restore(&mut self, r: &mut Rows, v: &View, list: &[&'static SettingDef], out: &mut Vec<Action>) {
+        let mine: Vec<_> = list.iter().filter(|d| v.cfg.is_set(self.scope, d.key)).collect();
+        if mine.is_empty() {
+            return;
+        }
+        r.title("");
+        if self.confirm(r, icon::RESET, "Rétablir toute cette page", true) {
+            out.extend(mine.iter().map(|d| Action::Set(self.scope, d.key.into(), None)));
+        }
+    }
+
+    fn found(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        self.scope_row(r, v);
+        let all = crate::options::OPTIONS.iter().map(|d| (d, false)).chain(v.core_defs.iter().map(|d| (d, true)));
+        let list: Vec<_> = all.map(|(d, core)| (d, plan::place(d, core)))
+            .filter(|(d, place)| !plan::absent(d) && plan::matches(d, place, &self.wanted)).collect();
+        if list.is_empty() {
+            r.note("Aucun réglage ne correspond.");
+        }
+        self.placed(r, v, &list, out);
+    }
+
+    /// Réglages changés au niveau choisi.
+    fn changes(&self, v: &View) -> Vec<(&'static SettingDef, String)> {
+        let all = crate::options::OPTIONS.iter().map(|d| (d, false)).chain(v.core_defs.iter().map(|d| (d, true)));
+        all.filter(|(d, _)| v.cfg.is_set(self.scope, d.key)).map(|(d, core)| (d, plan::place(d, core))).collect()
+    }
+
+    fn changed(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        self.scope_row(r, v);
+        let list = self.changes(v);
+        if list.is_empty() {
+            return r.note("Rien n'a été changé à ce niveau.");
+        }
+        self.placed(r, v, &list, out);
+        r.title("");
+        if self.confirm(r, icon::RESET, "Tout rétablir à ce niveau", true) {
+            out.extend(list.iter().map(|(d, _)| Action::Set(self.scope, d.key.into(), None)));
+        }
+    }
+
+    /// Réglages venus de plusieurs rubriques, sous le nom de chacune.
+    fn placed(&mut self, r: &mut Rows, v: &View, list: &[(&'static SettingDef, String)], out: &mut Vec<Action>) {
+        let mut last = "";
+        for (d, place) in list {
+            if place != last {
+                r.title(place);
+                last = place;
+            }
+            self.setting(r, v, d, out);
         }
     }
 
@@ -516,17 +665,23 @@ impl Menu {
         p.text(pos2(right - 27.0 - w, b.center().y), Align2::RIGHT_CENTER, icon::LEFT, icons(13.0), c);
     }
 
-    fn options(&mut self, r: &mut Rows, v: &View, wanted: &[&'static str], out: &mut Vec<Action>) {
-        for g in wanted {
-            if wanted.len() > 1 {
+    fn groups(&mut self, r: &mut Rows, v: &View, wanted: &[&'static str], out: &mut Vec<Action>) {
+        let s = v.cfg.view(self.scope);
+        for (i, g) in wanted.iter().enumerate() {
+            let list: Vec<_> = crate::options::OPTIONS.iter().filter(|d| d.group == *g && !plan::absent(d)).collect();
+            if i > 0 && list.iter().any(|d| plan::useful(d.key, &s)) {
                 r.title(g);
             }
-            for d in crate::options::OPTIONS.iter().filter(|d| d.group == *g) {
-                // Android ne donne pas de vrai chemin vers un dossier choisi.
-                let hidden = cfg!(target_os = "android") && (matches!(d.kind, Kind::Path(["/"])) || matches!(d.key, "video.fullscreen" | "input.hide_cursor"));
-                if !hidden {
-                    self.setting(r, v, d, out);
-                }
+            self.settings(r, v, &list, out);
+        }
+    }
+
+    /// Une ligne par réglage, sans ceux qui n'auraient aucun effet.
+    fn settings(&mut self, r: &mut Rows, v: &View, list: &[&'static SettingDef], out: &mut Vec<Action>) {
+        let s = v.cfg.view(self.scope);
+        for d in list {
+            if plan::useful(d.key, &s) {
+                self.setting(r, v, d, out);
             }
         }
     }
@@ -653,7 +808,7 @@ impl Menu {
         p.circle_filled(knob, if resp.is_pointer_button_down_on() { 10.0 } else { 7.5 }, Color32::WHITE);
         p.circle_stroke(knob, 7.5, Stroke::new(1.5, r.look.accent));
         label(p, pos2(b.right() - 14.0, b.center().y), Align2::RIGHT_CENTER, text, bold(14.0), r.look.text, 46.0);
-        let at = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.clicked())?;
+        let at = slid(r.ui, &resp)?;
         let f = ((at.x - track.left()) / track.width()).clamp(0.0, 1.0) as f64 * (max - min) + min;
         let f = if step > 0.0 { min + ((f - min) / step).round() * step } else { f };
         (f != x).then_some(f.clamp(min, max))
@@ -801,7 +956,7 @@ impl Menu {
         r.title("Enregistrer les réglages actuels");
         let name = self.profile_name.trim().to_string();
         if r.button(icon::KEYS, "Nom du profil", "", if name.is_empty() { "Écrire…" } else { &name }, true).ok {
-            self.ask(false, out);
+            self.ask(TextFor::Profile, out);
             return;
         }
         let known = v.cfg.profiles().contains(&name);
@@ -817,38 +972,48 @@ impl Menu {
     }
 
     /// Saisie : boîte du système sous Android, page d'écriture ailleurs.
-    fn ask(&mut self, search: bool, out: &mut Vec<Action>) {
+    fn ask(&mut self, what: TextFor, out: &mut Vec<Action>) {
         if cfg!(target_os = "android") {
-            let (what, now) = if search { (TextFor::Search, &self.search) } else { (TextFor::Profile, &self.profile_name) };
-            out.push(Action::AskText(what, now.clone()));
+            let now = self.field(what).clone();
+            out.push(Action::AskText(what, now));
         } else {
-            self.open(Sub::Text(search), 0);
-        }
-    }
-    /// Le texte demandé par `ask` est arrivé.
-    pub fn answered(&mut self, search: bool, text: String) {
-        if search {
-            self.search = text;
-            if !self.search.trim().is_empty() {
-                self.open(Sub::Found, 0);
-            }
-        } else {
-            self.profile_name = text;
+            self.open(Sub::Text(what), 0);
         }
     }
 
-    fn text(&mut self, r: &mut Rows, search: bool, _: &mut Vec<Action>) {
-        let text = if search { &mut self.search } else { &mut self.profile_name };
-        let e = egui::TextEdit::singleline(text).font(body(18.0)).desired_width(f32::INFINITY).margin(egui::Margin::same(12))
-            .hint_text(if search { "crt, lcd, scanline…" } else { "Nom du profil" });
+    fn field(&mut self, what: TextFor) -> &mut String {
+        match what {
+            TextFor::Profile => &mut self.profile_name,
+            TextFor::Search => &mut self.search,
+            TextFor::Setting => &mut self.wanted,
+        }
+    }
+
+    /// Le texte demandé par `ask` est arrivé.
+    pub fn answered(&mut self, what: TextFor, text: String) {
+        let some = !text.trim().is_empty();
+        *self.field(what) = text;
+        match what {
+            TextFor::Search if some => self.open(Sub::Found, 0),
+            TextFor::Setting if some => self.open(Sub::Search, 0),
+            _ => {}
+        }
+    }
+
+    fn text(&mut self, r: &mut Rows, what: TextFor, _: &mut Vec<Action>) {
+        let hint = match what {
+            TextFor::Profile => "Nom du profil",
+            TextFor::Search => "crt, lcd, scanline…",
+            TextFor::Setting => "luminosité, bordure, volume…",
+        };
+        let e = egui::TextEdit::singleline(self.field(what)).font(body(18.0)).desired_width(f32::INFINITY).margin(egui::Margin::same(12)).hint_text(hint);
         r.ui.add_space(8.0);
         r.ui.add(e).request_focus();
         r.ui.add_space(8.0);
         if r.button(icon::CHECK, "Valider", "", "", true).ok {
             self.back();
-            if search {
-                self.answered(true, self.search.clone());
-            }
+            let text = self.field(what).clone();
+            self.answered(what, text);
         }
     }
 
@@ -942,7 +1107,7 @@ impl Menu {
 
     fn shader(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
         self.scope_row(r, v);
-        self.options(r, v, groups(Page::Shader), out);
+        self.groups(r, v, &["Shader"], out);
         if let Some(sh) = v.shader.filter(|s| !s.params.is_empty())
             && r.button(icon::SLIDERS, "Réglages du shader", "", &format!("{}", sh.params.iter().filter(|p| p.minimum < p.maximum).count()), true).ok
         {
@@ -973,7 +1138,7 @@ impl Menu {
 
     fn library(&mut self, r: &mut Rows, v: &View, dir: &str, out: &mut Vec<Action>) {
         if dir.is_empty() && r.button(icon::SEARCH, "Chercher…", "", "", true).ok {
-            self.ask(true, out);
+            self.ask(TextFor::Search, out);
             return;
         }
         let (dirs, files) = self.presets.inside(dir);
@@ -1029,6 +1194,21 @@ impl Menu {
                 out.push(Action::Set(self.scope, key, Some(Value::Float(f))));
             }
         }
+    }
+}
+
+/// Valeur en cours d'un réglage à choix, comme elle est écrite dans le menu.
+fn shown(d: &'static SettingDef, s: &Settings) -> &'static str {
+    let Kind::Choice(list) = d.kind else { return "" };
+    list.iter().find(|c| c.0 == s.text(d.key)).map_or("", |c| c.1)
+}
+
+/// « 3 modifiés », ou rien.
+fn changed(list: &[&'static SettingDef], s: &Settings) -> String {
+    match list.iter().filter(|d| s.0.get(d.key).is_some_and(|x| *x != d.default())).count() {
+        0 => String::new(),
+        1 => "1 modifié".into(),
+        n => format!("{n} modifiés"),
     }
 }
 

@@ -32,16 +32,16 @@ const CROP_V: SettingDef = def("nes.crop_v", "Affichage", "Couper haut et bas", 
 const CROP_LEFT: SettingDef = def("nes.crop_left", "Affichage", "Couper à gauche", "8 efface la bande vide ou scintillante de nombreux jeux.", EDGE);
 const CROP_RIGHT: SettingDef = def("nes.crop_right", "Affichage", "Couper à droite", "", EDGE);
 const LIMIT: SettingDef = def("nes.sprite_limit", "Affichage", "Limite de 8 sprites par ligne", "La désactiver supprime les clignotements d'origine.", Kind::Bool(true));
-const SHOW_BG: SettingDef = def("nes.show_bg", "Affichage", "Fond", "", Kind::Bool(true));
-const SHOW_SPRITES: SettingDef = def("nes.show_sprites", "Affichage", "Sprites", "", Kind::Bool(true));
+const SHOW_BG: SettingDef = def("nes.show_bg", "Calques", "Fond", "", Kind::Bool(true));
+const SHOW_SPRITES: SettingDef = def("nes.show_sprites", "Calques", "Sprites", "", Kind::Bool(true));
 const FILTER: SettingDef = def("nes.filter", "Son", "Filtre de sortie", "", Kind::Choice(&[("nes", "NES"), ("famicom", "Famicom, plus de graves"), ("off", "Aucun")]));
 const VOLS: [SettingDef; 6] = [
-    def("nes.vol_square1", "Son", "Volume carré 1", "", VOL),
-    def("nes.vol_square2", "Son", "Volume carré 2", "", VOL),
-    def("nes.vol_triangle", "Son", "Volume triangle", "", VOL),
-    def("nes.vol_noise", "Son", "Volume bruit", "", VOL),
-    def("nes.vol_dmc", "Son", "Volume échantillons", "", VOL),
-    def("nes.vol_extra", "Son", "Volume cartouche", "Son supplémentaire de certains jeux japonais, et du lecteur de disquettes.", VOL),
+    def("nes.vol_square1", "Volumes", "Volume carré 1", "", VOL),
+    def("nes.vol_square2", "Volumes", "Volume carré 2", "", VOL),
+    def("nes.vol_triangle", "Volumes", "Volume triangle", "", VOL),
+    def("nes.vol_noise", "Volumes", "Volume bruit", "", VOL),
+    def("nes.vol_dmc", "Volumes", "Volume échantillons", "", VOL),
+    def("nes.vol_extra", "Volumes", "Volume cartouche", "Son supplémentaire de certains jeux japonais, et du lecteur de disquettes.", VOL),
 ];
 
 static NES_SETTINGS: &[SettingDef] = &[

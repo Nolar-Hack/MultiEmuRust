@@ -3,6 +3,7 @@
 
 pub mod dash;
 pub mod menu;
+pub mod plan;
 pub mod presets;
 
 use crate::video::Gpu;
@@ -11,7 +12,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-pub enum TextFor { Profile, Search }
+#[derive(Clone, Copy, PartialEq)]
+pub enum TextFor { Profile, Search, Setting }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum BrowseFor { Game, Setting(&'static str) }
@@ -27,6 +29,8 @@ pub enum Action {
     Erase(u32),
     Slot(u32),
     Set(crate::config::Scope, String, Option<emu_core::Value>),
+    /// Change un réglage au niveau qui compte en ce moment.
+    Tune(&'static str, emu_core::Value),
     Profile(Option<String>),
     SaveProfile(String),
     EraseProfile(String),
@@ -227,10 +231,16 @@ pub fn bar(p: &egui::Painter, r: Rect, v: f32, back: Color32, fill: Color32) {
 }
 
 /// Bouton dessiné : fond, icône, texte. Rend vrai au clic.
-pub struct Tile<'a> { pub icon: &'a str, pub text: &'a str, pub on: bool, pub enabled: bool }
+pub struct Tile<'a> { pub icon: &'a str, pub text: &'a str, pub on: bool, pub enabled: bool, /// Agit tant qu'on appuie.
+    pub hold: bool }
 
 pub fn tile(ui: &mut Ui, r: Rect, look: &Look, t: Tile) -> egui::Response {
-    let resp = ui.interact(r, ui.scope_id().with((t.icon, t.text)), if t.enabled { egui::Sense::click_and_drag() } else { egui::Sense::hover() });
+    let resp = ui.interact(r, ui.scope_id().with((t.icon, t.text)), match (t.enabled, t.hold) {
+        (false, _) => egui::Sense::hover(),
+        // Capter le glissement empêcherait de faire défiler la liste sous le bouton.
+        (_, false) => egui::Sense::click(),
+        _ => egui::Sense::click_and_drag(),
+    });
     let down = resp.is_pointer_button_down_on() && t.enabled;
     let hot = ui.ctx().animate_bool_with_time(resp.id.with("bas"), down, 0.08);
     let base = if t.on { look.accent } else { look.card };
@@ -251,6 +261,21 @@ pub fn tile(ui: &mut Ui, r: Rect, look: &Look, t: Tile) -> egui::Response {
         label(p, pos2(r.center().x, r.bottom() - 11.0), Align2::CENTER_BOTTOM, t.text, bold(12.5), ink, r.width() - 10.0);
     }
     resp
+}
+
+/// Où le doigt règle un curseur. Un geste surtout vertical fait défiler la page à la place.
+pub fn slid(ui: &Ui, resp: &egui::Response) -> Option<Pos2> {
+    let at = resp.interact_pointer_pos()?;
+    let id = resp.id.with("défile");
+    if resp.drag_started() {
+        let d = at - ui.input(|i| i.pointer.press_origin()).unwrap_or(at);
+        ui.data_mut(|m| m.insert_temp(id, d.y.abs() > d.x.abs()));
+    }
+    if resp.dragged() && ui.data(|m| m.get_temp(id)).unwrap_or(false) {
+        ui.scroll_with_delta(vec2(0.0, resp.drag_delta().y));
+        return None;
+    }
+    (resp.dragged() || resp.clicked()).then_some(at)
 }
 
 /// Un écran dessiné par egui. Les entrées lui sont données en pixels.
