@@ -22,6 +22,7 @@ en jouant, actions rapides, réglages d'image. Pour des centaines de jeux il lit
 l'énergie, l'argent ou les munitions ; Zelda, Metroid et d'autres grands classiques ont leur propre
 fiche. Les Pokémon de Game Boy, Game Boy Color et
 Game Boy Advance ont en plus leur carte complète, l'équipe, le sac et les commandes de combat.
+La carte garde les lieux visités et accepte des repères (trésor, porte fermée, danger…).
 Sur PC, il s'affiche à côté du jeu ou dans une seconde fenêtre.
 
 ## Lancer

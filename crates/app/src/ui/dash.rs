@@ -567,7 +567,7 @@ impl Dash {
                 let p = ui.painter();
                 let b = Rect::from_min_size(q.min, vec2(q.width(), 68.0));
                 p.rect_filled(b, 16.0, look.card);
-                let ink = life(now / max);
+                let ink = if matches!(f.icon, Icon::Heart | Icon::Energy | Icon::Life) { life(now / max) } else { look.accent };
                 p.text(pos2(b.left() + 30.0, b.center().y), Align2::CENTER_CENTER, fact_icon(f.icon), icons(30.0), ink);
                 label(p, pos2(b.left() + 60.0, b.top() + 20.0), Align2::LEFT_CENTER, f.label, body(13.5), look.dim, b.width() * 0.5);
                 label(p, pos2(b.right() - 16.0, b.top() + 20.0), Align2::RIGHT_CENTER, &f.value, bold(18.0), look.text, b.width() * 0.4);
