@@ -160,7 +160,8 @@ static SHEETS: &[Sheet] = &[
         w(Time, "Temps", 0x42, Bcd(2)),
     ] },
     Sheet { system: &["snes"], title: &["supercastlevaniaiv"], items: &[], list: &[
-        w(Life, LIVES, 0x7C, Bcd(1)), w(Heart, "Cœurs", 0x13F2, Bcd(1)), w(Energy, "Énergie", 0x13F4, Gauge(1)),
+        w(Life, LIVES, 0x7C, Bcd(1)).add(u32::MAX), w(Heart, "Cœurs", 0x13F2, Bcd(1)), w(Energy, "Énergie", 0x13F4, Gauge(1)),
+        w(Time, "Temps", 0x13F0, Bcd(2)),
     ] },
     Sheet { system: &["snes"], title: &["supermarioworld"], items: &[], list: &[
         w(Life, LIVES, 0x7E0DBE, Num(1)).add(1).limit(99), w(Coin, "Pièces", 0x7E0DBF, Num(1)).limit(99),

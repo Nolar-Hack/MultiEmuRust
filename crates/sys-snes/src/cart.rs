@@ -218,9 +218,8 @@ impl Cart {
         match base {
             "LOROM" => {
                 self.map(ROM, if small && has_ram { "00-6f,80-ef:8000-ffff" } else { "00-7d,80-ff:8000-ffff" }, 0x8000, 0, 0);
-                if !has_ram {
-                    self.map(ROM, "40-7d,c0-ff:0000-7fff", 0x8000, 0, 0);
-                }
+                // Le fil A15 n'est pas relié : la moitié basse répète la haute. Des traductions s'en servent.
+                self.map(ROM, if has_ram { "40-6f,c0-ef:0000-7fff" } else { "40-7d,c0-ff:0000-7fff" }, 0x8000, 0, 0);
                 if has_ram {
                     self.map(RAM, if small { "70-7d,f0-ff:0000-ffff" } else { "70-7d,f0-ff:0000-7fff" }, 0x8000, 0, 0);
                 }
@@ -244,6 +243,8 @@ impl Cart {
             "EXLOROM" => {
                 self.map(ROM, "00-7d:8000-ffff", 0x808000, 0x400000, 0);
                 self.map(ROM, "80-ff:8000-ffff", 0x808000, 0, 0);
+                self.map(ROM, "40-6f:0000-7fff", 0x808000, 0x400000, 0);
+                self.map(ROM, "c0-ef:0000-7fff", 0x808000, 0, 0);
                 if has_ram { self.map(RAM, "70-7d,f0-ff:0000-7fff", 0x8000, 0, 0) }
             }
             "NEC-LOROM" => {

@@ -150,3 +150,43 @@ nes|Magic Jewelry|Score|77 e4
 nes|Puzznic|Temps|50E b1
 nes|Front Line|Score|3B4 b2x100
 nes|Kickle Cubicle|Temps|BD b2x10
+snes|Dragon Quest I & II|Argent|-
+snes|Dragon Quest I & II|Clés|-
+snes|Feda - The Emblem of Justice|Énergie|-
+snes|Feda - The Emblem of Justice|Magie|-
+snes|Arabian Nights - Sabaku no Seirei Ou|Énergie 2|-
+snes|Romancing Sa-Ga 3|Énergie|7EF014 g2
+snes|Star Ocean|Arme spéciale|-
+snes|Star Ocean|Protection|-
+snes|Earthworm Jim|Vies|7E5162 t1
+snes|Earthworm Jim|Munitions|7E6620 t4
+snes|Arkanoid - Doh It Again|Score|7E1A31 b3
+snes|Donkey Kong Country|Temps|-
+snes|Donkey Kong Country 2 - Diddy's Kong Quest|Temps|-
+snes|Donkey Kong Country 3 - Dixie Kong's Double Trouble!|Temps|-
+snes|Final Fantasy II|Temps|-
+snes|Firemen, The|Temps|-
+snes|Jetsons, The - Invasion of the Planet Pirates|Temps|7E1096 b2
+snes|King Arthur's World|Cœurs|-
+snes|Legend of the Mystical Ninja, The|Temps|7E0096 b2
+snes|Mighty Morphin Power Rangers - The Fighting Edition|Temps|-
+snes|Mortal Kombat|Temps|-
+snes|Phantom 2040|Soins|-
+snes|Pocky & Rocky 2|Temps|-
+snes|Pocky & Rocky|Temps|7E0F12 b2
+snes|Pop'n TwinBee|Protection|-
+snes|Prince of Persia|Temps|-
+snes|Sparkster|Vies|=-1
+snes|Star Fox|Bombes|-
+snes|Super Bomberman 2|Temps|-
+snes|Super Ghouls 'N Ghosts|Temps|-
+snes|Super Mario All-Stars + Super Mario World|Temps|7E07E9 d3
+snes|U.N. Squadron|Argent|7E00D6 b3
+snes|Shadowrun|Énergie|-
+snes|Teenage Mutant Ninja Turtles IV - Turtles in Time|Temps|-
+snes|Tecmo Super Bowl|Temps|-
+snes|Plok|Score|7E0694 d5
+snes|Battletoads in Battlemaniacs|Score|7E0020 b3
+snes|Super Tetris 3|Score|7E150C n3
+snes|Kirby's Avalanche|Score|7E070A n3
+snes|Dark Half|Temps|7E9C19 n2
