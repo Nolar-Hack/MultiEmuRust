@@ -103,6 +103,9 @@ static SHEETS: &[Sheet] = &[
     Sheet { system: &["nes"], title: &["castlevania"], items: &[], list: &[
         w(Life, LIVES, 0x2A, Num(1)).add(u32::MAX).limit(99), w(Heart, "Cœurs", 0x71, Num(1)).limit(99), w(Energy, "Énergie", 0x45, Gauge(1)),
     ] },
+    Sheet { system: &["snes"], title: &["supercastlevaniaiv"], items: &[], list: &[
+        w(Life, LIVES, 0x7C, Bcd(1)), w(Heart, "Cœurs", 0x13F2, Bcd(1)), w(Energy, "Énergie", 0x13F4, Gauge(1)),
+    ] },
     Sheet { system: &["snes"], title: &["supermarioworld"], items: &[], list: &[
         w(Life, LIVES, 0x7E0DBE, Num(1)).add(1).limit(99), w(Coin, "Pièces", 0x7E0DBF, Num(1)).limit(99),
         w(Time, "Temps", 0x7E0F31, Digits(3)), w(Star, "Pièces de Yoshi", 0x7E1420, Num(1)).limit(20), w(Badge, "Sorties trouvées", 0x7E1F2E, Num(1)).limit(96),
