@@ -15,6 +15,8 @@ mod walk;
 mod zelda;
 
 pub use facts::{Hint, boosts, key};
+#[doc(hidden)]
+pub use facts::sources;
 
 use emu_core::{Button, Core, Frame, Pad};
 use std::sync::Arc;

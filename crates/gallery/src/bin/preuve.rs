@@ -1,0 +1,189 @@
+//! Contrôle des valeurs que le compagnon devine : `preuve jeux.tsv CODES SORTIE.tsv [filtre]`
+//!
+//! Joue tout seul, puis, à plusieurs moments, impose deux valeurs différentes au même
+//! endroit : si l'image change, c'est bien ce que le jeu affiche.
+//! `jeux.tsv` : console, nom, chemin. `CODES` : dossier des listes décompressées.
+//! `BIOS` : dossier des bios. `VUES` : dossier où garder images et mémoires au lieu d'essayer.
+//! `CARTES` : dossier où garder la carte assemblée de chaque jeu.
+
+use emu_core::cheat::{Patch, parse};
+use emu_core::{Button, Core, Frame, Input, Media, Settings};
+use std::fmt::Write;
+use std::io::Read;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+fn load(sys: &str, path: &str, bios: &str) -> Option<Box<dyn Core>> {
+    let path = path.replacen("D:/", "/mnt/d/", 1);
+    let system = systems::all().find(|s| s.info.id == sys)?;
+    let good = |n: &str| system.info.extensions.contains(&n.rsplit('.').next().unwrap_or("").to_lowercase().as_str());
+    let (mut rom, mut name) = (vec![], path.clone());
+    if path.ends_with(".zip") {
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&path).ok()?).ok()?;
+        for i in 0..z.len() {
+            let mut f = z.by_index(i).ok()?;
+            let n = f.name().ok()?.to_string();
+            if good(&n) { f.read_to_end(&mut rom).ok()?; name = n; break }
+        }
+    } else {
+        rom = std::fs::read(&path).ok()?;
+    }
+    let firmware = system.info.firmware.iter().filter_map(|w| {
+        std::fs::read_dir(bios).ok()?.flatten().find(|e| w.names.iter().any(|n| e.file_name().to_string_lossy().eq_ignore_ascii_case(n)))
+            .and_then(|e| std::fs::read(e.path()).ok()).map(|d| (w.id, d))
+    }).collect();
+    (system.load)(Media { rom, name, firmware }, &Settings::with_defaults(system.info.settings)).ok()
+}
+
+fn hints(codes: &str, sys: &str, name: &str) -> Vec<companion::Hint> {
+    let want = companion::key(name);
+    let files: Vec<&str> = match sys { "gb" => vec!["gb", "gbc"], "gbc" => vec!["gbc", "gb"], s => vec![s] };
+    let mut lists: Vec<Vec<companion::Hint>> = vec![];
+    for f in files {
+        let text = std::fs::read_to_string(format!("{codes}/{f}.txt")).unwrap_or_default();
+        let mut keep = false;
+        for l in text.lines() {
+            if let Some(g) = l.strip_prefix('#') {
+                keep = companion::key(g) == want;
+                if keep { lists.push(vec![]) }
+            } else if keep && let Some((n, c)) = l.split_once('\t') && let Ok(patches) = parse(sys, c) {
+                lists.last_mut().unwrap().push(companion::Hint { name: n.into(), patches });
+            }
+        }
+    }
+    lists.sort_by_key(|l| std::cmp::Reverse(l.len()));
+    lists.into_iter().flatten().collect()
+}
+
+/// Appuis d'un joueur pressé : Start et A pour passer les menus, puis surtout vers la droite.
+fn play(n: usize) -> Input {
+    let mut i = Input::default();
+    let mut set = |b, on| if on { i.pads[0].set(b, true) };
+    let t = n % 240;
+    set(Button::Start, n < 2400 && t < 5 || n >= 2400 && matches!(n % 1500, 0..5 | 40..45));
+    set(Button::A, matches!(t, 60..65 | 110..125 | 170..175 | 210..222));
+    set(Button::B, n > 2400 && matches!(t, 80..100 | 140..150));
+    if n > 1800 {
+        let d = [Button::Right, Button::Right, Button::Down, Button::Right, Button::Up, Button::Left][n / 90 % 6];
+        set(d, n % 90 < 70);
+    }
+    i
+}
+
+/// Part de l'image qui diffère, et cadre de ce qui diffère.
+fn differs(a: &Frame, b: &Frame) -> Option<(f32, [usize; 4])> {
+    if a.width != b.width || a.pixels.len() != b.pixels.len() { return None }
+    let (mut n, mut r) = (0, [usize::MAX, usize::MAX, 0, 0]);
+    for (i, (x, y)) in a.pixels.iter().zip(&b.pixels).enumerate() {
+        if x != y {
+            let (x, y) = (i % a.width, i / a.width);
+            n += 1;
+            r = [r[0].min(x), r[1].min(y), r[2].max(x), r[3].max(y)];
+        }
+    }
+    (n > 0).then(|| (n as f32 / a.pixels.len() as f32, r))
+}
+
+/// Joue, puis garde côte à côte la dernière image, la carte du compagnon et ses autres lieux.
+fn chart(sys: &str, name: &str, core: &mut dyn Core, dir: &str) -> String {
+    let mut guide = companion::detect(core, "", &[]);
+    let mut f = Frame::default();
+    for n in 0..7000 {
+        core.run_frame(&play(n), &mut f);
+        if n % 4 == 0 { guide.update(core, &f) }
+    }
+    let mut out = image::RgbImage::from_pixel(800, 270, image::Rgb([40, 0, 60]));
+    let mut put = |w: usize, h: usize, at: &dyn Fn(usize) -> [u8; 4], x0: u32, mw: u32, mh: u32| if w > 0 && h > 0 {
+        let s = (mw as f32 / w as f32).min(mh as f32 / h as f32).min(2.0);
+        for y in 0..((h as f32 * s) as u32).min(mh) { for x in 0..((w as f32 * s) as u32).min(mw) {
+            let c = at(((y as f32 / s) as usize).min(h - 1) * w + ((x as f32 / s) as usize).min(w - 1));
+            if c[3] > 0 { out.put_pixel(x0 + x, y, image::Rgb([c[0], c[1], c[2]])) }
+        } }
+    };
+    put(f.width, f.height, &|i| f.pixels[i], 0, 240, 260);
+    let map = guide.status().map.clone();
+    if let Some(m) = &map { put(m.image.width, m.image.height, &|i| m.image.rgba[i * 4..i * 4 + 4].try_into().unwrap(), 244, 380, 266) }
+    let places = guide.places();
+    let mut big: Vec<_> = places.iter().filter(|p| Some(p.0) != map.as_ref().map(|m| m.place)).collect();
+    big.sort_by_key(|p| std::cmp::Reverse(p.1.width * p.1.height));
+    for (i, p) in big.iter().take(1).enumerate() { put(p.1.width, p.1.height, &|k| p.1.rgba[k * 4..k * 4 + 4].try_into().unwrap(), 630 + i as u32 * 84, 168, 266) }
+    let file: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    out.save(format!("{dir}/{sys}-{file}.png")).unwrap();
+    format!("{sys}\t{name}\t{}\t{}\n", map.map_or(String::new(), |m| format!("{}x{}", m.image.width * m.step as usize, m.image.height * m.step as usize)), places.len())
+}
+
+fn game(line: &str, codes: &str, bios: &str) -> String {
+    let c: Vec<&str> = line.split('\t').collect();
+    let (sys, name) = (c[0], c[1]);
+    let Some(mut core) = load(sys, c[2], bios) else { return format!("{sys}\t{name}\tILLISIBLE\n") };
+    if let Ok(d) = std::env::var("CARTES") {
+        return chart(sys, name, &mut *core, &d);
+    }
+    let (known, list) = companion::sources(&*core, name, &hints(codes, sys, name));
+    let mut out = String::new();
+    let views = std::env::var("VUES").ok();
+    if list.is_empty() && views.is_none() {
+        return format!("{sys}\t{name}\tRIEN\n");
+    }
+    let mut f = Frame::default();
+    // Preuves, essais, plus petite et plus grande part changée, cadre.
+    let mut seen = vec![(0, 0, 9f32, 0f32, [0; 4]); list.len()];
+    let mut at = 0;
+    for stop in [1500, 2700, 3900, 5100, 6300, 7500] {
+        while at < stop { core.run_frame(&play(at), &mut f); at += 1 }
+        let s = core.save_state();
+        if let Some(d) = &views {
+            // De quoi relire l'image et la mémoire plus tard, sans rejouer.
+            let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+            let raw: Vec<u8> = f.pixels.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+            image::RgbImage::from_raw(f.width as u32, f.height as u32, raw).unwrap().save(format!("{d}/{sys}-{name}-{stop}.png")).unwrap();
+            use emu_core::Region::*;
+            let ram: Vec<u8> = [Ram, High, SaveRam].iter().flat_map(|r| {
+                let m = core.memory(*r);
+                (m.len() as u32).to_le_bytes().into_iter().chain(m.iter().copied()).collect::<Vec<_>>()
+            }).collect();
+            std::fs::write(format!("{d}/{sys}-{name}-{stop}.ram"), ram).unwrap();
+            continue;
+        }
+        for ((_, a, how), r) in list.iter().zip(&mut seen) {
+            let size: u32 = how.trim_end_matches(')').rsplit('(').next().and_then(|n| n.parse().ok()).unwrap_or(1);
+            let low = if sys == "md" || how.starts_with("Digits") || how.starts_with("Pairs") { a + size - 1 } else { *a };
+            let two: [Frame; 2] = [3, 7].map(|v| {
+                let mut f = Frame::default();
+                core.load_state(&s).unwrap();
+                core.set_cheats(&[Patch { addr: low, value: if how.starts_with("Digits") { v } else { v | v << 4 & 0x30 }, compare: None, wide: false }]);
+                (0..30).for_each(|_| core.run_frame(&Input::default(), &mut f));
+                f
+            });
+            r.1 += 1;
+            if let Some((p, b)) = differs(&two[0], &two[1]) {
+                r.0 += 1;
+                if p < r.2 { (r.2, r.4) = (p, b) }
+                r.3 = r.3.max(p);
+            }
+        }
+        core.set_cheats(&[]);
+        core.load_state(&s).unwrap();
+    }
+    for ((label, a, how), r) in list.iter().zip(&seen) {
+        writeln!(out, "{sys}\t{name}\t{}\t{label}\t{a:X}\t{how}\t{}/{}\t{:.2}\t{:.2}\t{:?}", if known { "fiche" } else { "code" }, r.0, r.1, r.2 * 100.0, r.3 * 100.0, r.4).unwrap();
+    }
+    out
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let bios = std::env::var("BIOS").unwrap_or_default();
+    let text = std::fs::read_to_string(&a[0]).unwrap();
+    let lines: Vec<&str> = text.lines().filter(|l| a.get(3).is_none_or(|f| l.contains(f.as_str()))).collect();
+    let (next, out) = (AtomicUsize::new(0), Mutex::new(vec![]));
+    std::thread::scope(|s| for _ in 0..std::env::var("FILS").ok().and_then(|n| n.parse().ok()).unwrap_or(9) {
+        s.spawn(|| while let Some(l) = lines.get(next.fetch_add(1, Relaxed)) {
+            let r = std::panic::catch_unwind(|| game(l, &a[1], &bios)).unwrap_or_else(|_| format!("{l}\tPLANTAGE\n"));
+            out.lock().unwrap().push(r);
+        });
+    });
+    let mut out = out.into_inner().unwrap();
+    out.sort();
+    std::fs::write(&a[2], out.concat()).unwrap();
+}

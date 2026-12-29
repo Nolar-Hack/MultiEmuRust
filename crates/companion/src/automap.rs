@@ -12,6 +12,8 @@ use std::sync::Arc;
 const TILE: i32 = 64;
 const ZONES: usize = 24;
 const PIECES: usize = 1500;
+/// Relevés, soit une demi-minute, avant de prendre un écran fixe pour un lieu.
+const WAIT: u32 = 450;
 /// Un repère au moins toutes les tant de pixels.
 const STEP: i32 = 48;
 
@@ -114,6 +116,10 @@ pub struct Automap {
     scene: Scenery,
     zones: Vec<Zone>,
     now: usize,
+    /// Dernier vrai lieu parcouru, montré tant qu'on n'est que dans un menu ou une pièce fixe.
+    home: Option<u32>,
+    /// Relevés passés dans le lieu présent sans qu'il défile.
+    still: u32,
     /// Lieu consulté à la place de celui du joueur.
     other: Option<u32>,
     pos: Pos,
@@ -159,11 +165,13 @@ impl Automap {
             self.zones.push(Zone::new(id));
             (self.now, self.pos) = (self.zones.len() - 1, [0; 2]);
         }
-        (self.lost, self.dirty, self.age) = (0, true, 100);
+        (self.lost, self.dirty, self.age, self.still) = (0, true, 100, 0);
     }
 
     fn draw(&mut self) {
-        let shown = self.other.and_then(|id| self.zones.iter().position(|z| z.id == id)).unwrap_or(self.now);
+        let real = self.zones.get(self.now).is_some_and(|z| z.keys.len() > 1);
+        let pick = self.other.or(self.home.filter(|_| !real && self.still < WAIT));
+        let shown = pick.and_then(|id| self.zones.iter().position(|z| z.id == id)).unwrap_or(self.now);
         let Some(z) = self.zones.get(shown) else { return };
         let [x0, y0, x1, y1] = z.bounds();
         let step = 1 + (x1 - x0).max(y1 - y0) / 2048;
@@ -254,6 +262,14 @@ impl Guide for Automap {
             z.keys.push((self.pos, self.scroll));
         }
         z.size = [self.scene.width as i32, self.scene.height as i32];
+        if z.keys.len() > 1 {
+            if self.home != Some(z.id) {
+                (self.home, self.dirty) = (Some(z.id), true);
+            }
+        } else {
+            self.still += 1;
+            self.dirty |= self.still == WAIT;
+        }
         self.draw();
     }
 
@@ -385,6 +401,15 @@ mod tests {
         for x in (12..700).step_by(31) {
             assert_eq!(a.zones[0].at(x - 12, 50), Some([world(x, 50, 1)[0]; 3]));
         }
+        // Un menu ne prend pas la place de la carte ; une pièce où l'on reste, si.
+        (c.pos, c.place) = ([0, 0], 3);
+        walk(&mut a, &mut c, 0, 40);
+        assert!(a.zones.len() == 3 && a.status().map.as_ref().is_some_and(|m| m.place == 1 && m.view.is_none()));
+        walk(&mut a, &mut c, 0, 500);
+        assert!(a.status().map.as_ref().is_some_and(|m| m.place == 3 && m.view.is_some()));
+        (c.pos, c.place) = ([12, 0], 1);
+        walk(&mut a, &mut c, 0, 10);
+        assert!(a.status().map.as_ref().is_some_and(|m| m.place == 1 && m.view.is_some()));
         // Consulter l'autre lieu, puis revenir au sien.
         let ids: Vec<u64> = a.places().iter().map(|p| p.0).collect();
         assert_eq!(ids, [1, 2]);

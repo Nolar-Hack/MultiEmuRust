@@ -36,6 +36,9 @@ enum As {
     Digits(u32),
     /// Décimal codé, octet fort d'abord.
     Pairs(u32),
+    /// Nombre, octet fort d'abord ; un chiffre par octet, unités d'abord.
+    Big(u32),
+    Slid(u32),
     /// Fractions : tant d'unités par cœur.
     Part(u32),
     /// Nom choisi dans une liste.
@@ -53,12 +56,14 @@ struct Watch {
     /// Adresse du maximum, lue de la même façon.
     max: Option<u32>,
     add: u32,
+    /// Le jeu affiche tant de fois plus.
+    by: u32,
     /// Au-delà, la valeur n'a pas de sens : écran titre, autre version du jeu.
     limit: u32,
 }
 
 const fn w(icon: Icon, label: &'static str, at: u32, how: As) -> Watch {
-    Watch { icon, label, at, how, max: None, add: 0, limit: 99_999_999 }
+    Watch { icon, label, at, how, max: None, add: 0, by: 1, limit: 99_999_999 }
 }
 impl Watch {
     const fn max(self, at: u32) -> Self { Self { max: Some(at), ..self } }
@@ -210,6 +215,49 @@ static SHEETS: &[Sheet] = &[
     Sheet { system: &["gba"], title: &["goldensun"], items: &[], list: &[w(Money, "Pièces", 0x2000250, Num(4)).limit(9_999_999)] },
 ];
 
+/// Valeurs vérifiées en jeu ; le format est décrit dans le fichier.
+static CHECKED: &str = include_str!("valeurs.txt");
+
+/// Corrige une liste devinée avec ce qui a été vérifié. Rend les intitulés dont on est sûr.
+fn correct(system: &str, title: &str, list: &mut Vec<Watch>) -> Vec<&'static str> {
+    let mut sure = vec![];
+    for l in CHECKED.lines().filter(|l| l.starts_with(system) && !l.starts_with('#')) {
+        let c: Vec<&'static str> = l.split('|').collect();
+        let [sys, game, label, spec] = c[..] else { continue };
+        if sys != system || key(game) != title {
+            continue;
+        }
+        let old = list.iter().position(|w| w.label == label);
+        if spec == "-" {
+            if let Some(i) = old { list.remove(i); }
+            continue;
+        }
+        if let Some(add) = spec.strip_prefix('=') {
+            if let (Some(i), Ok(n)) = (old, add.parse::<i32>()) { list[i].add = n as u32 }
+        } else if let Some(mut w) = place(spec) {
+            let word = WORDS.iter().find(|x| x.2 == label);
+            (w.label, w.icon, w.limit) = (label, word.map_or(Badge, |x| x.1), word.map_or(99_999_999, |x| x.3));
+            match old { Some(i) => list[i] = w, None => list.push(w) }
+        }
+        sure.push(label);
+    }
+    // Les plus parlantes d'abord, comme pour les valeurs devinées.
+    if !sure.is_empty() {
+        list.sort_by_key(|w| WORDS.iter().position(|x| x.2 == w.label));
+    }
+    sure
+}
+
+/// « C0E0 n2-1x10 » : adresse, forme, correction, facteur.
+fn place(spec: &str) -> Option<Watch> {
+    let (at, form) = spec.split_once(' ')?;
+    let (form, by) = form.split_once('x').map_or((form, 1), |(f, b)| (f, b.parse().unwrap_or(1)));
+    let cut = form.find(['+', '-']).unwrap_or(form.len());
+    let (n, add) = (form.get(1..cut)?.parse().ok()?, form[cut..].parse::<i32>().unwrap_or(0));
+    let how = match form.as_bytes()[0] { b'n' => Num(n), b'N' => Big(n), b'b' => Bcd(n), b'p' => Pairs(n), b'd' => Digits(n), b'e' => Slid(n), b'g' => Gauge(n), _ => return None };
+    Some(Watch { by, ..w(Badge, "", u32::from_str_radix(at, 16).ok()?, how).add(add as u32) })
+}
+
 /// Octet vu par le processeur, sans effet sur le jeu.
 fn byte(core: &dyn Core, a: u32) -> Option<u8> {
     let (region, i) = match core.info().id {
@@ -239,6 +287,8 @@ fn number(core: &dyn Core, at: u32, how: As) -> Option<u32> {
             (0..n * 2).rev().try_fold(0, |x, i| Some(v >> (4 * i) & 15).filter(|d| *d < 10).map(|d| x * 10 + d))?
         }
         Pairs(n) => (0..n).try_fold(0, |x, i| byte(core, at + i).filter(|b| b & 15 < 10 && b >> 4 < 10).map(|b| x * 100 + (b >> 4) as u32 * 10 + (b & 15) as u32))?,
+        Big(n) => (0..n).try_fold(0, |v, i| Some(v << 8 | byte(core, at + i)? as u32))?,
+        Slid(n) => (0..n).rev().try_fold(0, |x, i| byte(core, at + i).filter(|d| *d < 10).map(|d| x * 10 + d as u32))?,
         Tens(n) => number(core, at, Bcd(n))? / 10,
         Digits(n) => (0..n).try_fold(0, |x, i| byte(core, at + i).filter(|d| *d < 10).map(|d| x * 10 + d as u32))?,
     })
@@ -455,6 +505,8 @@ pub struct Known {
     last: Vec<Option<u32>>,
     status: Status,
     arsenal: Option<&'static Arsenal>,
+    /// Intitulés vérifiés en jeu : montrés tels quels.
+    sure: Vec<&'static str>,
     /// Chrono deviné, à vérifier avant de le montrer.
     clock: Option<Clock>,
     /// Rang dans `Arsenal::list` de chaque objet proposé.
@@ -466,17 +518,18 @@ pub struct Known {
 pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) -> Box<dyn Guide> {
     let (id, title) = (core.info().id, key(name));
     let mut clock = Some(Clock::default());
-    let (list, items) = match SHEETS.iter().find(|s| s.system.contains(&id) && s.title.contains(&title.as_str())) {
+    let (mut list, items) = match SHEETS.iter().find(|s| s.system.contains(&id) && s.title.contains(&title.as_str())) {
         Some(s) => { clock = None; (s.list.to_vec(), s.items) }
         // Une compilation a plusieurs jeux, dont les adresses se mélangent.
         None if name.contains(" + ") => (vec![], &[][..]),
         None => (guess(id, hints, core.memory(Region::Rom)), &[][..]),
     };
+    let sure = correct(id, &title, &mut list);
     let gear = stock::GEARS.iter().find(|g| g.system.contains(&id) && g.title.contains(&title.as_str())).map_or(&[][..], |g| g.shelves);
     if list.is_empty() && gear.is_empty() {
         return inner;
     }
-    Box::new(Known { clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], last: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
+    Box::new(Known { sure, clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], last: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
         arsenal: ARSENALS.iter().find(|a| a.system == id && a.title.contains(&title.as_str())) })
 }
 
@@ -507,7 +560,7 @@ impl Known {
                 // Pas encore obtenu.
                 Some(0) => return None,
                 Some(m) => format!("{} / {m}", v.wrapping_add(x.add)),
-                None => v.wrapping_add(x.add).to_string(),
+                None => (v.wrapping_add(x.add) * x.by).to_string(),
             },
         })
     }
@@ -519,12 +572,13 @@ impl Guide for Known {
         self.status = self.inner.status().clone();
         for i in 0..self.list.len() {
             let x = self.list[i];
-            if x.icon == Icon::Time && let Some(c) = &mut self.clock && !c.sees(number(core, x.at, x.how)) {
+            let sure = self.sure.contains(&x.label);
+            if !sure && x.icon == Icon::Time && let Some(c) = &mut self.clock && !c.sees(number(core, x.at, x.how)) {
                 continue;
             }
             // Seules les valeurs devinées ont une horloge à vérifier. Un score peut défiler.
             let calm = number(core, x.at, x.how).is_none_or(|v| self.calm[i].sees(v));
-            if self.clock.is_some() && !calm && !matches!(x.icon, Icon::Time) && x.label != "Score" {
+            if !sure && self.clock.is_some() && !calm && !matches!(x.icon, Icon::Time) && x.label != "Score" {
                 continue;
             }
             if let Some(value) = self.read(core, i) {
@@ -629,9 +683,38 @@ impl Guide for Known {
     }
 }
 
+/// Pour les outils de contrôle : ce qui serait lu, où, sur combien d'octets,
+/// et si c'est écrit à la main plutôt que déduit des codes.
+#[doc(hidden)]
+pub fn sources(core: &dyn Core, name: &str, hints: &[Hint]) -> (bool, Vec<(&'static str, u32, String)>) {
+    let (id, title) = (core.info().id, key(name));
+    let show = |l: &[Watch]| l.iter().map(|w| (w.label, w.at, format!("{:?}", w.how))).collect();
+    match SHEETS.iter().find(|s| s.system.contains(&id) && s.title.contains(&title.as_str())) {
+        Some(s) => (true, show(s.list)),
+        None => {
+            let mut l = guess(id, hints, core.memory(Region::Rom));
+            correct(id, &title, &mut l);
+            (false, show(&l))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checked_values_are_well_formed() {
+        for l in CHECKED.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let c: Vec<_> = l.split('|').collect();
+            assert!(c.len() == 4 && !key(c[1]).is_empty(), "{l}");
+            assert!(c[3] == "-" || c[3].strip_prefix('=').is_some_and(|n| n.parse::<i32>().is_ok()) || place(c[3]).is_some(), "{l}");
+            assert!(WORDS.iter().any(|w| w.2 == c[2]) || matches!(c[2], "Niveau" | "Lignes" | "Monde" | "Tours" | "Position" | "Vitesse"), "{l}");
+        }
+        let mut l = vec![w(Life, "Vies", 1, Num(1)), w(Money, "Argent", 0xC0E1, Num(1))];
+        assert_eq!(correct("gb", "atomicpunk", &mut l), ["Argent"]);
+        assert_eq!((l[1].at, l[1].how), (0xC0E0, Num(2)));
+    }
 
     fn hint(name: &str, sys: &str, code: &str) -> Hint {
         Hint { name: name.into(), patches: emu_core::cheat::parse(sys, code).unwrap() }

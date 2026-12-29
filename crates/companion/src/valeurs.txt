@@ -1,0 +1,70 @@
+# Valeurs vérifiées en jeu, une par ligne : console|jeu|intitulé|où.
+# « où » : adresse puis forme, qui remplace ce que les codes laissent deviner ;
+#   n2 nombre de 2 octets, N2 octet fort d'abord ; b2 décimal codé, p2 octet fort d'abord ;
+#   d3 un chiffre par octet, e3 unités d'abord ; ensuite +1 ou -1, puis x10 s'il y a lieu.
+# « =-1 » corrige seulement le nombre affiché ; « - » retire une valeur fausse.
+gb|Atomic Punk|Argent|C0E0 n2
+gb|Blaster Master Boy|Vies|-
+gb|Bonk's Adventure|Vies|-
+gb|Castlevania II - Belmont's Revenge|Temps|CC80 b2
+gb|DuckTales|Temps|CA10 p2
+gb|Chalvo 55 - Super Puzzle Action|Vies|=-1
+gb|Mega Man - Dr. Wily's Revenge|Vies|=-1
+gb|Mega Man III|Vies|=-1
+gb|Mega Man IV|Vies|=-1
+gb|Mega Man V|Vies|=-1
+gb|Mercenary Force|Argent|C126 n2x10
+gb|Mercenary Force|Score|C134 e3x10
+gb|Solomon's Club|Argent|FF94 N3
+gb|Solomon's Club|Vies|=-1
+gb|Tetris Plus|Score|C5F5 b3
+gb|Tiny Toon Adventures 2 - Montana's Movie Madness|Temps|DD60 p2
+gb|Tiny Toon Adventures 2 - Montana's Movie Madness|Score|DD66 b3
+gb|Teenage Mutant Ninja Turtles II - Back from the Sewers|Vies|-
+gb|Mystical Ninja Starring Goemon|Argent|-
+gb|Double Dragon|Score|C640 e5
+gb|Super Mario Land 2 - 6 Golden Coins|Vies|A22C b1
+gb|Super Mario Land 2 - 6 Golden Coins|Pièces|A262 b2
+gb|Super Mario Land 2 - 6 Golden Coins|Temps|A254 b2
+gb|Wario Land - Super Mario Land 3|Vies|A809 b1
+gb|Wario Land - Super Mario Land 3|Cœurs|A808 b1
+gb|Wario Land - Super Mario Land 3|Temps|A964 p2
+gb|Kirby's Pinball Land|Score|C0BE p3x10
+gbc|Super Mario Bros. Deluxe|Temps|C17D n2
+gbc|Super Mario Bros. Deluxe|Score|C17A n3x10
+gbc|Wendy - Every Witch Way|Score|CAB9 d4
+gbc|Ganbare Goemon - Seikuushi Dynamites Arawaru!!|Argent|CB62 p2
+gbc|Duke Nukem|Score|CEBB b3
+gbc|Game & Watch Gallery 2|Score|C180 p2
+gbc|Metal Walker|Argent|-
+gbc|Pocket Bomberman|Temps|C403 n2
+gg|Earthworm Jim|Vies|=-1
+gg|Earthworm Jim|Munitions|C193 n2
+sms|Astro Warrior|Vies|=-1
+sms|Bonanza Bros.|Vies|=-1
+sms|Bonanza Bros.|Temps|-
+sms|Captain Silver|Temps|C02B b2
+sms|Dragon Crystal|Nourriture|C620 b1
+sms|Dragon Crystal|Énergie|C621 n1
+sms|Dynamite Duke|Munitions|C984 d3
+sms|Daffy Duck in Hollywood|Vies|=-1
+sms|Dynamite Dux|Vies|=-1
+sms|Double Dragon|Score|C010 b3x10
+sms|Gain Ground|Temps|-
+sms|Gauntlet|Énergie|C80F b2
+sms|Air Rescue|Temps|-
+sms|Master of Darkness|Vies|=-1
+sms|Michael Jackson's Moonwalker|Vies|=-1
+sms|NewZealand Story, The|Temps|-
+sms|Ninja Gaiden|Vies|=-1
+sms|Power Strike|Vies|=-1
+sms|Shanghai|Temps|-
+sms|Zillion II - The Tri Formation|Vies|=-1
+sms|Marble Madness|Temps|DFC4 n1
+sms|Master of Darkness|Temps|DFC3 e3
+sms|Miracle Warriors - Seal of the Dark Lord|Argent|C430 n2x10
+sms|Ninja Gaiden|Temps|DFB1 e3
+sms|Speedball 2|Argent|DA0B n2
+gg|Streets of Rage II|Vies|C9A6 n1
+gg|Streets of Rage II|Temps|C738 e2
+gg|Puyo Puyo|Score|C440 b3
