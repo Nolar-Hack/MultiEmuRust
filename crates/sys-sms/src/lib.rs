@@ -20,38 +20,38 @@ const fn restart(d: SettingDef) -> SettingDef {
 }
 const VOL: Kind = Kind::Int { default: 100, min: 0, max: 100 };
 
-const REGION: SettingDef = restart(def("sms.region", "Console", "Région", "Automatique se fie au jeu et à son nom de fichier.",
+const REGION: SettingDef = restart(def("sms.region", "Console", "Pays de la console", "Automatique suit le jeu. En Europe, les jeux étaient un peu plus lents.",
     Kind::Choice(&[("auto", "Automatique"), ("us", "Export (60 Hz)"), ("japan", "Japon (60 Hz)"), ("pal", "Europe (50 Hz)")])));
-const MAPPER: SettingDef = restart(def("sms.mapper", "Console", "Type de cartouche", "À changer seulement si un jeu, souvent coréen, ne démarre pas.",
+const MAPPER: SettingDef = restart(def("sms.mapper", "Console", "Type de cartouche", "À changer seulement si un jeu ne démarre pas. Cela arrive surtout avec des jeux coréens.",
     Kind::Choice(&[("auto", "Automatique"), ("sega", "Sega"), ("codemasters", "Codemasters"), ("korea", "Coréen"), ("zemina", "Zemina"), ("janggun", "Janggun"), ("eeprom", "Sega avec EEPROM")])));
-const CONTROL: SettingDef = def("sms.control", "Commandes", "Manette du joueur 1", "Automatique branche le pistolet ou la molette aux jeux qui en ont besoin. La souris vise et tire.",
-    Kind::Choice(&[("auto", "Automatique"), ("pad", "Manette"), ("phaser", "Pistolet Light Phaser"), ("paddle", "Molette (paddle)")]));
-const AIM_X: SettingDef = def("sms.aim_x", "Commandes", "Pistolet, horizontal", "En pixels, si les tirs tombent à côté.", Kind::Int { default: 0, min: -32, max: 32 });
-const AIM_Y: SettingDef = def("sms.aim_y", "Commandes", "Pistolet, vertical", "", Kind::Int { default: 0, min: -32, max: 32 });
-const CROSSHAIR: SettingDef = def("sms.crosshair", "Commandes", "Afficher un viseur", "", Kind::Bool(true));
-const FM: SettingDef = restart(def("sms.fm", "Son", "Module FM", "Musique plus riche dans les jeux compatibles. Automatique : seulement pour les jeux japonais, comme à l'époque.",
+const CONTROL: SettingDef = def("sms.control", "Commandes", "Accessoire branché", "Automatique branche le pistolet ou la molette aux jeux qui en ont besoin.",
+    Kind::Choice(&[("auto", "Automatique"), ("pad", "Manette"), ("phaser", "Pistolet Light Phaser"), ("paddle", "Molette")]));
+const AIM_X: SettingDef = def("sms.aim_x", "Commandes", "Corriger la visée, gauche-droite", "Si vos tirs tombent trop à gauche ou trop à droite.", Kind::Int { default: 0, min: -32, max: 32 });
+const AIM_Y: SettingDef = def("sms.aim_y", "Commandes", "Corriger la visée, haut-bas", "Si vos tirs tombent trop haut ou trop bas.", Kind::Int { default: 0, min: -32, max: 32 });
+const CROSSHAIR: SettingDef = def("sms.crosshair", "Commandes", "Afficher un viseur", "Montre où l'on vise.", Kind::Bool(true));
+const FM: SettingDef = restart(def("sms.fm", "Son", "Musique améliorée", "Un module vendu au Japon rendait la musique plus riche, dans les jeux prévus pour. Automatique : pour les jeux japonais.",
     Kind::Choice(&[("auto", "Automatique"), ("on", "Branché"), ("off", "Absent")])));
-const FM_VOL: SettingDef = def("sms.vol_fm", "Volumes", "Volume FM, mélodie", "", VOL);
-const DRUM_VOL: SettingDef = def("sms.vol_fm_drums", "Volumes", "Volume FM, percussions", "", VOL);
-const SPRITE_LIMIT: SettingDef = def("sms.sprite_limit", "Affichage", "Limite de 8 sprites par ligne", "La désactiver supprime des clignotements d'origine.", Kind::Bool(true));
-const SHOW_BG: SettingDef = def("sms.show_bg", "Calques", "Fond", "", Kind::Bool(true));
-const SHOW_SPRITES: SettingDef = def("sms.show_sprites", "Calques", "Sprites", "", Kind::Bool(true));
-const VOL1: SettingDef = def("sms.vol_square1", "Volumes", "Volume carré 1", "", VOL);
-const VOL2: SettingDef = def("sms.vol_square2", "Volumes", "Volume carré 2", "", VOL);
-const VOL3: SettingDef = def("sms.vol_square3", "Volumes", "Volume carré 3", "", VOL);
-const VOL4: SettingDef = def("sms.vol_noise", "Volumes", "Volume bruit", "", VOL);
+const FM_VOL: SettingDef = def("sms.vol_fm", "Volumes", "Musique améliorée", "Les instruments du module japonais.", VOL);
+const DRUM_VOL: SettingDef = def("sms.vol_fm_drums", "Volumes", "Batterie améliorée", "La batterie du module japonais.", VOL);
+const SPRITE_LIMIT: SettingDef = def("sms.sprite_limit", "Affichage", "Clignotement d'origine", "La console faisait clignoter les personnages quand il y en avait trop à l'écran. Coupez-le pour les voir tout le temps.", Kind::Bool(true));
+const SHOW_BG: SettingDef = def("sms.show_bg", "Calques", "Décor", "Le paysage et les murs. Coupez-le pour ne voir que les personnages.", Kind::Bool(true));
+const SHOW_SPRITES: SettingDef = def("sms.show_sprites", "Calques", "Personnages et objets", "Tout ce qui bouge. Coupez-les pour ne voir que le décor.", Kind::Bool(true));
+const VOL1: SettingDef = def("sms.vol_square1", "Volumes", "Mélodie 1", "L'un des sons qui jouent l'air de la musique.", VOL);
+const VOL2: SettingDef = def("sms.vol_square2", "Volumes", "Mélodie 2", "L'un des sons qui jouent l'air de la musique.", VOL);
+const VOL3: SettingDef = def("sms.vol_square3", "Volumes", "Mélodie 3", "L'un des sons qui jouent l'air de la musique.", VOL);
+const VOL4: SettingDef = def("sms.vol_noise", "Volumes", "Percussions et bruitages", "Le rythme, les explosions, le vent.", VOL);
 
 static SMS_SETTINGS: &[SettingDef] = &[
     REGION, MAPPER,
-    restart(def("sms.vdp", "Console", "Puce vidéo", "Ys en japonais a besoin de la première version.",
+    restart(def("sms.vdp", "Console", "Quelle Master System", "Le jeu Ys en japonais a besoin de la première.",
         Kind::Choice(&[("2", "Master System II"), ("1", "Première Master System")]))),
-    def("sms.blue", "Couleurs", "Bleu d'origine", "Imite la réponse irrégulière du bleu de la console.", Kind::Bool(true)),
-    def("sms.crop_left", "Affichage", "Couper la colonne de gauche", "Beaucoup de jeux y laissent une bande vide de 8 pixels.", Kind::Bool(false)),
+    def("sms.blue", "Couleurs", "Bleu d'origine", "Les bleus de la vraie console, un peu inégaux.", Kind::Bool(true)),
+    def("sms.crop_left", "Affichage", "Cacher le bord gauche", "Beaucoup de jeux y laissent une bande vide.", Kind::Bool(false)),
     SPRITE_LIMIT, SHOW_BG, SHOW_SPRITES, CONTROL, AIM_X, AIM_Y, CROSSHAIR, FM, FM_VOL, DRUM_VOL, VOL1, VOL2, VOL3, VOL4,
 ];
 static GG_SETTINGS: &[SettingDef] = &[
     REGION, MAPPER,
-    def("sms.ghosting", "Couleurs", "Rémanence de l'écran (%)", "Garde une part de l'image précédente, comme l'écran lent de la console.", Kind::Int { default: 0, min: 0, max: 90 }),
+    def("sms.ghosting", "Couleurs", "Traînée derrière les mouvements (%)", "L'écran d'époque était lent : l'image précédente restait un instant. Vers 50, certains jeux y gagnent de vraies transparences.", Kind::Int { default: 0, min: 0, max: 90 }),
     SPRITE_LIMIT, SHOW_BG, SHOW_SPRITES, VOL1, VOL2, VOL3, VOL4,
 ];
 

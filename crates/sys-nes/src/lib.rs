@@ -24,41 +24,41 @@ const fn restart(d: SettingDef) -> SettingDef {
 const VOL: Kind = Kind::Int { default: 100, min: 0, max: 100 };
 const EDGE: Kind = Kind::Int { default: 0, min: 0, max: 16 };
 
-const PALETTE: SettingDef = def("nes.palette", "Couleurs", "Palette", "La console n'a pas de couleurs exactes : elles dépendaient du téléviseur.",
-    Kind::Choice(&[("composite", "Téléviseur (signal composite)"), ("rgb", "Borne PlayChoice (RVB)")]));
-const SATURATION: SettingDef = def("nes.saturation", "Couleurs", "Saturation (%)", "Palette téléviseur seulement.", Kind::Int { default: 150, min: 0, max: 250 });
-const HUE: SettingDef = def("nes.hue", "Couleurs", "Teinte (degrés)", "Palette téléviseur seulement.", Kind::Int { default: 0, min: -30, max: 30 });
-const CROP_V: SettingDef = def("nes.crop_v", "Affichage", "Couper haut et bas", "Les téléviseurs en cachaient environ 8, et beaucoup de jeux y laissent des défauts.", Kind::Int { default: 8, min: 0, max: 16 });
-const CROP_LEFT: SettingDef = def("nes.crop_left", "Affichage", "Couper à gauche", "8 efface la bande vide ou scintillante de nombreux jeux.", EDGE);
-const CROP_RIGHT: SettingDef = def("nes.crop_right", "Affichage", "Couper à droite", "", EDGE);
-const LIMIT: SettingDef = def("nes.sprite_limit", "Affichage", "Limite de 8 sprites par ligne", "La désactiver supprime les clignotements d'origine.", Kind::Bool(true));
-const SHOW_BG: SettingDef = def("nes.show_bg", "Calques", "Fond", "", Kind::Bool(true));
-const SHOW_SPRITES: SettingDef = def("nes.show_sprites", "Calques", "Sprites", "", Kind::Bool(true));
-const FILTER: SettingDef = def("nes.filter", "Son", "Filtre de sortie", "", Kind::Choice(&[("nes", "NES"), ("famicom", "Famicom, plus de graves"), ("off", "Aucun")]));
+const PALETTE: SettingDef = def("nes.palette", "Couleurs", "Couleurs", "La console n'avait pas de couleurs exactes : elles dépendaient du téléviseur.",
+    Kind::Choice(&[("composite", "Téléviseur"), ("rgb", "Borne d'arcade")]));
+const SATURATION: SettingDef = def("nes.saturation", "Couleurs", "Force des couleurs (%)", "À 0, l'image est en noir et blanc.", Kind::Int { default: 150, min: 0, max: 250 });
+const HUE: SettingDef = def("nes.hue", "Couleurs", "Nuance (degrés)", "Décale toutes les couleurs, comme le bouton des vieux téléviseurs.", Kind::Int { default: 0, min: -30, max: 30 });
+const CROP_V: SettingDef = def("nes.crop_v", "Affichage", "Cacher le haut et le bas", "Beaucoup de jeux y laissent des saletés que les téléviseurs cachaient.", Kind::Int { default: 8, min: 0, max: 16 });
+const CROP_LEFT: SettingDef = def("nes.crop_left", "Affichage", "Cacher le bord gauche", "8 efface la bande vide ou tremblante de nombreux jeux.", EDGE);
+const CROP_RIGHT: SettingDef = def("nes.crop_right", "Affichage", "Cacher le bord droit", "À monter si le bord tremble.", EDGE);
+const LIMIT: SettingDef = def("nes.sprite_limit", "Affichage", "Clignotement d'origine", "La console faisait clignoter les personnages quand il y en avait trop à l'écran. Coupez-le pour les voir tout le temps.", Kind::Bool(true));
+const SHOW_BG: SettingDef = def("nes.show_bg", "Calques", "Décor", "Le paysage et les murs. Coupez-le pour ne voir que les personnages.", Kind::Bool(true));
+const SHOW_SPRITES: SettingDef = def("nes.show_sprites", "Calques", "Personnages et objets", "Tout ce qui bouge. Coupez-les pour ne voir que le décor.", Kind::Bool(true));
+const FILTER: SettingDef = def("nes.filter", "Son", "Douceur du son", "Le son plus ou moins étouffé, selon la console.", Kind::Choice(&[("nes", "NES"), ("famicom", "Famicom, plus de graves"), ("off", "Aucune")]));
 const VOLS: [SettingDef; 6] = [
-    def("nes.vol_square1", "Volumes", "Volume carré 1", "", VOL),
-    def("nes.vol_square2", "Volumes", "Volume carré 2", "", VOL),
-    def("nes.vol_triangle", "Volumes", "Volume triangle", "", VOL),
-    def("nes.vol_noise", "Volumes", "Volume bruit", "", VOL),
-    def("nes.vol_dmc", "Volumes", "Volume échantillons", "", VOL),
-    def("nes.vol_extra", "Volumes", "Volume cartouche", "Son supplémentaire de certains jeux japonais, et du lecteur de disquettes.", VOL),
+    def("nes.vol_square1", "Volumes", "Mélodie 1", "L'un des sons qui jouent l'air de la musique.", VOL),
+    def("nes.vol_square2", "Volumes", "Mélodie 2", "L'un des sons qui jouent l'air de la musique.", VOL),
+    def("nes.vol_triangle", "Volumes", "Basse", "Le son grave de la musique.", VOL),
+    def("nes.vol_noise", "Volumes", "Percussions et bruitages", "Le rythme, les explosions, le vent.", VOL),
+    def("nes.vol_dmc", "Volumes", "Voix et batterie", "Les sons enregistrés : paroles, cris, tambours.", VOL),
+    def("nes.vol_extra", "Volumes", "Sons en plus des jeux japonais", "Certaines cartouches et le lecteur de disquettes ajoutaient leurs propres instruments.", VOL),
 ];
 
 static NES_SETTINGS: &[SettingDef] = &[
-    restart(def("nes.region", "Console", "Région", "Automatique se fie au jeu et à son nom de fichier.",
+    restart(def("nes.region", "Console", "Pays de la console", "Automatique suit le jeu. En Europe, les jeux étaient un peu plus lents.",
         Kind::Choice(&[("auto", "Automatique"), ("ntsc", "Amérique et Japon (60 Hz)"), ("pal", "Europe (50 Hz)"), ("dendy", "Dendy (50 Hz)")]))),
     PALETTE, SATURATION, HUE, CROP_V, CROP_LEFT, CROP_RIGHT, LIMIT, SHOW_BG, SHOW_SPRITES,
-    def("nes.control", "Commandes", "Accessoire du port 2", "Automatique branche le pistolet aux jeux qui en ont besoin. La souris ou le doigt vise et tire.",
+    def("nes.control", "Commandes", "Accessoire branché", "Automatique branche le pistolet aux jeux qui en ont besoin. On vise et on tire à la souris ou au doigt.",
         Kind::Choice(&[("auto", "Automatique"), ("pad", "Manette"), ("zapper", "Pistolet Zapper"), ("paddle", "Molette Arkanoid")])),
-    def("nes.multi", "Commandes", "Adaptateur pour quatre joueurs", "",
+    def("nes.multi", "Commandes", "Jouer à trois ou quatre", "L'adaptateur qui ajoutait des manettes.",
         Kind::Choice(&[("off", "Débranché"), ("four", "Four Score (NES)"), ("famicom", "Port d'extension (Famicom)")])),
-    def("nes.aim_x", "Commandes", "Pistolet, horizontal", "En pixels, si les tirs tombent à côté.", Kind::Int { default: 0, min: -32, max: 32 }),
-    def("nes.aim_y", "Commandes", "Pistolet, vertical", "", Kind::Int { default: 0, min: -32, max: 32 }),
-    def("nes.crosshair", "Commandes", "Afficher un viseur", "", Kind::Bool(true)),
+    def("nes.aim_x", "Commandes", "Corriger la visée, gauche-droite", "Si vos tirs tombent trop à gauche ou trop à droite.", Kind::Int { default: 0, min: -32, max: 32 }),
+    def("nes.aim_y", "Commandes", "Corriger la visée, haut-bas", "Si vos tirs tombent trop haut ou trop bas.", Kind::Int { default: 0, min: -32, max: 32 }),
+    def("nes.crosshair", "Commandes", "Afficher un viseur", "Montre où l'on vise.", Kind::Bool(true)),
     FILTER, VOLS[0], VOLS[1], VOLS[2], VOLS[3], VOLS[4], VOLS[5],
 ];
 static FDS_SETTINGS: &[SettingDef] = &[
-    def("nes.disk", "Console", "Face de la disquette", "Automatique insère la face que le jeu demande.",
+    def("nes.disk", "Console", "Face de la disquette", "Automatique met la face que le jeu demande.",
         Kind::Choice(&[("auto", "Automatique"), ("0", "Disque 1, face A"), ("1", "Disque 1, face B"), ("2", "Disque 2, face A"), ("3", "Disque 2, face B")])),
     PALETTE, SATURATION, HUE, CROP_V, CROP_LEFT, CROP_RIGHT, LIMIT, SHOW_BG, SHOW_SPRITES,
     FILTER, VOLS[0], VOLS[1], VOLS[2], VOLS[3], VOLS[4], VOLS[5],

@@ -19,6 +19,7 @@ fn split(label: &'static str) -> (&'static str, &'static str) {
 pub fn number(d: &SettingDef, x: i64) -> String {
     match (d.key, x) {
         ("emu.backup", 0) => return "Jamais".into(),
+        (k, _) if k.contains(".vol_") => return format!("{x} %"),
         ("emu.run_ahead", 0) => return "Normale".into(),
         ("audio.balance" | "video.move_x" | "video.warmth" | "video.move_y", 0) => return "Au milieu".into(),
         ("audio.balance", _) => return if x < 0 { format!("Gauche {}", -x) } else { format!("Droite {x}") },
@@ -90,6 +91,15 @@ pub fn also(key: &str) -> &'static str {
         "video.aspect" => "proportions ratio aspect 4/3 16/9",
         "video.filter" => "filtrage filtre lissage bilinéaire",
         "video.vsync" => "synchronisation verticale vsync tearing",
+        k if k.ends_with(".sprite_limit") => "sprites limite clignotement flicker",
+        k if k.ends_with(".ghosting") => "rémanence ghosting",
+        k if k.contains(".vol_") => "volume voix canal puce",
+        k if k.contains(".show_") => "calque couche sprites plan fond layer",
+        "gb.palette" | "nes.palette" => "palette",
+        k if k.ends_with(".region") => "région pal ntsc hz",
+        "snes.overclock" | "gba.fast_rom" => "overclock super fx sa-1 vitesse",
+        "video.saturation" => "saturation",
+        "audio.balance" => "balance",
         "video.gamma" => "gamma",
         "video.warmth" => "température lumière bleue nuit",
         "video.fps" => "fps ips compteur",
@@ -182,13 +192,13 @@ pub fn choice(key: &str, id: &str) -> &'static str {
 /// avec les réglages communs, il ne doit pas porter le même nom.
 pub fn group(g: &'static str) -> (&'static str, &'static str) {
     match g {
-        "Couleurs" => ("Couleurs de la console", "La palette et le rendu de l'écran d'origine."),
-        "Couleurs des sprites" => ("Couleurs des personnages", "Une palette à part pour ce qui bouge, dans les jeux Game Boy."),
-        "Affichage" => ("Défauts d'époque", "Clignotements et bords de l'image d'origine : à garder ou à corriger."),
-        "Calques" => ("Couches de l'image", "Montre ou cache le décor et les personnages. Tout est activé pour jouer."),
-        "Son" => ("Son de la console", "Le rendu de la puce sonore d'origine."),
-        "Volumes" => ("Volume de chaque voix", "Baisse ou coupe une voix de la musique."),
-        "Commandes" => ("Accessoires et capteurs", "Manettes, pistolets, souris et capteurs que la console acceptait."),
+        "Couleurs" => ("Couleurs de la console", "Les couleurs de l'écran d'époque, ou les vôtres."),
+        "Couleurs des sprites" => ("Couleurs des personnages", "Pour qu'ils ressortent du décor, dans les jeux de la première Game Boy."),
+        "Affichage" => ("Clignotement et bords", "Les petits défauts de l'image d'époque, à garder ou à corriger."),
+        "Calques" => ("Montrer ou cacher", "Cachez le décor, les personnages ou le score, par exemple pour une belle capture. Pour jouer, laissez tout activé."),
+        "Son" => ("Son de la console", "Comme à l'époque, ou plus propre."),
+        "Volumes" => ("Volume des instruments", "Montez ou coupez un seul instrument de la musique, ou les bruitages."),
+        "Commandes" => ("Accessoires", "Ce que la console ou ses cartouches acceptaient en plus d'une manette."),
         "Console" => ("Matériel", ""),
         "Carte automatique" => ("Décor de la carte", "À changer si la carte dessine le ciel ou des textes au lieu du niveau."),
         g => (g, ""),
@@ -204,6 +214,11 @@ mod tests {
         let cores = crate::game::systems().flat_map(|s| s.info.settings);
         for d in crate::options::OPTIONS.iter().chain(cores) {
             assert!(!help(d).is_empty(), "{} n'est pas expliqué", d.key);
+            // Les mots d'ingénieur restent dans la recherche, pas à l'écran.
+            let text = format!("{} {}", d.label, help(d)).to_lowercase();
+            for w in ["sprite", "calque", "rémanence", "palette", "carré 1", "onde", "pcm", "psg", "convertisseur", "couche", "échantillon"] {
+                assert!(!text.split(|c: char| !c.is_alphanumeric() && c != ' ').any(|part| format!(" {part} ").contains(&format!(" {w} "))), "« {w} » dans {}", d.key);
+            }
             assert!(!name(d).ends_with(" (%)"), "{}", d.key);
         }
     }

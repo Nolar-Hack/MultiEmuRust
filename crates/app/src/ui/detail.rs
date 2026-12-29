@@ -1,28 +1,30 @@
 //! Écran du bas pendant qu'on est dans les réglages : la ligne choisie en haut,
 //! expliquée, et le jeu ou le compagnon tel qu'il sera.
 
-use super::menu::{Focus, Page, View, cover};
-use super::{Action, Images, Look, Tile, ago, body, bold, dash::{chips, head, scroll}, fit, icon, icons, label, picture_rounded, span, tile, title, words};
+use super::menu::{Focus, Menu, Page, View, cover};
+use super::{Action, Images, Look, Tile, ago, body, bold, dash::{chips, scroll}, fit, icon, icons, label, picture_rounded, span, tile, title, words};
 use crate::config::Scope;
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use emu_core::{Kind, SettingDef, Settings, Value};
 
 const PAD: f32 = 16.0;
 
-/// Place du jeu sur cet écran, en points.
-pub fn hole(size: Vec2, aspect: f32) -> Rect {
-    let w = (size.x - PAD * 2.0).min(size.y * 0.46 * aspect);
+/// Place du jeu sur cet écran, en points ; plus petite quand on règle dessous.
+pub fn hole(size: Vec2, aspect: f32, lower: bool) -> Rect {
+    let w = (size.x - PAD * 2.0).min(size.y * if lower { 0.38 } else { 0.46 } * aspect);
     Rect::from_min_size(pos2((size.x - w) / 2.0, PAD), vec2(w, w / aspect))
 }
 
 /// Toujours le même ordre : ce qu'on règle, à quoi ça sert, les choix, puis pour qui.
-pub fn show(ui: &mut Ui, f: &Focus, v: &View, last: Option<&std::sync::Arc<companion::Picture>>, images: &mut Images) -> Vec<Action> {
+pub fn show(ui: &mut Ui, menu: &mut Menu, v: &View, images: &mut Images) -> Vec<Action> {
     let mut out = vec![];
+    let Some(f) = &menu.focus.clone() else { return out };
+    let last = menu.picture(v);
     let look = v.look;
     let all = ui.ctx().content_rect();
     let mut top = all.top() + PAD;
     if v.sheet {
-        let r = Rect::from_min_max(pos2(all.left(), all.top() + all.height() * 0.52), all.max);
+        let r = Rect::from_min_max(pos2(all.left(), all.top() + all.height() * if menu.lower() { 0.36 } else { 0.52 }), all.max);
         // Ce qui est dessous ne reçoit pas les appuis.
         ui.interact(r, egui::Id::unique("fond du détail"), Sense::click_and_drag());
         ui.painter().rect_filled(r.translate(vec2(0.0, -4.0)), egui::CornerRadius { nw: 22, ne: 22, sw: 0, se: 0 }, look.accent);
@@ -43,22 +45,18 @@ pub fn show(ui: &mut Ui, f: &Focus, v: &View, last: Option<&std::sync::Arc<compa
         header(ui, f, &look);
         // L'aide du menu, ou celle du réglage : la même des deux côtés.
         let help = f.def.map_or_else(|| f.help.clone(), words::help);
-        if !help.is_empty() {
+        // Sous l'image du jeu, la place va aux réglages.
+        if !help.is_empty() && !(menu.lower() && v.hole.is_some()) {
             text(ui, &help, 15.0, look.text);
+        }
+        // Les réglages eux-mêmes : c'est ici qu'on les change.
+        if menu.lower() {
+            out.extend(menu.lower_show(ui, v, images));
+            return;
         }
         match (f.def, f.slot) {
             (Some(d), _) => setting(ui, f, d, v, &look, &mut out),
             (_, Some(i)) => slot(ui, i, v, &look, images),
-            _ if !f.cards.is_empty() => {
-                head(ui, &look, "Ce que ce style règle");
-                row(ui, &look, &f.cards);
-                text(ui, "Entouré : ce qui changerait.", 13.0, look.dim);
-            }
-            _ if !f.inside.is_empty() => {
-                head(ui, &look, if f.page == Page::General { "Ce que vous avez changé pour tous les jeux" } else { "Ce qu'on y règle" });
-                let cards: Vec<_> = f.inside.iter().map(|d| (super::plan::title(d, v.aim), words::spell(d, v.now), v.now.0.get(d.key).is_some_and(|x| *x != d.default()))).collect();
-                row(ui, &look, &cards);
-            }
             _ if f.page == Page::Game && v.live => row(ui, &look, &[
                 ("Temps de jeu".into(), span(v.played.unwrap_or(0)), false),
                 ("Dernière sauvegarde".into(), v.slots.iter().flatten().map(|s| s.age()).min().map_or("Aucune".into(), ago), false),
@@ -111,12 +109,6 @@ fn setting(ui: &mut Ui, f: &Focus, d: &'static SettingDef, v: &View, look: &Look
                 set(Some(Value::Text(list[i].0.into())));
             }
         }
-        // Le curseur est en haut ; ici, ses repères.
-        Kind::Int { min, max, default } => row(ui, look, &[
-            ("Au plus bas".into(), words::number(d, min), s.int(d.key) == min),
-            ("D'origine".into(), words::number(d, default), s.int(d.key) == default),
-            ("Au plus haut".into(), words::number(d, max), s.int(d.key) == max),
-        ]),
         _ => {}
     }
     // Le niveau le plus précis qui dit quelque chose l'emporte.
@@ -134,10 +126,6 @@ fn setting(ui: &mut Ui, f: &Focus, d: &'static SettingDef, v: &View, look: &Look
         Some(w) => format!("Vient du réglage fait {}. Le changer ici vaudra {}.", whom(w, v), whom(f.scope, v)),
     };
     text(ui, &line, 13.5, look.dim);
-    if told.len() > 1 {
-        let cards: Vec<_> = told.iter().map(|s| (super::menu::scope_name(*s, v), words::spell(d, &v.cfg.view(*s)), wins == Some(*s))).collect();
-        row(ui, look, &cards);
-    }
     if mine {
         let base = Settings([(d.key.to_string(), d.default())].into());
         // Au niveau d'au-dessus, une autre valeur peut encore s'appliquer.

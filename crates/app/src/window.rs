@@ -1382,8 +1382,8 @@ impl App {
         // En bas, on montre l'écran du haut entier, avec sa forme.
         let play = if role.detail { (self.whole.0 as f32, self.whole.1 as f32) } else { play };
         let mut place = Place::whole(play.0, play.1);
-        let below = (role.detail && role.game).then(|| ui::detail::hole(egui::vec2(w, h) / scale, play.0 / play.1));
-        let hero = Menu::hero(egui::vec2(w, h) / scale, play.0 / play.1).filter(|_| game.is_some() && slide > 0.0 && role.game && role.main && self.menu.shows_game() && s.bool("ui.preview"));
+        let below = (role.detail && role.game).then(|| ui::detail::hole(egui::vec2(w, h) / scale, play.0 / play.1, self.menu.lower()));
+        let hero = Menu::hero(egui::vec2(w, h) / scale, play.0 / play.1).filter(|_| game.is_some() && slide > 0.0 && role.game && role.main && !role.helped && self.menu.shows_game() && s.bool("ui.preview"));
         if let Some(r) = hero {
             let to = |a: f32, b: f32| a + (b * scale - a) * slide;
             place.view = bezel::Rect { x: to(0.0, r.left()), y: to(0.0, r.top()), w: to(play.0, r.width()), h: to(play.1, r.height()) };
@@ -1466,8 +1466,8 @@ impl App {
                 shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: self.shown.as_deref().unwrap_or(&[]), undo: game.map_or((false, None), |g| g.can_undo()), backups: game.map(|g| &g.backups), launch: &self.launch, fast: self.fast,
                 frame: game.map(|g| (&g.frame, g.tick)), hole, helped: role.helped, sheet: role.detail && role.dash.is_some(),
             };
-            if role.detail && let Some(f) = &menu.focus {
-                actions.extend(ui::detail::show(ui, f, &view, menu.picture(&view), &mut images));
+            if role.detail {
+                actions.extend(ui::detail::show(ui, &mut menu, &view, &mut images));
             }
             if !role.main {
                 return;

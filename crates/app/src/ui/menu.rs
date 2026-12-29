@@ -73,6 +73,13 @@ enum Sub {
     Known(usize),
 }
 
+impl Sub {
+    /// De quoi reconnaître une page ouverte en bas.
+    fn id(&self) -> &'static str {
+        match self { Sub::Section(s) => s.name, Sub::Core(g) => g, Sub::Styles => "styles", _ => "" }
+    }
+}
+
 pub struct Menu {
     pub page: Page,
     pub scope: Scope,
@@ -80,6 +87,16 @@ pub struct Menu {
     picked: Option<Scope>,
     subs: Vec<(Sub, usize)>,
     cursor: usize,
+    /// Page ouverte sur l'écran du bas : celle de la ligne choisie en haut.
+    low: Vec<(Sub, usize)>,
+    low_cursor: usize,
+    low_follow: bool,
+    low_key: Option<Key>,
+    low_hints: Vec<(&'static str, &'static str)>,
+    /// La manette règle en bas ; sinon elle choisit en haut.
+    inside: bool,
+    /// Demandée par la ligne choisie, pendant le dessin.
+    lead: Option<Sub>,
     /// Commandes reçues, une par image.
     keys: Vec<Key>,
     /// Multiplie le pas des curseurs quand la direction reste tenue.
@@ -158,10 +175,6 @@ pub struct Focus {
     pub title: String,
     pub help: String,
     pub def: Option<&'static SettingDef>,
-    /// Réglages rangés derrière cette ligne.
-    pub inside: Vec<&'static SettingDef>,
-    /// Ce que la ligne changerait : nom, valeur, et si c'est nouveau.
-    pub cards: Vec<(String, String, bool)>,
     pub slot: Option<usize>,
     pub scope: Scope,
     /// Peut-on choisir pour qui ?
@@ -220,8 +233,6 @@ struct Rows<'a> {
     named: std::cell::RefCell<String>,
     /// Réglage ou état sous le curseur.
     def: Option<&'static SettingDef>,
-    inside: Vec<&'static SettingDef>,
-    cards: Vec<(String, String, bool)>,
     slot: Option<usize>,
     cols: Option<Cols>,
     /// Hauteur de chaque bloc, et s'il s'agit d'un titre.
@@ -230,6 +241,8 @@ struct Rows<'a> {
     spots: Vec<(f32, usize)>,
     /// Changer de colonne.
     hop: bool,
+    /// Écran du bas : chaque réglage porte son explication.
+    low: bool,
 }
 
 /// Deux colonnes : la première s'arrête avant le bloc `cut`.
@@ -465,7 +478,7 @@ fn code_row(r: &mut Rows, v: &View, (i, j): (usize, usize), (name, code): &(Stri
 impl Menu {
     pub fn new() -> Self {
         Self {
-            page: Page::Game, scope: Scope::Global, picked: None, subs: vec![], cursor: 0, keys: vec![], boost: 1, follow: false, armed: None,
+            page: Page::Game, scope: Scope::Global, picked: None, subs: vec![], cursor: 0, low: vec![], low_cursor: 0, low_follow: false, low_key: None, low_hints: vec![], inside: false, lead: None, keys: vec![], boost: 1, follow: false, armed: None,
             presets: Default::default(), search: String::new(), wanted: String::new(), code: String::new(), wanted_code: String::new(), profile_name: String::new(), capture: None, last_capture: None, doomed: None, owned: None, start: Default::default(), focus: None,
         }
     }
@@ -475,10 +488,25 @@ impl Menu {
         match self.page {
             Page::Game if !game && self.subs.is_empty() => Below::Companion,
             _ if !game => Below::Detail,
+            // Le jeu ne reste visible que là où il montre l'effet du réglage.
+            _ if self.page != Page::Second && !self.low.is_empty() => if self.low_seen() { Below::Game } else { Below::Detail },
             Page::Second => Below::Sheet,
             // La sauvegarde choisie se montre en grand, à la place du jeu.
             Page::States if self.focus.as_ref().is_some_and(|f| f.slot.is_some()) => Below::Detail,
             _ => Below::Game,
+        }
+    }
+    /// Une page est ouverte en bas.
+    pub fn lower(&self) -> bool {
+        !self.low.is_empty()
+    }
+    /// Ses réglages se voient sur l'image du jeu.
+    fn low_seen(&self) -> bool {
+        match self.low.first().map(|s| &s.0) {
+            Some(Sub::Styles) => true,
+            Some(Sub::Core(g)) => matches!(*g, "Couleurs" | "Couleurs des sprites" | "Affichage" | "Calques"),
+            Some(Sub::Section(_)) => self.page == Page::Image,
+            _ => false,
         }
     }
     /// Ces rubriques changent l'image : autant la voir.
@@ -490,6 +518,7 @@ impl Menu {
     pub fn opened(&mut self) {
         self.subs.clear();
         self.keys.clear();
+        self.shut();
         (self.page, self.cursor, self.capture, self.armed) = (Page::Game, 0, None, None);
     }
     pub fn press(&mut self, k: Key) {
@@ -531,8 +560,82 @@ impl Menu {
     }
     pub fn go(&mut self, p: Page) {
         self.subs.clear();
+        self.shut();
         (self.page, self.cursor, self.follow) = (p, 0, true);
         (self.armed, self.doomed, self.owned) = (None, None, None);
+    }
+
+    /// Referme l'écran du bas.
+    fn shut(&mut self) {
+        self.low.clear();
+        (self.inside, self.low_key, self.low_cursor) = (false, None, 0);
+    }
+
+    /// Une ligne qui mène à des réglages. Avec un second écran, ils s'y ouvrent dès
+    /// qu'elle est choisie, et la liste reste en place ; sinon, sur une sous-page.
+    fn lead(&mut self, h: &Hit, s: Sub, v: &View) {
+        if v.helped {
+            if h.focused {
+                self.lead = Some(s);
+                // Au doigt, on touche directement en bas ; à la manette, A y descend.
+                self.inside |= h.ok && h.tap.is_none();
+            }
+        } else if h.ok {
+            self.open(s, 0);
+        }
+    }
+
+    /// La page du bas, à régler au doigt ou à la manette.
+    pub fn lower_show(&mut self, ui: &mut Ui, v: &View, images: &mut Images) -> Vec<Action> {
+        let mut out = vec![];
+        let key = self.low_key.take();
+        // Les pages ne savent pas sur quel écran elles sont : on leur prête l'autre.
+        let scope = self.scope;
+        std::mem::swap(&mut self.subs, &mut self.low);
+        std::mem::swap(&mut self.cursor, &mut self.low_cursor);
+        std::mem::swap(&mut self.follow, &mut self.low_follow);
+        if self.layer() && v.cfg.has_scope(Scope::Game) {
+            self.scope = Scope::Game;
+        }
+        match key {
+            Some(Key::Up) => self.cursor = self.cursor.wrapping_sub(1),
+            Some(Key::Down) => self.cursor += 1,
+            Some(Key::Back) if self.subs.len() > 1 => { self.back(); }
+            Some(Key::Back) => self.inside = false,
+            _ => {}
+        }
+        if matches!(key, Some(Key::Up | Key::Down | Key::Back)) {
+            self.armed = None;
+        }
+        if self.subs.len() > 1 {
+            let (q, resp) = ui.allocate_exact_size(vec2(130.0, 38.0), Sense::click());
+            ui.painter().rect_filled(q, 12.0, if resp.hovered() { v.look.raised } else { v.look.card });
+            ui.painter().text(pos2(q.left() + 20.0, q.center().y), Align2::CENTER_CENTER, icon::LEFT, icons(17.0), v.look.accent);
+            label(ui.painter(), pos2(q.left() + 38.0, q.center().y), Align2::LEFT_CENTER, "Retour", bold(14.0), v.look.text, 88.0);
+            if resp.clicked() { self.back(); }
+        }
+        const NONE: usize = usize::MAX / 2;
+        let at = if self.inside { self.cursor } else { NONE };
+        let mut cursor = at;
+        let depth = self.subs.len();
+        let follow = std::mem::take(&mut self.follow) || key.is_some();
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let mut rows = Rows { ui, look: v.look, n: 0, cursor: &mut cursor, key: key.filter(|k| !matches!(k, Key::Back)), follow, help: None, hints: vec![], hot: false, named: Default::default(), def: None, slot: None,
+            cols: None, items: vec![], spots: vec![], hop: false, low: true };
+        self.content(&mut rows, v, images, &mut out);
+        let (n, hints) = (rows.n, std::mem::take(&mut rows.hints));
+        rows.ui.allocate_space(vec2(1.0, 10.0));
+        self.low_hints = hints;
+        if depth == self.subs.len() && cursor != NONE {
+            // Toucher une ligne donne aussi la main à la manette, au même endroit.
+            self.inside |= at == NONE;
+            self.cursor = if n == 0 { 0 } else if cursor == usize::MAX { self.follow = true; n - 1 } else if cursor >= n { self.follow = true; 0 } else { cursor };
+        }
+        self.scope = scope;
+        std::mem::swap(&mut self.subs, &mut self.low);
+        std::mem::swap(&mut self.cursor, &mut self.low_cursor);
+        std::mem::swap(&mut self.follow, &mut self.low_follow);
+        out
     }
 
     fn open(&mut self, s: Sub, cursor: usize) {
@@ -565,9 +668,16 @@ impl Menu {
     pub fn show(&mut self, ui: &mut Ui, v: &View, images: &mut Images, slide: f32) -> Vec<Action> {
         let mut out = vec![];
         let key = if self.keys.is_empty() || slide < 0.6 { None } else { Some(self.keys.remove(0)) };
+        if !v.helped { self.shut() }
+        // La manette est en bas : ici, seuls restent les rubriques et « Pour qui ».
+        let key = match key {
+            Some(k) if self.inside && !matches!(k, Key::Prev | Key::Next | Key::Alt) => { self.low_key = Some(k); None }
+            k => k,
+        };
         if key.is_some() {
             self.follow = true;
         }
+        self.lead = None;
         let scoped = self.scoped() && (self.page != Page::Core || v.game.is_some() || !self.subs.is_empty());
         // Une bordure ou un shader de Game Boy n'a rien à faire sur une autre console.
         let console = matches!(self.page, Page::Image | Page::Core) && v.game.is_some();
@@ -587,6 +697,7 @@ impl Menu {
                 out.push(Action::Untarget);
                 self.picked = None;
             }
+            self.shut();
             match self.start.show(ui, v, key, images, &mut out) {
                 Some(super::start::Go::Settings) => self.go(Page::General),
                 Some(super::start::Go::Folders) => self.go(Page::Library),
@@ -754,15 +865,15 @@ impl Menu {
             child.set_opacity(0.0);
         }
         let mut hop = false;
-        let (mut def, mut inside, mut slot, mut cards) = (None, vec![], None, vec![]);
+        let (mut def, mut slot) = (None, None);
         let (help, hints, n, named) = egui::ScrollArea::vertical()
             .auto_shrink([false; 2])
             .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Always, ..Default::default() })
             .show(&mut child, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let ui_min = ui.cursor().min;
-                let mut rows = Rows { ui, look, n: 0, cursor: &mut cursor, key, follow, help: None, hints: vec![], hot: false, named: Default::default(), def: None, inside: vec![], cards: vec![], slot: None,
-                    cols: two.then(|| Cols { at: ui_min, w: (list.width() - GAP) / 2.0, y: [0.0; 2], cut: known.unwrap_or(usize::MAX) }), items: vec![], spots: vec![], hop: false };
+                let mut rows = Rows { ui, look, n: 0, cursor: &mut cursor, key, follow, help: None, hints: vec![], hot: false, named: Default::default(), def: None, slot: None,
+                    cols: two.then(|| Cols { at: ui_min, w: (list.width() - GAP) / 2.0, y: [0.0; 2], cut: known.unwrap_or(usize::MAX) }), items: vec![], spots: vec![], hop: false, low: false };
                 self.content(&mut rows, v, images, &mut out);
                 rows.ui.allocate_space(vec2(1.0, 10.0));
                 if two {
@@ -776,9 +887,20 @@ impl Menu {
                         }
                     }
                 }
-                (def, inside, slot, cards) = (rows.def, rows.inside, rows.slot, rows.cards);
+                (def, slot) = (rows.def, rows.slot);
                 (rows.help, rows.hints, rows.n, rows.named.into_inner())
             }).inner;
+        // La ligne choisie décide de ce qui est ouvert en bas.
+        match self.lead.take() {
+            Some(s) if self.low.first().is_some_and(|l| l.0.id() == s.id()) => {}
+            Some(s) => {
+                let enter = self.inside && !self.low.is_empty() && key == Some(Key::Ok);
+                self.shut();
+                self.inside = enter;
+                self.low.push((s, 0));
+            }
+            None => self.shut(),
+        }
         // Une sous-page vient de s'ouvrir : son curseur est déjà placé.
         if !self.follow {
             self.cursor = if n == 0 { 0 } else if cursor == usize::MAX { self.follow = true; n - 1 } else if cursor >= n { self.follow = true; 0 } else { cursor };
@@ -790,7 +912,7 @@ impl Menu {
         let help = help.filter(|h| !h.is_empty()).unwrap_or_else(|| if def.is_some() { String::new() } else { tell(&named, self.page).into() });
         self.focus = Some(Focus {
             page: self.page, icon: if shelves { icon::FOLDER } else { pages[at].1 }, section: match (shelves, self.subs.is_empty()) { (true, _) => "Mes jeux".into(), (_, true) => pages[at].2.into(), _ => format!("{} › {name}", pages[at].2) },
-            title: named.clone(), help: help.clone(), def, inside, cards, slot, scope: self.scope, scoped,
+            title: named.clone(), help: help.clone(), def, slot, scope: self.scope, scoped,
         });
         if v.helped {
         } else if let Some(h) = hero {
@@ -818,9 +940,15 @@ impl Menu {
             x = b.right() + 5.0;
             x += label(&p, pos2(x, y), Align2::LEFT_CENTER, text, body(12.0), look.dim, 200.0) + 12.0;
         };
+        let hints = if self.inside { self.low_hints.clone() } else { hints };
         let precise = |i: usize| !hints[i + 1..].iter().any(|h| h.0 == hints[i].0);
         for (k, t) in (0..hints.len()).filter(|i| precise(*i)).map(|i| hints[i]) {
             hint(k, t);
+        }
+        if self.inside {
+            hint("B", "Revenir à la liste");
+            hint("L1 R1", "Rubrique");
+            return out;
         }
         hint("B", match (self.subs.is_empty(), v.live) { (false, _) => "Retour", (_, true) => "Reprendre", _ if one => "Consoles", _ => "Accueil" });
         if scoped && !self.alt_taken() && (!v.live || v.cfg.has_scope(Scope::System)) {
@@ -1051,12 +1179,8 @@ impl Menu {
             Page::States => self.states(r, v, images, out),
             Page::Image => {
                 let h = r.button(icon::WAND, "Style tout prêt", "", presets::style_now(v.now).map_or("À ma façon", |s| s.1), true);
-                if h.focused {
-                    r.inside = ["video.scale", "video.aspect", "bezel.mode"].iter().filter_map(|k| crate::options::OPTIONS.iter().find(|d| d.key == *k)).collect();
-                }
-                if h.ok {
-                    return self.open(Sub::Styles, 0);
-                }
+                self.lead(&h, Sub::Styles, v);
+                if !self.subs.is_empty() { return }
                 let shader = if v.now.bool("shader.enabled") { presets::name(v.now.text("shader.preset")) } else { "" };
                 if r.button(icon::BRUSH, "Shader", "", if shader.is_empty() { "Aucun" } else { shader }, true).ok {
                     return self.open(Sub::Shader, 0);
@@ -1065,11 +1189,9 @@ impl Menu {
                 let h = r.button(plan::BEZEL.icon, plan::BEZEL.name, "", bezel, true);
                 if h.focused {
                     r.help = Some(plan::BEZEL.help.into());
-                    r.inside = within(&plan::BEZEL, |d| plan::useful(d.key, v.now));
                 }
-                if h.ok {
-                    return self.open(Sub::Section(&plan::BEZEL), 0);
-                }
+                self.lead(&h, Sub::Section(&plan::BEZEL), v);
+                if !self.subs.is_empty() { return }
                 r.title("Taille et forme");
                 self.front(r, v, out);
                 r.title("Plus de réglages");
@@ -1086,11 +1208,7 @@ impl Menu {
             Page::Core if v.game.is_none() => self.consoles(r, v, out),
             Page::Core => self.console(r, v, out),
             Page::General => {
-                let all: Vec<_> = self.changes(v).into_iter().map(|c| c.0).collect();
                 let h = r.button(icon::SEARCH, "Chercher un réglage…", "", "", true);
-                if h.focused {
-                    r.inside = all.clone();
-                }
                 if h.ok {
                     return self.ask(TextFor::Setting, out);
                 }
@@ -1124,9 +1242,8 @@ impl Menu {
                         if h.focused {
                             r.help = Some(help.into());
                         }
-                        if h.ok {
-                            return self.open(Sub::Core(plan::LAYER), 0);
-                        }
+                        self.lead(&h, Sub::Core(plan::LAYER), v);
+                        if !self.subs.is_empty() { return }
                     }
                     if self.confirm(r, icon::TRASH, "Recommencer sa carte", true) {
                         out.push(Action::ForgetMap);
@@ -1152,12 +1269,9 @@ impl Menu {
                 continue;
             }
             let h = r.button(s.icon, s.name, "", &changed(&list, v.now), true);
-            if h.ok {
-                self.open(Sub::Section(s), 0);
-            }
+            self.lead(&h, Sub::Section(s), v);
             if h.focused {
                 r.help = Some(s.help.into());
-                r.inside = list;
             }
         }
     }
@@ -1200,12 +1314,10 @@ impl Menu {
                 continue;
             }
             let h = r.button(plan::core_icon(g), name, "", &match changed(&list, v.now) { t if t.is_empty() => list.len().to_string(), t => t }, true);
-            if h.ok {
-                return self.open(Sub::Core(g), 0);
-            }
+            self.lead(&h, Sub::Core(g), v);
+            if !self.subs.is_empty() { return }
             if h.focused {
                 r.help = Some(help.into());
-                r.inside = list;
             }
         }
         r.title("");
@@ -1312,7 +1424,21 @@ impl Menu {
     }
 
     fn setting(&mut self, r: &mut Rows, v: &View, d: &'static SettingDef, out: &mut Vec<Action>) {
+        self.setting_row(r, v, d, out);
+        // En bas, il y a la place : chaque réglage s'explique sous sa ligne.
+        if r.low && !matches!(d.kind, Kind::Bind(_)) {
+            let s = v.cfg.view(self.scope);
+            let mut t = words::help(d);
+            if matches!(d.kind, Kind::Choice(_)) && s.text(d.key) != "auto" && let about = words::choice(d.key, s.text(d.key)) && !about.is_empty() {
+                t = format!("{t}\n{} : {about}", shown(d, &s));
+            }
+            r.note(&t);
+        }
+    }
+    fn setting_row(&mut self, r: &mut Rows, v: &View, d: &'static SettingDef, out: &mut Vec<Action>) {
         let s = v.cfg.view(self.scope);
+        // Sur l'écran du bas, un choix passe au suivant : pas de page à ouvrir.
+        let helped = v.helped || r.low;
         let id = egui::Id::unique(("réglage", d.key));
         let h = r.row(ROW);
         let mine = v.cfg.is_set(self.scope, d.key);
@@ -1320,10 +1446,10 @@ impl Menu {
             r.def = Some(d);
             let mut t = words::help(d);
             // Sans second écran, l'explication du choix en cours suit celle du réglage.
-            if !v.helped && matches!(d.kind, Kind::Choice(_)) {
+            if !helped && matches!(d.kind, Kind::Choice(_)) {
                 t = format!("{t} {}", words::choice(d.key, s.text(d.key)));
             }
-            if !v.helped && v.cfg.effective().0.get(d.key) != s.0.get(d.key) {
+            if !helped && v.cfg.effective().0.get(d.key) != s.0.get(d.key) {
                 t = format!("En ce moment, un réglage plus précis l'emporte. {t}");
             }
             r.help = Some(t);
@@ -1381,14 +1507,14 @@ impl Menu {
                 let near = |x: f32| h.tap.is_some_and(|p| (p.x - x).abs() < 22.0);
                 let step = if h.step != 0 { h.step } else if near(word.right() + 14.0) { 1 } else if near(word.left() - 14.0) { -1 }
                     // Le second écran montre déjà tous les choix : une liste ici les répéterait.
-                    else if v.helped && (h.ok || h.tap.is_some_and(|p| word.x_range().contains(p.x))) { 1 } else { 0 };
+                    else if helped && (h.ok || h.tap.is_some_and(|p| word.x_range().contains(p.x))) { 1 } else { 0 };
                 if step != 0 {
                     let to = (at as i64 + step).rem_euclid(list.len() as i64) as usize;
                     set(Some(Value::Text(list[to].0.into())));
                 } else if h.ok || h.tap.is_some_and(|p| word.x_range().contains(p.x)) {
                     self.open(Sub::Choice(d), at);
                 }
-                if h.focused { r.hints.extend([("◀ ▶", "Changer"), ("A", if v.helped { "Suivant" } else { "Liste" })]); }
+                if h.focused { r.hints.extend([("◀ ▶", "Changer"), ("A", if helped { "Suivant" } else { "Liste" })]); }
             }
             Kind::Color(_) => {
                 r.name(b, "", &plan::title(d, v.aim), "", 80.0, false);
@@ -1958,19 +2084,6 @@ impl Menu {
             let h = r.button("", name, under, "", have);
             if now == Some(*name) && let Some(b) = h.rect {
                 r.ui.painter().text(pos2(b.right() - 24.0, b.center().y), Align2::CENTER_CENTER, icon::CHECK, icons(18.0), r.look.accent);
-            }
-            if h.focused {
-                r.cards = list.iter().filter(|x| !matches!(**x, ("shader.enabled", "true") | ("shader.area", _))).filter_map(|(k, x)| {
-                    let d = crate::options::OPTIONS.iter().find(|d| d.key == *k)?;
-                    let to = presets::style_value(x);
-                    let new = v.now.0.get(*k) != Some(&to);
-                    let text = match *k {
-                        "shader.enabled" => "Aucun".into(),
-                        "shader.preset" => presets::name(x).into(),
-                        _ => words::spell(d, &Settings([(k.to_string(), to)].into())),
-                    };
-                    Some((if d.group == "Shader" { "Shader".into() } else { words::name(d).to_string() }, text, new))
-                }).collect();
             }
             if h.ok {
                 out.extend(list.iter().map(|(k, x)| Action::Set(self.scope, k.to_string(), Some(presets::style_value(x)))));
