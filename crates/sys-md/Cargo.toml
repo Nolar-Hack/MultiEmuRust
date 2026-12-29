@@ -1,0 +1,11 @@
+[package]
+name = "sys-md"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+cpu-m68000.workspace = true
+cpu-z80.workspace = true
+emu-core.workspace = true
+snd-sn76489.workspace = true
+snd-ym2612.workspace = true

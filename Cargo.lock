@@ -717,6 +717,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpu-m68000"
+version = "0.1.0"
+dependencies = [
+ "emu-core",
+]
+
+[[package]]
 name = "cpu-sm83"
 version = "0.1.0"
 dependencies = [
@@ -3529,6 +3536,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "snd-ym2612"
+version = "0.1.0"
+dependencies = [
+ "emu-core",
+]
+
+[[package]]
 name = "spirv"
 version = "0.4.0+sdk-1.4.341.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3645,6 +3659,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sys-md"
+version = "0.1.0"
+dependencies = [
+ "cpu-m68000",
+ "cpu-z80",
+ "emu-core",
+ "snd-sn76489",
+ "snd-ym2612",
+]
+
+[[package]]
 name = "sys-sms"
 version = "0.1.0"
 dependencies = [
@@ -3660,6 +3685,7 @@ version = "0.1.0"
 dependencies = [
  "emu-core",
  "sys-gb",
+ "sys-md",
  "sys-sms",
 ]
 

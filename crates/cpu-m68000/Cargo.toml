@@ -1,0 +1,7 @@
+[package]
+name = "cpu-m68000"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+emu-core.workspace = true
