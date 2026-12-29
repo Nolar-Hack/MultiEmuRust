@@ -1533,7 +1533,20 @@ impl ApplicationHandler for App {
             WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => pane.resize(&sc.gpu, (s.width, s.height)),
             WindowEvent::Focused(f) => {
                 // Passer d'une de nos fenêtres à l'autre n'est pas quitter le jeu.
+                let before = self.focused;
                 self.focused = f || sc.second.as_ref().is_some_and(|s| s.pane.window.as_ref().is_some_and(|w| w.has_focus())) || sc.window().has_focus();
+                // Dans la liste des applications récentes, Android peut arrêter le
+                // programme sans passer par `suspended` : la partie est déjà rangée.
+                if before && !self.focused && let Some(g) = &mut self.game {
+                    g.keep_time();
+                    let mut r = g.flush_save();
+                    if self.settings.bool("emu.auto_state") {
+                        r = r.and(g.save_state("auto"));
+                    }
+                    if let Err(e) = r {
+                        crate::log(&e);
+                    }
+                }
             }
             WindowEvent::DroppedFile(p) => self.open_file(&p),
             WindowEvent::CursorMoved { position, .. } => {
