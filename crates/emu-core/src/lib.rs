@@ -3,6 +3,7 @@
 
 pub mod audio;
 pub mod eeprom;
+pub mod i2c;
 pub mod settings;
 pub mod state;
 

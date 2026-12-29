@@ -134,7 +134,13 @@ fn play(path: &Path, frames: usize, film: usize) -> Result<Report, String> {
             .into_iter().flatten().find_map(|v| d.sanitize(&v)).ok_or(format!("valeur refusée : {k}"))?;
         settings.0.insert(k.into(), v);
     }
-    let mut core = (system.load)(Media { rom, name, ..Default::default() }, &settings)?;
+    let mut media = Media { rom, name, ..Default::default() };
+    let bios = std::env::var("BIOS").unwrap_or("/mnt/d/05-Retro/Bios".into());
+    for f in system.info.firmware.iter().filter(|f| f.required) {
+        let data = f.names.iter().find_map(|n| std::fs::read(Path::new(&bios).join(n)).ok()).ok_or(format!("bios absent : {}", f.id))?;
+        media.firmware.insert(f.id, data);
+    }
+    let mut core = (system.load)(media, &settings)?;
     let mut f = Frame::default();
     let (mut problems, mut shots) = (vec![], vec![]);
     let (mut sound, mut last, mut changed, mut seen) = (false, 0, 0, false);

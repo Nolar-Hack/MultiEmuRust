@@ -3,5 +3,5 @@
 use emu_core::System;
 
 pub fn all() -> impl Iterator<Item = &'static System> {
-    sys_gb::SYSTEMS.iter().chain(&sys_sms::SYSTEMS).chain(&sys_md::SYSTEMS)
+    sys_gb::SYSTEMS.iter().chain(&sys_sms::SYSTEMS).chain(&sys_md::SYSTEMS).chain(&sys_nes::SYSTEMS)
 }

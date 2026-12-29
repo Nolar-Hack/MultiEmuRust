@@ -2,7 +2,7 @@
 //!
 //! Adapté en Rust d'ares (voir `THIRD-PARTY.md`).
 
-use emu_core::persist;
+use crate::persist;
 
 const STANDBY: u8 = 0;
 const DEVICE: u8 = 1;

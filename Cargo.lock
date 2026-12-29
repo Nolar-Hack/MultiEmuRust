@@ -724,6 +724,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpu-mos6502"
+version = "0.1.0"
+dependencies = [
+ "emu-core",
+]
+
+[[package]]
 name = "cpu-sm83"
 version = "0.1.0"
 dependencies = [
@@ -3670,6 +3677,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sys-nes"
+version = "0.1.0"
+dependencies = [
+ "cpu-mos6502",
+ "emu-core",
+ "snd-ym2413",
+]
+
+[[package]]
 name = "sys-sms"
 version = "0.1.0"
 dependencies = [
@@ -3686,6 +3702,7 @@ dependencies = [
  "emu-core",
  "sys-gb",
  "sys-md",
+ "sys-nes",
  "sys-sms",
 ]
 

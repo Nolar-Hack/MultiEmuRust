@@ -3,7 +3,6 @@
 //! Écrit en Rust d'après ares (voir `THIRD-PARTY.md`).
 
 mod cart;
-mod eeprom;
 mod pad;
 mod vdp;
 

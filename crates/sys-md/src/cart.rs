@@ -2,7 +2,7 @@
 //!
 //! Adapté en Rust d'ares et de sa base de cartouches (voir `THIRD-PARTY.md`).
 
-use crate::eeprom::I2c;
+use emu_core::i2c::I2c;
 use emu_core::persist;
 
 #[derive(Clone, Copy, PartialEq, Debug)]

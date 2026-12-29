@@ -8,3 +8,4 @@ emu-core.workspace = true
 sys-gb.workspace = true
 sys-sms.workspace = true
 sys-md.workspace = true
+sys-nes.workspace = true

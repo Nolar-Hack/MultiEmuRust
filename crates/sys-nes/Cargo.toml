@@ -1,0 +1,9 @@
+[package]
+name = "sys-nes"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+cpu-mos6502.workspace = true
+emu-core.workspace = true
+snd-ym2413.workspace = true
