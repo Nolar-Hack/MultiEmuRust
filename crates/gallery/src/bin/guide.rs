@@ -23,7 +23,13 @@ impl Bot {
             self.guide.drive(self.core.as_ref(), &mut i.pads[0]);
             self.core.run_frame(&i, &mut self.frame);
             self.tick += 1;
+            if self.core.take_shake() && self.tick % 10 == 0 {
+                println!("[{}] moteur", self.tick);
+            }
             if self.tick % 4 == 0 {
+                if self.guide.hit(self.core.as_ref()) {
+                    println!("[{}] touché", self.tick);
+                }
                 self.guide.update(self.core.as_ref(), &self.frame);
             }
         }

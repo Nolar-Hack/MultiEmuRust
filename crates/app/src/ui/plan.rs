@@ -37,7 +37,7 @@ pub fn sections(p: Page) -> (&'static [&'static str], &'static [Section]) {
     match p {
         Page::Image => (&["Image"], &IMAGE),
         Page::Sound => (&["Son", "Rendu du son"], &[]),
-        Page::Controls => (&["Manette", "Écran tactile"], &CONTROLS),
+        Page::Controls => (&["Manette", "Vibrations", "Écran tactile"], &CONTROLS),
         Page::Second => (&["Compagnon", "Carte", "Pokémon"], &[]),
         Page::Emulation => (&["Vitesse", "Rembobinage", "Parties"], &[]),
         Page::General => (&["Apparence", "Pendant le jeu"], &[]),

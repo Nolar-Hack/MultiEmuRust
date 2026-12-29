@@ -787,6 +787,12 @@ impl App {
                 return false;
             }
             fresh = true;
+            let [motor, hit] = std::mem::take(&mut g.shake);
+            if hit {
+                self.inputs.rumble(180, s.int("input.rumble_force") as f32 / 100.0);
+            } else if motor && s.bool("input.rumble") {
+                self.inputs.rumble(90, s.int("input.rumble_force") as f32 / 100.0);
+            }
             self.fps.0 += 1;
             // La durée réelle vient du son produit : une image peut être plus longue.
             self.owed -= g.frame.audio.len() as f64 / rate;
@@ -1325,6 +1331,7 @@ impl Rehearsal {
             "menu" => self.app.show_menu(!self.app.menu_open),
             "wait" => std::thread::sleep(Duration::from_millis(number as u64)),
             "say" => self.app.tell(v),
+            "code" => { self.app.menu.answered(TextFor::Code, v.into()); }
             "tap" | "tap2" => {
                 let at = v.split_once('x').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))).ok_or("tap=XxY")?;
                 let which = (k == "tap2") as usize;

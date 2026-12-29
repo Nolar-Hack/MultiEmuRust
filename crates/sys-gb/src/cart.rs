@@ -60,6 +60,8 @@ pub struct Cart {
     pub battery: bool,
     has_rtc: bool,
     rumble: bool,
+    /// Moteur alimenté, et alimenté au moins une fois depuis la dernière question.
+    motor: [bool; 2],
     /// 0x80 : compatible couleur, 0xC0 : couleur obligatoire.
     pub cgb_flag: u8,
     pub dirty: bool,
@@ -140,7 +142,7 @@ impl Cart {
         }
         rom.resize(rom.len().next_power_of_two(), 0xFF);
         Ok(Self {
-            rom, ram: vec![0xFF; ram], board, battery, has_rtc, rumble, cgb_flag, dirty: false,
+            rom, ram: vec![0xFF; ram], board, battery, has_rtc, rumble, motor: [false; 2], cgb_flag, dirty: false,
             mode: false, rom_bank: 1, rom_base: 0, ram_bank: 0, ram_enable: false, rtc: Rtc::default(),
             eeprom: Eeprom::new(8), unlocked: false, accel: [0x8000; 2], tilt: [0.0; 2],
         })
@@ -157,6 +159,11 @@ impl Cart {
 
     fn rom_at(&self, bank: usize, a: u16) -> u8 {
         self.rom[(bank << 14 | a as usize & 0x3FFF) & (self.rom.len() - 1)]
+    }
+
+    pub fn take_shake(&mut self) -> bool {
+        let on = self.motor[0];
+        std::mem::replace(&mut self.motor[1], on)
     }
 
     fn ram_index(&self, a: u16) -> Option<usize> {
@@ -320,7 +327,13 @@ impl Cart {
             }
             (Mbc5, 1) if a < 0x3000 => self.rom_bank = self.rom_bank & 0x100 | b,
             (Mbc5, 1) => self.rom_bank = self.rom_bank & 0xFF | (b & 1) << 8,
-            (Mbc5, 2) => self.ram_bank = b & 15,
+            (Mbc5, 2) => {
+                self.ram_bank = b & 15;
+                if self.rumble {
+                    self.motor[0] = b & 8 != 0;
+                    self.motor[1] |= self.motor[0];
+                }
+            }
             (HuC1, 1) => self.rom_bank = b.max(1),
             (HuC1 | HuC3 | Mmm01, 2) => self.ram_bank = b & 15,
             (HuC3 | Mmm01, 1) => self.rom_bank = b,

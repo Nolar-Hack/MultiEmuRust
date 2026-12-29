@@ -671,6 +671,9 @@ impl Core for Gb {
     fn load_save_ram(&mut self, data: &[u8]) {
         self.hw.cart.load(data);
     }
+    fn take_shake(&mut self) -> bool {
+        self.hw.cart.take_shake()
+    }
     fn take_save_dirty(&mut self) -> bool {
         std::mem::take(&mut self.hw.cart.dirty)
     }

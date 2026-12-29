@@ -139,6 +139,8 @@ pub struct Game {
     pub cheats: Cheats,
     /// Nom du fichier de modification appliqué.
     pub patched: Option<String>,
+    /// Vibrations demandées : par la cartouche, par un coup reçu.
+    pub shake: [bool; 2],
     /// Partie telle qu'elle était avant le dernier chargement d'état.
     before_load: Option<Vec<u8>>,
     /// Emplacement écrasé en dernier, avec son contenu et sa vignette.
@@ -208,7 +210,7 @@ impl Game {
             guide.load(&d);
         }
         let mut game = Self {
-            before_load: None, before_save: None, backup: None, guess: s.bool("map.guess"), cheats, patched, title, guide, map_path, slots: vec![],
+            shake: [false; 2], before_load: None, before_save: None, backup: None, guess: s.bool("map.guess"), cheats, patched, title, guide, map_path, slots: vec![],
             system, core, frame: Frame::default(), raw: Frame::default(), ahead: Frame::default(),
             picture: Picture::new(&s), slot: 0, save_path, save_dirty: false,
             state_dir: place("dir.states", "states").join(id), screenshot_dir: place("dir.screenshots", "screenshots"), name,
@@ -251,6 +253,10 @@ impl Game {
         }
         self.tick = self.tick.wrapping_add(1);
         self.core.run_frame(input, &mut self.raw);
+        self.shake[0] |= self.core.take_shake();
+        if self.tick % 4 == 0 && set.bool("input.rumble_hit") {
+            self.shake[1] |= self.guide.hit(self.core.as_ref());
+        }
         if guided && self.tick % 4 == 0 {
             self.guide.update(self.core.as_ref(), &self.raw);
         }
@@ -264,6 +270,7 @@ impl Game {
             // Cet état vient d'être écrit par ce même cœur : il se recharge toujours.
             let ok = self.core.load_state(&state).is_ok();
             self.core.take_save_dirty();
+            self.core.take_shake();
             if ok {
                 self.picture.apply(&self.ahead, &mut self.frame);
                 return;

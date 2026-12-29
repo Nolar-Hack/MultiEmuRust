@@ -19,6 +19,11 @@ fn all_held(set: &HashSet<String>, combo: &str) -> bool {
 pub struct Inputs {
     #[cfg(not(target_os = "android"))]
     gilrs: Option<Gilrs>,
+    /// Vibration en cours : la lâcher l'arrête.
+    #[cfg(not(target_os = "android"))]
+    buzz: Option<gilrs::ff::Effect>,
+    /// Fin prévue de la vibration en cours.
+    buzz_end: Option<std::time::Instant>,
     keys: HashSet<String>,
     /// Manette -> boutons enfoncés. L'ordre de branchement donne le joueur.
     pads: HashMap<usize, HashSet<String>>,
@@ -51,8 +56,39 @@ impl Inputs {
         Self {
             #[cfg(not(target_os = "android"))]
             gilrs: None,
+            #[cfg(not(target_os = "android"))]
+            buzz: None,
+            buzz_end: None,
             keys: HashSet::new(), pads: HashMap::new(), order: vec![], pressed: vec![], stick: HashMap::new(), axes: HashMap::new(),
             unseen: HashSet::new(), late: vec![],
+        }
+    }
+
+    /// Fait vibrer la première manette, ou la console portable. `force` : de 0 à 1.
+    pub fn rumble(&mut self, ms: u32, force: f32) {
+        use std::time::{Duration, Instant};
+        let end = Instant::now() + Duration::from_millis(ms as u64);
+        // Un moteur qui tourne longtemps : on prolonge de temps en temps, pas à chaque image.
+        if self.buzz_end.is_some_and(|e| end < e + Duration::from_millis(ms as u64 / 2)) {
+            return;
+        }
+        self.buzz_end = Some(end);
+        #[cfg(target_os = "android")]
+        crate::android::ask("buzz", &format!("{ms} {}", (force * 255.0) as u32));
+        #[cfg(not(target_os = "android"))]
+        {
+            use gilrs::ff::{BaseEffect, BaseEffectType, EffectBuilder, Repeat, Replay, Ticks};
+            let Some(g) = &mut self.gilrs else { return };
+            let Some(id) = self.order.iter().find_map(|p| g.gamepads().find(|(id, pad)| usize::from(*id) == *p && pad.is_ff_supported()).map(|x| x.0)) else { return };
+            let time = Ticks::from_ms(ms);
+            let part = |kind| BaseEffect { kind, scheduling: Replay { play_for: time, ..Default::default() }, envelope: Default::default() };
+            let magnitude = (force * 65535.0) as u16;
+            let e = EffectBuilder::new()
+                .add_effect(part(BaseEffectType::Strong { magnitude }))
+                .add_effect(part(BaseEffectType::Weak { magnitude }))
+                .repeat(Repeat::For(time)).gamepads(&[id]).finish(g);
+            // Une manette qui refuse de vibrer ne gêne pas le jeu.
+            self.buzz = e.ok().filter(|e| e.play().is_ok());
         }
     }
 

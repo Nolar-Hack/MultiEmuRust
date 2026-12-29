@@ -270,6 +270,9 @@ impl Core for Gba {
     fn load_save_ram(&mut self, d: &[u8]) {
         self.hw.cart.load_save(d);
     }
+    fn take_shake(&mut self) -> bool {
+        self.hw.cart.take_shake()
+    }
     fn take_save_dirty(&mut self) -> bool {
         std::mem::take(&mut self.hw.cart.dirty)
     }

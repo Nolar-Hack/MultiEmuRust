@@ -109,6 +109,10 @@ pub trait Guide: Send {
     /// Appelé toutes les quatre images. `screen` : l'image telle que la console la produit.
     fn update(&mut self, core: &dyn Core, screen: &Frame);
     fn status(&self) -> &Status;
+    /// Vrai si une vie ou de l'énergie vient d'être perdue. Appelé toutes les quatre images.
+    fn hit(&mut self, _core: &dyn Core) -> bool {
+        false
+    }
     /// Demande une action de combat, exécutée ensuite par `drive`.
     fn order(&mut self, _o: Order) {}
     /// Vrai si le compagnon tient la manette pour cette image.

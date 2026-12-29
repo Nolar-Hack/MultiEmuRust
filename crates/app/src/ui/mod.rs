@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum TextFor { Profile, Search, Setting, Cheat }
+pub enum TextFor { Profile, Search, Setting, Cheat, Code }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum BrowseFor { Game, /// Modification à appliquer au jeu en cours.

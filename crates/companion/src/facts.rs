@@ -284,6 +284,8 @@ pub struct Known {
     items: &'static [(u32, &'static [&'static str])],
     /// Plus haute valeur vue de chaque jauge.
     top: Vec<u32>,
+    /// Dernières valeurs des vies et de l'énergie.
+    last: Vec<Option<u32>>,
     status: Status,
 }
 
@@ -299,7 +301,7 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
     if list.is_empty() {
         return inner;
     }
-    Box::new(Known { inner, top: vec![0; list.len()], list, items, status: Status::default() })
+    Box::new(Known { inner, top: vec![0; list.len()], last: vec![None; list.len()], list, items, status: Status::default() })
 }
 
 impl Known {
@@ -348,6 +350,18 @@ impl Guide for Known {
     }
     fn status(&self) -> &Status {
         &self.status
+    }
+    fn hit(&mut self, core: &dyn Core) -> bool {
+        let mut hit = false;
+        for (x, last) in self.list.iter().zip(&mut self.last) {
+            if !matches!(x.icon, Icon::Heart | Icon::Energy | Icon::Life) {
+                continue;
+            }
+            let v = number(core, x.at, x.how).filter(|v| v.wrapping_add(x.add) <= x.limit);
+            hit |= matches!((*last, v), (Some(a), Some(b)) if b < a);
+            *last = v;
+        }
+        hit
     }
     fn drive(&mut self, core: &dyn Core, pad: &mut Pad) -> bool {
         self.inner.drive(core, pad)

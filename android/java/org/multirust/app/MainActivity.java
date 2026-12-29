@@ -239,6 +239,19 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
     // --- Demandes de Rust ---
 
     /** Appelée depuis le fil de l'émulateur. */
+    /** Vibration : durée en millisecondes, puis force de 1 à 255. */
+    private void buzz(String arg) {
+        String[] a = arg.split(" ");
+        android.os.Vibrator v = getSystemService(android.os.Vibrator.class);
+        for (int id : InputDevice.getDeviceIds()) {
+            InputDevice d = InputDevice.getDevice(id);
+            if (d != null && (d.getSources() & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                && d.getVibrator().hasVibrator()) { v = d.getVibrator(); break; }
+        }
+        if (v == null || !v.hasVibrator()) return;
+        v.vibrate(android.os.VibrationEffect.createOneShot(Integer.parseInt(a[0]), Math.max(1, Integer.parseInt(a[1]))));
+    }
+
     public void ask(String command, String arg) {
         runOnUiThread(() -> {
             switch (command) {
@@ -248,6 +261,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
                 case "copy":
                     getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("MultiRust", arg));
                     break;
+                case "buzz": buzz(arg); break;
                 case "quit": finishAndRemoveTask(); exit(); break;
                 case "fail":
                     new AlertDialog.Builder(this).setTitle("MultiRust").setMessage(arg)

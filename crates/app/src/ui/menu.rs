@@ -51,6 +51,8 @@ enum Sub {
     Favorites,
     Found,
     Params,
+    /// Codes trouvés par leur nom.
+    Codes,
     Text(TextFor),
     Cheats,
     /// Codes connus : numéro de la liste.
@@ -77,6 +79,8 @@ pub struct Menu {
     pub wanted: String,
     /// Code de triche en train d'être écrit.
     code: String,
+    /// Mots cherchés dans les codes connus.
+    wanted_code: String,
     pub profile_name: String,
     /// Réglage en attente d'une touche.
     pub capture: Option<&'static str>,
@@ -221,11 +225,28 @@ impl Rows<'_> {
     }
 }
 
+/// Un code connu : version du jeu et rang, puis nom et code.
+fn code_row(r: &mut Rows, v: &View, (i, j): (usize, usize), (name, code): &(String, String), out: &mut Vec<Action>) {
+    let on = v.cheats.is_some_and(|c| c.uses(name, code));
+    let h = r.row(ROW);
+    if let Some(b) = h.rect {
+        r.name(b, "", name, "", 70.0, false);
+        r.switch(b, on, egui::Id::unique(("connu", i, j)));
+    }
+    if h.focused {
+        r.help = Some(code.clone());
+        r.hints.push(("A", if on { "Couper" } else { "Activer" }));
+    }
+    if h.ok {
+        out.push(Action::Cheat(cheats::Do::Known(i, j)));
+    }
+}
+
 impl Menu {
     pub fn new() -> Self {
         Self {
             page: Page::Game, scope: Scope::Global, picked: false, subs: vec![], cursor: 0, keys: vec![], boost: 1, follow: false, armed: None,
-            presets: Default::default(), search: String::new(), wanted: String::new(), code: String::new(), profile_name: String::new(), capture: None, last_capture: None,
+            presets: Default::default(), search: String::new(), wanted: String::new(), code: String::new(), wanted_code: String::new(), profile_name: String::new(), capture: None, last_capture: None,
         }
     }
 
@@ -335,7 +356,7 @@ impl Menu {
                 Sub::Styles => "Styles tout prêts".into(),
                 Sub::Profiles => "Profils".into(),
                 Sub::Search => format!("« {} »", self.wanted),
-                Sub::Cheats | Sub::Known(_) => "Codes de triche".into(),
+                Sub::Cheats | Sub::Known(_) | Sub::Codes => "Codes de triche".into(),
                 Sub::Changed => "Réglages modifiés".into(),
                 Sub::Shaders(d) if d.is_empty() => "Bibliothèque".into(),
                 Sub::Shaders(d) => d.trim_end_matches('/').rsplit('/').next().unwrap_or(d).into(),
@@ -449,6 +470,7 @@ impl Menu {
             Some(Sub::Profiles) => return self.profiles(r, v, out),
             Some(Sub::Search) => return self.found(r, v, out),
             Some(Sub::Cheats) => return self.cheats(r, v, out),
+            Some(Sub::Codes) => return self.codes(r, v, out),
             Some(Sub::Known(i)) => return self.known(r, v, i, out),
             Some(Sub::Changed) => return self.changed(r, v, out),
             Some(Sub::Shaders(dir)) => return self.library(r, v, &dir, out),
@@ -935,6 +957,9 @@ impl Menu {
             return;
         }
         r.title("Codes connus pour ce jeu");
+        if r.button(icon::SEARCH, "Chercher un code…", "", "", true).ok {
+            return self.ask(TextFor::Code, out);
+        }
         for (i, k) in c.known.iter().enumerate() {
             if r.button(icon::LIST, &k.title, "", &k.list.len().to_string(), true).ok {
                 self.open(Sub::Known(i), 0);
@@ -946,20 +971,36 @@ impl Menu {
     fn known(&mut self, r: &mut Rows, v: &View, i: usize, out: &mut Vec<Action>) {
         let Some(k) = v.cheats.and_then(|c| c.known.get(i)) else { return };
         r.title(&k.title);
-        for (j, (name, code)) in k.list.iter().enumerate() {
-            let on = v.cheats.is_some_and(|c| c.uses(name, code));
-            let h = r.row(ROW);
-            if let Some(b) = h.rect {
-                r.name(b, "", name, "", 70.0, false);
-                r.switch(b, on, egui::Id::unique(("connu", i, j)));
+        for (j, x) in k.list.iter().enumerate() {
+            code_row(r, v, (i, j), x, out);
+        }
+    }
+
+    /// Codes connus dont le nom contient les mots cherchés, toutes versions du jeu réunies.
+    fn codes(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        if r.button(icon::SEARCH, "Chercher un code…", "", &self.wanted_code, true).ok {
+            return self.ask(TextFor::Code, out);
+        }
+        let want = plan::plain(&self.wanted_code);
+        let mut left = 100;
+        for (i, k) in v.cheats.iter().flat_map(|c| c.known.iter().enumerate()) {
+            let mut titled = false;
+            for (j, x) in k.list.iter().enumerate() {
+                let name = plan::plain(&x.0);
+                if left == 0 || !want.split_whitespace().all(|w| name.contains(w)) {
+                    continue;
+                }
+                if !std::mem::replace(&mut titled, true) {
+                    r.title(&k.title);
+                }
+                left -= 1;
+                code_row(r, v, (i, j), x, out);
             }
-            if h.focused {
-                r.help = Some(code.clone());
-                r.hints.push(("A", if on { "Couper" } else { "Activer" }));
-            }
-            if h.ok {
-                out.push(Action::Cheat(cheats::Do::Known(i, j)));
-            }
+        }
+        match left {
+            100 => r.note("Rien trouvé. Les codes connus sont écrits en anglais : lives, energy, money, jump…"),
+            0 => r.note("Seuls les cent premiers sont montrés : ajoutez un mot."),
+            _ => {}
         }
     }
 
@@ -1085,6 +1126,7 @@ impl Menu {
             TextFor::Search => &mut self.search,
             TextFor::Setting => &mut self.wanted,
             TextFor::Cheat => &mut self.code,
+            TextFor::Code => &mut self.wanted_code,
         }
     }
 
@@ -1098,6 +1140,7 @@ impl Menu {
         *self.field(what) = text;
         match what {
             TextFor::Search if some => self.open(Sub::Found, 0),
+            TextFor::Code if some => self.open(Sub::Codes, 0),
             TextFor::Setting if some => self.open(Sub::Search, 0),
             _ => {}
         }
@@ -1108,6 +1151,7 @@ impl Menu {
         let hint = match what {
             TextFor::Profile => "Nom du profil",
             TextFor::Search => "crt, lcd, scanline…",
+            TextFor::Code => "lives, energy, money…",
             TextFor::Cheat => "Vies infinies = SXIOPO",
             TextFor::Setting => "luminosité, bordure, volume…",
         };

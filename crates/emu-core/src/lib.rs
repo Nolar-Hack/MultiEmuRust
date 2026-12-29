@@ -163,6 +163,11 @@ pub trait Core: Send {
         false
     }
 
+    /// Vrai si le moteur de vibration de la cartouche a tourné depuis le dernier appel.
+    fn take_shake(&mut self) -> bool {
+        false
+    }
+
     /// Remplace les codes de triche en service.
     fn set_cheats(&mut self, _list: &[cheat::Patch]) {}
 

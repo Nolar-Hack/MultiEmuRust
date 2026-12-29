@@ -177,6 +177,9 @@ pub struct Cart {
     has_gyro: bool,
     has_tilt: bool,
     gpio: Gpio,
+    /// Drill Dozer et WarioWare Twisted ont un moteur ; [en marche, a tourné].
+    has_motor: bool,
+    motor: [bool; 2],
     rtc: Rtc,
     tilt: [u16; 3],
     /// Inclinaison de -1 à 1, rotation de -1 à 1, lumière de 0 à 10.
@@ -237,6 +240,7 @@ impl Cart {
             // Sanyo pour la grande, Panasonic pour la petite.
             flash: Flash { id: if size == 0x2_0000 { 0x1362 } else { 0x1B32 }, ..Flash::default() },
             has_rtc, has_solar, has_gyro: game == b"RZW", has_tilt: [b"KYG", b"KHP"].iter().any(|c| *c == game),
+            has_motor: [b"V49", b"RZW"].iter().any(|c| *c == game), motor: [false; 2],
             gpio: Gpio::default(), rtc: Rtc { status: 0x40, ..Rtc::default() }, tilt: [0, 0x3A0, 0x3A0], lean: [0.0; 2], sun: 5, rom,
         }
     }
@@ -316,6 +320,10 @@ impl Cart {
         }
     }
 
+    pub fn take_shake(&mut self) -> bool {
+        let on = self.motor[0];
+        std::mem::replace(&mut self.motor[1], on)
+    }
     fn pins(&self) -> u8 {
         let g = &self.gpio;
         let mut v = g.latch & g.direction;
@@ -333,6 +341,8 @@ impl Cart {
     fn set_pins(&mut self, v: u8) {
         let g = &mut self.gpio;
         g.latch = v;
+        self.motor[0] = self.has_motor && v & g.direction & 8 != 0;
+        self.motor[1] |= self.motor[0];
         if self.has_rtc {
             if g.direction & 1 != 0 {
                 self.rtc.set_sck(v & 1 != 0);

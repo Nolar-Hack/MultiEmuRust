@@ -84,7 +84,7 @@ fn parse(text: &str) -> Option<Message> {
     })
 }
 
-/// Demande quelque chose à l'activité : `pick`, `text`, `copy`, `second`, `fail` ou `quit`.
+/// Demande quelque chose à l'activité : `pick`, `text`, `copy`, `second`, `buzz`, `fail` ou `quit`.
 pub fn ask(command: &str, arg: &str) {
     let ctx = ndk_context::android_context();
     // SAFETY : pointeurs fournis par Android, valables tant que l'activité existe.
