@@ -5,9 +5,22 @@ shaders et bordures pour toutes les consoles.
 
 | Console | État |
 |---|---|
-| Game Boy, Game Boy Color | jouable |
+| Game Boy, Game Boy Color | jouable ; manquent les cartouches MBC6, Camera et TAMA5 |
+| Game Boy Advance | jouable ; demande `gba_bios.bin` |
+| NES, Famicom | jouable |
+| Famicom Disk System | jouable ; demande `disksys.rom` |
+| Super Nintendo, Super Famicom | jouable, puces d'extension comprises ; manquent ST018, l'horloge de cartouche et MSU-1 |
 | Master System, Game Gear | jouable, avec son FM, pistolet et molette |
-| NES, Mega Drive, SNES, GBA | à venir |
+| Mega Drive | jouable ; manquent la puce SVP (Virtua Racing), J-Cart, multitap et la cartouche de Pier Solar |
+
+Les bios ne sont pas fournis. Ils se placent dans `bios/`, ou s'ouvrent comme un jeu.
+
+## Second écran
+
+Sur une console à deux écrans, le compagnon occupe celui du bas : carte qui se dessine
+en jouant, actions rapides, réglages d'image. Les Pokémon de Game Boy, Game Boy Color et
+Game Boy Advance ont en plus leur carte complète, l'équipe, le sac et les commandes de combat.
+Sur PC, il s'affiche à côté du jeu ou dans une seconde fenêtre.
 
 ## Lancer
 
@@ -73,7 +86,7 @@ sinon les données vont dans le dossier de l'utilisateur. Sur Android :
 ## Compiler
 
     cargo build --release --target x86_64-pc-windows-gnu -p multirust   # depuis Linux, avec MinGW
-    cargo test -p emu-core -p sys-gb -p sys-sms -p snd-ym2413
+    cargo test --workspace --exclude multirust --exclude multirust-android
     cargo run --release -p sys-gb --example suite -- DOSSIER_DE_TESTS dmg
     cargo run --release -p cpu-z80 --example zex -- zexall.cim
     cargo run --release -p gallery -- DOSSIER_DE_JEUX planche.png        # essaie tous les jeux d'un dossier
@@ -84,6 +97,7 @@ sinon les données vont dans le dossier de l'utilisateur. Sur Android :
 
 - `crates/emu-core` : ce que partagent les consoles (trait `Core`, réglages, états, son)
 - `crates/cpu-*`, `crates/sys-*` : processeurs et consoles, sans accès au système ni aux fichiers
+- `crates/companion` : contenu du second écran
 - `crates/systems` : liste des consoles
 - `crates/app` : fenêtre, menu, vidéo, son, manettes
 - `crates/android`, `android/` : enveloppe Android

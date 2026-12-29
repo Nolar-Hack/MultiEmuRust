@@ -24,11 +24,29 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ```
 
+## Micrologiciels des puces Super Nintendo
+
+`crates/sys-snes/src/firmware/` contient les programmes des puces d'extension, repris
+d'ares. Ils restent la propriété de leurs fabricants : à vérifier avant toute diffusion.
+
+## Polices
+
+- Nunito et Outfit : SIL Open Font License 1.1
+- Phosphor (icônes) : MIT
+
+Les textes complets sont dans `crates/app/assets/`.
+
+## Documentation
+
+L'emplacement des données lues par le compagnon vient de projets de désassemblage
+(pret, zladx, oracles-disasm).
+
 ## Bibliothèques Rust
 
 Les dépendances et leurs licences sont listées par `cargo tree -f "{p} {l}"`.
 À noter : [librashader](https://github.com/SnowflakePowered/librashader), qui
 exécute les shaders, est sous MPL-2.0 ou GPL-3.0 au choix.
+Une copie modifiée se trouve dans `vendor/`.
 
 ## Shaders libretro
 
