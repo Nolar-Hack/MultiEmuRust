@@ -852,7 +852,8 @@ impl NagaReflect {
                     );
                 }
             } else {
-                return Err(blame.error(SemanticsErrorKind::UnknownSemantics(name)));
+                // MultiRust : une valeur inconnue (EnableHDR, par exemple) reste à zéro.
+                continue;
             }
         }
         Ok(())

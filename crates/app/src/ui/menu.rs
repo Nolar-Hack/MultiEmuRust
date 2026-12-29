@@ -65,6 +65,8 @@ enum Sub {
 pub struct Menu {
     pub page: Page,
     pub scope: Scope,
+    /// La portée a été choisie à la main ; sinon elle dépend de la rubrique.
+    picked: bool,
     subs: Vec<(Sub, usize)>,
     cursor: usize,
     /// Commandes reçues, une par image.
@@ -213,7 +215,7 @@ impl Rows<'_> {
 impl Menu {
     pub fn new() -> Self {
         Self {
-            page: Page::Game, scope: Scope::Global, subs: vec![], cursor: 0, keys: vec![], boost: 1, follow: false, armed: None,
+            page: Page::Game, scope: Scope::Global, picked: false, subs: vec![], cursor: 0, keys: vec![], boost: 1, follow: false, armed: None,
             presets: Default::default(), search: String::new(), profile_name: String::new(), capture: None, last_capture: None,
         }
     }
@@ -264,8 +266,10 @@ impl Menu {
         if key.is_some() {
             self.follow = true;
         }
-        if !v.cfg.has_scope(self.scope) {
-            self.scope = Scope::Global;
+        if !self.picked || !v.cfg.has_scope(self.scope) {
+            // Une bordure ou un shader de Game Boy n'a rien à faire sur une autre console.
+            let console = matches!(self.page, Page::Image | Page::Shader | Page::Bezel) && v.game.is_some();
+            self.scope = if console { Scope::System } else { Scope::Global };
         }
         let look = v.look;
         let full = ui.ctx().content_rect();
@@ -492,6 +496,7 @@ impl Menu {
             let all: Vec<_> = Scope::ALL.into_iter().filter(|s| v.cfg.has_scope(*s)).collect();
             let at = all.iter().position(|s| *s == self.scope).unwrap_or(0) as i64;
             let step = if h.ok { 1 } else { h.step };
+            self.picked = true;
             self.scope = all[(at + step).rem_euclid(all.len() as i64) as usize];
         }
     }

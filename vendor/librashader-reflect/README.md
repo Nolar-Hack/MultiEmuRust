@@ -1,5 +1,6 @@
 > Copie modifiée de librashader-reflect 0.12.1 pour MultiRust : `src/front/adapt.rs` est ajouté,
 > `src/front/glslang.rs` l'appelle et `src/reflect/naga/wgsl.rs` accepte `packHalf2x16`.
+> `src/reflect/naga/mod.rs` laisse à zéro les valeurs inconnues au lieu de refuser le shader.
 
 # librashader
 
