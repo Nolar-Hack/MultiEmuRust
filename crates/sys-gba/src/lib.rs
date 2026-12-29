@@ -329,6 +329,13 @@ impl Core for Gba {
         true
     }
 
+    fn sprites(&self, out: &mut Vec<emu_core::Sprite>) {
+        let p = &self.hw.ppu;
+        if self.ground().is_some_and(|i| !(p.is_turned(i) && p.turned[i - 2])) {
+            p.list(out);
+        }
+    }
+
     fn save_state(&mut self) -> Vec<u8> {
         StateIo::save(b"MRGBA001", self)
     }

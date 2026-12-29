@@ -4,8 +4,9 @@
 //! comparée à ce qui est déjà connu à cet endroit : si elle n'y ressemble plus,
 //! le joueur a changé de lieu, déjà visité ou nouveau.
 
-use crate::{Guide, Map, Picture, Status};
-use emu_core::{BEHIND, Core, Frame, Scenery};
+use crate::crowd::{Cast, Crowd, gap};
+use crate::{Guide, Map, Mark, MarkKind, Picture, Status};
+use emu_core::{BEHIND, Button, Core, Frame, Pad, Scenery};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -137,9 +138,39 @@ pub struct Automap {
     dirty: bool,
     changed: bool,
     version: u64,
+    /// Ceux qui bougent, dans les jeux où l'on sait les lire.
+    crowd: Option<Crowd>,
+    /// Pour les autres jeux.
+    cast: Option<Cast>,
+    /// Le décor a défilé depuis le dernier relevé.
+    moved: bool,
 }
 
 impl Automap {
+    pub fn new(core: &dyn Core) -> Self {
+        let crowd = Crowd::detect(core);
+        Self { cast: crowd.is_none().then(Cast::default), crowd, ..Self::default() }
+    }
+
+    /// Place la vue et ceux qui bougent, d'après ce que le jeu en dit à cette image.
+    fn place(&mut self, core: &dyn Core) {
+        let (list, scroll): (Vec<([i32; 2], MarkKind)>, Pos) = if let Some(c) = &mut self.crowd {
+            c.read(core);
+            (c.list.clone(), c.scroll)
+        } else if let Some(c) = &self.cast {
+            (c.list([self.scene.width as i32, self.scene.height as i32]).collect(), self.scroll)
+        } else {
+            return;
+        };
+        let Some(m) = &mut self.status.map else { return };
+        m.marks.clear();
+        self.status.smooth = m.view.is_some() && self.lost == 0;
+        let (Some(view), true) = (&mut m.view, self.status.smooth) else { return };
+        let corner: [f32; 2] = std::array::from_fn(|i| (self.pos[i] + if self.crowd.is_some() { gap(self.scroll[i], scroll[i]) } else { 0 }) as f32 - m.origin[i]);
+        (view[0], view[1]) = (corner[0] / m.step, corner[1] / m.step);
+        m.marks.extend(list.iter().map(|(p, kind)| Mark { x: (corner[0] + p[0] as f32) / m.step, y: (corner[1] + p[1] as f32) / m.step, kind: *kind }));
+    }
+
     /// Cherche un lieu connu qui ressemble à l'image, sinon en ouvre un nouveau.
     fn relocate(&mut self) {
         let mut best: Option<(f32, usize, Pos)> = None;
@@ -207,16 +238,23 @@ impl Automap {
             m.view = (shown == self.now).then(|| [f(self.pos[0] - x0), f(self.pos[1] - y0), f(self.scene.width as i32), f(self.scene.height as i32)]);
         }
     }
-}
 
-impl Guide for Automap {
-    fn update(&mut self, core: &dyn Core, _: &Frame) {
+    /// Suit le défilement, et avec lui tous ceux qui bougent.
+    fn advance(&mut self, core: &dyn Core) -> bool {
         if !core.scenery(&mut self.scene) {
-            return;
+            return false;
         }
         let d = turn(self.scroll, self.scene.scroll, self.scene.wrap);
         self.scroll = self.scene.scroll;
         self.pos = [self.pos[0] + d[0], self.pos[1] + d[1]];
+        self.moved |= d != [0; 2];
+        if let Some(c) = &mut self.cast {
+            c.step(core, [self.scene.width as i32, self.scene.height as i32], d);
+        }
+        true
+    }
+
+    fn survey(&mut self) {
         // Un écran vide ou presque n'apprend rien : fondu, chargement.
         let lights: Vec<f32> = self.scene.pixels.iter().step_by(37).filter(|c| c[3] > BEHIND).map(|c| light(c)).collect();
         let mean = lights.iter().sum::<f32>() / lights.len().max(1) as f32;
@@ -256,7 +294,7 @@ impl Guide for Automap {
         if n > 0.0 && diff / n > 24.0 && self.age % 8 != 0 {
             return;
         }
-        let moved = d != [0; 2];
+        let moved = std::mem::take(&mut self.moved);
         if moved || self.age % 4 == 0 {
             z.learn(&self.scene, self.pos);
             if moved || z.keys.is_empty() {
@@ -278,6 +316,40 @@ impl Guide for Automap {
             self.dirty |= self.still == WAIT;
         }
         self.draw();
+    }
+}
+
+impl Guide for Automap {
+    fn update(&mut self, core: &dyn Core, screen: &Frame) {
+        if self.advance(core) {
+            if let Some(c) = &mut self.cast {
+                c.check(screen, &self.scene);
+            }
+            self.survey();
+        }
+        self.place(core);
+    }
+
+    fn pace(&mut self, core: &dyn Core) {
+        if self.cast.is_none() || self.advance(core) {
+            self.place(core);
+        }
+    }
+
+    fn felt(&mut self, hurt: bool) {
+        if let Some(c) = &mut self.cast { c.felt(hurt) }
+    }
+
+    fn jumped(&mut self) {
+        if let Some(c) = &mut self.cast { c.jumped() }
+    }
+
+    fn drive(&mut self, _: &dyn Core, pad: &mut Pad) -> bool {
+        if let Some(c) = &mut self.cast {
+            let way = |more, less| pad.pressed(more) as i32 - pad.pressed(less) as i32;
+            c.pad = [way(Button::Right, Button::Left), way(Button::Down, Button::Up)];
+        }
+        false
     }
 
     fn status(&self) -> &Status {
@@ -301,10 +373,18 @@ impl Guide for Automap {
     }
 
     fn save(&mut self) -> Option<Vec<u8>> {
-        if !std::mem::take(&mut self.changed) {
+        let news = self.cast.as_mut().is_some_and(|c| std::mem::take(&mut c.news));
+        if !std::mem::take(&mut self.changed) && !news {
             return None;
         }
-        let mut o = b"MRAM2".to_vec();
+        let mut o = b"MRAM3".to_vec();
+        // D'abord qui fait mal et ce qui se ramasse.
+        let known = self.cast.as_ref().map(|c| &c.known);
+        o.extend((known.map_or(0, |k| k.len()) as i32).to_le_bytes());
+        for (l, v) in known.into_iter().flatten() {
+            o.extend(l.to_le_bytes());
+            o.extend([v[0], v[1], 0, 0]);
+        }
         // Un écran seul (titre, menu) n'est pas un lieu.
         for z in self.zones.iter().filter(|z| z.keys.len() > 1) {
             let put = |o: &mut Vec<u8>, v: i32| o.extend(v.to_le_bytes());
@@ -323,7 +403,8 @@ impl Guide for Automap {
 
     fn load(&mut self, data: &[u8]) {
         // L'ancien format ne numérotait pas les lieux.
-        let (old, new) = (data.strip_prefix(b"MRAM1"), data.strip_prefix(b"MRAM2"));
+        let (old, last) = (data.strip_prefix(b"MRAM1"), data.strip_prefix(b"MRAM3"));
+        let new = data.strip_prefix(b"MRAM2").or(last);
         let Some(mut d) = new.or(old) else { return };
         let mut count = 0;
         let int = |d: &mut &[u8]| {
@@ -331,6 +412,14 @@ impl Guide for Automap {
             *d = rest;
             Some(i32::from_le_bytes([v[0], v[1], v[2], v[3]]))
         };
+        if last.is_some() {
+            for _ in 0..int(&mut d).unwrap_or(0) {
+                let (Some(l), Some(v)) = (int(&mut d), int(&mut d)) else { return };
+                if let Some(c) = &mut self.cast {
+                    c.known.insert(l, [v as u8, (v >> 8) as u8]);
+                }
+            }
+        }
         let size = (TILE * TILE) as usize * 4;
         let mut read = || -> Option<Zone> {
             count += 1;

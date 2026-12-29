@@ -309,6 +309,14 @@ impl Core for Snes {
         }
     }
 
+    fn sprites(&self, out: &mut Vec<emu_core::Sprite>) {
+        let p = &self.hw.ppu;
+        let [top, side] = self.crop.map(|v| v as i32);
+        if p.modes[..224].iter().filter(|m| **m == 7).count() * 2 <= 224 {
+            p.list(out);
+            out.iter_mut().for_each(|r| (r[0], r[1]) = (r[0] - side, r[1] - top));
+        }
+    }
     fn scenery(&self, out: &mut Scenery) -> bool {
         let p = &self.hw.ppu;
         let [top, side] = self.crop;

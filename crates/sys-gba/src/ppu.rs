@@ -60,6 +60,9 @@ pub struct Ppu {
     pub image: Vec<u16>,
     pub planes: [Vec<u16>; 4],
     pub scrolls: [Vec<[i32; 2]>; 4],
+    /// Les sprites étaient-ils affichés à cette ligne ? Bien des jeux les coupent
+    /// avant leur barre d'état, en bas : la fin de l'image ne dit rien.
+    objects_on: [bool; H],
     /// Fonds tournés : point du terrain au milieu de l'écran, et s'il l'est vraiment.
     pub focus: [[i32; 2]; 2],
     pub turned: [bool; 2],
@@ -79,7 +82,7 @@ impl Ppu {
             vram: vec![0; 0x1_8000], pram: vec![0; 512], oam: vec![0; 512], regs: vec![0; 0x58], on: [0; 4], dark: [false; 4], stopped: false,
             point: [[0; 2]; 2], held: [[0; 2]; 2], row: [0; 4], obj_row: 0, obj_step: 0, inside: [false; 2], across: [false; 2],
             sprites: vec![Dot::default(); 512], lines: std::array::from_fn(|_| vec![HIDDEN; W]), direct: false, window: vec![0x3F; W], view: View::default(),
-            image: vec![0; W * H], planes: std::array::from_fn(|_| vec![HIDDEN; W * H]), scrolls: std::array::from_fn(|_| vec![[-1; 2]; H]),
+            image: vec![0; W * H], planes: std::array::from_fn(|_| vec![HIDDEN; W * H]), scrolls: std::array::from_fn(|_| vec![[-1; 2]; H]), objects_on: [false; H],
             focus: [[0; 2]; 2], turned: [false; 2],
         }
     }
@@ -218,6 +221,7 @@ impl Ppu {
     fn draw_backgrounds(&mut self, y: usize) {
         let mode = self.mode();
         self.direct = matches!(mode, 3 | 5);
+        self.objects_on[y] = !self.blank() && self.on[1] & 16 != 0;
         for i in 0..4 {
             let mut line = std::mem::take(&mut self.lines[i]);
             line.fill(HIDDEN);
@@ -349,6 +353,31 @@ impl Ppu {
             }
             x += dx;
             y += dy;
+        }
+    }
+
+    /// Place des sprites affichés.
+    pub fn list(&self, out: &mut Vec<emu_core::Sprite>) {
+        if self.stopped || self.objects_on.iter().filter(|o| **o).count() < 16 {
+            return;
+        }
+        for o in self.oam.chunks_exact(4).take(128) {
+            let (a0, a1) = (o[0] as u32, o[1] as u32);
+            let (turned, double) = (a0 & 0x100 != 0, a0 & 0x200 != 0);
+            // Éteint, ou simple découpe pour un effet.
+            if !turned && double || a0 >> 10 & 3 == 2 {
+                continue;
+            }
+            let (w, h) = SIZES[(a0 >> 14) as usize][(a1 >> 14) as usize];
+            let (w, h) = (w as i32, h as i32);
+            let edge = if turned && double { 2 } else { 0 };
+            let y = (a0 & 0xFF) as i32;
+            let y = if y >= 160 { y - 256 } else { y };
+            // La rangée du milieu suffit : les coins sont souvent vides.
+            let (tile, deep, row, across) = (o[2] as usize & 0x3FF, a0 as usize >> 13 & 1, h as usize / 16, w as usize / 8);
+            let from = if self.regs[0] & 0x40 != 0 { tile + (row * across << deep) } else { tile + row * 32 };
+            let look = emu_core::look((0..across * 32 << deep).map(|i| self.vram[0x1_0000 + (from * 32 + i & 0x7FFF)]));
+            out.push([(((a1 & 511) << 23) as i32 >> 23) + w * edge / 4, y + h * edge / 4, w, h, look]);
         }
     }
 

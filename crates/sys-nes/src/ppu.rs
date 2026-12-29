@@ -330,6 +330,15 @@ impl Ppu {
             _ => {}
         }
     }
+    /// Place des sprites, sur l'image entière.
+    pub fn list(&self, cart: &Cart, out: &mut Vec<emu_core::Sprite>) {
+        let h = if self.tall { 16 } else { 8 };
+        out.extend(self.oam.chunks_exact(4).filter(|s| s[0] < 239).map(|s| {
+            let a = self.sprite_address(s[1], 0, 0);
+            [s[3] as i32, s[0] as i32 + 1, 8, h, emu_core::look((0..h as u16 * 2).map(|i| cart.peek_sprite(a + i)))]
+        }));
+    }
+
     fn sprite_address(&self, tile: u8, attr: u8, line: u16) -> u16 {
         let (tile, mask) = (tile as u16, if self.tall { 15 } else { 7 });
         let y = (line ^ if attr & 0x80 != 0 { mask } else { 0 }) & mask;

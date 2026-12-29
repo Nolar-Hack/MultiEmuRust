@@ -555,6 +555,11 @@ impl Core for Nes {
         true
     }
 
+    fn sprites(&self, out: &mut Vec<emu_core::Sprite>) {
+        self.hw.ppu.list(&self.hw.cart, out);
+        out.iter_mut().for_each(|r| (r[0], r[1]) = (r[0] - self.crop[0] as i32, r[1] - self.crop[2] as i32));
+    }
+
     fn colors(&self) -> &[[u8; 4]] {
         &self.colors
     }

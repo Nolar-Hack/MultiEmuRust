@@ -95,6 +95,19 @@ pub struct Scenery {
 
 pub const BEHIND: u8 = 1;
 
+/// Gauche, haut, largeur, hauteur, et ce qui reconnaît son dessin (zéro s'il est vide).
+pub type Sprite = [i32; 5];
+
+/// Un nombre par dessin : le même dessin donne toujours le même.
+pub fn look(data: impl IntoIterator<Item = u8>) -> i32 {
+    let (mut h, mut any) = (0x811C_9DC5u32, 0);
+    for b in data {
+        h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+        any |= b;
+    }
+    if any == 0 { 0 } else { (h | 1) as i32 }
+}
+
 /// Défilement le plus répandu parmi les lignes : les autres sont des barres d'état ou des effets.
 pub fn main_scroll(lines: &[[i32; 2]]) -> [i32; 2] {
     let mut seen: Vec<([i32; 2], usize)> = vec![];
@@ -182,6 +195,9 @@ pub trait Core: Send {
     fn scenery(&self, _out: &mut Scenery) -> bool {
         false
     }
+    /// Sprites que la console dessine : gauche, haut, largeur, hauteur, comptés comme les
+    /// pixels de `scenery`. Certains peuvent être vides ; aucun sur un terrain incliné.
+    fn sprites(&self, _out: &mut Vec<Sprite>) {}
     /// Couleur affichée pour chaque valeur que la console produit, réglages compris.
     fn colors(&self) -> &[[u8; 4]] {
         &[]

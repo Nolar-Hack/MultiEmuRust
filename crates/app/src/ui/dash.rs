@@ -35,6 +35,11 @@ enum Pic { Home, Style, Shader, Library, Frame }
 enum Act { Home, Time, Speed, Cheats, Known(usize) }
 
 /// Repères à poser sur la carte. L'ordre est enregistré : n'ajouter qu'à la fin.
+/// Un ennemi en rouge, un objet en vert.
+fn dot(p: &egui::Painter, c: Pos2, kind: MarkKind, size: f32) {
+    p.circle(c, size, if kind == MarkKind::Item { GOOD } else { BAD }, Stroke::new(2.0, Color32::from_black_alpha(200)));
+}
+
 pub const PINS: [(&str, &str, Color32); 6] = [
     (icon::STAR, "À voir", WARN),
     (icon::KEY, "Fermé", Color32::from_rgb(0x4C, 0x9B, 0xFF)),
@@ -88,6 +93,9 @@ pub struct Dash {
     glide: Option<(u64, Pos2, f64)>,
     /// Dernier instant où il a bougé.
     strode: f64,
+    /// Dernier point suivi, sur le terrain, et ce qui reste à parcourir pour le rejoindre.
+    last_aim: Pos2,
+    drift: Vec2,
     chart: Chart,
     stage: Stage,
     seen: HashMap<&'static str, Seen>,
@@ -191,7 +199,7 @@ fn times(q: u8) -> &'static str {
 
 impl Default for Dash {
     fn default() -> Self {
-        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, strode: -9.0, chart: Chart::default(), stage: Stage::default(), seen: HashMap::new(), hurt: -9.0, shelf: None, missing: true, found: None, hunting: false, zone: (false, String::new()), page: Page::Moves, stored: vec![], own: None, thing: None, low: None, used: 0, armed: ("", -9.0), act: Act::Home, sort_codes: 0, folder: String::new() }
+        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, strode: -9.0, last_aim: Pos2::ZERO, drift: Vec2::ZERO, chart: Chart::default(), stage: Stage::default(), seen: HashMap::new(), hurt: -9.0, shelf: None, missing: true, found: None, hunting: false, zone: (false, String::new()), page: Page::Moves, stored: vec![], own: None, thing: None, low: None, used: 0, armed: ("", -9.0), act: Act::Home, sort_codes: 0, folder: String::new() }
     }
 }
 
@@ -353,7 +361,7 @@ impl Dash {
 
         let smooth = status.is_some_and(|s| s.smooth);
         let target = self.follow(ui, m, size, smooth);
-        let shift = target - Self::aim(m, size);
+        let shift = if smooth { Vec2::ZERO } else { target - Self::aim(m, size) };
         let auto = match v.now.text("map.zoom") {
             "fit" => (r.width() / size.x).min(r.height() / size.y),
             z => {
@@ -420,6 +428,9 @@ impl Dash {
             match k.kind {
                 MarkKind::Person if v.now.bool("map.people") => {
                     p.circle(c, (5.0 * zoom.sqrt()).clamp(3.0, 9.0), WARN, Stroke::new(1.5, Color32::from_black_alpha(160)));
+                }
+                MarkKind::Enemy | MarkKind::Item if v.now.bool("map.people") => {
+                    dot(&p, at(k.x + shift.x, k.y + shift.y), k.kind, (6.0 * zoom.sqrt()).clamp(4.0, 10.0));
                 }
                 MarkKind::Player => {
                     p.circle_filled(c, 11.0 + 7.0 * beat, look.accent.gamma_multiply(0.35 * (1.0 - beat)));
@@ -620,8 +631,9 @@ impl Dash {
         let zoom = (r.width() / size.x).max(r.height() / size.y).clamp(0.75, 1.5);
         let half = r.size() / zoom / 2.0;
         let mid = |c: f32, half: f32, all: f32| if half * 2.0 >= all { all / 2.0 } else { c.clamp(half, all - half) };
-        let c = self.follow(ui, m, size, v.status.is_some_and(|s| s.smooth));
-        let shift = c - Self::aim(m, size);
+        let smooth = v.status.is_some_and(|s| s.smooth);
+        let c = self.follow(ui, m, size, smooth);
+        let shift = if smooth { Vec2::ZERO } else { c - Self::aim(m, size) };
         let c = pos2(mid(c.x, half.x, size.x), mid(c.y, half.y, size.y));
         let at = |x: f32, y: f32| r.center() + (pos2(x, y) - c) * zoom;
         self.chart.show(ui, Frame { area: r, center: c, zoom }, m, c, Style::of(v.now.text("map.style")), &look, images, 16);
@@ -633,6 +645,8 @@ impl Dash {
         for k in &m.marks {
             if k.kind == MarkKind::Player {
                 p.circle(at(k.x + shift.x, k.y + shift.y), 7.0, look.accent, Stroke::new(2.5, Color32::WHITE));
+            } else if v.now.bool("map.people") && k.kind != MarkKind::Person {
+                dot(&p, at(k.x + shift.x, k.y + shift.y), k.kind, 5.5);
             } else if v.now.bool("map.people") {
                 p.circle(at(k.x, k.y), 4.5, WARN, Stroke::new(1.5, Color32::from_black_alpha(160)));
             }
@@ -1449,9 +1463,25 @@ impl Dash {
     /// La même chose, sans à-coups : le jeu ne donne que la case, une fois par pas.
     fn follow(&mut self, ui: &Ui, m: &Map, size: Vec2, smooth: bool) -> Pos2 {
         let (aim, clock) = (Self::aim(m, size), ui.input(|i| i.time));
+        // Sur le terrain : l'image, elle, s'agrandit de tous les côtés.
+        let real = (aim.to_vec2() * m.step + vec2(m.origin[0], m.origin[1])).to_pos2();
         let at = match self.glide {
             // Le jeu donne déjà la position exacte : rien à adoucir.
-            _ if smooth => aim,
+            _ if smooth => {
+                // Si la vue change de cible, elle y glisse au lieu de sauter.
+                if let Some((place, _, then)) = self.glide {
+                    self.drift *= (-(clock - then).clamp(0.0, 0.1) as f32 * 8.0).exp();
+                    let jump = real - self.last_aim;
+                    if place != m.place || self.drift.length() < 0.5 {
+                        self.drift = Vec2::ZERO;
+                    }
+                    if place == m.place && (20.0..400.0).contains(&jump.length()) {
+                        self.drift -= jump / m.step;
+                    }
+                }
+                self.last_aim = real;
+                aim + self.drift
+            }
             Some((place, from, then)) if place == m.place && (aim - from).length() < 72.0 => {
                 let (way, dt) = (aim - from, (clock - then).clamp(0.0, 0.1) as f32);
                 // Un pas dure seize images ; plus loin, on se rapproche plus vite.

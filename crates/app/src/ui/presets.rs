@@ -52,6 +52,7 @@ pub const FAMILIES: &[Family] = &[
         ("handheld/simpletex_lcd.slangp", "Écran mat", "Le quadrillage de l'ancien écran"),
         ("handheld/gameboy.slangp", "Game Boy d'origine", "Vert, très sombre"),
         ("handheld/gameboy-pocket.slangp", "Game Boy Pocket", "Gris, très sombre"),
+        ("handheld/console-border/gb-pocket.slangp", "Game Boy Pocket, points discrets", "Fond gris nuancé, contraste, points à peine visibles"),
         ("handheld/gameboy-light.slangp", "Game Boy Light", "Éclairé en bleu-vert"),
         ("bezel/koko-aio/Presets_Handhelds-ng/GameboyPocket-Overlay.slangp", "Game Boy Pocket entière", "Tout l'écran : coque, vitre et écran"),
     ] },

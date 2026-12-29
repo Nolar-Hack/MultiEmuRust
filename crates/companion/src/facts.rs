@@ -536,6 +536,8 @@ pub struct Known {
     calm: Vec<Calm>,
     /// Dernières valeurs des vies et de l'énergie.
     last: Vec<Option<u32>>,
+    /// Dernières valeurs de tout ce qui se perd ou se gagne au contact.
+    purse: Vec<Option<u32>>,
     status: Status,
     arsenal: Option<&'static Arsenal>,
     /// Intitulés vérifiés en jeu : montrés tels quels.
@@ -566,7 +568,7 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
     if list.is_empty() && gear.is_empty() && bag.is_empty() {
         return inner;
     }
-    Box::new(Known { bag, sure, clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], last: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
+    Box::new(Known { bag, sure, clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], last: vec![None; list.len()], purse: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
         arsenal: ARSENALS.iter().find(|a| a.system == id && a.title.contains(&title.as_str())) })
 }
 
@@ -609,8 +611,36 @@ impl Known {
     }
 }
 
+impl Known {
+    /// Ce que le joueur vient de perdre ou de gagner dit qui il a touché.
+    fn feel(&mut self, core: &dyn Core) {
+        for (i, x) in self.list.iter().enumerate() {
+            // Un score monte aussi quand on bat un ennemi.
+            if x.clock || matches!(x.icon, Icon::Time | Icon::Place) || x.label == "Score" {
+                continue;
+            }
+            let v = number(core, x.at, x.how).filter(|v| v.wrapping_add(x.add) <= x.limit);
+            let (was, body) = (std::mem::replace(&mut self.purse[i], v), matches!(x.icon, Icon::Heart | Icon::Energy | Icon::Life));
+            // Une valeur qui bouge sans arrêt ne dit rien.
+            if self.clock.is_some() && self.calm[i].since < 6 {
+                continue;
+            }
+            match (was, v) {
+                (Some(a), Some(b)) if b < a && body => self.inner.felt(true),
+                (Some(a), Some(b)) if b > a => self.inner.felt(false),
+                _ => {}
+            }
+        }
+    }
+}
+
 impl Guide for Known {
+    fn jumped(&mut self) {
+        self.purse.fill(None);
+        self.inner.jumped();
+    }
     fn update(&mut self, core: &dyn Core, screen: &Frame) {
+        self.feel(core);
         self.inner.update(core, screen);
         self.status = self.inner.status().clone();
         for i in 0..self.list.len() {
@@ -659,6 +689,14 @@ impl Guide for Known {
             self.owned = if self.status.facts.is_empty() { vec![] } else { (0..a.list.len()).filter(|i| a.list[*i].3 == 0 || read(a.list[*i].2) & a.list[*i].3 != 0).collect() };
             self.status.hands = a.hands;
             self.status.picks = self.owned.iter().map(|i| Pick { name: a.list[*i].1.into(), on: (a.list[*i].0 == read(a.at)).then_some(a.hands[0]) }).collect();
+        }
+    }
+    fn pace(&mut self, core: &dyn Core) {
+        self.inner.pace(core);
+        let s = self.inner.status();
+        if s.smooth && let (Some(m), Some(n)) = (&mut self.status.map, &s.map) {
+            m.marks.clone_from(&n.marks);
+            m.view = n.view;
         }
     }
     fn order(&mut self, o: Order) {

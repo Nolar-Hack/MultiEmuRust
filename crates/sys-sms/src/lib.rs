@@ -552,6 +552,11 @@ impl Core for Sms {
         }
     }
 
+    fn sprites(&self, out: &mut Vec<emu_core::Sprite>) {
+        let (x, y, ..) = self.window();
+        self.hw.vdp.list(out);
+        out.iter_mut().for_each(|r| (r[0], r[1]) = (r[0] - x as i32, r[1] - y as i32));
+    }
     fn scenery(&self, out: &mut Scenery) -> bool {
         let (x0, y0, w, h) = self.window();
         let v = &self.hw.vdp;

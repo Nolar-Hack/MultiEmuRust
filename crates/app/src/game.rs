@@ -346,6 +346,7 @@ impl Game {
         let Some(s) = self.past.pop() else { return false };
         self.moments.jumped();
         self.journal.jumped();
+        self.guide.jumped();
         if self.core.load_state(&s).is_err() {
             return false;
         }
@@ -443,6 +444,7 @@ impl Game {
         self.before_load = Some(now);
         self.moments.jumped();
         self.journal.jumped();
+        self.guide.jumped();
         Ok(())
     }
     /// Un moment demandé par le joueur.
@@ -479,6 +481,7 @@ impl Game {
         self.before_load = Some(now);
         self.moments.jumped();
         self.journal.jumped();
+        self.guide.jumped();
         Ok(())
     }
     /// Garde un point de retour si c'est le moment.
@@ -497,6 +500,7 @@ impl Game {
         self.before_load = Some(self.core.save_state());
         self.moments.jumped();
         self.journal.jumped();
+        self.guide.jumped();
         self.core.load_state(&d)
     }
     pub fn can_undo(&self) -> (bool, Option<u32>) {

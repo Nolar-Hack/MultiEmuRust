@@ -311,6 +311,9 @@ pub struct Vdp {
     /// Couleur et mode de chaque pixel, `WIDTH` par ligne.
     pub pixels: Vec<u16>,
     pub widths: [u16; LINES],
+    /// L'écran était-il allumé à cette ligne ? Bien des jeux l'éteignent en bas
+    /// de l'image pour gagner du temps : sa fin ne dit rien.
+    lit: [bool; LINES],
     /// Les deux plans seuls : couleur de palette et priorité, ou `HIDDEN`, et défilement de chaque ligne.
     pub planes: [Vec<u8>; 2],
     pub scrolls: [Vec<[i32; 2]>; 2],
@@ -347,7 +350,7 @@ impl Vdp {
             refreshing: false, busy: false, edclk: 0, a: Layer::new(), b: Layer::new(), objects: [Object::default(); 80],
             mappings: [Mapping::default(); 21], mapping_count: 0, visible: [0; 20], visible_count: 0, visible_link: 0,
             visible_stop: false, mask_check: false, mask_active: false, pattern: 0, slice: 0, collision: false,
-            sprites: [0; 512], pal, view, frame_done: false, pixels: vec![0; WIDTH * LINES], widths: [320; LINES],
+            sprites: [0; 512], pal, view, frame_done: false, pixels: vec![0; WIDTH * LINES], widths: [320; LINES], lit: [false; LINES],
             planes: [vec![HIDDEN; WIDTH * 240], vec![HIDDEN; WIDTH * 240]], scrolls: [vec![[0; 2]; 240], vec![[0; 2]; 240]],
         };
         v.bounds();
@@ -1078,6 +1081,34 @@ impl Vdp {
         }
     }
 
+    /// Place des sprites affichés, en suivant la chaîne comme la puce.
+    pub fn list(&self, out: &mut Vec<emu_core::Sprite>) {
+        if self.lit.iter().filter(|l| **l).count() < 16 {
+            return;
+        }
+        let double = self.interlace == 3;
+        let mut id = 0;
+        for _ in 0..80 {
+            let o = self.objects[id as usize];
+            let y = (o.y & if double { 1023 } else { 511 }) as i32;
+            let m = self.describe(id, y);
+            let x = m.x as i32;
+            // En zéro, il sert à en cacher d'autres.
+            if x != 0 {
+                let (w, h) = (o.width as i32 + 1, o.height as i32 + 1);
+                // Le dessin entier. Renversé, `describe` donne sa dernière ligne au lieu de la première.
+                let (tile, upside) = (4 + double as u32, m.addr & 15 != 0);
+                let from = ((m.addr >> tile) - if upside { h as u32 - 1 } else { 0 }) << tile << 1;
+                let look = emu_core::look((0..(w * h * 32) as u32).map(|i| self.vram[(from + i) as usize & 0xFFFF]));
+                out.push([x - 128, (y >> double as i32) - 128, w * 8, h * 8, look]);
+            }
+            id = o.link;
+            if id == 0 || id >= if self.line_h40 { 80 } else { 64 } {
+                break;
+            }
+        }
+    }
+
     /// Variante sans limite par ligne : refait toute la ligne à venir d'un coup.
     fn all_sprites(&mut self) {
         if !self.visible() {
@@ -1131,6 +1162,9 @@ impl Vdp {
         let den = std::mem::take(&mut self.block_shown);
         let x0 = block as usize * 16;
         self.widths[y] = if self.line_h40 { 320 } else { 256 };
+        if block == 8 {
+            self.lit[y] = den;
+        }
         let backdrop = NORMAL | self.cram[self.background as usize & 63];
         let plain = self.vcounter as usize;
         if !den || self.vcounter == self.top && !self.v30 {

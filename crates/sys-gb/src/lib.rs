@@ -702,6 +702,18 @@ impl Core for Gb {
         }
         true
     }
+    fn sprites(&self, out: &mut Vec<emu_core::Sprite>) {
+        let p = &self.hw.ppu;
+        let lines = |mask: u8| p.controls.iter().filter(|c| **c & mask == mask).count();
+        if p.lcdc & 0x80 != 0 && lines(2) >= 16 {
+            let h = if lines(6) * 2 > lines(2) { 16 } else { 8 };
+            out.extend(p.oam.chunks_exact(4).map(|o| {
+                let tile = if h == 16 { o[2] & 0xFE } else { o[2] } as usize;
+                let a = tile * 16 + if p.cgb_mode { (o[3] as usize >> 3 & 1) * 0x2000 } else { 0 };
+                [o[1] as i32 - 8, o[0] as i32 - 16, 8, h, emu_core::look(p.vram[a..a + h as usize * 2].iter().copied())]
+            }));
+        }
+    }
     fn colors(&self) -> &[[u8; 4]] {
         &self.lut
     }

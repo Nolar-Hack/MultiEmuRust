@@ -358,6 +358,17 @@ fn stretch_last(preset: &mut ShaderPreset, path: &Path) {
     }
 }
 
+/// Ces shaders dessinent la coque d'une portable, à une taille fixée d'avance par `video_scale`.
+const SHELLS: &str = "handheld/console-border/";
+
+/// Sur le jeu seul, il remplit sa place : leur coque sort du cadre et laisse voir notre bordure.
+/// Sur tout l'écran, le plus grand agrandissement entier qui laisse voir la leur.
+fn shell_scale(whole: bool, screen: (u32, u32), game: (usize, usize)) -> f32 {
+    let fit = |s: u32, g: usize| s as f32 / g.max(1) as f32;
+    let fit = |k: f32| (fit(screen.0, game.0) * k).min(fit(screen.1, game.1) * k);
+    if whole { fit(0.9).floor() } else { fit(1.0) }.clamp(1.0, 20.0)
+}
+
 /// Réglages qui coûtent très cher à une puce de portable sans que l'œil voie la différence.
 /// La correction des gris de la famille « Game Boy » divisait à elle seule la cadence par deux.
 /// On peut la rallumer dans les paramètres du shader.
@@ -444,6 +455,8 @@ pub struct Renderer {
     shader_since: Option<Instant>,
     pending: Option<Receiver<Result<Shader, String>>>,
     applied: BTreeMap<String, Value>,
+    /// Agrandissement donné aux shaders à coque ; zéro s'il est à redonner.
+    grown: f32,
     /// Le shader ou ses réglages ont changé : l'image est à refaire même en pause.
     stale: bool,
     small: Option<wgpu::Texture>,
@@ -461,7 +474,7 @@ impl Renderer {
         Self {
             format, quad: Quad::new(gpu, format), source: None, output: None, shader: None, shader_path: None,
             shader_since: None,
-            pending: None, applied: BTreeMap::new(), stale: true, small: None, glow: None, mirrored: None, bezel: None, bezel_key: None, frame_count: 0,
+            pending: None, applied: BTreeMap::new(), grown: 0.0, stale: true, small: None, glow: None, mirrored: None, bezel: None, bezel_key: None, frame_count: 0,
         }
     }
 
@@ -504,7 +517,7 @@ impl Renderer {
                     self.pending = None;
                     self.shader = None;
                     self.shader = Some(r.map_err(|_| "le compilateur de shader s'est arrêté".to_string())??);
-                    (self.shader_since, self.stale) = (Some(Instant::now()), true);
+                    (self.shader_since, self.grown, self.stale) = (Some(Instant::now()), 0.0, true);
                 }
             }
         }
@@ -519,7 +532,7 @@ impl Renderer {
                         m.insert(p.id.clone(), v);
                     }
                 });
-                (self.applied, self.stale) = (want, true);
+                (self.applied, self.grown, self.stale) = (want, 0.0, true);
             }
         }
         Ok(())
@@ -682,6 +695,14 @@ impl Renderer {
                     self.output = Some(gpu.texture(gw, gh, self.format));
                 }
                 let out = self.output.as_ref().expect("créée juste avant");
+                // La coque suit la taille de l'écran, sauf si le joueur a choisi la sienne.
+                let grow = shell_scale(s.text("shader.area") == "screen", (gw, gh), (fw as usize, fh as usize));
+                if grow != self.grown && s.text("shader.preset").replace('\\', "/").contains(SHELLS) && !s.0.contains_key("shader.param.video_scale")
+                    && sh.params.iter().any(|p| p.id.as_str() == "video_scale")
+                {
+                    sh.chain.parameters().update_parameters(|m| { m.insert("video_scale".into(), grow); });
+                    (self.grown, self.stale) = (grow, true);
+                }
                 if fresh || resized || self.stale {
                     let view = out.create_view(&Default::default());
                     let size = Size::new(gw, gh);
@@ -820,6 +841,14 @@ mod tests {
     use super::*;
 
     /// Les quatre bandes couvrent tout le tour, sans se chevaucher ni sortir de la cible.
+    #[test]
+    fn drawn_shells_fill_their_place() {
+        assert_eq!(shell_scale(true, (1920, 1080), (160, 144)), 6.0);
+        assert_eq!(shell_scale(true, (1920, 1080), (240, 160)), 6.0);
+        assert_eq!(shell_scale(false, (1120, 1008), (160, 144)), 7.0);
+        assert_eq!(shell_scale(false, (1, 1), (160, 144)), 1.0);
+    }
+
     #[test]
     fn ring_covers_all_but_the_middle() {
         let r = |x, y, w, h| Rect { x, y, w, h };

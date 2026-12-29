@@ -137,6 +137,9 @@ pub struct Ppu {
     pub planes: [Vec<u16>; 4],
     pub scrolls: [Vec<[i32; 2]>; 4],
     pub modes: [u8; LINES],
+    /// Les sprites étaient-ils affichés à cette ligne ? Bien des jeux les coupent
+    /// avant leur barre d'état, en bas : la fin de l'image ne dit rien.
+    objects_on: [bool; LINES],
     /// Point du grand plan du mode 7 sous les pieds du joueur.
     pub focus: [i32; 2],
 }
@@ -171,7 +174,7 @@ impl Ppu {
             view: View { backgrounds: [true; 4], sprites: true, sprite_limit: true, color_math: true, windows: true, mosaic: true },
             objects: [(0, 0); 256], pixels: vec![0; 512 * LINES * 2], hires: [false; LINES],
             planes: std::array::from_fn(|_| vec![HIDDEN; 256 * LINES]), scrolls: std::array::from_fn(|_| vec![[-1; 2]; LINES]),
-            modes: [0; LINES], focus: [0; 2],
+            modes: [0; LINES], objects_on: [false; LINES], focus: [0; 2],
         };
         p.set_mode();
         p
@@ -508,6 +511,7 @@ impl Ppu {
         let y = self.v as usize - 1;
         self.hires[y] = self.pseudo || self.is_hires();
         self.modes[y] = if self.blank { 255 } else { self.mode };
+        self.objects_on[y] = !self.blank && (self.obj_above || self.obj_below);
         for i in 0..4 {
             self.planes[i][y * 256..][..256].fill(HIDDEN);
             self.scrolls[i][y] = if self.blank || self.bg[i].depth == 4 { [-1; 2] } else {
@@ -785,6 +789,27 @@ impl Ppu {
             let d = Dot { source: i as u8, priority, color: rgb };
             if b.above && !m[0][x] && priority > above[x].priority { above[x] = d }
             if b.below && !m[1][x] && priority > below[x].priority { below[x] = d }
+        }
+    }
+
+    /// Place des sprites, sur l'image entière.
+    pub fn list(&self, out: &mut Vec<emu_core::Sprite>) {
+        if self.objects_on.iter().filter(|o| **o).count() < 16 {
+            return;
+        }
+        for i in 0..128 {
+            let o = &self.oam[i * 4..][..4];
+            let extra = self.oam[0x200 + i / 4] >> (i & 3) * 2 & 3;
+            let (w, h) = self.object_size(self.obj_size as usize, extra & 2 != 0);
+            let y = o[1] as i32 + 1;
+            // La rangée du milieu suffit : les coins sont souvent vides.
+            let base = self.obj_tiles as usize + if o[3] & 1 != 0 { self.obj_name as usize } else { 0 };
+            let row = ((o[2] as usize >> 4) + h as usize / 16 & 15) << 4;
+            let look = emu_core::look((0..w as usize / 8).flat_map(|c| {
+                let a = base + (row + (o[2] as usize + c & 15) << 4) & 0x7FF0;
+                self.vram[a..a + 16].iter().flat_map(|v| v.to_le_bytes())
+            }));
+            out.push([o[0] as i32 - (extra as i32 & 1) * 256, if y > 240 { y - 256 } else { y }, w as i32, h as i32 >> self.obj_interlace as i32, look]);
         }
     }
 

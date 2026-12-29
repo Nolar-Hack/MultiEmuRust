@@ -125,7 +125,7 @@ pub static OPTIONS: &[SettingDef] = &[
         Kind::Choice(&[("2", "×2"), ("1", "×1"), ("3", "×3"), ("4", "×4"), ("fit", "Carte entière")])),
     def("map.style", "Carte", "Style de la carte", "Comment la carte est dessinée.",
         Kind::Choice(&[("glow", "Lumineux"), ("paper", "Parchemin"), ("plain", "Simple")])),
-    yes("map.people", "Carte", "Montrer les personnages", "Les autres personnages autour de vous, dans les jeux où MultiRust sait les trouver.", true),
+    yes("map.people", "Carte", "Montrer ce qui bouge", "En jaune au début. Ceux qui vous blessent passent en rouge, ce qui se ramasse passe en vert, dans les jeux où MultiRust sait lire votre énergie et vos objets.", true),
     def("map.loot", "Carte", "À trouver sur la carte", "Objets, coffres et personnages à retrouver, posés sur la carte et dans la liste « À trouver ».",
         Kind::Choice(&[("all", "Tout, cachettes comprises"), ("seen", "Sans les cachettes"), ("none", "Rien")])),
     yes("map.facts", "Carte", "Argent, badges, cœurs…", "Les chiffres de la partie, posés sur la carte.", true),

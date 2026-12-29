@@ -39,6 +39,7 @@ gbc|Duke Nukem|Score|CEBB b3
 gbc|Game & Watch Gallery 2|Score|C180 p2
 gbc|Metal Walker|Argent|-
 gbc|Pocket Bomberman|Temps|C403 n2
+gbc|Samurai Kid|Énergie|DE34 n1
 gg|Earthworm Jim|Vies|=-1
 gg|Earthworm Jim|Munitions|C193 n2
 sms|Astro Warrior|Vies|=-1

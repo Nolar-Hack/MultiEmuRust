@@ -137,6 +137,30 @@ impl Vdp {
         }
     }
 
+    /// Place des sprites, sur l'image entière.
+    pub fn list(&self, out: &mut Vec<emu_core::Sprite>) {
+        let mode4 = self.mode() & 8 != 0;
+        let (wide, tall) = (8 << (self.regs[1] & 1), 8 << (self.regs[1] & 1) << (self.regs[1] >> 1 & 1));
+        let base = if mode4 { (self.regs[5] as usize & 0x7E) << 7 } else { (self.regs[5] as usize & 0x7F) << 7 };
+        for i in 0..if mode4 { 64 } else { 32 } {
+            let v = |a: usize| self.vram[(base + a) & 0x3FFF] as i32;
+            let (y, x) = if mode4 { (v(i), v(0x80 + i * 2) - (self.regs[0] & 8) as i32) } else { (v(i * 4), v(i * 4 + 1) - (v(i * 4 + 3) >> 7) * 32) };
+            if y == 0xD0 && (!mode4 || self.height() == 192) {
+                break;
+            }
+            let y = if y >= if mode4 { 0xF0 } else { 0xE0 } { y - 256 } else { y };
+            // Hors du mode 4, la grande taille double aussi la largeur.
+            let large = self.regs[1] as usize >> 1 & 1;
+            let (from, len) = if mode4 {
+                ((v(0x81 + i * 2) as usize & !large | (self.regs[6] as usize & 4) << 6) * 32, 32 << large)
+            } else {
+                ((self.regs[6] as usize & 7) << 11 | (v(i * 4 + 2) as usize & !(large * 3)) << 3, 8 << large * 2)
+            };
+            let look = emu_core::look((0..len).map(|n| self.vram[from + n & 0x3FFF]));
+            out.push([x, y + 1, if mode4 { wide } else { tall }, tall, look]);
+        }
+    }
+
     fn find_sprites(&mut self) {
         self.count = 0;
         let mode4 = self.mode() & 8 != 0;

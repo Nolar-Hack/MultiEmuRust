@@ -6,6 +6,7 @@
 mod atlas;
 mod chests;
 mod automap;
+mod crowd;
 mod facts;
 pub mod growth;
 mod learn;
@@ -34,7 +35,7 @@ pub struct Picture {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum MarkKind { Player, Person }
+pub enum MarkKind { Player, Person, Enemy, Item }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Mark {
@@ -302,6 +303,10 @@ pub trait Guide: Send {
     fn hit(&mut self, _core: &dyn Core) -> bool {
         false
     }
+    /// Le joueur vient de perdre (`true`) ou de gagner quelque chose.
+    fn felt(&mut self, _hurt: bool) {}
+    /// La partie a fait un saut : état rechargé, retour en arrière.
+    fn jumped(&mut self) {}
     /// Demande une action de combat, exécutée ensuite par `drive`.
     fn order(&mut self, _o: Order) {}
     /// Vrai si le compagnon tient la manette pour cette image.
@@ -337,7 +342,7 @@ pub trait Guide: Send {
 /// nom du jeu et ses codes connus permettent de lire.
 pub fn detect(core: &dyn Core, name: &str, hints: &[Hint]) -> Box<dyn Guide> {
     pokemon::detect(core).or_else(|| pokemon3::detect(core)).or_else(|| zelda::detect(core))
-        .unwrap_or_else(|| facts::wrap(Box::new(automap::Automap::default()), core, name, hints))
+        .unwrap_or_else(|| facts::wrap(Box::new(automap::Automap::new(core)), core, name, hints))
 }
 
 /// Numéro d'un lieu connu par son nom et la taille de sa carte.

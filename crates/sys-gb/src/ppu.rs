@@ -77,6 +77,9 @@ pub struct Ppu {
     /// Décor seul, au même format ; `HIDDEN` sous la fenêtre. Puis défilement de chaque ligne.
     pub scenery: Vec<u16>,
     pub scrolls: [[i32; 2]; H],
+    /// Réglages de l'écran à chaque ligne. Bien des jeux coupent les sprites
+    /// avant leur barre d'état, en bas : la fin de l'image ne dit rien.
+    pub controls: [u8; H],
     pub layers: Layers,
 }
 pub const HIDDEN: u16 = 0xFFFF;
@@ -99,7 +102,7 @@ impl Ppu {
             warming: false, off_dots: 0, cgb, cgb_mode, double: false, irq: 0,
             hblank_edge: false, frame_done: false,
             fb: vec![if cgb { 0x7FFF } else { 0 }; W * H],
-            scenery: vec![HIDDEN; W * H], scrolls: [[0; 2]; H],
+            scenery: vec![HIDDEN; W * H], scrolls: [[0; 2]; H], controls: [0; H],
             layers: Layers { bg: true, window: true, sprites: true, sprite_limit: true },
         }
     }
@@ -298,6 +301,7 @@ impl Ppu {
         self.mode = 3;
         self.px = 0;
         self.scrolls[self.ly as usize] = [self.scx as i32, self.scy as i32];
+        self.controls[self.ly as usize] = self.lcdc;
         self.stall = 12 + (self.scx & 7);
         self.window_on = false;
         self.refetch = true;

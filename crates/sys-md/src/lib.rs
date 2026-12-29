@@ -729,6 +729,9 @@ impl Core for Md {
         }
     }
 
+    fn sprites(&self, out: &mut Vec<emu_core::Sprite>) {
+        self.board.hw.vdp.list(out);
+    }
     fn scenery(&self, out: &mut Scenery) -> bool {
         let v = &self.board.hw.vdp;
         let (i, height) = (self.ground(), v.height());
