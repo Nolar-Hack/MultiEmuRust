@@ -179,6 +179,9 @@ pub struct App {
     clock: Instant,
     /// Temps d'émulation dû, en secondes.
     owed: f64,
+    /// Part du temps d'une image que prend le calcul du jeu, lissée ; et si l'on affiche sans attendre l'écran.
+    strain: f32,
+    hurry: (bool, Instant),
     last_flush: Instant,
     /// Dernier réglage changé, pas encore enregistré.
     unsaved: Option<Instant>,
@@ -234,7 +237,7 @@ impl App {
             touch: Touch::default(), pressed: (0, 0, now), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu,
             menu_open: true, slide: 0.0, whole: (16, 9), repeat: None, dash: Dash::default(), favorites, images: Default::default(),
             rewinding: false, last_map: now, backup_at: 0, fingers: HashSet::new(), paused: false, focused: true, message: None, clock: now,
-            owed: 0.0, last_flush: now, unsaved: None, screenshot: false, fast: false, step_one: false, pointer: None,
+            owed: 0.0, strain: 0.0, hurry: (false, now), last_flush: now, unsaved: None, screenshot: false, fast: false, step_one: false, pointer: None,
             clicked: false, aiming: None, shot: None, fps: (0, now, 0.0), launch: Launch::default(), failed: None, quit: false, fatal: None,
         }
     }
@@ -242,6 +245,21 @@ impl App {
     /// Quelque chose vient de changer : on redessine.
     fn stir(&mut self) {
         self.awake = Instant::now() + AWAKE;
+    }
+
+    /// Un jeu à la limite de l'appareil ne doit pas perdre de temps à attendre l'écran.
+    /// Vrai s'il n'y a rien de neuf à montrer pour l'instant.
+    fn eager(&mut self, fresh: bool) -> bool {
+        let playing = self.game.is_some() && !self.menu_open && !self.paused;
+        let want = playing && self.settings.bool("video.vsync") && self.strain > if self.hurry.0 { 0.5 } else { 0.75 };
+        // Ce réglage prend un instant : pas plus d'une fois toutes les quelques secondes, sauf pour revenir au menu.
+        if want != self.hurry.0 && (!playing || self.hurry.1.elapsed() > Duration::from_secs(4)) && let Some(s) = &mut self.screen {
+            self.hurry = (want, Instant::now());
+            if want { s.main.set_eager(&s.gpu, &s.adapter) } else { s.main.set_vsync(&s.gpu, &s.adapter, self.settings.bool("video.vsync")) }
+        }
+        let wait = self.hurry.0 && playing && !fresh && self.message.is_none();
+        if wait { std::thread::sleep(Duration::from_millis(1)) }
+        wait
     }
 
     /// Dans les menus, rien ne bouge la plupart du temps. Redessiner la même image
@@ -543,6 +561,7 @@ impl App {
         }
         if changed("video.vsync") && let Some(s) = &mut self.screen {
             s.main.set_vsync(&s.gpu, &s.adapter, self.settings.bool("video.vsync"));
+            self.hurry = (false, Instant::now());
         }
     }
 
@@ -1222,6 +1241,7 @@ impl App {
                 let turbo = if g.tick / 3 % 2 == 0 { self.pressed.1 } else { 0 };
                 input.pads[0].0 |= self.pressed.0 | turbo;
             }
+            let begun = Instant::now();
             let run = guard(|| {
                 #[cfg(debug_assertions)]
                 assert!(g.tick != 120 || std::env::var_os("PANNE_JEU").is_none(), "panne provoquée");
@@ -1232,6 +1252,7 @@ impl App {
                 return false;
             }
             fresh = true;
+            self.strain += ((begun.elapsed().as_secs_f64() / frame).min(3.0) as f32 - self.strain) * 0.04;
             let [motor, hit] = std::mem::take(&mut g.shake);
             if hit {
                 self.inputs.rumble(180, s.int("input.rumble_force") as f32 / 100.0);
@@ -1328,6 +1349,7 @@ impl App {
             self.inputs.seen();
         }
         self.rewinding = false;
+        if self.eager(fresh) { return }
         // Une longue scène sans rien toucher ne doit pas s'éteindre ; un menu oublié, si.
         #[cfg(target_os = "android")]
         if self.lit != (self.game.is_some() && !self.menu_open) {
@@ -1783,7 +1805,15 @@ impl Pane {
         Ok(p)
     }
 
+    /// Affiche sans jamais attendre l'écran, mais toujours par images entières. Rien si l'appareil ne sait pas faire.
+    fn set_eager(&mut self, gpu: &Gpu, adapter: &wgpu::Adapter) {
+        if !self.surface.get_capabilities(adapter).present_modes.contains(&wgpu::PresentMode::Mailbox) { return }
+        (self.config.present_mode, self.config.desired_maximum_frame_latency) = (wgpu::PresentMode::Mailbox, 2);
+        self.ready = gpu.configure(&self.surface, &self.config);
+    }
+
     fn set_vsync(&mut self, gpu: &Gpu, adapter: &wgpu::Adapter, on: bool) {
+        self.config.desired_maximum_frame_latency = 1;
         let modes = self.surface.get_capabilities(adapter).present_modes;
         let free = [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate].into_iter().find(|m| modes.contains(m));
         self.config.present_mode = free.filter(|_| !on).unwrap_or(wgpu::PresentMode::Fifo);
