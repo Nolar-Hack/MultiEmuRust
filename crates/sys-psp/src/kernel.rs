@@ -9,6 +9,7 @@ use emu_core::{Persist, StateIo, persist};
 
 /// Horloge du processeur, en battements par microseconde.
 pub const MHZ: u64 = 222;
+const BELL: u64 = 9;
 pub const NONE: usize = usize::MAX;
 const FOREVER: u64 = u64::MAX;
 
@@ -321,6 +322,11 @@ impl Psp {
     }
     fn bad(&mut self, op: u32) { if self.loud { eprintln!("instruction inconnue {op:08X} vers {:08X}", self.cpu.pc) } }
 
+    /// Prévient une tâche plus tard ; rangé avec les réponses de la carte graphique.
+    pub fn notify_at(&mut self, when: u64, cb: u32, arg: u32) {
+        let i = self.ge.due.partition_point(|d| d[0] <= when);
+        self.ge.due.insert(i, [when, cb as u64, BELL, arg as u64, 0]);
+    }
     pub fn notify(&mut self, cb: u32, arg: u32) {
         let Some(o) = self.obj(cb, Kind::Call) else { return };
         o.c += 1;
@@ -348,6 +354,7 @@ impl Psp {
     fn events(&mut self) {
         while let Some(d) = self.ge.due.first().copied().filter(|d| d[0] <= self.now) {
             self.ge.due.remove(0);
+            if d[2] == BELL { self.notify(d[1] as u32, d[3] as u32); continue }
             let call = self.ge.calls.iter().find(|c| c[0] == d[1] as u32).copied();
             if let Some(c) = call { let k = if d[2] == 0 { 1 } else { 3 }; self.invoke(c[k], &[d[3] as u32, c[k + 1], d[4] as u32]); }
         }

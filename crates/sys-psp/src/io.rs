@@ -6,7 +6,8 @@ use crate::kernel::*;
 use emu_core::{Persist, StateIo};
 
 #[derive(Default)]
-pub struct File { pub fd: u32, pub path: String, pub kind: u32, pub lba: u32, pub size: u64, pub pos: u64, pub done: bool, pub result: u64, pub call: [u32; 2], pub list: Vec<Item>, pub write: bool }
+pub struct File { pub fd: u32, pub path: String, pub kind: u32, pub lba: u32, pub size: u64, pub pos: u64, pub done: bool, pub result: u64, pub call: [u32; 2], pub list: Vec<Item>, pub write: bool, /// Quand la réponse gardée arrive.
+    pub ready: u64 }
 #[derive(Default, Clone)]
 pub struct Item { pub name: String, pub lba: u32, pub size: u32, pub dir: bool }
 impl Persist for Item { fn persist(&mut self, s: &mut StateIo) { word(&mut self.name, s); self.lba.persist(s); self.size.persist(s); self.dir.persist(s) } }
@@ -197,23 +198,28 @@ fn seek(p: &mut Psp, wide: bool) -> u64 {
     f.pos = (base + to).max(0) as u64;
     f.pos
 }
-/// Une demande « pour plus tard » : elle est faite tout de suite, et sa réponse gardée.
+/// Une demande « pour plus tard » : elle est faite tout de suite, et sa réponse gardée un petit instant :
+/// certains jeux prennent une réponse immédiate pour un échec.
 fn later(p: &mut Psp, fd: u32, v: u64) -> u32 {
+    let ready = p.now + 150 * MHZ;
     let Some(f) = p.io.files.iter_mut().find(|f| f.fd == fd) else { return BAD };
-    (f.done, f.result) = (true, v);
+    (f.done, f.result, f.ready) = (true, v, ready);
     let c = f.call;
-    if c[0] != 0 { p.notify(c[0], c[1]) }
+    if c[0] != 0 { p.notify_at(ready, c[0], c[1]) }
     0
 }
-fn collect(p: &mut Psp, cb: bool) -> u32 {
-    let (fd, at) = (p.a(0), p.a(1));
+fn collect(p: &mut Psp, at: u32, wait: bool, cb: bool) -> u32 {
+    let (fd, now) = (p.a(0), p.now);
     if cb && p.cur != NONE { p.callbacks(p.cur); }
     let Some(f) = p.io.files.iter_mut().find(|f| f.fd == fd) else { return BAD };
-    if !std::mem::take(&mut f.done) { return 0x8002_032A }
+    if !f.done { return 0x8002_032A }
+    let left = f.ready.saturating_sub(now);
+    if left > 0 && !wait { return 1 }
+    f.done = false;
     let (v, close) = (f.result, f.kind == 99);
     p.mem.w64(at, v);
     if close { p.io.files.retain(|f| f.fd != fd) }
-    0
+    if left > 0 { p.sleep(left / MHZ + 1, cb) } else { 0 }
 }
 fn long(v: u32) -> u64 { v as i32 as i64 as u64 }
 
@@ -232,13 +238,14 @@ pub fn table(v: &mut Vec<(&'static str, Call)>) {
         "sceIoWrite" => write, "sceIoWriteAsync" => |p| { let v = write(p); later(p, p.a(0), long(v)) },
         "sceIoLseek" => |p| { let v = seek(p, true); p.long(v) }, "sceIoLseek32" => |p| seek(p, false) as u32,
         "sceIoLseekAsync" => |p| { let v = seek(p, true); later(p, p.a(0), v) }, "sceIoLseek32Async" => |p| { let v = seek(p, false); later(p, p.a(0), v) },
-        "sceIoWaitAsync" => |p| collect(p, false), "sceIoWaitAsyncCB" => |p| collect(p, true), "sceIoPollAsync" => |p| collect(p, false), "sceIoGetAsyncStat" => |p| { let at = p.a(2); p.cpu.r[5] = at; collect(p, false) },
+        "sceIoWaitAsync" => |p| collect(p, p.a(1), true, false), "sceIoWaitAsyncCB" => |p| collect(p, p.a(1), true, true), "sceIoPollAsync" => |p| collect(p, p.a(1), false, false), "sceIoGetAsyncStat" => |p| collect(p, p.a(2), p.a(1) == 0, false),
         "sceIoSetAsyncCallback" => |p| {
             let (fd, c) = (p.a(0), [p.a(1), p.a(2)]);
             let Some(f) = p.io.files.iter_mut().find(|f| f.fd == fd) else { return BAD };
             f.call = c;
-            // Ici le disque répond tout de suite : le travail est souvent déjà fini.
-            if f.done { p.notify(c[0], c[1]) }
+            // Le travail peut être déjà fini.
+            let ready = f.ready;
+            if f.done && c[0] != 0 { p.notify_at(ready.max(p.now), c[0], c[1]) }
             0
         },
         "sceIoChangeAsyncPriority" => |_| 0, "sceIoCancel" => |_| 0, "sceIoSync" => |_| 0, "sceIoChstat" => |_| 0, "sceIoAssign" => |_| 0, "sceIoUnassign" => |_| 0, "sceIoMkdir" => |_| 0, "sceIoRmdir" => |_| 0,

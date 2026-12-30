@@ -253,13 +253,13 @@ pub fn table(v: &mut Vec<(&'static str, Call)>) {
         "__sceSasGetEnvelopeHeight" => |p| voice(p).map_or(0, |v| v.height as u32),
         "__sceSasGetAllEnvelopeHeights" => |p| { for i in 0..32 { p.mem.w32(p.a(1) + i * 4, p.snd.voices[i as usize].height as u32) } 0 },
         "__sceSasRevType" => |_| 0, "__sceSasRevParam" => |_| 0, "__sceSasRevEVOL" => |_| 0, "__sceSasRevVON" => |_| 0,
-        "__sceSasCore" => |p| { let at = p.a(1); let o = p.snd.mix(&p.mem); for (i, s) in o.iter().enumerate() { for k in 0..2 { p.mem.w16(at + i as u32 * 4 + k * 2, s[k as usize].clamp(-32768, 32767) as i16 as u16) } } p.now += 40_000; 0 },
+        "__sceSasCore" => |p| { let at = p.a(1); let o = p.snd.mix(&p.mem); for (i, s) in o.iter().enumerate() { for k in 0..2 { p.mem.w16(at + i as u32 * 4 + k * 2, s[k as usize].clamp(-32768, 32767) as i16 as u16) } } p.sleep(180, false) },
         "__sceSasCoreWithMix" => |p| {
             let (at, vol) = (p.a(1), [p.a(2) as i32, p.a(3) as i32]);
             let o = p.snd.mix(&p.mem);
             for (i, s) in o.iter().enumerate() { for k in 0..2 { let a = at + i as u32 * 4 + k * 2; let v = (p.mem.r16(a) as i16 as i32 * vol[k as usize] >> 12) + s[k as usize]; p.mem.w16(a, v.clamp(-32768, 32767) as i16 as u16) } }
-            p.now += 40_000;
-            0
+            // Laisse la main aux autres tâches, comme la vraie puce pendant qu'elle travaille.
+            p.sleep(180, false)
         },
         "sceAtracSetDataAndGetID" => |p| atrac(p, p.a(0), p.a(1), None), "sceAtracSetHalfwayBufferAndGetID" => |p| atrac(p, p.a(0), p.a(1), None),
         "sceAtracSetData" => |p| atrac(p, p.a(1), p.a(2), Some(p.a(0))), "sceAtracSetHalfwayBuffer" => |p| atrac(p, p.a(1), p.a(2), Some(p.a(0))),
