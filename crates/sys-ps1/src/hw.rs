@@ -256,6 +256,7 @@ impl Hw {
                     if a & 0x80_0000 != 0 { break }
                     a &= 0x1F_FFFC;
                 }
+                self.gpu.art.send();
                 self.dma[2].addr = a;
                 held = time;
                 if self.gpu.take_irq() { self.raise(Irq::Gpu) }

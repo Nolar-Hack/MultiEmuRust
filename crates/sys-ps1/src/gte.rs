@@ -23,6 +23,11 @@ pub struct Gte {
     dqb: i32,
     zsf: [i16; 2],
     flag: u32,
+    /// Garder la position exacte des points projetés, et montrer plus large.
+    pub precise: bool,
+    pub wide: bool,
+    pub points: [(u32, [f32; 3]); 3],
+    pub count: usize,
 }
 persist!(Gte { v, rgbc, otz, ir, sxy, sz, rgb, res, mac, lzcs, m, t, ofs, h, dqa, dqb, zsf, flag });
 
@@ -31,6 +36,7 @@ impl Default for Gte {
         Self {
             v: [[0; 3]; 3], rgbc: 0, otz: 0, ir: [0; 4], sxy: [[0; 2]; 3], sz: [0; 4], rgb: [0; 3], res: 0, mac: [0; 4], lzcs: 0,
             m: [[[0; 3]; 3]; 3], t: [[0; 3]; 3], ofs: [0; 2], h: 0, dqa: 0, dqb: 0, zsf: [0; 2], flag: 0,
+            precise: false, wide: false, points: [(0, [0.0; 3]); 3], count: 0,
         }
     }
 }
@@ -199,11 +205,12 @@ impl Gte {
     }
 
     fn project(&mut self, k: usize, sf: u32, lm: bool, last: bool) {
-        let (v, mut deep) = (self.v[k], 0);
+        let (v, mut deep, mut exact) = (self.v[k], 0, [0i64; 3]);
         for i in 0..3 {
             let mut x = (self.t[0][i] as i64) << 12;
             for k in 0..3 { x = self.long(i, x + self.m[0][i][k] as i64 * v[k] as i64) }
             self.mac[i + 1] = (x >> sf) as i32;
+            exact[i] = x;
             if i < 2 {
                 self.sat(i, self.mac[i + 1], lm);
             } else {
@@ -217,11 +224,22 @@ impl Gte {
         let q = self.divide();
         let mut p = [0; 2];
         for i in 0..2 {
-            let s = self.mac0(q * self.ir[i + 1] as i64 + self.ofs[i] as i64) >> 16;
+            let ir = self.ir[i + 1] as i64;
+            let s = self.mac0(q * if self.wide && i == 0 { ir * 3 / 4 } else { ir } + self.ofs[i] as i64) >> 16;
             if !(-0x400..=0x3FF).contains(&s) { self.flag |= 1 << (14 - i) }
             p[i] = s.clamp(-0x400, 0x3FF) as i16;
         }
         self.push_xy(p);
+        if self.precise {
+            let z = (exact[2] as f32 / 4096.0).max(self.h as f32 / 2.0).max(1.0);
+            let at = |i: usize, k: f32| self.ofs[i] as f32 / 65536.0 + exact[i] as f32 / 4096.0 * k * self.h as f32 / z;
+            let e = [at(0, if self.wide { 0.75 } else { 1.0 }), at(1, 1.0), z];
+            // Hors de l'écran ou trop près, la puce triche : on la suit.
+            if self.count < 3 && sf == 12 && (e[0] - p[0] as f32 - 0.5).abs() < 1.5 && (e[1] - p[1] as f32 - 0.5).abs() < 1.5 {
+                self.points[self.count] = (join(p[0], p[1]), e);
+                self.count += 1;
+            }
+        }
         if last {
             let v = self.mac0(q * self.dqa as i64 + self.dqb as i64);
             self.sat0(v >> 12);

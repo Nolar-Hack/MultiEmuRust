@@ -369,13 +369,13 @@ fn shell_scale(whole: bool, screen: (u32, u32), game: (usize, usize)) -> f32 {
     if whole { fit(0.9).floor() } else { fit(1.0) }.clamp(1.0, 20.0)
 }
 
-/// Réglages qui coûtent très cher à une puce de portable sans que l'œil voie la différence.
-/// La correction des gris de la famille « Game Boy » divisait à elle seule la cadence par deux.
-/// On peut la rallumer dans les paramètres du shader.
-const HEAVY: &[(&str, f32)] = &[("fullscreen_matching", 0.0)];
+/// Réglages de départ des shaders qui ne vont pas à nos écrans. On peut les changer dans leurs paramètres.
+/// - La correction des gris de la famille « Game Boy » divisait la cadence par deux sans que l'œil voie la différence.
+/// - Une image de 480 lignes n'en montrait qu'une sur deux, tour à tour : le texte scintillait et perdait des traits.
+const OURS: &[(&str, f32)] = &[("fullscreen_matching", 0.0), ("interm", 4.0)];
 
 fn spare(preset: &mut ShaderPreset) {
-    for (name, value) in HEAVY {
+    for (name, value) in OURS {
         // Ce qu'un préréglage demande lui-même reste comme il l'a voulu.
         if !preset.parameters.iter().any(|p| p.name.as_str() == *name) {
             preset.parameters.push(ParameterMeta { name: (*name).into(), value: *value });

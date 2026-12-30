@@ -2,6 +2,7 @@
 
 mod cd;
 mod cpu;
+mod draw;
 mod gpu;
 mod gte;
 mod hw;
@@ -14,7 +15,14 @@ use disc::Disc;
 use emu_core::{Button, Core, Files, Firmware, Frame, Input, Kind, Media, Region, SettingDef, Settings, StateIo, System, SystemInfo, cheat::Patch, persist};
 use hw::Hw;
 
-static SETTINGS: [SettingDef; 3] = [
+static SETTINGS: [SettingDef; 9] = [
+    SettingDef { key: "ps1.scale", group: "Finesse", label: "Finesse de l'image", help: "Dessine les jeux en 3D avec beaucoup plus de points : les bords deviennent nets. Plus c'est fin, plus la console travaille : revenez en arrière si le jeu ralentit.",
+        kind: Kind::Choice(&[("2", "2 fois plus fine"), ("1", "D'origine"), ("3", "3 fois plus fine"), ("4", "4 fois plus fine")]), restart: false },
+    SettingDef { key: "ps1.steady", group: "Finesse", label: "Formes stables", help: "Sur la vraie console, les murs et les personnages tremblent un peu. Ceci les tient en place.", kind: Kind::Bool(true), restart: false },
+    SettingDef { key: "ps1.straight", group: "Finesse", label: "Sols et murs droits", help: "Empêche les dessins des sols et des murs de se tordre quand on s'en approche. Demande « Formes stables ».", kind: Kind::Bool(true), restart: false },
+    SettingDef { key: "ps1.colors", group: "Finesse", label: "Dégradés lisses", help: "Remplace les petits points de couleur par de vrais dégradés.", kind: Kind::Bool(true), restart: false },
+    SettingDef { key: "ps1.smooth", group: "Finesse", label: "Surfaces adoucies", help: "Fond les gros carrés de couleur posés sur les objets en 3D. Certains préfèrent sans.", kind: Kind::Bool(false), restart: false },
+    SettingDef { key: "ps1.wide", group: "Finesse", label: "Image élargie", help: "Montre plus de décor sur les côtés dans les jeux en 3D. Les textes et les dessins à plat s'étirent, et quelques jeux laissent des trous au bord.", kind: Kind::Bool(false), restart: false },
     SettingDef { key: "ps1.logo", group: "Console", label: "Logo au démarrage", help: "Montre l'ouverture de la PlayStation avant le jeu. Sans elle, il démarre plus vite.", kind: Kind::Bool(true), restart: true },
     SettingDef { key: "ps1.pad", group: "Console", label: "Manette", help: "Les premiers jeux ne connaissent que la manette d'origine, sans stick.",
         kind: Kind::Choice(&[("dual", "Avec sticks et vibrations"), ("digital", "D'origine, sans stick")]), restart: false },
@@ -153,12 +161,21 @@ impl Core for Ps1 {
         let mut hw = Hw::new(std::mem::take(&mut old.bios), cd::Cd::new(disc.take_disc()), self.pal);
         hw.sio.card.data = std::mem::take(&mut old.sio.card.data);
         for i in 0..2 { hw.sio.plug(i, i == 0, self.dual) }
-        (self.hw, self.cpu, self.watch) = (hw, Cpu::default(), true);
+        hw.gpu.art.restyle(old.gpu.art.look());
+        (hw.gpu.exact.on, hw.gpu.wide) = (old.gpu.exact.on, old.gpu.wide);
+        let mut cpu = Cpu::default();
+        (cpu.gte.precise, cpu.gte.wide) = (hw.gpu.exact.on, hw.gpu.wide);
+        (self.hw, self.cpu, self.watch) = (hw, cpu, true);
     }
 
     fn configure(&mut self, s: &Settings) {
         self.dual = s.text("ps1.pad") != "digital";
         self.always = s.text("ps1.sticks") == "on";
+        let scale = s.text("ps1.scale").parse().unwrap_or(1).clamp(1, 4);
+        let steady = scale > 1 && s.bool("ps1.steady");
+        self.hw.gpu.art.restyle(draw::Look { scale, smooth_colors: s.bool("ps1.colors"), smooth_textures: s.bool("ps1.smooth"), straight: s.bool("ps1.straight") });
+        (self.hw.gpu.exact.on, self.cpu.gte.precise) = (steady, steady);
+        (self.hw.gpu.wide, self.cpu.gte.wide) = (s.bool("ps1.wide"), s.bool("ps1.wide"));
         for i in 0..2 { self.hw.sio.plug(i, i == 0, self.dual) }
     }
 
@@ -181,6 +198,7 @@ impl Core for Ps1 {
 
     // La fin dit quel disque tournait : le jeu ne retrouverait rien sur un autre.
     fn save_state(&mut self) -> Vec<u8> {
+        self.hw.gpu.deliver();
         let mut d = StateIo::save(b"MRPS1001", self);
         d.extend(self.hw.cd.mark().to_le_bytes());
         d

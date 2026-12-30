@@ -3,7 +3,8 @@
 //! Gestes : `run=600`, `press=Start` (dix images), `hold=Up*60`, `shot`, `every=60` (une vue
 //! toutes les 60 images), `etat` (sauve, joue une seconde, recharge et vérifie que la même seconde se
 //! rejoue à l'identique). Les vues sont réunies sur une planche, quatre par ligne.
-//! `SON=fichier.wav` garde le son.
+//! `SON=fichier.wav` garde le son, `VUE=960` change la largeur des vues, `REGLAGES="clé=valeur …"`
+//! règle la console.
 
 use emu_core::{Button, Frame, Input, Media, Settings, Source, Value};
 
@@ -33,7 +34,8 @@ fn main() {
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
     let mut settings = Settings::with_defaults(system.info.settings);
     for s in std::env::var("REGLAGES").unwrap_or_default().split(' ').filter_map(|s| s.split_once('=')) {
-        let v = match s.1 { "true" => Value::Bool(true), "false" => Value::Bool(false), t => t.parse().map(Value::Int).unwrap_or(Value::Text(t.into())) };
+        let choice = system.info.settings.iter().any(|d| d.key == s.0 && matches!(d.kind, emu_core::Kind::Choice(_)));
+        let v = match s.1 { t if choice => Value::Text(t.into()), "true" => Value::Bool(true), "false" => Value::Bool(false), t => t.parse().map(Value::Int).unwrap_or(Value::Text(t.into())) };
         settings.0.insert(s.0.into(), v);
     }
     let program = std::fs::File::open(path).is_ok_and(|mut f| { let mut b = [0; 8]; f.read_at(0, &mut b) && &b == b"PS-X EXE" });
@@ -91,7 +93,8 @@ fn main() {
     println!("{tick} images en {t:.1} s : {:.0} par seconde, la pire en {:.1} ms ; {} vues", tick as f64 / t, slowest * 1000.0, shots.len());
     let peak = sound.iter().flatten().fold(0f32, |m, s| m.max(s.abs()));
     println!("son : {} échantillons, au plus {peak:.2}", sound.len());
-    let (w, h, cols) = (320u32, 240u32, 4u32);
+    let w = std::env::var("VUE").map_or(320u32, |v| v.parse().unwrap());
+    let (h, cols) = (w * 3 / 4, 1280u32.div_ceil(w).max(1));
     let mut out = image::RgbaImage::new(cols * w, (shots.len() as u32).div_ceil(cols).max(1) * h);
     for (n, (_, sw, sh, p)) in shots.iter().enumerate() {
         for y in 0..h {

@@ -304,7 +304,10 @@ impl Cpu {
             2 => { let v = self.gte.read(rd + 32); self.later(rt, v, lr) }
             4 => self.gte.write(rd, t),
             6 => self.gte.write(rd + 32, t),
-            16.. => self.geo = h.now + self.gte.run(i),
+            16.. => {
+                self.geo = h.now + self.gte.run(i);
+                for k in 0..std::mem::take(&mut self.gte.count) { let (at, p) = self.gte.points[k]; h.gpu.exact.add(at, p) }
+            }
             _ => {}
         }
     }

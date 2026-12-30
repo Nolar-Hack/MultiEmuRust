@@ -11,6 +11,8 @@
     <application android:label="MultiEmuRust" android:icon="@drawable/icon" android:hasCode="true"
         android:appCategory="game" android:allowBackup="true" android:extractNativeLibs="false"
         android:theme="@style/App">
+        <!-- Laisse mesurer depuis un PC où part le temps (simpleperf). -->
+        <profileable android:shell="true" />
         <!-- singleTask : un frontend qui lance un autre jeu réutilise la même fenêtre. -->
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|touchscreen"

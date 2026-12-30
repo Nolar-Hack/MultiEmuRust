@@ -1,23 +1,11 @@
 //! Puce graphique : reçoit des ordres de dessin, les trace dans sa mémoire,
 //! et en montre une partie à l'écran.
 
+use crate::draw::{Brush, DITHER, Exact, Look, Painter, RAW, SEMI, SHADE, TEX, Vertex, W};
 use emu_core::persist;
 
-pub const W: usize = 1024;
-const SIZE: usize = W * 512;
 /// Horloge de la puce, en NTSC et en PAL.
 const CLOCKS: [f64; 2] = [53_693_175.0, 53_203_425.0];
-
-const TEX: u32 = 1;
-const SHADE: u32 = 2;
-const SEMI: u32 = 4;
-const RAW: u32 = 8;
-const DITHER: u32 = 16;
-
-static DITHERS: [[i32; 4]; 4] = [[-4, 0, -3, 1], [2, -2, 3, -1], [-3, 1, -4, 0], [3, -1, 2, -2]];
-
-#[derive(Clone, Copy, Default)]
-struct Vertex { x: i32, y: i32, c: [i32; 3], u: i32, v: i32 }
 
 impl Vertex {
     fn new(p: u32, c: u32, t: u32) -> Self {
@@ -28,23 +16,69 @@ fn sign11(v: u32) -> i32 {
     (v << 21) as i32 >> 21
 }
 
-/// Ce qui vaut pour tout un tracé.
-struct Brush<'a> {
-    vram: &'a mut [u16; SIZE],
-    area: [i32; 4],
-    /// Lignes à laisser : celles que l'écran montre quand l'image est entrelacée.
-    skip: Option<i32>,
-    blend: u32,
-    depth: u32,
-    page: [i32; 2],
-    palette: [usize; 2],
-    window: [i32; 4],
-    check: u16,
-    force: u16,
+/// Positions que vient de calculer la géométrie, avant leur arrondi au point entier.
+/// Un tracé retrouve la sienne par cet arrondi, qui lui sert de nom.
+///
+/// Plusieurs points peuvent tomber au même endroit, devant et derrière : on garde les derniers, et
+/// chaque forme prend ceux dont les distances vont ensemble.
+pub struct Positions {
+    pub on: bool,
+    list: Vec<[(u32, u32, [f32; 3]); WAYS]>,
+    image: u32,
+}
+const WAYS: usize = 4;
+const SLOTS: usize = 0x4000;
+
+impl Positions {
+    fn new() -> Self { Self { on: false, list: vec![], image: 0 } }
+    fn slot(key: u32) -> usize { (key.wrapping_mul(0x9E37_79B1) >> 18) as usize }
+    pub fn add(&mut self, at: u32, p: [f32; 3]) {
+        if self.list.is_empty() { self.list = vec![[(!0, 0, [0.0; 3]); WAYS]; SLOTS] }
+        let key = at & 0x07FF_07FF;
+        let s = &mut self.list[Self::slot(key)];
+        // Le même point recalculé remplace l'ancien.
+        let old = s.iter().position(|e| e.0 == key && (e.2[2] - p[2]).abs() < p[2] * 0.02).unwrap_or(WAYS - 1);
+        s[..=old].rotate_right(1);
+        s[0] = (key, self.image + 6, p);
+    }
+    fn near(&self, at: u32) -> impl Iterator<Item = [f32; 3]> + '_ {
+        let key = at & 0x07FF_07FF;
+        self.list.get(Self::slot(key)).into_iter().flatten().filter(move |e| e.0 == key && e.1 >= self.image).map(|e| e.2)
+    }
+    /// Les positions exactes d'une forme. Un ou deux sommets peuvent manquer : le jeu a coupé la
+    /// forme lui-même au bord de l'écran. Ils prennent le milieu de leur point, sans distance.
+    fn find(&self, at: &[u32]) -> Option<[[f32; 3]; 4]> {
+        let gap = |a: f32, b: f32| if a > b { a / b } else { b / a };
+        let n = at.len();
+        // Un rectangle bien droit est presque toujours un dessin à plat.
+        let same = |a: usize, b: usize, k: u32| at[a] >> k & 0x7FF == at[b] >> k & 0x7FF;
+        let flat = n == 4 && same(0, 1, 16) && same(2, 3, 16) && same(0, 2, 0) && same(1, 3, 0);
+        let least = if flat { n } else { 2 };
+        let mut best: Option<(usize, f32, [[f32; 3]; 4])> = None;
+        for lead in 0..=n - least {
+            for first in self.near(at[lead]) {
+                let (mut out, mut sum, mut found) = ([first; 4], 0.0, 0);
+                for (o, p) in out.iter_mut().zip(at) {
+                    let close = self.near(*p).map(|e| (gap(e[2], first[2]), e)).min_by(|a, b| a.0.total_cmp(&b.0)).filter(|c| c.0 < 8.0);
+                    if let Some((g, e)) = close { (*o, sum, found) = (e, sum + g, found + 1) } else { *o = [sign11(*p) as f32 + 0.5, sign11(*p >> 16) as f32 + 0.5, 0.0] }
+                }
+                if found >= least && best.is_none_or(|b| found > b.0 || found == b.0 && sum < b.1 - 0.001) { best = Some((found, sum, out)) }
+            }
+            if best.is_some_and(|b| b.0 == n) { break }
+        }
+        best.map(|b| b.2)
+    }
 }
 
 pub struct Gpu {
-    pub vram: Vec<u16>,
+    pub art: Painter,
+    pub exact: Positions,
+    /// Points reçus d'une image pas encore complète, et combien sont déjà passés.
+    incoming: Vec<u16>,
+    /// Reste d'images où l'écran garde la taille fine, même sans rien de fin à montrer.
+    fine_for: u8,
+    /// Image élargie : la géométrie montre plus de décor sur les côtés.
+    pub wide: bool,
     words: [u32; 16],
     len: usize,
     need: usize,
@@ -73,12 +107,14 @@ pub struct Gpu {
     cost: u64,
     busy: u64,
 }
-persist!(Gpu { vram, words, len, need, poly, copy, rect, page, window, area, offset, mask, off, dma, start, range_x, range_y, mode, irq, raised, latch, line, field, vblank, cost, busy });
+persist!(Gpu { art, words, len, need, poly, copy, rect, page, window, area, offset, mask, off, dma, start, range_x, range_y, mode, irq, raised, latch, line, field, vblank, cost, busy });
+
+pub const PLAIN: Look = Look { scale: 1, smooth_colors: false, smooth_textures: false, straight: false };
 
 impl Gpu {
     pub fn new(pal: bool) -> Self {
         Self {
-            vram: vec![0; SIZE], words: [0; 16], len: 0, need: 0, poly: false, copy: 0, rect: [0; 6], page: 0, window: 0, area: [0; 4], offset: [0; 2], mask: 0,
+            art: Painter::new(PLAIN), exact: Positions::new(), incoming: vec![], fine_for: 0, wide: false, words: [0; 16], len: 0, need: 0, poly: false, copy: 0, rect: [0; 6], page: 0, window: 0, area: [0; 4], offset: [0; 2], mask: 0,
             off: true, dma: 0, start: [0; 2], range_x: [0x200, 0xC00], range_y: [0x10, 0x100], mode: (pal as u32) << 3, irq: false, raised: false, latch: 0,
             line: 0, field: false, vblank: true, cost: 0, busy: 0,
         }
@@ -137,11 +173,13 @@ impl Gpu {
     pub fn gp1(&mut self, v: u32) {
         match v >> 24 & 0x3F {
             0 => {
-                let old = std::mem::take(&mut self.vram);
-                let (line, field, vblank) = (self.line, self.field, self.vblank);
-                *self = Self { vram: old, line, field, vblank, ..Self::new(false) };
+                self.deliver();
+                let art = std::mem::replace(&mut self.art, Painter::idle());
+                let exact = std::mem::replace(&mut self.exact, Positions::new());
+                let (line, field, vblank, wide) = (self.line, self.field, self.vblank, self.wide);
+                *self = Self { art, exact, line, field, vblank, wide, ..Self::new(false) };
             }
-            1 => (self.len, self.need, self.poly, self.copy) = (0, 0, false, 0),
+            1 => { self.deliver(); (self.len, self.need, self.poly, self.copy) = (0, 0, false, 0) }
             2 => self.irq = false,
             3 => self.off = v & 1 != 0,
             4 => self.dma = v & 3,
@@ -164,6 +202,7 @@ impl Gpu {
 
     pub fn read(&mut self) -> u32 {
         if self.copy == 2 {
+            self.art.wait();
             let a = self.pixel_out();
             let b = if self.copy == 2 { self.pixel_out() } else { 0 };
             self.latch = a | b << 16;
@@ -182,12 +221,22 @@ impl Gpu {
     }
     fn pixel_out(&mut self) -> u32 {
         let at = self.at();
-        self.vram[at] as u32
+        self.art.mem.get(at) as u32
     }
     #[inline(always)]
     fn pixel_in(&mut self, v: u16) {
-        let at = self.at();
-        if self.mask & 2 == 0 || self.vram[at] >> 15 == 0 { self.vram[at] = v | (self.mask & 1) << 15 }
+        self.incoming.push(v);
+        self.at();
+        if self.copy == 0 { self.deliver() }
+    }
+    /// Range en mémoire les points reçus.
+    pub fn deliver(&mut self) {
+        if self.incoming.is_empty() { return }
+        let [x, y, w, h, px, py] = self.rect;
+        // Tout est arrivé : la position est revenue au début d'une ligne au-delà de la dernière.
+        let end = (py * w + px) as usize;
+        let data = std::mem::take(&mut self.incoming);
+        self.art.upload([x, y, w, h], end - data.len(), data, self.mask);
     }
 
     pub fn gp0(&mut self, v: u32) {
@@ -248,19 +297,7 @@ impl Gpu {
                 let size = |v: u32, m: u32| if v & m == 0 { m + 1 } else { v & m };
                 let (tw, th) = (size(w[3], 1023), size(w[3] >> 16, 511));
                 let (sx, sy, dx, dy) = (w[1] & 1023, w[1] >> 16 & 511, w[2] & 1023, w[2] >> 16 & 511);
-                let mut row = [0u16; 128];
-                for y in 0..th {
-                    let (from, to) = ((sy + y & 511) * 1024, (dy + y & 511) * 1024);
-                    // La puce travaille par morceaux de 128 : cela se voit quand ils se recouvrent.
-                    for x in (0..tw).step_by(128) {
-                        let n = (tw - x).min(128);
-                        for i in 0..n { row[i as usize] = self.vram[(from + (sx + x + i & 1023)) as usize] }
-                        for i in 0..n {
-                            let p = &mut self.vram[(to + (dx + x + i & 1023)) as usize];
-                            if self.mask & 2 == 0 || *p >> 15 == 0 { *p = row[i as usize] | (self.mask & 1) << 15 }
-                        }
-                    }
-                }
+                self.art.copy([sx, sy], [dx, dy], [tw, th], self.mask);
                 self.cost += (tw * th * 5 / 4) as u64;
             }
             c => {
@@ -280,21 +317,15 @@ impl Gpu {
         let (w, h) = ((s & 1023) + 15 & !15, s >> 16 & 511);
         let color = (c >> 3 & 31 | c >> 6 & 0x3E0 | c >> 9 & 0x7C00) as u16;
         let skip = self.skip();
-        for row in y..y + h {
-            if skip == Some(row as i32 & 1) { continue }
-            let at = (row & 511) as usize * W;
-            let line = &mut self.vram[at..at + W];
-            if x + w <= 1024 { line[x as usize..(x + w) as usize].fill(color) } else { (x..x + w).for_each(|i| line[(i & 1023) as usize] = color) }
-        }
+        if w > 0 && h > 0 { self.art.fill(x, y, w, h, color, skip) }
         self.cost += (w * h / 12 + h * 3 + 10) as u64;
     }
 
     // --- Tracés ---
 
-    fn brush(&mut self, palette: u32) -> Brush<'_> {
+    fn brush(&self, palette: u32) -> Brush {
         let (skip, page, w) = (self.skip(), self.page, self.window as i32);
         Brush {
-            vram: (&mut self.vram[..]).try_into().unwrap(),
             area: [self.area[0], self.area[1], self.area[2], self.area[3].min(1023)],
             skip,
             blend: page >> 5 & 3,
@@ -313,6 +344,7 @@ impl Gpu {
         let (shade, quad, tex) = (c & 16 != 0, c & 8 != 0, c & 4 != 0);
         let mut v = [Vertex::default(); 4];
         let (mut i, mut palette) = (0, 0);
+        let mut at = [0; 4];
         for (k, v) in v.iter_mut().enumerate().take(3 + quad as usize) {
             let color = if shade || k == 0 { i += 1; w[i - 1] } else { w[0] };
             let p = w[i];
@@ -327,14 +359,32 @@ impl Gpu {
             *v = Vertex::new(p, color, t);
             v.x += self.offset[0];
             v.y += self.offset[1];
+            at[k] = p;
         }
+        let exact = if self.exact.on { self.exact.find(&at[..3 + quad as usize]) } else { None }
+            .map(|e| e.map(|e| [e[0] + self.offset[0] as f32, e[1] + self.offset[1] as f32, e[2]]));
         let raw = tex && c & 1 != 0;
         let flags = if tex { TEX } else { 0 } | if shade { SHADE } else { 0 } | if c & 2 != 0 { SEMI } else { 0 } | if raw { RAW } else { 0 }
             | if self.page >> 9 & 1 != 0 && (shade || tex) && !raw { DITHER } else { 0 };
-        let mut b = self.brush(palette);
-        let mut n = b.triangle(flags, v[0], v[1], v[2]);
-        if quad { n += b.triangle(flags, v[1], v[2], v[3]) }
+        let b = self.brush(palette);
+        let trio = |i: usize| -> Exact { exact.map(|e| [e[i], e[i + 1], e[i + 2]]) };
+        let mut n = self.triangle(b, flags, [v[0], v[1], v[2]], trio(0));
+        if quad { n += self.triangle(b, flags, [v[1], v[2], v[3]], trio(1)) }
         self.cost += n * if tex || shade { 9 } else { 5 } / 8 + if quad { 60 } else { 40 } + if shade { 90 } else { 0 } + if tex { 60 } else { 0 };
+    }
+
+    /// Confie un triangle à l'équipe ; rend le nombre de points qu'il couvre, à peu près.
+    fn triangle(&mut self, brush: Brush, flags: u32, v: [Vertex; 3], exact: Exact) -> u64 {
+        let [a, b, c] = v;
+        let (min_x, max_x) = (a.x.min(b.x).min(c.x), a.x.max(b.x).max(c.x));
+        let (min_y, max_y) = (a.y.min(b.y).min(c.y), a.y.max(b.y).max(c.y));
+        if max_x - min_x >= 1024 || max_y - min_y >= 512 { return 0 }
+        let area = ((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)).unsigned_abs() as u64;
+        let [x0, y0, x1, y1] = brush.area;
+        if area == 0 || max_x < x0 || min_x > x1 || max_y < y0 || min_y > y1 || x0 > x1 || y0 > y1 { return 0 }
+        self.art.triangle(brush, flags, v, exact, [min_x, min_y, max_x, max_y]);
+        let seen = (max_x.min(x1) - min_x.max(x0) + 1) as u64 * (max_y.min(y1) - min_y.max(y0) + 1) as u64;
+        area * seen / (2 * (max_x - min_x + 1) as u64 * (max_y - min_y + 1) as u64) >> brush.skip.is_some() as u32
     }
 
     fn draw_line(&mut self) {
@@ -344,7 +394,11 @@ impl Gpu {
         let mut b = if shade { Vertex::new(w[3], w[2], 0) } else { Vertex::new(w[2], w[0], 0) };
         for v in [&mut a, &mut b] { (v.x, v.y) = (v.x + self.offset[0], v.y + self.offset[1]) }
         let flags = if shade { SHADE } else { 0 } | if c & 2 != 0 { SEMI } else { 0 } | if self.page >> 9 & 1 != 0 { DITHER } else { 0 };
-        self.cost += 60 + self.brush(0).line(flags, a, b);
+        let (dx, dy) = ((a.x - b.x).abs(), (a.y - b.y).abs());
+        if dx >= 1024 || dy >= 512 { return }
+        let brush = self.brush(0);
+        self.art.line(brush, flags, a, b);
+        self.cost += 60 + dx.max(dy) as u64;
     }
 
     fn draw_rectangle(&mut self) {
@@ -360,21 +414,26 @@ impl Gpu {
             _ => [16, 16],
         };
         let flags = if tex { TEX } else { 0 } | if c & 2 != 0 { SEMI } else { 0 } | if tex && c & 1 != 0 { RAW } else { 0 };
-        self.cost += 30 + self.brush(w[2]).rectangle(flags, v, size, flip);
+        let brush = self.brush(w[2]);
+        let [x0, y0, x1, y1] = brush.area;
+        let (tw, th) = ((v.x + size[0]).min(x1 + 1) - v.x.max(x0), (v.y + size[1]).min(y1 + 1) - v.y.max(y0));
+        self.cost += 30;
+        if tw <= 0 || th <= 0 { return }
+        self.art.rectangle(brush, flags, v, size, flip);
+        self.cost += (tw * th) as u64 * 5 / 8;
     }
 
     // --- Image montrée ---
 
     /// Remplit l'image ; rend sa taille et la forme de ses pixels.
-    pub fn show(&self, out: &mut Vec<[u8; 4]>) -> (usize, usize, f64) {
+    pub fn show(&mut self, out: &mut Vec<[u8; 4]>) -> (usize, usize, f64) {
+        self.art.wait();
+        self.exact.image += 1;
         let dots = self.dots() as i32;
         let (twice, pal) = (self.interlaced() as usize, self.pal());
         let lines = if pal { 256 } else { 240 };
         let (w, h) = ((2560 / dots as usize) & !1, lines << twice);
-        out.clear();
-        out.resize(w * h, [0, 0, 0, 255]);
-        let aspect = 4.0 / 3.0 * h as f64 / w as f64;
-        if self.off { return (w, h, aspect) }
+        let aspect = 4.0 / 3.0 * h as f64 / w as f64 * if self.wide { 4.0 / 3.0 } else { 1.0 };
         // L'image d'un jeu n'occupe pas toujours tout l'écran : on la centre en largeur.
         let [x0, x1] = self.range_x.map(|v| v as i32);
         let wide = (((x1 - x0) / dots + 2) & !3).clamp(0, 1024) as usize;
@@ -384,198 +443,47 @@ impl Gpu {
         let top = if tall <= lines as i32 { top.clamp(0, lines as i32 - tall) } else { top.clamp(lines as i32 - tall, 0) };
         let deep = self.mode >> 4 & 1 != 0;
         let c5 = |v: u16| { let v = v as u8 & 31; v << 3 | v >> 2 };
-        for y in 0..(tall as usize) << twice {
-            let oy = y as i32 + (top << twice);
-            if !(0..h as i32).contains(&oy) { continue }
-            let row = (self.start[1] as usize + y & 511) * W;
-            let src = &self.vram[row..row + W];
-            let dst = &mut out[oy as usize * w..(oy as usize + 1) * w];
-            for (x, d) in dst.iter_mut().enumerate() {
-                let sx = x as i32 + shift;
-                if !(0..wide as i32).contains(&sx) { continue }
-                let sx = sx as usize;
-                *d = if deep {
-                    let at = self.start[0] as usize * 2 + sx * 3;
-                    let b = |i: usize| (src[(at + i >> 1) & 1023] >> ((at + i & 1) * 8)) as u8;
-                    [b(0), b(1), b(2), 255]
+        let rows = (0..(tall as usize) << twice).map(|y| (y as i32 + (top << twice), self.start[1] as usize + y & 511)).filter(|r| (0..h as i32).contains(&r.0));
+        // Une vidéo ou un dessin fixe n'ont rien de plus fin à montrer.
+        let s = self.art.look().scale as usize;
+        let seen = |y: usize| (0..w.min(wide).div_ceil(16)).any(|x| self.art.fine[y / 16] >> ((self.start[0] as usize / 16 + x) & 63) & 1 != 0);
+        if s > 1 && !deep && !self.off && rows.clone().step_by(8).any(|r| seen(r.1)) { self.fine_for = 30 } else { self.fine_for = self.fine_for.saturating_sub(1) }
+        let s = if self.fine_for > 0 { s } else { 1 };
+        out.clear();
+        out.resize(w * h * s * s, [0, 0, 0, 255]);
+        if self.off { return (w * s, h * s, aspect) }
+        let from = shift.max(0) as usize..(w as i32 + shift).min(wide as i32).max(0) as usize;
+        let mem = &self.art.mem;
+        for (oy, row) in rows {
+            for r in 0..s {
+                let dst = &mut out[(oy as usize * s + r) * w * s..][..w * s];
+                let dst = &mut dst[(from.start as i32 - shift) as usize * s..];
+                if deep {
+                    for (sx, d) in from.clone().zip(dst.chunks_exact_mut(s)) {
+                        let at = self.start[0] as usize * 2 + sx * 3;
+                        let b = |i: usize| (mem.get(row * W + ((at + i >> 1) & 1023)) >> ((at + i & 1) * 8)) as u8;
+                        d.fill([b(0), b(1), b(2), 255]);
+                    }
+                } else if s == 1 {
+                    for (sx, d) in from.clone().zip(dst) {
+                        let p = mem.get(row * W + (self.start[0] as usize + sx & 1023));
+                        *d = [c5(p), c5(p >> 5), c5(p >> 10), 255];
+                    }
                 } else {
-                    let p = src[self.start[0] as usize + sx & 1023];
-                    [c5(p), c5(p >> 5), c5(p >> 10), 255]
-                };
-            }
-        }
-        (w, h, aspect)
-    }
-}
-
-#[inline(always)]
-fn blend(mode: u32, above: u32, below: u32) -> u32 {
-    let add = |a: u32, b: u32| {
-        let sum = a + b;
-        let carry = (sum - ((a ^ b) & 0x8421)) & 0x8420;
-        (sum - carry) | (carry - (carry >> 5))
-    };
-    match mode {
-        0 => { let b = below | 0x8000; ((above + b) - ((above ^ b) & 0x0421)) >> 1 }
-        1 => add(above, below & 0x7FFF),
-        2 => {
-            let (b, a) = (below | 0x8000, above & 0x7FFF);
-            let diff = b + 0x10_8420 - a;
-            let borrow = (diff - ((b ^ a) & 0x10_8420)) & 0x10_8420;
-            (diff - borrow) & (borrow - (borrow >> 5))
-        }
-        _ => add(above >> 2 & 0x1CE7 | 0x8000, below & 0x7FFF),
-    }
-}
-
-/// Appelle la version du tracé faite pour ces options.
-macro_rules! pick {
-    ($f:expr, $s:ident . $m:ident $a:tt, $($n:literal)*) => {
-        match $f { $( $n => pick!(@ $s $m $n $a), )* _ => unreachable!() }
-    };
-    (@ $s:ident $m:ident $n:literal ( $($a:expr),* )) => { $s.$m::<$n>($($a),*) };
-}
-
-impl Brush<'_> {
-    #[inline(always)]
-    fn texel(&self, u: i32, v: i32) -> u16 {
-        let u = (u & self.window[0] | self.window[2]) & 255;
-        let v = (v & self.window[1] | self.window[3]) & 255;
-        let row = ((v + self.page[1]) as usize & 511) * W;
-        let at = |x: i32| self.vram[(row + ((self.page[0] + x) as usize & 1023)) & (SIZE - 1)];
-        let color = |i: u16| self.vram[(self.palette[1] + (self.palette[0] + i as usize & 1023)) & (SIZE - 1)];
-        match self.depth {
-            0 => color(at(u >> 2) >> ((u & 3) * 4) & 15),
-            1 => color(at(u >> 1) >> ((u & 1) * 8) & 255),
-            _ => at(u),
-        }
-    }
-
-    #[inline(always)]
-    fn plot<const F: u32>(&mut self, x: i32, y: i32, c: [i32; 3], u: i32, v: i32) {
-        let at = (y as usize * W + x as usize) & (SIZE - 1);
-        let (mut force, mut semi) = (self.force, F & SEMI != 0);
-        let c = if F & TEX != 0 {
-            let t = self.texel(u, v);
-            if t == 0 { return }
-            semi &= t >> 15 != 0;
-            force |= t & 0x8000;
-            if F & RAW != 0 {
-                return self.put(at, t as u32 & 0x7FFF, semi, force);
-            }
-            let t = t as i32;
-            [(t & 31) * c[0] >> 4, (t >> 5 & 31) * c[1] >> 4, (t >> 10 & 31) * c[2] >> 4]
-        } else {
-            c
-        };
-        let c = if F & DITHER != 0 { let d = DITHERS[y as usize & 3][x as usize & 3]; c.map(|c| (c + d).clamp(0, 255) as u32) } else if F & TEX != 0 { c.map(|c| c.min(255) as u32) } else { c.map(|c| c as u32 & 255) };
-        self.put(at, c[0] >> 3 | c[1] >> 3 << 5 | c[2] >> 3 << 10, semi, force);
-    }
-    #[inline(always)]
-    fn put(&mut self, at: usize, c: u32, semi: bool, force: u16) {
-        let p = &mut self.vram[at];
-        if *p >> 15 & self.check != 0 { return }
-        let c = if semi { blend(self.blend, c | 0x8000, *p as u32) } else { c };
-        *p = c as u16 & 0x7FFF | force;
-    }
-
-    fn triangle(&mut self, flags: u32, a: Vertex, b: Vertex, c: Vertex) -> u64 {
-        // Tables d'aiguillage : une version par combinaison utile.
-        pick!(flags, self.fill_triangle(a, b, c), 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31)
-    }
-    fn fill_triangle<const F: u32>(&mut self, a: Vertex, b: Vertex, c: Vertex) -> u64 {
-        let (min_x, max_x) = (a.x.min(b.x).min(c.x), a.x.max(b.x).max(c.x));
-        let (min_y, max_y) = (a.y.min(b.y).min(c.y), a.y.max(b.y).max(c.y));
-        if max_x - min_x >= 1024 || max_y - min_y >= 512 { return 0 }
-        let area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
-        if area == 0 || max_x < self.area[0] || min_x > self.area[2] || max_y < self.area[1] || min_y > self.area[3] { return 0 }
-
-        // Pentes de chaque grandeur, vers la droite et vers le bas.
-        let slope = |k: [i32; 3]| {
-            let x = (b.y - c.y) as i64 * k[0] as i64 + (c.y - a.y) as i64 * k[1] as i64 + (a.y - b.y) as i64 * k[2] as i64;
-            let y = (c.x - b.x) as i64 * k[0] as i64 + (a.x - c.x) as i64 * k[1] as i64 + (b.x - a.x) as i64 * k[2] as i64;
-            [((x << 12) / area as i64) as i32, ((y << 12) / area as i64) as i32]
-        };
-        let zero = [[0; 2]; 3];
-        let dc = if F & SHADE != 0 { std::array::from_fn(|i| slope([a.c[i], b.c[i], c.c[i]])) } else { zero };
-        let (du, dv) = if F & TEX != 0 { (slope([a.u, b.u, c.u]), slope([a.v, b.v, c.v])) } else { ([0; 2], [0; 2]) };
-        let base = [a, b, c].into_iter().min_by_key(|v| v.x).unwrap_or(a);
-
-        let mut p = [a, b, c];
-        p.sort_by_key(|v| v.y);
-        let [t, m, l] = p;
-        let edge = |a: Vertex, b: Vertex| {
-            let step = if a.y == b.y { 0 } else { (((b.x - a.x) as i64) << 20).div_euclid((b.y - a.y) as i64) };
-            (((a.x as i64) << 20) + 0xF_FFFF, step, a.y)
-        };
-        let at = |e: (i64, i64, i32), y: i32| ((e.0 + e.1 * (y - e.2) as i64) >> 20) as i32;
-        let long = edge(t, l);
-        let left = (m.x - t.x) as i64 * (l.y - t.y) as i64 - (l.x - t.x) as i64 * (m.y - t.y) as i64 <= 0;
-        let mut n = 0;
-        for (from, to, short) in [(t.y, m.y, edge(t, m)), (m.y, l.y, edge(m, l))] {
-            for y in from.max(self.area[1])..to.min(self.area[3] + 1) {
-                if self.skip == Some(y & 1) { continue }
-                let (mut x0, mut x1) = (at(short, y), at(long, y));
-                if !left { std::mem::swap(&mut x0, &mut x1) }
-                let (x0, x1) = (x0.max(self.area[0]), x1.min(self.area[2] + 1));
-                if x0 >= x1 { continue }
-                n += (x1 - x0) as u64;
-                let (gx, gy) = (x0 - base.x, y - base.y);
-                let start = |k: i32, d: [i32; 2]| ((k << 12) + (1 << 11)).wrapping_add(d[0].wrapping_mul(gx)).wrapping_add(d[1].wrapping_mul(gy));
-                let mut c: [i32; 3] = std::array::from_fn(|i| if F & SHADE != 0 { start(base.c[i], dc[i]) } else { base.c[i] << 12 });
-                let (mut u, mut v) = (start(base.u, du), start(base.v, dv));
-                let y = y & 511;
-                for x in x0..x1 {
-                    let k = if F & SHADE != 0 { c.map(|c| (c >> 12).clamp(0, 255)) } else { base.c };
-                    self.plot::<F>(x, y, k, u >> 12, v >> 12);
-                    if F & SHADE != 0 { for i in 0..3 { c[i] = c[i].wrapping_add(dc[i][0]) } }
-                    if F & TEX != 0 { (u, v) = (u.wrapping_add(du[0]), v.wrapping_add(dv[0])) }
+                    let (line, fine) = (mem.fine_row(row * s + r), self.art.fine[row / 16]);
+                    for (sx, d) in from.clone().zip(dst.chunks_exact_mut(s)) {
+                        let x = self.start[0] as usize + sx & 1023;
+                        if fine >> (x / 16) & 1 != 0 {
+                            for (d, p) in d.iter_mut().zip(&line[x * s..]) { *d = (p.load(std::sync::atomic::Ordering::Relaxed) | 0xFF00_0000).to_le_bytes() }
+                        } else {
+                            let p = mem.get(row * W + x);
+                            d.fill([c5(p), c5(p >> 5), c5(p >> 10), 255]);
+                        }
+                    }
                 }
             }
         }
-        n
-    }
-
-    fn rectangle(&mut self, flags: u32, v: Vertex, size: [i32; 2], flip: u32) -> u64 {
-        pick!(flags, self.fill_rectangle(v, size, flip), 0 1 4 5 9 13)
-    }
-    fn fill_rectangle<const F: u32>(&mut self, p: Vertex, size: [i32; 2], flip: u32) -> u64 {
-        let (x0, x1) = (p.x.max(self.area[0]), (p.x + size[0]).min(self.area[2] + 1));
-        let (y0, y1) = (p.y.max(self.area[1]), (p.y + size[1]).min(self.area[3] + 1));
-        if x0 >= x1 || y0 >= y1 { return 0 }
-        let (u, du) = if flip & 1 != 0 { (p.u | 1, -1) } else { (p.u, 1) };
-        let dv = if flip & 2 != 0 { -1 } else { 1 };
-        for y in y0..y1 {
-            if self.skip == Some(y & 1) { continue }
-            let v = p.v + (y - p.y) * dv;
-            for x in x0..x1 { self.plot::<F>(x, y & 511, p.c, u + (x - p.x) * du, v) }
-        }
-        ((x1 - x0) * (y1 - y0)) as u64 * 5 / 8
-    }
-
-    fn line(&mut self, flags: u32, a: Vertex, b: Vertex) -> u64 {
-        pick!(flags, self.trace(a, b), 0 2 4 6 16 18 20 22)
-    }
-    fn trace<const F: u32>(&mut self, a: Vertex, b: Vertex) -> u64 {
-        let (a, b) = if a.x > b.x || a.x == b.x && a.y > b.y { (b, a) } else { (a, b) };
-        let (dx, dy) = (b.x - a.x, b.y - a.y);
-        if dx >= 1024 || dy.abs() >= 512 { return 0 }
-        let steps = dx.max(dy.abs());
-        let slope = |d: i32| { let v = (d as i64) << 32; if steps == 0 { 0 } else { v / steps as i64 + (v % steps as i64).signum() } };
-        let (sx, sy) = (slope(dx), slope(dy));
-        let mut x = ((a.x as i64) << 32) + (1 << 31) - 1024;
-        let mut y = ((a.y as i64) << 32) + (1 << 31) - if sy < 0 { 1024 } else { 0 };
-        let mut c = a.c.map(|c| (c << 12) + (1 << 11));
-        let dc: [i32; 3] = std::array::from_fn(|i| if steps == 0 { 0 } else { ((b.c[i] - a.c[i]) << 12) / steps });
-        for _ in 0..=steps {
-            let (px, py) = ((x >> 32) as i32, (y >> 32) as i32);
-            if px >= self.area[0] && px <= self.area[2] && py >= self.area[1] && py <= self.area[3] && self.skip != Some(py & 1) {
-                self.plot::<F>(px, py & 511, if F & SHADE != 0 { c.map(|c| (c >> 12).clamp(0, 255)) } else { a.c }, 0, 0);
-            }
-            (x, y) = (x + sx, y + sy);
-            for i in 0..3 { c[i] += dc[i] }
-        }
-        steps as u64
+        (w * s, h * s, aspect)
     }
 }
 
@@ -588,7 +496,7 @@ mod tests {
         for v in [0xE300_0000, 0xE407_FFFF] { g.gp0(v) }
         g
     }
-    fn count(g: &Gpu, c: u16) -> usize { g.vram.iter().filter(|p| **p == c).count() }
+    fn count(g: &mut Gpu, c: u16) -> usize { g.art.dump().iter().filter(|p| **p == c).count() }
 
     #[test]
     fn two_triangles_share_their_edge() {
@@ -596,7 +504,7 @@ mod tests {
         // Un carré de 10 en deux moitiés, additionnées : aucun point n'est peint deux fois.
         g.gp0(0xE100_0020);
         for v in [0x2A08_0808, 0, 10, 10 << 16, 10 << 16 | 10] { g.gp0(v) }
-        assert_eq!(count(&g, 1 | 1 << 5 | 1 << 10), 100);
+        assert_eq!(count(&mut g, 1 | 1 << 5 | 1 << 10), 100);
     }
 
     #[test]
@@ -605,13 +513,13 @@ mod tests {
         for v in [0xA000_0000, 5 << 16 | 1022, 1 << 16 | 3, 0x2222_1111, 0x3333] { g.gp0(v) }
         for v in [0xC000_0000, 5 << 16 | 1022, 1 << 16 | 3] { g.gp0(v) }
         assert_eq!((g.read(), g.read()), (0x2222_1111, 0x3333));
-        assert_eq!(g.vram[5 * W], 0x3333);
+        assert_eq!(g.art.mem.get(5 * W), 0x3333);
     }
 
     #[test]
     fn a_broken_line_stops_at_its_mark() {
         let mut g = gpu();
         for v in [0x48FF_FFFF, 0, 4, 4 << 16 | 4, 0x5555_5555] { g.gp0(v) }
-        assert_eq!((count(&g, 0x7FFF), g.len), (9, 0));
+        assert_eq!((count(&mut g, 0x7FFF), g.len), (9, 0));
     }
 }
