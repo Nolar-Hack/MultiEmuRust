@@ -26,7 +26,7 @@ persist!(Xa { on, file, channel, old });
 const RING: usize = 8192;
 
 pub struct Cd {
-    disc: Option<Disc>,
+    disc: std::cell::RefCell<Option<Disc>>,
     /// Région du disque : 0 Amérique, 1 Europe, 2 Japon.
     pub region: u8,
     pub due: u64,
@@ -94,7 +94,7 @@ impl Cd {
             wait: Default::default(), wait_at: NEVER, command: 0, command_at: NEVER, second: 0, second_at: NEVER, sector_at: NEVER, then: 0, seeking: false, reading: false,
             playing: false, motor: disc.is_some(), failed: false, header: false, muted: false, mode: 0x20, want: 0, asked: false, head: 0, count_read: 0,
             sector: vec![0; SECTOR], data: vec![0; SECTOR], at: 0, size: 0, fresh: 0, open: false, offer: vec![0; SECTOR], volume: [0x80, 0, 0, 0x80], latch: [0x80, 0, 0, 0x80], filter: [0; 2], xa: Xa::default(),
-            ring: vec![[0; 2]; RING], from: 0, held: 0, step: 1 << 16, phase: 0, song: 0, disc,
+            ring: vec![[0; 2]; RING], from: 0, held: 0, step: 1 << 16, phase: 0, song: 0, disc: disc.into(),
         }
     }
     /// Change de disque, comme si l'on ouvrait le capot.
@@ -104,8 +104,10 @@ impl Cd {
         self.failed = true;
     }
     /// Reconnaît un disque parmi ceux d'un même jeu : ils n'ont jamais la même longueur.
-    pub fn mark(&self) -> u32 { self.disc.as_ref().map_or(0, |d| d.end() as u32) }
-    pub fn take_disc(&mut self) -> Option<Disc> { self.disc.take() }
+    /// Un fichier du disque, pour le compagnon.
+    pub fn file(&self, path: &str) -> Option<Vec<u8>> { self.disc.borrow_mut().as_mut()?.file(path) }
+    pub fn mark(&self) -> u32 { self.disc.borrow().as_ref().map_or(0, |d| d.end() as u32) }
+    pub fn take_disc(&mut self) -> Option<Disc> { self.disc.get_mut().take() }
 
     fn period(&self) -> u64 { PERIOD >> (self.mode >> 7) }
     fn plan(&mut self) {
@@ -119,7 +121,7 @@ impl Cd {
     }
 
     fn status(&self) -> u8 {
-        (self.motor as u8) << 1 | (self.disc.is_none() as u8) << 4 | ((self.reading && !self.playing) as u8) << 5 | (self.seeking as u8) << 6 | (self.playing as u8) << 7
+        (self.motor as u8) << 1 | (self.disc.borrow().is_none() as u8) << 4 | ((self.reading && !self.playing) as u8) << 5 | (self.seeking as u8) << 6 | (self.playing as u8) << 7
     }
     fn say(&mut self, kind: u8, bytes: &[u8]) {
         let mut r = Reply { kind, len: bytes.len() as u8, ..Default::default() };
@@ -256,7 +258,7 @@ impl Cd {
         if self.count != need && c < 0x1F { return self.error(0x20) }
         let un = |v: u8| (v >> 4) as i32 * 10 + (v & 15) as i32;
         let bad = |v: u8| v & 15 > 9 || v > 0x99;
-        if self.disc.is_none() && matches!(c, 0x03..=0x06 | 0x10..=0x16 | 0x1B | 0x1E) { return self.error(0x80) }
+        if self.disc.borrow().is_none() && matches!(c, 0x03..=0x06 | 0x10..=0x16 | 0x1B | 0x1E) { return self.error(0x80) }
         match c {
             0x01 => { self.ok(); self.failed = false }
             0x02 => {
@@ -268,7 +270,7 @@ impl Cd {
             0x03 => {
                 let n = if self.count > 0 { un(p[0]) as usize } else { 0 };
                 if n > 0 {
-                    let Some(t) = self.disc.as_ref().and_then(|d| d.tracks.get(n - 1)) else { return self.error(0x10) };
+                    let Some(t) = self.disc.borrow().as_ref().and_then(|d| d.tracks.get(n - 1).cloned()) else { return self.error(0x10) };
                     self.want = t.start;
                     self.asked = true;
                 }
@@ -301,7 +303,7 @@ impl Cd {
             0x0A => {
                 self.ok();
                 self.stop();
-                (self.mode, self.muted, self.motor, self.fresh, self.held) = (0x20, false, self.disc.is_some(), 0, 0);
+                (self.mode, self.muted, self.motor, self.fresh, self.held) = (0x20, false, self.disc.borrow().is_some(), 0, 0);
                 self.after(c, now, 4_000_000);
             }
             0x0B => { self.muted = true; self.ok() }
@@ -316,11 +318,10 @@ impl Cd {
             }
             0x11 => { let q = self.place(self.head - self.reading as i32); self.say(OK, &q) }
             0x12 => { if p[0] == 0 { return self.error(0x10) } self.ok(); self.after(if p[0] == 1 { c } else { 0x13 }, now, CLOCK) }
-            0x13 => { let n = self.disc.as_ref().map_or(1, |d| d.tracks.len()); self.say(OK, &[self.status(), 1, bcd(n as i32)]) }
+            0x13 => { let n = self.disc.borrow().as_ref().map_or(1, |d| d.tracks.len()); self.say(OK, &[self.status(), 1, bcd(n as i32)]) }
             0x14 => {
-                let Some(d) = &self.disc else { return };
                 let n = un(p[0]) as usize;
-                let at = if n == 0 { Some(d.end()) } else { d.tracks.get(n - 1).map(|t| t.start) };
+                let at = self.disc.borrow().as_ref().and_then(|d| if n == 0 { Some(d.end()) } else { d.tracks.get(n - 1).map(|t| t.start) });
                 match at {
                     Some(at) if !bad(p[0]) => { let m = msf(at); self.say(OK, &[self.status(), m[0], m[1]]) }
                     _ => self.error(0x10),
@@ -348,8 +349,8 @@ impl Cd {
             0x08 => (self.motor, self.head, self.header) = (false, 0, false),
             0x13 => return self.error(0x40),
             0x1A => {
-                let Some(d) = &self.disc else { return self.say(ERROR, &[8, 0x40, 0, 0, 0, 0, 0, 0]) };
-                if !d.tracks[0].data { return self.say(ERROR, &[0x0A, 0x90, 0, 0, 0, 0, 0, 0]) }
+                let Some(data) = self.disc.borrow().as_ref().map(|d| d.tracks[0].data) else { return self.say(ERROR, &[8, 0x40, 0, 0, 0, 0, 0, 0]) };
+                if !data { return self.say(ERROR, &[0x0A, 0x90, 0, 0, 0, 0, 0, 0]) }
                 let s = self.status();
                 return self.say(DONE, &[s, 0, 0x20, 0, b'S', b'C', b'E', b"AEI"[self.region as usize]]);
             }
@@ -361,7 +362,7 @@ impl Cd {
     fn arrive(&mut self, now: u64) {
         self.seeking = false;
         let then = std::mem::take(&mut self.then);
-        let track = self.disc.as_ref().and_then(|d| Some((d.track(self.want)?, d.tracks[d.track(self.want)?].data)));
+        let track = self.disc.borrow().as_ref().and_then(|d| Some((d.track(self.want)?, d.tracks[d.track(self.want)?].data)));
         if self.want < 0 || track.is_none() || then == 1 && !track.is_some_and(|t| t.1) && self.mode & 1 == 0 {
             self.motor = true;
             return self.say(ERROR, &[self.status() | 5, 4]);
@@ -381,7 +382,7 @@ impl Cd {
         }
     }
     fn load(&mut self, lba: i32) -> bool {
-        let Some(d) = &mut self.disc else { return false };
+        let Some(d) = self.disc.get_mut() else { return false };
         let s: &mut disc::Sector = (&mut self.sector[..]).try_into().unwrap();
         let ok = d.read(lba, s);
         self.header = d.track(lba).is_some_and(|t| d.tracks[t].data);
@@ -389,7 +390,8 @@ impl Cd {
     }
     /// Où se trouve la tête : piste, repère, temps dans la piste, temps sur le disque.
     fn place(&self, lba: i32) -> [u8; 8] {
-        let Some(d) = &self.disc else { return [0; 8] };
+        let held = self.disc.borrow();
+        let Some(d) = held.as_ref() else { return [0; 8] };
         let i = d.track(lba).unwrap_or(d.tracks.len() - 1);
         let t = &d.tracks[i];
         let [a, b, c] = msf((lba - t.start).abs() - 150);
@@ -418,7 +420,7 @@ impl Cd {
     }
 
     fn play(&mut self, lba: i32) {
-        let track = self.disc.as_ref().and_then(|d| d.track(lba)).unwrap_or(0);
+        let track = self.disc.borrow().as_ref().and_then(|d| d.track(lba)).unwrap_or(0);
         if self.mode & 2 != 0 && track != self.song {
             self.stop();
             return self.say(END, &[self.status()]);

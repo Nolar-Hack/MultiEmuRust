@@ -55,8 +55,11 @@ impl Mdec {
     }
     pub fn status(&self, waiting: bool) -> u32 {
         let out = !self.output.0.is_empty();
+        // Occupé tant qu'il reste un morceau d'image à rendre, même si tout est déjà entré :
+        // les jeux s'y fient pour savoir si une tranche va encore venir.
+        let busy = self.left > 0 || waiting || out || self.command >> 29 == 1 && !self.input.0.is_empty();
         (self.left.wrapping_sub(1) & 0xFFFF) | 4 << 16 | (self.command >> 25 & 15) << 23 | ((out && self.ask & 1 != 0) as u32) << 27
-            | ((self.left > 0 && self.ask & 2 != 0) as u32) << 28 | ((self.left > 0 || waiting) as u32) << 29 | (self.full() as u32) << 30 | (!out as u32) << 31
+            | ((self.left > 0 && self.ask & 2 != 0) as u32) << 28 | (busy as u32) << 29 | (self.full() as u32) << 30 | (!out as u32) << 31
     }
 
     pub fn push(&mut self, v: u32) {

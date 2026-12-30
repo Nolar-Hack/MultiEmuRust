@@ -320,6 +320,9 @@ fn byte(core: &dyn Core, a: u32) -> Option<u8> {
         "gb" | "gbc" => (Region::SaveRam, a.checked_sub(0xA000)?),
         "sms" | "gg" => (Region::Ram, a.checked_sub(0xC000)? & 0x1FFF),
         "md" => (Region::Ram, a & 0xFFFF),
+        "psx" => (Region::Ram, a & 0x1F_FFFF),
+        // Rangée par mots de quatre octets, dans l'ordre de nos processeurs.
+        "n64" => (Region::Ram, a & 0x7F_FFFF ^ 3),
         // Mémoire de la cartouche, où les jeux à puce SA-1 rangent tout.
         "snes" if a >> 20 == 4 => (Region::SaveRam, a & 0xF_FFFF),
         "snes" => (Region::Ram, if a >> 17 == 0x3F { a & 0x1_FFFF } else { a & 0x1FFF }),
@@ -330,8 +333,13 @@ fn byte(core: &dyn Core, a: u32) -> Option<u8> {
     core.memory(region).get(i as usize).copied()
 }
 
+/// Consoles qui rangent l'octet fort d'abord.
+fn big(system: &str) -> bool {
+    matches!(system, "md" | "n64")
+}
+
 fn number(core: &dyn Core, at: u32, how: As) -> Option<u32> {
-    let big = core.info().id == "md";
+    let big = big(core.info().id);
     let get = |n: u32| (0..n).try_fold(0u32, |v, i| Some(v << 8 | byte(core, at + if big { i } else { n - 1 - i })? as u32));
     Some(match how {
         Num(n) | Gauge(n) => get(n)?,
@@ -429,6 +437,8 @@ pub(crate) fn is_ram(system: &str, a: u32) -> bool {
         "md" => a >= 0xFF_0000,
         "snes" => a >> 17 == 0x3F || a >> 20 == 4,
         "gba" => matches!(a >> 24, 2 | 3),
+        "psx" => a < 0x20_0000,
+        "n64" => a < 0x80_0000,
         _ => false,
     }
 }
@@ -459,7 +469,7 @@ fn guess(system: &str, hints: &[Hint], rom: &[u8]) -> Vec<Watch> {
         for p in &h.patches {
             match (p.wide, system) {
                 (false, _) => bytes.push((p.addr, p.value as u8)),
-                (_, "md") => bytes.extend([(p.addr, (p.value >> 8) as u8), (p.addr + 1, p.value as u8)]),
+                (_, "md" | "n64") => bytes.extend([(p.addr, (p.value >> 8) as u8), (p.addr + 1, p.value as u8)]),
                 _ => bytes.extend([(p.addr, p.value as u8), (p.addr + 1, (p.value >> 8) as u8)]),
             }
         }
@@ -512,7 +522,7 @@ fn guess(system: &str, hints: &[Hint], rom: &[u8]) -> Vec<Watch> {
         let mut seen: Vec<(u32, As, u32)> = vec![];
         for (_, at, how, votes) in clues.iter().filter(|c| words.contains(&c.0.as_str())) {
             // Un code peut n'écrire que l'octet faible d'un mot de la Mega Drive.
-            let same = |s: &(u32, As, u32)| s.0 == *at || system == "md" && s.0 & !1 == *at & !1 && (s.1 == Num(2) && s.0 & 1 == 0 || *how == Num(2) && *at & 1 == 0);
+            let same = |s: &(u32, As, u32)| s.0 == *at || big(system) && s.0 & !1 == *at & !1 && (s.1 == Num(2) && s.0 & 1 == 0 || *how == Num(2) && *at & 1 == 0);
             match seen.iter_mut().find(|s| same(s)) {
                 Some(s) => {
                     if *how == Num(2) && *at < s.0 { (s.0, s.1) = (*at, *how) }
@@ -531,7 +541,7 @@ fn guess(system: &str, hints: &[Hint], rom: &[u8]) -> Vec<Watch> {
         }
         if let Some(s) = seen.iter().find(|s| s.2 == best) && !out.iter().any(|w| w.at == s.0) {
             let mut s = *s;
-            if system == "md" && s.1 == Num(2) {
+            if big(system) && s.1 == Num(2) {
                 // L'instruction lue dans le jeu connaît la taille exacte ; à défaut, un code d'un seul octet.
                 let near = |c: &&(String, u32, As, u32)| words.contains(&c.0.as_str()) && c.1 & !1 == s.0;
                 let traced = clues.iter().filter(near).find(|c| c.3 == TRACED);
@@ -555,7 +565,7 @@ pub fn boosts(core: &dyn Core, name: &str, hints: &[Hint]) -> Vec<(usize, &'stat
     }
     guess(id, hints, rom).iter().filter_map(|w| {
         let words = WORDS.iter().find(|x| x.2 == w.label)?.0;
-        let there = |a: u32| a == w.at || id == "md" && a & !1 == w.at & !1;
+        let there = |a: u32| a == w.at || big(id) && a & !1 == w.at & !1;
         hints.iter().position(|h| {
             learn::topic(&h.name).is_some_and(|t| t.1 && words.contains(&t.0.as_str())) && !h.patches.is_empty() && h.patches.len() <= 4
                 && h.patches.iter().any(|p| there(p.addr) || learn::trace(id, rom, p.addr, p.value, p.compare).is_some_and(|f| there(f.0)))
@@ -671,7 +681,7 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
     // Deux noms pour le même endroit : un seul dit vrai, et c'est presque toujours le premier.
     let mut seen = vec![];
     list.retain(|w| sure.contains(&w.label) || !matches!(w.how, Num(1) | Gauge(1)) || { let new = !seen.contains(&w.at); seen.push(w.at); new });
-    let rpg = if name.contains(" + ") { None } else { Rpg::new(id, core.memory(Region::Rom)) };
+    let rpg = if name.contains(" + ") { None } else { Rpg::new(id, core.memory(Region::Rom), &|n| core.file(n)) };
     // L'équipe dit déjà la vie, la magie et le niveau ; le reste, deviné, mêlerait plusieurs personnages.
     if rpg.is_some() {
         list.retain(|w| matches!(w.icon, Money | Coin | Time) || sure.contains(&w.label) && !matches!(w.label, "Énergie" | "Magie" | "Niveau"));
@@ -1032,7 +1042,7 @@ pub fn offered(core: &dyn Core, name: &str, hints: &[Hint]) -> Vec<(&'static str
     let (id, rom) = (core.info().id, core.memory(Region::Rom));
     let own = if crate::pokemon::detect(core).is_some() || crate::pokemon3::detect(core).is_some() { Some(MONSTERS) }
         else if crate::zelda::detect(core).is_some() { Some(LEGEND) }
-        else { Rpg::new(id, rom).map(|r| if r.carries() { PARTY } else { &PARTY[..1] }) };
+        else { Rpg::new(id, rom, &|n| core.file(n)).map(|r| if r.carries() { PARTY } else { &PARTY[..1] }) };
     offers(id, name, hints, rom, own)
 }
 

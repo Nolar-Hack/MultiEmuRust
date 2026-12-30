@@ -86,9 +86,13 @@ pub struct Hw {
     ri: [u32; 8],
     /// Le RSP a pris de l'avance : le jeu doit encore le croire au travail.
     rsp_busy: bool,
+    /// La fin de la peinture a déjà été retardée une fois.
+    late: bool,
     /// Zones que la puce de dessin peint encore alors que le jeu les croit finies, et leur étendue.
     painting: Vec<(u32, u32)>,
     pub guard: (u32, u32),
+    /// Fin de la mémoire, avec ou sans l'extension.
+    pub top: u32,
 }
 
 impl emu_core::Persist for Hw {
@@ -101,7 +105,8 @@ impl emu_core::Persist for Hw {
         (self.save.persist(s), self.flash.persist(s), self.duo.get().rsp.persist(s), self.pif.persist(s), self.snd.persist(s));
         (self.mi_irq.persist(s), self.mi_mask.persist(s), self.mi_mode.persist(s), self.count_base.persist(s), self.compare.persist(s));
         (self.vi.persist(s), self.field.persist(s), self.field_start.persist(s), self.frame.persist(s), self.pi.persist(s), self.pi_busy.persist(s));
-        (self.pi_latch.persist(s), self.si_addr.persist(s), self.si_busy.persist(s), self.ri.persist(s), self.rsp_busy.persist(s));
+        if s.loading() { self.duo.get().rsp.relearn() }
+        (self.pi_latch.persist(s), self.si_addr.persist(s), self.si_busy.persist(s), self.ri.persist(s), self.rsp_busy.persist(s), self.late.persist(s));
     }
 }
 impl emu_core::Persist for Pif {
@@ -129,7 +134,7 @@ impl Hw {
         let mut h = Self {
             now: 0, next: 0, due: [NEVER; EVENTS], check: false, duo: Desk::new(Duo { rsp: Rsp::new(), rdp: Rdp::new(ram.clone(), look) }, ram.clone(), SLICE), ram, rom, save, flash: Flash::default(), pif: Pif::default(), snd: Sound::default(),
             mi_irq: 0, mi_mask: 0, mi_mode: 0, count_base: 0, compare: 0, vi: [0; 14], field: 0, field_start: 0, field_time, frame: false, pi: [0; 13], pi_busy: false, pi_latch: 0,
-            si_addr: 0, si_busy: false, ri: [0; 8], rsp_busy: false, painting: vec![], guard: (0, 0),
+            si_addr: 0, si_busy: false, ri: [0; 8], rsp_busy: false, late: false, painting: vec![], guard: (0, 0), top: 0x80_0000,
         };
         h.snd.rate = 44100;
         h.vi[3] = 0x3FF;
@@ -139,9 +144,6 @@ impl Hw {
         h.set_compare(0);
         // La vitesse de la cartouche est écrite dans ses quatre premiers octets.
         if let Some(&[_, a, b, c]) = h.rom.first_chunk::<4>() { (h.pi[5], h.pi[6], h.pi[7], h.pi[8]) = (c as u32, b as u32, a as u32 & 15, a as u32 >> 4 & 3) }
-        // La taille de la mémoire, que le démarrage aurait mesurée.
-        h.ram.w32(0x318, 0x80_0000);
-        h.ram.w32(0x3F0, 0x80_0000);
         h
     }
 
@@ -187,7 +189,11 @@ impl Hw {
                 4 => { self.pi_busy = false; self.raise(PI) }
                 5 => { self.si_busy = false; self.raise(SI) }
                 6 => self.rsp_turn(),
+                // La peinture finit après le calcul qui l'a demandée, et des jeux y comptent. Notre
+                // coprocesseur avance par tranches : on lui laisse le temps de dire qu'il a fini.
+                7 if self.rsp_busy && !self.late => { self.late = true; self.due[7] = t + SLICE as u64 * 3 / 2 + 100 }
                 7 => {
+                    self.late = false;
                     self.duo.get().rdp.busy(&mut self.painting);
                     self.set_guard();
                     self.raise(DP);
@@ -280,7 +286,7 @@ impl Hw {
                     // Cette mémoire ne connaît que les mots entiers.
                     let i = a as usize & 0xFFC;
                     let r = &mut self.duo.get().rsp;
-                    if a & 0x1000 != 0 { r.imem[i / 4] = v } else { r.dmem[i..i + 4].copy_from_slice(&v.to_be_bytes()) }
+                    if a & 0x1000 != 0 { r.teach(i / 4, v) } else { r.dmem[i..i + 4].copy_from_slice(&v.to_be_bytes()) }
                 }
                 4..=7 => {
                     let r = a >> 2 & 7;

@@ -83,6 +83,8 @@ fn base(system: &str) -> &'static [&'static [u8]] {
         "gg" => codes!("gg"),
         "md" => codes!("md"),
         "snes" => codes!("snes"),
+        "psx" => codes!("psx"),
+        "n64" => codes!("n64"),
         _ => &[],
     }
 }

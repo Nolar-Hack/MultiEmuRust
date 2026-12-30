@@ -11,16 +11,20 @@ mod rsp;
 mod save;
 
 use cpu::Cpu;
-use emu_core::{Button, Core, Frame, Input, Kind, Media, Region, SettingDef, Settings, StateIo, System, SystemInfo, cheat::Patch, pace::Pace, persist};
+use emu_core::{Button, Core, Frame, Input, Kind, Media, Region, SettingDef, Settings, StateIo, System, SystemInfo, cheat::Patch, pace::Pace, persist, trim::Trim};
 use hw::Hw;
 use rdp::Look;
 use save::Save;
 
-static SETTINGS: [SettingDef; 5] = [
+static SETTINGS: [SettingDef; 8] = [
     SettingDef { key: "n64.scale", group: "Finesse", label: "Finesse de l'image", help: "Dessine les jeux avec beaucoup plus de points : les bords deviennent nets. « Automatique » choisit la plus belle image qui ne ralentit pas le jeu.",
         kind: Kind::Choice(&[("auto", "Automatique"), ("1", "D'origine"), ("2", "2 fois plus fine"), ("3", "3 fois plus fine"), ("4", "4 fois plus fine")]), restart: false },
     SettingDef { key: "n64.surface", group: "Finesse", label: "Surfaces", help: "Comment les dessins posés sur les objets sont agrandis quand on s'en approche.",
         kind: Kind::Choice(&[("origin", "Comme la vraie console"), ("smooth", "Plus douces"), ("blocky", "En carrés nets")]), restart: false },
+    SettingDef { key: "n64.trim", group: "Finesse", label: "Enlever les bandes noires", help: "Beaucoup de jeux laissent du noir autour de l'image, que les vieux téléviseurs cachaient. Ceci le retire et agrandit l'image.", kind: Kind::Bool(true), restart: false },
+    SettingDef { key: "n64.power", group: "Console", label: "Puissance de la console", help: "« Plus puissante » réduit les ralentissements qu'avait la vraie console, mais demande plus à votre appareil. « Allégée » l'aide si un jeu n'arrive pas à garder sa vitesse. Si un jeu se comporte mal, revenez à « D'origine ».",
+        kind: Kind::Choice(&[("origin", "D'origine"), ("strong", "Plus puissante"), ("light", "Allégée")]), restart: false },
+    SettingDef { key: "n64.memory", group: "Console", label: "Mémoire en plus", help: "La console acceptait une extension de mémoire. Quelques jeux en profitent pour une image plus détaillée, parfois plus lente ; Donkey Kong 64, Majora's Mask et Perfect Dark en ont besoin.", kind: Kind::Bool(true), restart: true },
     SettingDef { key: "n64.plug", group: "Console", label: "Au dos de la manette", help: "La vraie manette n'accepte qu'un accessoire à la fois. « Automatique » choisit la carte mémoire si le jeu en a besoin pour sauvegarder, sinon les vibrations.",
         kind: Kind::Choice(&[("auto", "Automatique"), ("shake", "Vibrations"), ("card", "Carte mémoire"), ("none", "Rien")]), restart: false },
     SettingDef { key: "n64.cross", group: "Console", label: "Croix", help: "Presque tous les jeux se jouent au stick. « Automatique » : la croix le remplace tant qu'aucun stick n'a bougé.",
@@ -122,6 +126,8 @@ pub struct N64 {
     range: f32,
     /// La finesse se règle toute seule.
     pace: Option<Pace>,
+    trim: Trim,
+    more: bool,
     /// La croix joue le rôle du stick : toujours, jamais, ou tant qu'il n'a pas bougé.
     cross: Option<bool>,
     moved: bool,
@@ -135,23 +141,27 @@ impl N64 {
     fn new(m: Media, s: &Settings) -> Result<Self, String> {
         let mut rom = m.rom;
         straighten(&mut rom)?;
-        let pal = b"DFHILPSUWXYZ".contains(&rom[0x3E]);
+        // Quelques essais jamais vendus n'ont pas de région : le nom du fichier la dit.
+        let pal = match rom[0x3E] { 0 => m.name.contains("(Europe"), r => b"DFHILPSUWXYZ".contains(&r) };
         let traits = save::traits(&rom[0x3B..0x3E]);
-        let (cpu, hw) = Self::start(rom, Save::new(traits), pal, Look { scale: 1, smooth: false, blocky: false });
-        let mut c = Self { cpu, hw, pal, traits, range: 1.0, pace: None, cross: None, moved: false, codes: vec![], owed: 0.0 };
+        let (cpu, hw) = Self::start(rom, Save::new(traits), pal, s.bool("n64.memory"), Look { scale: 1, smooth: false, blocky: false });
+        let mut c = Self { cpu, hw, pal, traits, range: 1.0, pace: None, trim: Trim::default(), more: s.bool("n64.memory"), cross: None, moved: false, codes: vec![], owed: 0.0 };
         c.configure(s);
         Ok(c)
     }
 
     /// Fait ce que la console fait avant de donner la main à la cartouche.
-    fn start(rom: Vec<u8>, save: Save, pal: bool, look: Look) -> (Cpu, Hw) {
+    fn start(rom: Vec<u8>, save: Save, pal: bool, more: bool, look: Look) -> (Cpu, Hw) {
         let seed = seed(&rom);
         let mut hw = Hw::new(rom, save, pal, look);
+        // La taille de la mémoire, que le démarrage aurait mesurée.
+        hw.top = if more { 0x80_0000 } else { 0x40_0000 };
+        for a in [0x318, 0x3F0] { hw.ram.w32(a, hw.top) }
         let rsp = &mut hw.duo.get().rsp;
         rsp.dmem.copy_from_slice(&hw.rom[..0x1000]);
         // Une des puces vérifie ce reste du programme de démarrage.
         for (i, w) in [0x3C0D_BFC0u32, 0x8DA8_07FC, 0x25AD_07C0, 0x3108_0080, 0x5500_FFFC, 0x3C0D_BFC0, 0x8DA8_0024, 0x3C0B_B000].into_iter().enumerate() {
-            rsp.imem[i] = w;
+            rsp.teach(i, w);
         }
         (Cpu::new(seed, pal), hw)
     }
@@ -211,11 +221,12 @@ impl N64 {
         let s = self.hw.duo.get().rdp.show(addr, pitch, bytes, w, h, &mut out.pixels);
         self.sized(out, w, h, s, h1 - h0, v1 - v0);
     }
-    fn sized(&self, out: &mut Frame, w: u32, h: u32, s: u32, wide: u32, tall: u32) {
+    fn sized(&mut self, out: &mut Frame, w: u32, h: u32, s: u32, wide: u32, tall: u32) {
         (out.width, out.height) = ((w * s) as usize, (h * s) as usize);
         // L'écran entier fait 640 x 474 demi-lignes en 4/3 ; les jeux n'en remplissent parfois qu'une partie.
         let full = if self.pal { 576.0 } else { 480.0 };
         out.pixel_aspect = (wide as f64 / 640.0 * 4.0 / 3.0) / (tall as f64 / full) * h as f64 / w as f64;
+        self.trim.apply(out, s as usize);
     }
 }
 
@@ -254,7 +265,8 @@ impl Core for N64 {
     fn reset(&mut self) {
         let old = &mut self.hw;
         let look = old.duo.get().rdp.look();
-        let (cpu, mut hw) = Self::start(std::mem::take(&mut old.rom), std::mem::take(&mut old.save), self.pal, look);
+        let (mut cpu, mut hw) = Self::start(std::mem::take(&mut old.rom), std::mem::take(&mut old.save), self.pal, self.more, look);
+        cpu.pace = self.cpu.pace;
         hw.pif.plug = old.pif.plug;
         (self.cpu, self.hw) = (cpu, hw);
     }
@@ -264,6 +276,8 @@ impl Core for N64 {
             Ok(n) => { self.pace = None; 4.min(n).max(1) }
             _ => self.pace.get_or_insert_with(|| Pace::new(2, 4)).level,
         };
+        self.trim.on = s.bool("n64.trim");
+        self.cpu.pace = match s.text("n64.power") { "strong" => 1, "light" => 3, _ => cpu::PACE };
         let kind = s.text("n64.surface");
         self.hw.duo.get().rdp.restyle(Look { scale, smooth: kind == "smooth", blocky: kind == "blocky" });
         self.range = s.int("n64.stick") as f32 / 100.0;
@@ -284,9 +298,9 @@ impl Core for N64 {
         match r { Region::Ram => self.hw.ram.0.bytes(), Region::Rom => &self.hw.rom, _ => &[] }
     }
 
-    fn save_state(&mut self) -> Vec<u8> { StateIo::save(b"MRN64001", self) }
+    fn save_state(&mut self) -> Vec<u8> { StateIo::save(b"MRN64002", self) }
     fn load_state(&mut self, d: &[u8]) -> Result<(), String> {
-        StateIo::load(b"MRN64001", d, self)?;
+        StateIo::load(b"MRN64002", d, self)?;
         self.cpu.flush();
         Ok(())
     }

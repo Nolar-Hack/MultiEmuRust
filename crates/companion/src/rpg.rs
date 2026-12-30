@@ -1,6 +1,7 @@
 //! Jeux de rôle : l'équipe et le sac, avec les vrais noms écrits dans la cartouche,
 //! donc dans la langue du jeu.
 
+use crate::shelf_disc::{self, File};
 use crate::{Hero, Icon, Monster, Shelf, Thing};
 use Icon::{Ammo, Flask, Key, Leaf, Ring, Shield, Star};
 
@@ -37,6 +38,8 @@ pub enum Names {
     Bank(Bank),
     /// Textes comprimés des Fire Emblem.
     Emblem(Emblem),
+    /// Dans des fichiers du disque : les noms, puis ce que le jeu en dit.
+    Disc(fn(File) -> [Vec<String>; 2]),
 }
 
 /// La banque de textes et son alphabet, que le jeu écrit lui-même en tête : lettres, chiffres, puis accents.
@@ -94,6 +97,8 @@ pub enum Bag {
     Carried(u32, u32, u8),
     /// Pareil, un mot par case, avec la quantité et si l'objet est porté : écart, cases.
     Pack(u32, u32),
+    /// Un objet tous les tant d'octets : adresse, cases, écart, premier nom, code d'une case vide.
+    Loose(u32, u32, u32, usize, u8),
     /// Un bit par objet, le plus fort d'abord : adresse, octets, premier nom.
     Bits(u32, u32, usize),
 }
@@ -152,12 +157,14 @@ pub struct Team {
     mp: Option<(u32, u32)>,
     /// Ce qu'il porte : intitulé, écart.
     worn: &'static [(&'static str, u32)],
+    /// Premier nom de chacun de ces intitulés, quand les numéros repartent de zéro.
+    from: &'static [usize],
     /// Code d'un emplacement vide.
     bare: u8,
     /// L'objet porté tient sur deux octets.
     wide: bool,
 }
-const TEAM: Team = Team { at: 0, step: 0, seats: 1, who: Who::Filled, called: Called::Inside(0, 0), level: 0, raise: 0, hp: (0, 0), now: None, low: false, tiny: false, arms: None, mp: None, worn: &[], bare: 0, wide: false };
+const TEAM: Team = Team { at: 0, step: 0, seats: 1, who: Who::Filled, called: Called::Inside(0, 0), level: 0, raise: 0, hp: (0, 0), now: None, low: false, tiny: false, arms: None, mp: None, worn: &[], from: &[], bare: 0, wide: false };
 
 pub struct Sheet {
     pub system: &'static str,
@@ -182,7 +189,7 @@ const EMBLEM: Team = Team { step: 0x48, seats: 62, who: Who::Units, called: Call
 /// Les huit héros des deux Golden Sun.
 const CAMELOT: Team = Team { at: 0x2000500, step: 0x14C, who: Who::Flagged(0x2000040), called: Called::Inside(0, 15), level: 0xF, hp: (0x38, 0x34), mp: Some((0x3A, 0x36)), ..TEAM };
 
-const OWN: usize = 512;
+pub(crate) const OWN: usize = 512;
 /// Jeu sans niveaux : le niveau reste à zéro et ne s'affiche pas.
 const NO_LEVEL: u32 = u32::MAX;
 
@@ -352,6 +359,18 @@ pub static SHEETS: &[Sheet] = &[
     },
     FF4_SNES,
     Sheet {
+        system: "psx", mark: &[(0, b"SCUS_941.6")],
+        letters: Letters { runs: &[(0, ' ', 95)], odd: &[(0xFF, "")] },
+        names: Names::Disc(shelf_disc::ff7), tales: None, own: &[], money: Some((0x9D260, 4)),
+        team: Some(Team {
+            at: 0x9C738, step: 0x84, seats: 9, who: Who::Listed(0x9CBDC, 3, 0), called: Called::Inside(0x10, 12),
+            level: 1, hp: (0x2C, 0x38), mp: Some((0x30, 0x3A)), worn: &[("Arme", 0x1C), ("Bracelet", 0x1D), ("Accessoire", 0x1E)], from: &[128, 256, 288], bare: 0xFF, ..TEAM
+        }),
+        // Une case vide a tous ses bits levés : elle n'a pas de nom.
+        bags: &[Bag::Words(0x9CBE0, 320, 0x1FF), Bag::Loose(0x9CE60, 200, 4, 320, 0xFF)],
+        shelves: &[(0, "Objets", Flask), (128, "Armes", Ammo), (256, "Bracelets", Shield), (288, "Accessoires", Ring), (320, "Matérias", Star)],
+    },
+    Sheet {
         mark: &[(0x7FC0, b"FINAL FANTASY 2 ")],
         ..FF4_SNES
     },
@@ -495,12 +514,19 @@ impl Rpg {
     /// Son sac se lit.
     pub fn carries(&self) -> bool { !self.sheet.bags.is_empty() }
     pub fn money(&self) -> Option<(u32, u8)> { self.sheet.money }
-    pub fn new(system: &str, rom: &[u8]) -> Option<Self> {
+    /// `file` : un fichier du disque. Sur une console à disques, le numéro du disque tient lieu de cartouche.
+    pub fn new(system: &str, rom: &[u8], file: File) -> Option<Self> {
+        let serial = if system == "psx" { shelf_disc::serial(file) } else { vec![] };
+        let rom = if system == "psx" { &serial[..] } else { rom };
         let sheet = SHEETS.iter().find(|s| s.system == system && s.mark.iter().all(|(at, what)| rom.get(*at..).is_some_and(|r| r.starts_with(what))))?;
         let (people, classes, kinds) = match sheet.names {
             Names::Emblem(e) => (emblem(rom, e, e.people, 52), emblem(rom, e, e.classes, 84), (0..OWN).map(|i| rom.get(e.items + i * 36 + 7).copied().unwrap_or(9)).collect()),
             _ => (vec![], vec![], vec![]),
         };
+        if let Names::Disc(read) = sheet.names {
+            let [names, tales] = read(file);
+            return Some(Self { sheet, people, classes, kinds, names, tales });
+        }
         Some(Self { sheet, people, classes, kinds, names: names(sheet, &sheet.names, rom), tales: sheet.tales.as_ref().map_or(vec![], |t| names(sheet, t, rom)) })
     }
     fn name(&self, i: usize, read: Read) -> &str {
@@ -573,7 +599,7 @@ impl Rpg {
                     unit.push((kind, if left == 0 || self.name(id, read).is_empty() { self.name(id, read).to_string() } else { format!("{}  ·  {left}", self.name(id, read)) }));
                 }
             }
-            let worn = unit.into_iter().chain(t.worn.iter().map(|(what, o)| (*what, if t.wide { two(at + o) as usize } else { read(at + o) as usize })).filter(|(_, i)| *i != t.bare as usize && !(t.wide && *i == 0)).map(|(what, i)| (what, self.name(i, read).to_string()))).chain(packed).filter(|(_, n)| !n.is_empty()).collect();
+            let worn = unit.into_iter().chain(t.worn.iter().enumerate().map(|(k, (what, o))| (*what, if t.wide { two(at + o) as usize } else { read(at + o) as usize }, t.from.get(k).copied().unwrap_or(0))).filter(|(_, i, _)| *i != t.bare as usize && !(t.wide && *i == 0)).map(|(what, i, from)| (what, self.name(i + from, read).to_string()))).chain(packed).filter(|(_, n)| !n.is_empty()).collect();
             Some(Monster {
                 species: name.clone(), name, level, hp, hp_max, status: (hp == 0).then_some("K.-O."), types: vec![], moves: vec![], picture: None, weak: vec![], secret: None,
                 hero: Some(Hero { mp: t.mp.map(|(a, b)| if t.low { (read(at + a) as u16, read(at + b) as u16) } else { (two(at + a), two(at + b)) }).filter(|m| m.1 > 0), worn }),
@@ -602,6 +628,10 @@ impl Rpg {
                 Bag::Counts(at, n, first) => have.extend((0..n).map(|i| (first + i as usize, read(at + i) as u32))),
                 Bag::Packed(at, n, bits, none) => have.extend((0..n).map(|i| read(at + i)).filter(|v| *v != none).map(|v| ((v & bits) as usize, (v >> bits.count_ones()) as u32))),
                 Bag::Words(at, n, bits) => have.extend((0..n).map(|i| read(at + i * 2) as u32 | (read(at + i * 2 + 1) as u32) << 8).map(|v| ((v & bits) as usize, v >> bits.count_ones()))),
+                Bag::Loose(at, n, step, first, none) => (0..n).map(|i| read(at + i * step)).filter(|v| *v != none).map(|v| first + v as usize).for_each(|v| match have.iter_mut().find(|h| h.0 == v) {
+                    Some(h) => h.1 += 1,
+                    None => have.push((v, 1)),
+                }),
                 Bag::Bits(at, n, first) => have.extend((0..n * 8).filter(|i| read(at + i / 8) & 0x80 >> (i % 8) != 0).map(|i| (first + i as usize, 1))),
             }
         }
@@ -718,6 +748,7 @@ fn names(s: &Sheet, from: &Names, rom: &[u8]) -> Vec<String> {
     let read = |b: &[u8]| s.letters.read(b);
     let upto = |at: usize, end: u8| rom.get(at..).map(|r| &r[..r.iter().take(40).position(|b| *b == end).unwrap_or(0)]).unwrap_or(&[]);
     match *from {
+        Names::Disc(_) => vec![],
         Names::Bank(b) => bank(rom, b).unwrap_or_default(),
         Names::Emblem(e) => emblem(rom, e, e.items, 36),
         Names::Trees(trees, blocks, first) => (first..first + OWN).map(|n| camelot(rom, trees, blocks, n).unwrap_or_default()).collect(),
@@ -759,7 +790,7 @@ mod tests {
 
     #[test]
     fn reads_the_team_and_the_bag_of_chrono_trigger() {
-        let r = Rpg::new("snes", &rom(game("snes", "CHRONO"), &[(1, &[0xB6, 0xC8, 0xC8, 0xBD]), (0xBD, &[0xB3, 0xC8, 0xC7])])).unwrap();
+        let r = Rpg::new("snes", &rom(game("snes", "CHRONO"), &[(1, &[0xB6, 0xC8, 0xC8, 0xBD]), (0xBD, &[0xB3, 0xC8, 0xC7])]), &|_| None).unwrap();
         let mut ram: HashMap<u32, u8> = (0..9).map(|i| (0x7E2980 + i, 0x80)).collect();
         let empty = ram.clone();
         assert!(r.team(&|a| *empty.get(&a).unwrap_or(&0)).is_empty());
@@ -776,7 +807,7 @@ mod tests {
 
     #[test]
     fn reads_an_item_and_its_count_in_one_word() {
-        let r = Rpg::new("snes", &rom(game("snes", "LUFIA II"), &[(4, b"Ex-Potion"), (300, b"Fury ribbon")])).unwrap();
+        let r = Rpg::new("snes", &rom(game("snes", "LUFIA II"), &[(4, b"Ex-Potion"), (300, b"Fury ribbon")]), &|_| None).unwrap();
         // 5 potions, puis un ruban dont le numéro dépasse un octet.
         let ram = HashMap::from([(0x7E0A8D, 4u8), (0x7E0A8E, 5 << 1), (0x7E0A8F, 44), (0x7E0A90, 1 << 1 | 1)]);
         let bag = r.shelves(&|a| *ram.get(&a).unwrap_or(&0));
@@ -786,9 +817,9 @@ mod tests {
 
     #[test]
     fn ignores_an_unknown_cartridge() {
-        assert!(Rpg::new("snes", &vec![0; 0x400000]).is_none());
-        assert!(Rpg::new("snes", &[]).is_none());
-        assert!(Rpg::new("nes", &rom(game("snes", "CHRONO"), &[])).is_none());
+        assert!(Rpg::new("snes", &vec![0; 0x400000], &|_| None).is_none());
+        assert!(Rpg::new("snes", &[], &|_| None).is_none());
+        assert!(Rpg::new("nes", &rom(game("snes", "CHRONO"), &[]), &|_| None).is_none());
     }
 
     /// Cartouche inventée, avec des morceaux posés à leur adresse.
@@ -798,7 +829,7 @@ mod tests {
         for (at, what) in s.mark.iter().chain(parts) {
             rom[*at..at + what.len()].copy_from_slice(what);
         }
-        Rpg::new("gba", &rom).unwrap()
+        Rpg::new("gba", &rom, &|_| None).unwrap()
     }
     fn far(at: usize) -> [u8; 4] {
         (0x0800_0000 + at as u32).to_le_bytes()
@@ -873,7 +904,7 @@ mod tests {
             rom[*at..at + what.len()].copy_from_slice(what);
         }
         let ram = HashMap::from([(0x7E0AB4, 1)]);
-        assert_eq!(Rpg::new("snes", &rom).unwrap().shelves(&|a| *ram.get(&a).unwrap_or(&0))[0].things[0].name, "Herbe bleue");
+        assert_eq!(Rpg::new("snes", &rom, &|_| None).unwrap().shelves(&|a| *ram.get(&a).unwrap_or(&0))[0].things[0].name, "Herbe bleue");
     }
 
     #[test]

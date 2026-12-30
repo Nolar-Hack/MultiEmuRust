@@ -12,10 +12,10 @@ mod spu;
 
 use cpu::Cpu;
 use disc::Disc;
-use emu_core::{Button, Core, Files, Firmware, Frame, Input, Kind, Media, Region, SettingDef, Settings, StateIo, System, SystemInfo, cheat::Patch, pace::Pace, persist};
+use emu_core::{Button, Core, Files, Firmware, Frame, Input, Kind, Media, Region, SettingDef, Settings, StateIo, System, SystemInfo, cheat::Patch, pace::Pace, persist, trim::Trim};
 use hw::Hw;
 
-static SETTINGS: [SettingDef; 9] = [
+static SETTINGS: [SettingDef; 10] = [
     SettingDef { key: "ps1.scale", group: "Finesse", label: "Finesse de l'image", help: "Dessine les jeux en 3D avec beaucoup plus de points : les bords deviennent nets. « Automatique » choisit la plus belle image qui ne ralentit pas le jeu.",
         kind: Kind::Choice(&[("auto", "Automatique"), ("1", "D'origine"), ("2", "2 fois plus fine"), ("3", "3 fois plus fine"), ("4", "4 fois plus fine")]), restart: false },
     SettingDef { key: "ps1.steady", group: "Finesse", label: "Formes stables", help: "Sur la vraie console, les murs et les personnages tremblent un peu. Ceci les tient en place.", kind: Kind::Bool(true), restart: false },
@@ -23,6 +23,7 @@ static SETTINGS: [SettingDef; 9] = [
     SettingDef { key: "ps1.colors", group: "Finesse", label: "Dégradés lisses", help: "Remplace les petits points de couleur par de vrais dégradés.", kind: Kind::Bool(true), restart: false },
     SettingDef { key: "ps1.smooth", group: "Finesse", label: "Surfaces adoucies", help: "Fond les gros carrés de couleur posés sur les objets en 3D. Certains préfèrent sans.", kind: Kind::Bool(false), restart: false },
     SettingDef { key: "ps1.wide", group: "Finesse", label: "Image élargie", help: "Montre plus de décor sur les côtés dans les jeux en 3D. Les textes et les dessins à plat s'étirent, et quelques jeux laissent des trous au bord.", kind: Kind::Bool(false), restart: false },
+    SettingDef { key: "ps1.trim", group: "Finesse", label: "Enlever les bandes noires", help: "Beaucoup de jeux laissent du noir autour de l'image, que les vieux téléviseurs cachaient. Ceci le retire et agrandit l'image.", kind: Kind::Bool(true), restart: false },
     SettingDef { key: "ps1.logo", group: "Console", label: "Logo au démarrage", help: "Montre l'ouverture de la PlayStation avant le jeu. Sans elle, il démarre plus vite.", kind: Kind::Bool(true), restart: true },
     SettingDef { key: "ps1.pad", group: "Console", label: "Manette", help: "Les premiers jeux ne connaissent que la manette d'origine, sans stick.",
         kind: Kind::Choice(&[("dual", "Avec sticks et vibrations"), ("digital", "D'origine, sans stick")]), restart: false },
@@ -74,6 +75,7 @@ pub struct Ps1 {
     always: bool,
     /// La finesse se règle toute seule.
     pace: Option<Pace>,
+    trim: Trim,
     /// Formes stables demandées.
     steady: bool,
     codes: Vec<Patch>,
@@ -93,7 +95,7 @@ impl Ps1 {
             .ok_or("il manque le bios de la PlayStation : un fichier comme scph5501.bin, de 512 Ko, à ouvrir avec « Ouvrir un jeu… »")?;
         let mut c = Self {
             cpu: Cpu::default(), hw: Hw::new(bios, cd, region == 1), watch: true, logo: s.bool("ps1.logo"), pal: region == 1, program,
-            dual: true, always: false, codes: vec![], pace: None, steady: true,
+            dual: true, always: false, codes: vec![], pace: None, steady: true, trim: Trim::default(),
         };
         c.configure(s);
         Ok(c)
@@ -161,6 +163,7 @@ impl Core for Ps1 {
             if p.wide { self.hw.ram[(a ^ 1) as usize] = (p.value >> 8) as u8 }
         }
         (out.width, out.height, out.pixel_aspect) = self.hw.gpu.show(&mut out.pixels);
+        self.trim.apply(out, self.hw.gpu.art.look().scale as usize);
         out.audio.clear();
         out.audio.append(&mut self.hw.spu.out);
         let room = std::time::Duration::from_secs_f64(1.0 / self.fps());
@@ -191,6 +194,7 @@ impl Core for Ps1 {
             Ok(n) => { self.pace = None; 4.min(n).max(1) }
             _ => self.pace.get_or_insert_with(|| Pace::new(2, 4)).level,
         };
+        self.trim.on = s.bool("ps1.trim");
         self.steady = s.bool("ps1.steady");
         self.refine(draw::Look { scale: scale as i32, smooth_colors: s.bool("ps1.colors"), smooth_textures: s.bool("ps1.smooth"), straight: s.bool("ps1.straight") });
         (self.hw.gpu.wide, self.cpu.gte.wide) = (s.bool("ps1.wide"), s.bool("ps1.wide"));
@@ -205,6 +209,8 @@ impl Core for Ps1 {
     fn sticks(&self) -> bool { self.hw.sio.sticks() }
     fn take_shake(&mut self) -> bool { self.hw.sio.shakes() }
     fn set_cheats(&mut self, list: &[Patch]) { self.codes = list.to_vec() }
+
+    fn file(&self, path: &str) -> Option<Vec<u8>> { self.hw.cd.file(path) }
 
     fn memory(&self, r: Region) -> &[u8] {
         match r {

@@ -78,6 +78,23 @@ fn main() {
         }
     }
     let mut core = (system.load)(media, &settings).unwrap_or_else(|e| panic!("{e}"));
+    // `CODES=dossier` : les listes de codes de l'application, `console.txt.gz`.
+    let title = path.file_stem().unwrap().to_string_lossy().into_owned();
+    let mut hints = vec![];
+    if let Ok(d) = std::env::var("CODES") {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(std::fs::File::open(format!("{d}/{id}.txt.gz")).unwrap()), &mut text).unwrap();
+        let (want, mut keep) = (companion::names(&id, &title), false);
+        for l in text.lines() {
+            if let Some(g) = companion::heading(l) {
+                keep = want.contains(&companion::key(g));
+            } else if keep && let Some((n, c)) = l.split_once('\t') && let Ok(patches) = emu_core::cheat::parse(&id, c) {
+                hints.push(companion::Hint { name: n.into(), patches });
+            }
+        }
+    }
+    let follow = a.get(3).is_some_and(|g| g.contains("fiche"));
+    let mut guide = companion::detect(core.as_ref(), &title, &hints);
     let (mut f, mut shots, mut every, mut tick, mut sound) = (Frame::default(), vec![], 0, 0, vec![]);
     let start = std::time::Instant::now();
     let mut slowest = 0f64;
@@ -87,6 +104,18 @@ fn main() {
         let mut i = Input::default();
         let count = match k {
             "every" => { every = v.parse().unwrap(); 0 }
+            // Ce que le compagnon montre à cet instant.
+            "fiche" => {
+                let t = guide.status();
+                println!("fiche : {}", t.facts.iter().map(|f| format!("{} {}", f.label, f.value)).collect::<Vec<_>>().join(" · "));
+                for m in &t.team { println!("  {} niv {} vie {}/{} {:?}", m.name, m.level, m.hp, m.hp_max, m.hero.as_ref().map(|h| (h.mp, h.worn.clone()))) }
+                for s in t.stock.iter() { println!("  {} : {}", s.title, s.things.iter().map(|t| format!("{} x{}", t.name, t.count)).collect::<Vec<_>>().join(", ")) }
+                0
+            }
+            "ram" => { std::fs::write(v, core.memory(emu_core::Region::Ram)).unwrap(); 0 }
+            "save" => { std::fs::write(v, core.save_state()).unwrap(); 0 }
+            "load" => { core.load_state(&std::fs::read(v).unwrap()).unwrap(); guide.jumped(); 0 }
+            "lire" => { println!("{v} : {:?}", core.file(v).map(|d| (d.len(), String::from_utf8_lossy(&d[..d.len().min(80)]).into_owned()))); 0 }
             "shot" => { shots.push((tick, f.width, f.height, f.pixels.clone())); 0 }
             "etat" => {
                 let saved = core.save_state();
@@ -114,6 +143,7 @@ fn main() {
             slowest = slowest.max(t.elapsed().as_secs_f64());
             sound.extend_from_slice(&f.audio);
             tick += 1;
+            if tick % 4 == 0 && follow { guide.update(core.as_ref(), &f) }
             if every > 0 && tick % every == 0 { shots.push((tick, f.width, f.height, f.pixels.clone())) }
         }
         if std::env::var("CHRONO").is_ok() && tick > before + 50 { println!("{g} : {:.0} par seconde", (tick - before) as f64 / part.elapsed().as_secs_f64()) }

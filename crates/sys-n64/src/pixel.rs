@@ -130,27 +130,38 @@ impl Tex {
     pub fn sample(&self, s: &L, t: &L, filter: u8) -> [L; 4] {
         let (s0, s1, sf) = self.axis(0, s);
         let (t0, t1, tf) = self.axis(1, t);
-        let split = |c: [u32; N]| -> [L; 4] { [lanes!(|n| (c[n] & 255) as i32), lanes!(|n| (c[n] >> 8 & 255) as i32), lanes!(|n| (c[n] >> 16 & 255) as i32), lanes!(|n| (c[n] >> 24) as i32)] };
-        let a = split(std::array::from_fn(|n| self.at(s0[n], t0[n])));
-        if filter == 0 { return a }
-        let b = split(std::array::from_fn(|n| self.at(s1[n], t0[n])));
-        let c = split(std::array::from_fn(|n| self.at(s0[n], t1[n])));
-        let d = split(std::array::from_fn(|n| self.at(s1[n], t1[n])));
-        let mut o = [[0; N]; 4];
-        for k in 0..4 {
-            let (a, b, c, d) = (&a[k], &b[k], &c[k], &d[k]);
-            o[k] = if filter == 2 {
+        let split = |c: &[u32; N]| -> [L; 4] { [lanes!(|n| (c[n] & 255) as i32), lanes!(|n| (c[n] >> 8 & 255) as i32), lanes!(|n| (c[n] >> 16 & 255) as i32), lanes!(|n| (c[n] >> 24) as i32)] };
+        if filter == 0 { return split(&std::array::from_fn(|n| self.at(s0[n], t0[n]))) }
+        if filter == 2 {
+            let a = split(&std::array::from_fn(|n| self.at(s0[n], t0[n])));
+            let b = split(&std::array::from_fn(|n| self.at(s1[n], t0[n])));
+            let c = split(&std::array::from_fn(|n| self.at(s0[n], t1[n])));
+            let d = split(&std::array::from_fn(|n| self.at(s1[n], t1[n])));
+            return std::array::from_fn(|k| {
+                let (a, b, c, d) = (&a[k], &b[k], &c[k], &d[k]);
                 lanes!(|n| ((a[n] * (32 - sf[n]) + b[n] * sf[n]) * (32 - tf[n]) + (c[n] * (32 - sf[n]) + d[n] * sf[n]) * tf[n] + 512) >> 10)
-            } else {
-                // La console ne mélange que trois points voisins.
-                lanes!(|n| {
-                    let near = a[n] + ((sf[n] * (b[n] - a[n]) + tf[n] * (c[n] - a[n]) + 16) >> 5);
-                    let far = d[n] + (((32 - sf[n]) * (c[n] - d[n]) + (32 - tf[n]) * (b[n] - d[n]) + 16) >> 5);
-                    if sf[n] + tf[n] < 32 { near } else { far }
-                })
-            };
+            });
         }
-        o
+        // La console ne mélange que trois points voisins : le coin le plus proche, et ses deux voisins.
+        let far = lanes!(|n| -((sf[n] + tf[n] >= 32) as i32));
+        let w = self.width;
+        let swap = |a: &L, b: &L| lanes!(|n| a[n] ^ (a[n] ^ b[n]) & far[n]);
+        let (sa, sb, ta, tb) = (swap(&s0, &s1), swap(&s1, &s0), swap(&t0, &t1), swap(&t1, &t0));
+        let (ra, rb) = (lanes!(|n| ta[n].wrapping_mul(w)), lanes!(|n| tb[n].wrapping_mul(w)));
+        let (ia, ib, ic) = (lanes!(|n| ra[n] + sa[n]), lanes!(|n| ra[n] + sb[n]), lanes!(|n| rb[n] + sa[n]));
+        let get = |i: &L| -> [[u8; 4]; N] { std::array::from_fn(|n| self.data.get(i[n] as usize).copied().unwrap_or(0).to_le_bytes()) };
+        let (a, b, c) = (get(&ia), get(&ib), get(&ic));
+        // Poids vers chaque voisin, comptés depuis le coin choisi. Tout tient sur seize bits.
+        let turn = |f: &L| lanes!(|n| (f[n] ^ far[n]) - far[n] + (far[n] & 32));
+        let (wx, wy) = (turn(&sf), turn(&tf));
+        let mut o = [[0i16; N]; 4];
+        for k in 0..4 {
+            for n in 0..N {
+                let v = a[n][k] as i16;
+                o[k][n] = v + ((wx[n] as i16 * (b[n][k] as i16 - v) + wy[n] as i16 * (c[n][k] as i16 - v) + 16) >> 5);
+            }
+        }
+        std::array::from_fn(|k| lanes!(|n| o[k][n] as i32))
     }
 }
 
@@ -176,6 +187,11 @@ pub const REGS: usize = 37;
 
 /// Pour chaque voie (rouge, vert, bleu, opacité) : (a - b) * c + d.
 pub type Mix = [[u8; 4]; 4];
+
+impl Style {
+    /// Le tableau où pioche le mélangeur, ses couleurs fixes déjà en place.
+    pub fn table(&self) -> [L; REGS] { let mut r = [[0; N]; REGS]; for k in PRIM as usize..REGS { r[k] = [self.fixed[k]; N] } r }
+}
 
 pub struct Style {
     pub cycles: u8,
@@ -230,7 +246,7 @@ pub struct Shape {
 
 /// Dessine les pixels `x0..x1` de la ligne `y`, dans l'image d'origine ou dans la copie fine.
 #[inline(always)]
-pub fn span<const FINE: bool>(st: &Style, sh: &Shape, ram: &Ram, y: i32, x0: i32, x1: i32, seed: u32) {
+pub fn span<const FINE: bool>(st: &Style, sh: &Shape, reg: &mut [L; REGS], ram: &Ram, y: i32, x0: i32, x1: i32, seed: u32) {
     let c = &*st.color;
     let s = if FINE { c.scale as i32 } else { 1 };
     let inv = 1.0 / s as f64;
@@ -246,14 +262,14 @@ pub fn span<const FINE: bool>(st: &Style, sh: &Shape, ram: &Ram, y: i32, x0: i32
     let mut x = x0;
     while x < x1 {
         let live = lanes!(|n| -((x + (n as i32) < x1) as i32));
-        chunk::<FINE>(st, sh, ram, &start, x, y, row, zrow, live, s, seed);
+        chunk::<FINE>(st, sh, reg, ram, &start, x, y, row, zrow, live, s, seed);
         x += N as i32;
     }
 }
 
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn chunk<const FINE: bool>(st: &Style, sh: &Shape, ram: &Ram, start: &[(f32, f32); 8], x: i32, y: i32, row: i32, zrow: Option<i32>, mut live: L, s: i32, seed: u32) {
+fn chunk<const FINE: bool>(st: &Style, sh: &Shape, reg: &mut [L; REGS], ram: &Ram, start: &[(f32, f32); 8], x: i32, y: i32, row: i32, zrow: Option<i32>, mut live: L, s: i32, seed: u32) {
     let fx = flanes!(|n| (x + n as i32) as f32);
     let line = |k: usize| { let (a, d) = start[k]; flanes!(|n| a + d * fx[n]) };
 
@@ -263,28 +279,27 @@ fn chunk<const FINE: bool>(st: &Style, sh: &Shape, ram: &Ram, start: &[(f32, f32
     if st.z_cmp || st.z_set {
         z = match st.z_prim { Some((v, d)) => { dz = d; [v; N] } None => { let v = line(7); lanes!(|n| ((v[n] * (1.0 / 8192.0)) as i32).clamp(0, 0x3FFFF)) } };
         if let (true, Some(t), Some(r)) = (st.z_cmp, st.depth.as_ref(), zrow) {
-            let mut tol = [0; N];
+            let mut near = [0; N];
             for n in 0..N {
                 let i = (r + x + n as i32) as u32;
                 let (v, d) = if FINE { let v = t.fine.get32(i as usize * 4); ((v >> 4) as i32, v & 15) } else { let v = t.raw(ram, i); (unpack_z(v as i32), (v & 3) << 2) };
                 old_z[n] = v;
-                tol[n] = (8 << dz.max(d as i32)).max(64);
+                near[n] = d as i32;
             }
-            if st.z_mode == 3 { for n in 0..N { live[n] &= -(((z[n] - old_z[n]).abs() <= tol[n] && old_z[n] != 0x3FFFF) as i32) } }
+            if st.z_mode == 3 { let tol = lanes!(|n| (8 << dz.max(near[n])).max(64)); for n in 0..N { live[n] &= -(((z[n] - old_z[n]).abs() <= tol[n] && old_z[n] != 0x3FFFF) as i32) } }
             else { for n in 0..N { live[n] &= -((z[n] < old_z[n] || old_z[n] == 0x3FFFF) as i32) } }
             if live == [0; N] { return }
         }
     }
 
     // --- Ingrédients ---
-    let mut reg = [[0; N]; REGS];
-    for k in PRIM as usize..REGS { reg[k] = [st.fixed[k]; N] }
+    for k in 0..4 { reg[k] = [0; N] }
     if st.uses.shade { for k in 0..4 { let v = line(k); reg[SHADE as usize + k] = lanes!(|n| ((v[n] * (1.0 / 65536.0)) as i32).clamp(0, 255)) } }
     if st.uses.noise {
         let mut r = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ seed;
         for n in 0..N { r ^= r << 13; r ^= r >> 17; r ^= r << 5; reg[NOISE as usize][n] = (r >> 24) as i32 }
     }
-    if sh.textured && (st.uses.tex0 || st.uses.tex1) { texels::<FINE>(st, sh, &mut reg, start, &fx, s) }
+    if sh.textured && (st.uses.tex0 || st.uses.tex1) { texels::<FINE>(st, sh, reg, start, &fx, s) }
 
     // --- Mélange ---
     let out = if st.copy {
@@ -292,10 +307,6 @@ fn chunk<const FINE: bool>(st: &Style, sh: &Shape, ram: &Ram, start: &[(f32, f32
     } else {
         let mut out = [[0; N]; 4];
         for pass in 2 - st.cycles as usize..2 {
-            if pass == 1 && st.cycles == 2 {
-                // Au second passage, les deux textures ont échangé leurs places.
-                for k in 0..4 { reg.swap(TEX0 as usize + k, TEX1 as usize + k) }
-            }
             for (k, m) in st.mix[pass].iter().enumerate() {
                 let [a, b, c, d] = m.map(|i| i as usize);
                 let mut v = if a == b || c == ZERO as usize { reg[d] } else {
@@ -433,7 +444,7 @@ fn texels<const FINE: bool>(st: &Style, sh: &Shape, reg: &mut [L; REGS], start: 
             if let Some(t) = &st.tex[which[0]] { put(reg, to, t.sample(&u, &v, filter)) }
         } else {
             for n in 0..N {
-                let Some(t) = &st.tex[which[n]] else { continue };
+                let Some(t) = &st.tex[which[n]] else { for k in 0..4 { reg[to as usize + k][n] = 0 } continue };
                 let c = t.sample(&[u[n]; N], &[v[n]; N], filter);
                 for k in 0..4 { reg[to as usize + k][n] = c[k][0] }
             }

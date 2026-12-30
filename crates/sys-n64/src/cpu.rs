@@ -44,6 +44,8 @@ pub struct Cpu {
     /// Page de code en cours : numéro, et adresse en mémoire.
     page: u32,
     base: u32,
+    /// Temps compté par instruction : moins il y en a, plus la console paraît puissante.
+    pub pace: u64,
 }
 persist!(Cpu { r, hi, lo, pc, next, slot, jumped, at, c, tlb, linked, f, fcr31, page, base });
 
@@ -70,7 +72,7 @@ impl Cpu {
         r[31] = sx(if pal { 0xA400_1554 } else { 0xA400_1550 });
         Self {
             r, hi: 0, lo: 0, pc: 0xA400_0040, next: 0xA400_0044, slot: false, jumped: false, at: 0, c, tlb: [[0, 0x8000_0000, 0, 0]; 32], linked: false,
-            f: [0; 32], fcr31: 0, page: !0, base: 0,
+            f: [0; 32], fcr31: 0, page: !0, base: 0, pace: PACE,
         }
     }
 
@@ -152,59 +154,212 @@ impl Cpu {
     #[inline(always)]
     fn r8(&mut self, h: &mut Hw, va: u32) -> Read<u8> {
         let pa = self.place(va, false)?;
-        Some(if pa < 0x80_0000 { guard(h, pa); h.ram.r8(pa) } else { (h.read(pa & !3) >> ((3 - (pa & 3)) * 8)) as u8 })
+        Some(if pa < h.top { guard(h, pa); h.ram.r8(pa) } else { (h.read(pa & !3) >> ((3 - (pa & 3)) * 8)) as u8 })
     }
     #[inline(always)]
     fn r16(&mut self, h: &mut Hw, va: u32) -> Read<u16> {
         if va & 1 != 0 { self.bad_address(va, ADEL); return None }
         let pa = self.place(va, false)?;
-        Some(if pa < 0x80_0000 { guard(h, pa); h.ram.r16(pa) } else { (h.read(pa & !3) >> ((2 - (pa & 2)) * 8)) as u16 })
+        Some(if pa < h.top { guard(h, pa); h.ram.r16(pa) } else { (h.read(pa & !3) >> ((2 - (pa & 2)) * 8)) as u16 })
     }
     #[inline(always)]
     fn r32(&mut self, h: &mut Hw, va: u32) -> Read<u32> {
         if va & 3 != 0 { self.bad_address(va, ADEL); return None }
         let pa = self.place(va, false)?;
-        Some(if pa < 0x80_0000 { guard(h, pa); h.ram.r32(pa) } else { h.read(pa) })
+        Some(if pa < h.top { guard(h, pa); h.ram.r32(pa) } else { h.read(pa) })
     }
     #[inline(always)]
     fn r64(&mut self, h: &mut Hw, va: u32) -> Read<u64> {
         if va & 7 != 0 { self.bad_address(va, ADEL); return None }
         let pa = self.place(va, false)?;
-        Some(if pa < 0x80_0000 { guard(h, pa); h.ram.r64(pa) } else { (h.read(pa) as u64) << 32 | h.read(pa + 4) as u64 })
+        Some(if pa < h.top { guard(h, pa); h.ram.r64(pa) } else { (h.read(pa) as u64) << 32 | h.read(pa + 4) as u64 })
     }
     #[inline(always)]
     fn w8(&mut self, h: &mut Hw, va: u32, v: u32) {
         let Some(pa) = self.place(va, true) else { return };
-        if pa < 0x80_0000 { guard(h, pa); h.ram.w8(pa, v as u8) } else { let k = (3 - (pa & 3)) * 8; h.write(pa & !3, v << k, 0xFF << k) }
+        if pa < h.top { guard(h, pa); h.ram.w8(pa, v as u8) } else { let k = (3 - (pa & 3)) * 8; h.write(pa & !3, v << k, 0xFF << k) }
     }
     #[inline(always)]
     fn w16(&mut self, h: &mut Hw, va: u32, v: u32) {
         if va & 1 != 0 { return self.bad_address(va, ADES) }
         let Some(pa) = self.place(va, true) else { return };
-        if pa < 0x80_0000 { guard(h, pa); h.ram.w16(pa, v as u16) } else { let k = (2 - (pa & 2)) * 8; h.write(pa & !3, v << k, 0xFFFF << k) }
+        if pa < h.top { guard(h, pa); h.ram.w16(pa, v as u16) } else { let k = (2 - (pa & 2)) * 8; h.write(pa & !3, v << k, 0xFFFF << k) }
     }
     #[inline(always)]
     fn w32(&mut self, h: &mut Hw, va: u32, v: u32) {
         if va & 3 != 0 { return self.bad_address(va, ADES) }
         let Some(pa) = self.place(va, true) else { return };
-        if pa < 0x80_0000 { guard(h, pa); h.ram.w32(pa, v) } else { h.write(pa, v, !0) }
+        if pa < h.top { guard(h, pa); h.ram.w32(pa, v) } else { h.write(pa, v, !0) }
     }
     #[inline(always)]
     fn w64(&mut self, h: &mut Hw, va: u32, v: u64) {
         if va & 7 != 0 { return self.bad_address(va, ADES) }
         let Some(pa) = self.place(va, true) else { return };
-        if pa < 0x80_0000 { guard(h, pa); h.ram.w64(pa, v) } else { h.write(pa, (v >> 32) as u32, !0); h.write(pa + 4, v as u32, !0) }
+        if pa < h.top { guard(h, pa); h.ram.w64(pa, v) } else { h.write(pa, (v >> 32) as u32, !0); h.write(pa + 4, v as u32, !0) }
     }
 
     // --- Exécution ---
 
     pub fn run(&mut self, h: &mut Hw) {
-        while h.now < h.next { self.step(h) }
+        while h.now < h.next {
+            if !self.jumped && self.pc >> 12 == self.page && self.next == self.pc.wrapping_add(4) {
+                self.dash(h);
+                if h.now >= h.next { return }
+            }
+            self.step(h);
+        }
+    }
+
+    /// Les instructions courantes à la file, sans tenir à jour ce qui ne sert qu'aux exceptions.
+    /// Rend la main, avant de l'exécuter, à la première qui sort de l'ordinaire.
+    fn dash(&mut self, h: &mut Hw) {
+        let (page, base, end) = (self.page, self.base, h.next);
+        let (mut pc, mut now) = (self.pc, h.now);
+        while now < end && pc >> 12 == page {
+            let i = h.ram.r32(base | pc & 0xFFF);
+            if self.simple(h, i, &mut now) { pc = pc.wrapping_add(4); continue }
+            let Some((yes, likely)) = self.fork(i) else { break };
+            let after = pc.wrapping_add(4);
+            let to = match i >> 26 {
+                0 => self.r[(i >> 21 & 31) as usize] as u32,
+                2 | 3 => after & 0xF000_0000 | (i & 0x3FF_FFFF) << 2,
+                _ => after.wrapping_add((i as i16 as i32 as u32) << 2),
+            };
+            // Tourner sur place, ou changer de page juste après le saut : cas à part.
+            if to == pc || after >> 12 != page { break }
+            match i >> 26 {
+                0 if i & 63 == 9 => { self.r[(i >> 11 & 31) as usize] = sx(pc.wrapping_add(8)); self.r[0] = 0 }
+                3 => self.r[31] = sx(pc.wrapping_add(8)),
+                _ => {}
+            }
+            now += self.pace;
+            if likely && !yes { pc = pc.wrapping_add(8); continue }
+            let to = if yes { to } else { pc.wrapping_add(8) };
+            if now >= end || !self.simple(h, h.ram.r32(base | after & 0xFFF), &mut now) {
+                (self.pc, self.next, self.jumped, h.now) = (after, to, true, now);
+                return;
+            }
+            pc = to;
+        }
+        (self.pc, self.next, self.jumped, h.now) = (pc, pc.wrapping_add(4), false, now);
+    }
+    /// Un saut : se fait-il, et saute-t-il aussi l'instruction qui suit s'il ne se fait pas ?
+    #[inline(always)]
+    fn fork(&self, i: u32) -> Option<(bool, bool)> {
+        let (s, t) = (self.r[(i >> 21 & 31) as usize], self.r[(i >> 16 & 31) as usize]);
+        Some(match i >> 26 {
+            0 if i & 62 == 8 => (true, false),
+            1 => match i >> 16 & 31 { 0 => ((s as i64) < 0, false), 1 => (s as i64 >= 0, false), 2 => ((s as i64) < 0, true), 3 => (s as i64 >= 0, true), _ => return None },
+            2 | 3 => (true, false),
+            4 => (s == t, false),
+            5 => (s != t, false),
+            6 => (s as i64 <= 0, false),
+            7 => (s as i64 > 0, false),
+            17 if i >> 21 & 31 == 8 && self.c[STATUS] >> 29 & 1 != 0 => ((self.fcr31 >> 23 & 1) == (i >> 16 & 1), i >> 17 & 1 != 0),
+            20 => (s == t, true),
+            21 => (s != t, true),
+            22 => (s as i64 <= 0, true),
+            23 => (s as i64 > 0, true),
+            _ => return None,
+        })
+    }
+    /// Une adresse ordinaire de la mémoire principale, bien alignée, où personne d'autre ne peint.
+    #[inline(always)]
+    fn plain(h: &Hw, va: u32, size: u32) -> Option<u32> {
+        let pa = va & 0x1FFF_FFFF;
+        (va >> 30 == 2 && va & (size - 1) == 0 && pa < h.top && pa.wrapping_sub(h.guard.0) >= h.guard.1).then_some(pa)
+    }
+    /// Exécute l'instruction si elle ne peut ni sauter, ni échouer, ni toucher aux puces. Sinon, ne change rien.
+    #[inline(always)]
+    fn simple(&mut self, h: &mut Hw, i: u32, now: &mut u64) -> bool {
+        let (rs, rt, rd) = ((i >> 21 & 31) as usize, (i >> 16 & 31) as usize, (i >> 11 & 31) as usize);
+        let (s, t) = (self.r[rs], self.r[rt]);
+        let imm = i as i16 as i64 as u64;
+        let va = (s as u32).wrapping_add(imm as u32);
+        macro_rules! at { ($size:expr) => { match Self::plain(h, va, $size) { Some(a) => a, None => return false } } }
+        let (to, v) = match i >> 26 {
+            0 => {
+                let sa = i >> 6 & 31;
+                let (s32, t32) = (s as u32, t as u32);
+                (rd, match i & 63 {
+                    0 => sx(t32 << sa),
+                    2 => sx(t32 >> sa),
+                    3 => sx((t as i64 >> sa) as u32),
+                    4 => sx(t32 << (s & 31)),
+                    6 => sx(t32 >> (s & 31)),
+                    7 => sx((t as i64 >> (s & 31)) as u32),
+                    16 => self.hi,
+                    18 => self.lo,
+                    24 => { let v = s32 as i32 as i64 * t32 as i32 as i64; (self.lo, self.hi) = (sx(v as u32), sx((v >> 32) as u32)); *now += self.pace + 4; return true }
+                    25 => { let v = s32 as u64 * t32 as u64; (self.lo, self.hi) = (sx(v as u32), sx((v >> 32) as u32)); *now += self.pace + 4; return true }
+                    33 => sx(s32.wrapping_add(t32)),
+                    35 => sx(s32.wrapping_sub(t32)),
+                    36 => s & t,
+                    37 => s | t,
+                    38 => s ^ t,
+                    39 => !(s | t),
+                    42 => ((s as i64) < t as i64) as u64,
+                    43 => (s < t) as u64,
+                    45 => s.wrapping_add(t),
+                    47 => s.wrapping_sub(t),
+                    56 => t << sa,
+                    58 => t >> sa,
+                    60 => t << (sa + 32),
+                    62 => t >> (sa + 32),
+                    63 => (t as i64 >> (sa + 32)) as u64,
+                    _ => return false,
+                })
+            }
+            8 => match (s as i32).checked_add(imm as i32) { Some(v) => (rt, v as i64 as u64), None => return false },
+            9 => (rt, sx(va)),
+            10 => (rt, ((s as i64) < imm as i64) as u64),
+            11 => (rt, (s < imm) as u64),
+            12 => (rt, s & i as u16 as u64),
+            13 => (rt, s | i as u16 as u64),
+            14 => (rt, s ^ i as u16 as u64),
+            15 => (rt, sx(i << 16)),
+            17 => {
+                if self.c[STATUS] >> 29 & 1 == 0 || matches!(rs, 6 | 8) { return false }
+                h.now = *now + self.pace;
+                self.cop1(h, i);
+                *now = h.now;
+                return true;
+            }
+            25 => (rt, s.wrapping_add(imm)),
+            32 => { let a = at!(1); (rt, h.ram.r8(a) as i8 as i64 as u64) }
+            33 => { let a = at!(2); (rt, h.ram.r16(a) as i16 as i64 as u64) }
+            35 => { let a = at!(4); (rt, sx(h.ram.r32(a))) }
+            36 => { let a = at!(1); (rt, h.ram.r8(a) as u64) }
+            37 => { let a = at!(2); (rt, h.ram.r16(a) as u64) }
+            39 => { let a = at!(4); (rt, h.ram.r32(a) as u64) }
+            55 => { let a = at!(8); (rt, h.ram.r64(a)) }
+            40 => { let a = at!(1); h.ram.w8(a, t as u8); *now += self.pace; return true }
+            41 => { let a = at!(2); h.ram.w16(a, t as u16); *now += self.pace; return true }
+            43 => { let a = at!(4); h.ram.w32(a, t as u32); *now += self.pace; return true }
+            63 => { let a = at!(8); h.ram.w64(a, t); *now += self.pace; return true }
+            47 => { *now += self.pace; return true }
+            49 | 53 | 57 | 61 => {
+                if self.c[STATUS] >> 29 & 1 == 0 { return false }
+                match i >> 26 {
+                    49 => { let a = at!(4); let v = h.ram.r32(a); self.fset32(rt, v) }
+                    53 => { let a = at!(8); let v = h.ram.r64(a); self.fset64(rt, v) }
+                    57 => { let a = at!(4); h.ram.w32(a, self.f32(rt)) }
+                    _ => { let a = at!(8); h.ram.w64(a, self.f64(rt)) }
+                }
+                *now += self.pace;
+                return true;
+            }
+            _ => return false,
+        };
+        self.r[to] = v;
+        self.r[0] = 0;
+        *now += self.pace;
+        true
     }
 
     #[inline(always)]
     pub fn step(&mut self, h: &mut Hw) {
-        h.now += PACE;
+        h.now += self.pace;
         self.at = self.pc;
         self.slot = self.jumped;
         self.jumped = false;
@@ -219,7 +374,7 @@ impl Cpu {
     fn fetch(&mut self, h: &mut Hw) -> Read<u32> {
         if self.pc & 3 != 0 { self.bad_address(self.pc, ADEL); return None }
         let pa = self.place(self.pc, false)?;
-        if pa < 0x80_0000 {
+        if pa < h.top {
             (self.page, self.base) = (self.pc >> 12, pa & !0xFFF);
             Some(h.ram.r32(pa))
         } else {

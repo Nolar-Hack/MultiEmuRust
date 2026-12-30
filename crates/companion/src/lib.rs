@@ -15,6 +15,7 @@ mod pokemon3;
 mod pokemon_gfx;
 mod region;
 mod rpg;
+mod shelf_disc;
 mod stock;
 pub mod loot;
 mod walk;

@@ -6,6 +6,7 @@ pub mod cheat;
 pub mod clock;
 pub mod crew;
 pub mod pace;
+pub mod trim;
 pub mod eeprom;
 pub mod i2c;
 pub mod settings;
@@ -244,6 +245,10 @@ pub trait Core: Send {
     /// Lecture directe d'une mémoire, sans effet sur le jeu. Vide si la console n'en a pas.
     fn memory(&self, _region: Region) -> &[u8] {
         &[]
+    }
+    /// Un fichier du disque en cours, dossiers séparés par `/`.
+    fn file(&self, _path: &str) -> Option<Vec<u8>> {
+        None
     }
     /// Décor et défilement de la dernière image. Faux si l'écran est éteint ou sans décor.
     fn scenery(&self, _out: &mut Scenery) -> bool {

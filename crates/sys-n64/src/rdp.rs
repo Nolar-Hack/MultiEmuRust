@@ -44,14 +44,16 @@ fn draw(ram: &Ram, k: usize, n: usize, o: &Order) {
         Order::Rectangle { st, sh, x, y, seed } => {
             // En quarts de pixel : tout pixel touché est peint.
             let [cx0, cy0, cx1, cy1] = st.clip;
+            let mut reg = None;
             for line in (y[0].max(cy0) >> 2).max(0)..(y[1].min(cy1) + 3) >> 2 {
                 if !mine(line) || st.field.is_some_and(|f| line as u32 & 1 != f) { continue }
-                span::<false>(st, sh, ram, line, x[0].max(cx0) >> 2, ((x[1].min(cx1) + 3) >> 2).min(st.color.pitch as i32), *seed);
+                let reg = reg.get_or_insert_with(|| st.table());
+                span::<false>(st, sh, reg, ram, line, x[0].max(cx0) >> 2, ((x[1].min(cx1) + 3) >> 2).min(st.color.pitch as i32), *seed);
                 if st.color.scale > 0 && (line as u32) < st.color.rows {
                     let s = st.color.scale as i32;
                     for j in 0..s {
                         let y = line * s + j;
-                        span::<true>(st, sh, ram, y, (x[0].max(cx0) * s) >> 2, ((x[1].min(cx1) * s + 3) >> 2).min(st.color.pitch as i32 * s), *seed);
+                        span::<true>(st, sh, reg, ram, y, (x[0].max(cx0) * s) >> 2, ((x[1].min(cx1) * s + 3) >> 2).min(st.color.pitch as i32 * s), *seed);
                     }
                 }
             }
@@ -59,7 +61,7 @@ fn draw(ram: &Ram, k: usize, n: usize, o: &Order) {
         Order::Triangle { st, sh, y, major, minor, left, seed } => {
             let [yh, ym, yl] = *y;
             let base = (yh >> 2) as i64;
-            let one = |fine: bool, row: i32, s: i32| {
+            let one = |reg: &mut [L; REGS], fine: bool, row: i32, s: i32| {
                 // Position de la ligne en quarts de ligne d'origine, multipliée par la finesse.
                 let q = row as i64 * 4;
                 let s64 = s as i64;
@@ -71,13 +73,15 @@ fn draw(ram: &Ram, k: usize, n: usize, o: &Order) {
                 let ceil = |v: i64| ((v + 0xFFFF) >> 16) as i32;
                 let x0 = ceil(l).max((st.clip[0] * s + 3) >> 2).max(0);
                 let x1 = ceil(r).min((st.clip[2] * s + 3) >> 2).min(st.color.pitch as i32 * s);
-                if x0 < x1 { if fine { span::<true>(st, sh, ram, row, x0, x1, *seed) } else { span::<false>(st, sh, ram, row, x0, x1, *seed) } }
+                if x0 < x1 { if fine { span::<true>(st, sh, reg, ram, row, x0, x1, *seed) } else { span::<false>(st, sh, reg, ram, row, x0, x1, *seed) } }
             };
+            let mut reg = None;
             for line in (yh.max(st.clip[1]) >> 2).max(0)..(yl.min(st.clip[3]) + 3) >> 2 {
                 if !mine(line) || st.field.is_some_and(|f| line as u32 & 1 != f) { continue }
-                one(false, line, 1);
+                let reg = reg.get_or_insert_with(|| st.table());
+                one(reg, false, line, 1);
                 let s = st.color.scale as i32;
-                if s > 0 && (line as u32) < st.color.rows { for j in 0..s { one(true, line * s + j, s) } }
+                if s > 0 && (line as u32) < st.color.rows { for j in 0..s { one(reg, true, line * s + j, s) } }
             }
         }
     }
@@ -169,7 +173,7 @@ impl Rdp {
     }
     fn team(ram: &Arc<Ram>) -> Crew<Order> {
         let ram = ram.clone();
-        Crew::new(hands(5), Arc::new(move |k, n, o| draw(&ram, k, n, o)))
+        Crew::new(hands(4), Arc::new(move |k, n, o| draw(&ram, k, n, o)))
     }
     pub fn look(&self) -> Look { self.look }
     pub fn restyle(&mut self, look: Look) {
@@ -367,7 +371,7 @@ impl Rdp {
             [rgb(0), rgb(1), rgb(2), [d(v[4], 3), d(v[5], 3), ac(v[6]), d(v[7], 3)]]
         };
         let first = mix([c(52, 4), c(28, 4), c(47, 5), c(15, 3), c(44, 3), c(12, 3), c(41, 3), c(9, 3)]);
-        let second = mix([c(37, 4), c(24, 4), c(32, 5), c(6, 3), c(21, 3), c(3, 3), c(18, 3), c(0, 3)]);
+        let mut second = mix([c(37, 4), c(24, 4), c(32, 5), c(6, 3), c(21, 3), c(3, 3), c(18, 3), c(0, 3)]);
         let cycles = if kind == 1 { 2 } else { 1 };
         let copy = kind == 2;
         let blender = [[two(30), two(26), two(22), two(18)], [two(28), two(24), two(20), two(16)]];
@@ -382,6 +386,8 @@ impl Rdp {
         };
         if cycles == 2 { look(&first, false); look(&second, true) } else { look(&second, false) }
         if copy { uses = Uses { tex0: true, ..Uses::default() } }
+        // Au second passage, les deux textures ont échangé leurs places.
+        if cycles == 2 { for i in second.as_flattened_mut() { if (TEX0..PRIM).contains(i) { *i ^= TEX0 ^ TEX1 } } }
         for (k, b) in blender.iter().take(cycles as usize).enumerate() {
             let last = k + 1 == cycles as usize;
             uses.memory |= b[0] == 1 || (b[2] == 1 && (!last || force) && b[3] != 3);

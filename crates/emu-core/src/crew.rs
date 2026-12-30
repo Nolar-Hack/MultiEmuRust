@@ -30,7 +30,7 @@ impl<T> Shared<T> {
     fn all_done(&self, n: u64) -> bool { self.done.iter().all(|d| d.load(Acquire) >= n) }
     /// Guette un instant avant de s'endormir : la suite arrive le plus souvent tout de suite.
     fn until(&self, ok: impl Fn() -> bool) {
-        for _ in 0..600 {
+        for _ in 0..200 {
             if ok() { return }
             std::hint::spin_loop();
         }

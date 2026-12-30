@@ -23,6 +23,8 @@ pub struct Rsp {
     pub dmem: Box<[u8; 0x1000]>,
     /// Le programme, un mot par instruction.
     pub imem: Box<[u32; 0x400]>,
+    /// Pour chaque mot du programme, la case de `MOVES` qui sait le faire.
+    how: Box<[u8; 0x400]>,
     pub halt: bool,
     pub broke: bool,
     single: bool,
@@ -106,11 +108,36 @@ fn put(v: &mut V, i: usize, b: u8) {
     *w = *w & !(0xFF << k) | (b as u16) << k;
 }
 
+/// Les seules cases qui peuvent arrêter le coprocesseur : registres de contrôle, et fin de programme.
+const CONTROL: u8 = 16;
+
+type Move = fn(&mut Rsp, u32, &Ram, &mut Rdp);
+/// Une fonction par sorte d'instruction : un seul aiguillage au lieu de deux à la suite.
+fn exact<const A: u32, const B: u32>(me: &mut Rsp, i: u32, ram: &Ram, rdp: &mut Rdp) {
+    let (kind, op) = (A >> 2, (A & 3) << 4 | B);
+    match kind {
+        0 => me.step(i & 0x3FF_FFFF | op << 26, ram, rdp),
+        1 => me.step(i & 0x3FF_FFC0 | op, ram, rdp),
+        2 => me.vector(i & !63 | op),
+        _ => {
+            let (s, vt) = (me.r[(i >> 21 & 31) as usize], (i >> 16 & 31) as usize);
+            if op < 32 { me.vload(i, s, vt, op as usize) } else { me.vstore(i, s, vt, op as usize & 31) }
+        }
+    }
+}
+macro_rules! row { ($a:literal) => { [exact::<$a, 0>, exact::<$a, 1>, exact::<$a, 2>, exact::<$a, 3>, exact::<$a, 4>, exact::<$a, 5>, exact::<$a, 6>, exact::<$a, 7>, exact::<$a, 8>, exact::<$a, 9>, exact::<$a, 10>, exact::<$a, 11>, exact::<$a, 12>, exact::<$a, 13>, exact::<$a, 14>, exact::<$a, 15>] } }
+static MOVES: [Move; 256] = {
+    let rows: [[Move; 16]; 16] = [row!(0), row!(1), row!(2), row!(3), row!(4), row!(5), row!(6), row!(7), row!(8), row!(9), row!(10), row!(11), row!(12), row!(13), row!(14), row!(15)];
+    let (mut all, mut k) = ([rows[0][0]; 256], 0);
+    while k < 256 { all[k] = rows[k / 16][k % 16]; k += 1 }
+    all
+};
+
 impl Rsp {
     pub fn new() -> Self {
         Self {
             r: [0; 32], v: [NONE; 32], ah: NONE, am: NONE, al: NONE, co_h: NONE, co_l: NONE, cc_h: NONE, cc_l: NONE, ce: NONE, div_in: 0, div_out: 0, div_double: false,
-            pc: 0, next: 4, dmem: Box::new([0; 0x1000]), imem: Box::new([0; 0x400]), halt: true, broke: false, single: false, irq_break: false, signals: 0, semaphore: false,
+            pc: 0, next: 4, dmem: Box::new([0; 0x1000]), imem: Box::new([0; 0x400]), how: Box::new([64; 0x400]), halt: true, broke: false, single: false, irq_break: false, signals: 0, semaphore: false,
             dma: [0; 3], irq: false, lower: false,
         }
     }
@@ -157,7 +184,7 @@ impl Rsp {
                 let at = (inner & 0xFFC) as usize;
                 if to_rsp {
                     let v = if outer < 0x80_0000 { ram.r32(outer) } else { 0 };
-                    if bank != 0 { self.imem[at / 4] = v } else { self.dmem[at..at + 4].copy_from_slice(&v.to_be_bytes()) }
+                    if bank != 0 { self.teach(at / 4, v) } else { self.dmem[at..at + 4].copy_from_slice(&v.to_be_bytes()) }
                 } else if outer < 0x80_0000 {
                     ram.w32(outer, if bank != 0 { self.imem[at / 4] } else { u32::from_be_bytes(self.dmem[at..at + 4].try_into().unwrap()) })
                 }
@@ -187,20 +214,40 @@ impl Rsp {
         if a <= 0xFFC { self.dmem[a..a + 4].copy_from_slice(&v.to_be_bytes()) } else { v.to_be_bytes().iter().enumerate().for_each(|(k, b)| self.dmem[(a + k) & 0xFFF] = *b) }
     }
 
+    /// Écrit un mot du programme.
+    pub fn teach(&mut self, k: usize, v: u32) {
+        self.imem[k] = v;
+        self.how[k] = match v >> 26 {
+            0 if v & 63 == 13 => CONTROL as u32 | 1,
+            0 => 64 | v & 63,
+            17 => 56,
+            18 if v >> 25 & 1 != 0 => 128 | v & 63,
+            50 => 192 | v >> 11 & 31,
+            58 => 224 | v >> 11 & 31,
+            op => op,
+        } as u8;
+    }
+    /// À refaire quand le programme revient d'une sauvegarde.
+    pub fn relearn(&mut self) { for k in 0..0x400 { self.teach(k, self.imem[k]) } }
+
     /// Avance d'au plus `most` instructions, et dit combien ont été faites.
     pub fn run(&mut self, most: u32, ram: &Ram, rdp: &mut Rdp) -> u32 {
         let mut n = 0;
+        if self.halt { return n }
         while n < most {
-            if self.halt { return n }
             n += 1;
-            let i = self.imem[self.pc as usize >> 2 & 0x3FF];
+            let k = self.pc as usize >> 2 & 0x3FF;
+            let (i, how) = (self.imem[k], self.how[k]);
             self.pc = self.next;
             self.next = (self.next + 4) & 0xFFC;
-            self.step(i, ram, rdp);
+            MOVES[how as usize](self, i, ram, rdp);
             self.r[0] = 0;
-            // Lire un registre de contrôle fait attendre plusieurs temps : le programme qui guette
-            // en boucle avance donc bien moins vite qu'une instruction par temps.
-            if i >> 21 == 16 << 5 { n += 7 }
+            if how & !1 == CONTROL {
+                if self.halt { return n }
+                // Lire un registre de contrôle fait attendre plusieurs temps : le programme qui guette
+                // en boucle avance donc bien moins vite qu'une instruction par temps.
+                if how == CONTROL && i >> 21 & 31 == 0 { n += 7 }
+            }
         }
         n
     }
@@ -226,11 +273,6 @@ impl Rsp {
                     7 => (t as i32 >> (s & 31)) as u32,
                     8 => { self.next = s & 0xFFC; return }
                     9 => { let back = self.next; self.next = s & 0xFFC; back }
-                    13 => {
-                        (self.halt, self.broke) = (true, true);
-                        if self.irq_break { self.irq = true }
-                        return;
-                    }
                     32 | 33 => s.wrapping_add(t),
                     34 | 35 => s.wrapping_sub(t),
                     36 => s & t,
@@ -265,6 +307,10 @@ impl Rsp {
                 4 => if rd & 8 != 0 { rdp.write(rd as u32, t, ram, &self.dmem) } else { self.write(rd as u32, t, ram, rdp) },
                 _ => {}
             },
+            17 => {
+                (self.halt, self.broke) = (true, true);
+                if self.irq_break { self.irq = true }
+            }
             18 => if rs & 16 != 0 { self.vector(i) } else { self.moves(i, rs, rt, rd) },
             32 => self.r[rt] = self.b(a) as i8 as i32 as u32,
             33 => self.r[rt] = self.h(a) as i16 as i32 as u32,

@@ -606,6 +606,7 @@ name = "companion"
 version = "0.1.0"
 dependencies = [
  "emu-core",
+ "flate2",
 ]
 
 [[package]]
@@ -1327,6 +1328,7 @@ dependencies = [
  "companion",
  "disc",
  "emu-core",
+ "flate2",
  "image",
  "systems",
  "zip",

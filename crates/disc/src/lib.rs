@@ -91,6 +91,41 @@ impl Disc {
     }
 }
 
+impl Disc {
+    /// Un morceau de fichier : début et taille.
+    fn bytes(&mut self, lba: i32, size: usize) -> Option<Vec<u8>> {
+        let (mut out, mut s) = (Vec::with_capacity(size), [0; SECTOR]);
+        for n in 0..size.div_ceil(2048) as i32 {
+            if !self.read(lba + n, &mut s) { return None }
+            // Un secteur porte ses données après 16 ou 24 octets d'enveloppe, selon sa sorte.
+            let at = if s[15] == 1 { 16 } else { 24 };
+            out.extend_from_slice(&s[at..at + 2048]);
+        }
+        out.truncate(size);
+        Some(out)
+    }
+    /// Un fichier du disque, dossiers séparés par `/`. Rien s'il manque ou dépasse seize mégaoctets.
+    pub fn file(&mut self, path: &str) -> Option<Vec<u8>> {
+        let place = |r: &[u8]| Some((u32::from_le_bytes(r.get(2..6)?.try_into().ok()?) as i32, u32::from_le_bytes(r.get(10..14)?.try_into().ok()?) as usize));
+        let (mut lba, mut size) = place(self.bytes(16, 2048)?.get(156..190)?)?;
+        for part in path.split('/') {
+            let dir = self.bytes(lba, size.min(1 << 18))?;
+            let mut at = 0;
+            (lba, size) = loop {
+                let n = *dir.get(at)? as usize;
+                // Une fiche ne passe jamais d'un secteur à l'autre.
+                if n == 0 { at = (at / 2048 + 1) * 2048; continue }
+                let r = dir.get(at..at + n)?;
+                let name = r.get(33..33 + *r.get(32)? as usize)?;
+                if name.split(|b| *b == b';').next()?.eq_ignore_ascii_case(part.as_bytes()) { break place(r)? }
+                at += n;
+            };
+        }
+        if size > 16 << 20 { return None }
+        self.bytes(lba, size)
+    }
+}
+
 pub fn bcd(v: i32) -> u8 {
     (v / 10 * 16 + v % 10) as u8
 }
