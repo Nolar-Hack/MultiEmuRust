@@ -210,6 +210,7 @@ impl Hw {
             match self.control {
                 Control::Pad => {}
                 Control::Zapper => {
+                    self.ppu.sync();
                     let light = self.aim[1] >= 0 && self.ppu.light(self.aim, &self.bright);
                     v |= (!light as u8) << 3 | (self.trigger as u8) << 4;
                 }
@@ -627,6 +628,8 @@ impl Core for Nes {
     }
 
     fn save_state(&mut self) -> Vec<u8> {
+        self.hw.ppu.sync();
+        self.hw.apu.settle();
         StateIo::save(TAG, &mut Snapshot(&mut self.cpu, &mut self.hw, &mut self.filter))
     }
     fn load_state(&mut self, data: &[u8]) -> Result<(), String> {
@@ -636,6 +639,7 @@ impl Core for Nes {
             StateIo::load(TAG, &backup, &mut Snapshot(&mut self.cpu, &mut self.hw, &mut self.filter))?;
         }
         self.hw.cart.dirty = true;
+        self.hw.ppu.synced();
         self.hw.apu.remix();
         r
     }

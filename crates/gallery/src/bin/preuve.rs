@@ -7,11 +7,16 @@
 //! `CARTES` : dossier où garder la carte assemblée de chaque jeu.
 
 use emu_core::cheat::{Patch, parse};
-use emu_core::{Button, Core, Frame, Input, Media, Settings};
+use emu_core::{Core, Frame, Input, Media, Settings};
 use std::fmt::Write;
 use std::io::Read;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+#[path = "../robot.rs"]
+#[allow(dead_code)]
+mod robot;
+use robot::Robot;
 
 fn load(sys: &str, path: &str, bios: &str) -> Option<Box<dyn Core>> {
     let path = path.replacen("D:/", "/mnt/d/", 1);
@@ -55,21 +60,6 @@ fn hints(codes: &str, sys: &str, name: &str) -> Vec<companion::Hint> {
     lists.into_iter().flatten().collect()
 }
 
-/// Appuis d'un joueur pressé : Start et A pour passer les menus, puis surtout vers la droite.
-fn play(n: usize) -> Input {
-    let mut i = Input::default();
-    let mut set = |b, on| if on { i.pads[0].set(b, true) };
-    let t = n % 240;
-    set(Button::Start, n < 2400 && t < 5 || n >= 2400 && matches!(n % 1500, 0..5 | 40..45));
-    set(Button::A, matches!(t, 60..65 | 110..125 | 170..175 | 210..222));
-    set(Button::B, n > 2400 && matches!(t, 80..100 | 140..150));
-    if n > 1800 {
-        let d = [Button::Right, Button::Right, Button::Down, Button::Right, Button::Up, Button::Left][n / 90 % 6];
-        set(d, n % 90 < 70);
-    }
-    i
-}
-
 /// Part de l'image qui diffère, et cadre de ce qui diffère.
 fn differs(a: &Frame, b: &Frame) -> Option<(f32, [usize; 4])> {
     if a.width != b.width || a.pixels.len() != b.pixels.len() { return None }
@@ -88,8 +78,10 @@ fn differs(a: &Frame, b: &Frame) -> Option<(f32, [usize; 4])> {
 fn chart(sys: &str, name: &str, core: &mut dyn Core, dir: &str) -> String {
     let mut guide = companion::detect(core, "", &[]);
     let mut f = Frame::default();
+    let mut robot = Robot::new(1, 1);
     for n in 0..7000 {
-        core.run_frame(&play(n), &mut f);
+        let i = robot.next(n, core, &f);
+        core.run_frame(&i, &mut f);
         if n % 4 == 0 { guide.update(core, &f) }
     }
     let mut out = image::RgbImage::from_pixel(800, 270, image::Rgb([40, 0, 60]));
@@ -129,10 +121,15 @@ fn game(line: &str, codes: &str, bios: &str) -> String {
     // Preuves, essais, plus petite et plus grande part changée, cadre.
     let mut seen = vec![(0, 0, 9f32, 0f32, [0; 4]); list.len()];
     let mut at = 0;
+    let mut robot = Robot::new(1, 1);
     // `LISTE` : dit seulement où sont les valeurs, sans jouer.
     let stops: &[usize] = if std::env::var("LISTE").is_ok() { &[] } else { &[1500, 2700, 3900, 5100, 6300, 7500] };
     for &stop in stops {
-        while at < stop { core.run_frame(&play(at), &mut f); at += 1 }
+        while at < stop {
+            let i = robot.next(at, &mut *core, &f);
+            core.run_frame(&i, &mut f);
+            at += 1;
+        }
         let s = core.save_state();
         if let Some(d) = &views {
             // De quoi relire l'image et la mémoire plus tard, sans rejouer.

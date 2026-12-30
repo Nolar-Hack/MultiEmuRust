@@ -1550,6 +1550,7 @@ impl Cart {
 
     // ---- Horloge : un cycle du processeur
 
+    #[inline]
     pub fn clock(&mut self) {
         let i = &mut self.irq;
         i.quiet = i.quiet.saturating_sub(1);
@@ -1558,6 +1559,14 @@ impl Cart {
             i.late -= 1;
             i.line |= i.late == 0;
         }
+        // La plupart des cartouches ne comptent pas les cycles.
+        if !matches!(self.mapper, 0..=4 | 7 | 9..=11 | 34 | 66 | 71 | 118 | 119) {
+            self.count_cycle();
+        }
+    }
+    #[inline(never)]
+    fn count_cycle(&mut self) {
+        let i = &mut self.irq;
         match self.mapper {
             90 | 209 | 211 if i.mode & 3 == 0 => Self::jingtai_count(i),
             5 => self.mmc5.clock(),

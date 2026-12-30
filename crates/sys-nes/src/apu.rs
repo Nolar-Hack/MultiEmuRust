@@ -155,8 +155,11 @@ impl Pulse {
             self.sweep_counter = self.sweep_period + 1;
         }
     }
+    fn active(&self) -> bool {
+        self.length.counter != 0 && (self.down || self.period + (self.period >> self.shift) < 0x800)
+    }
     fn clock(&mut self) -> u8 {
-        if self.length.counter == 0 || !self.down && self.period + (self.period >> self.shift) >= 0x800 {
+        if !self.active() {
             return 0;
         }
         let out = if self.period >= 8 && pulse_wave(self.duty, self.step) { self.envelope.volume() } else { 0 };
@@ -185,9 +188,12 @@ impl Triangle {
         self.linear_counter = if self.reload { self.linear } else { self.linear_counter.saturating_sub(1) };
         self.reload &= self.length.halt;
     }
+    fn active(&self) -> bool {
+        self.length.counter != 0 && self.linear_counter != 0
+    }
     fn clock(&mut self) -> u8 {
         let out = self.step & 15 ^ if self.step & 16 == 0 { 15 } else { 0 };
-        if self.length.counter == 0 || self.linear_counter == 0 {
+        if !self.active() {
             return out;
         }
         self.counter = self.counter.wrapping_sub(1);
@@ -299,6 +305,10 @@ pub struct Apu {
     pub volumes: [f32; 5],
     seen: [u8; 5],
     mixed: f32,
+    /// Cycles à venir où rien ne change, et cycles passés ainsi sans les avoir encore comptés.
+    idle: u16,
+    passed: u16,
+    changed: bool,
 }
 persist!(Apu { pulses, triangle, noise, dmc, inhibit, five, irq, step, counter, odd, clear_irq, restart });
 
@@ -314,7 +324,7 @@ impl Apu {
             noise: Noise { counter: 1, lfsr: 1, ..Default::default() },
             dmc: Dmc { counter: DMC[pal as usize][0], ..Default::default() }, inhibit: false, five: false, irq: false,
             step: 0, counter: FRAME[pal as usize][0][0], odd: true, clear_irq: false, restart: [false; 2], pal,
-            volumes: [1.0; 5], seen: [0xFF; 5], mixed: 0.0,
+            volumes: [1.0; 5], seen: [0xFF; 5], mixed: 0.0, idle: 0, passed: 0, changed: true,
         };
         for (i, p) in c.pulses.iter_mut().enumerate() {
             (p.counter, p.sweep_counter, p.second) = (1, 1, i == 1);
@@ -329,6 +339,7 @@ impl Apu {
     }
 
     pub fn status(&mut self, open: u8) -> u8 {
+        self.settle();
         self.clear_irq = true;
         let on = [
             self.pulses[0].length.counter > 0, self.pulses[1].length.counter > 0, self.triangle.length.counter > 0,
@@ -338,6 +349,7 @@ impl Apu {
     }
 
     pub fn write(&mut self, a: u16, v: u8) {
+        self.settle();
         let busy = self.busy();
         let on = |b: u8| v >> b & 1 != 0;
         let (t, n, d) = (&mut self.triangle, &mut self.noise, &mut self.dmc);
@@ -443,7 +455,58 @@ impl Apu {
     }
 
     /// Un cycle du processeur.
+    #[inline]
     pub fn clock(&mut self) -> f32 {
+        if self.idle > 0 {
+            self.idle -= 1;
+            self.passed += 1;
+            return self.mixed;
+        }
+        self.settle();
+        self.full_clock();
+        self.idle = self.quiet();
+        self.mixed
+    }
+    /// Compte les cycles passés sans rien faire. À appeler avant de lire ou d'écrire un registre.
+    pub fn settle(&mut self) {
+        let n = std::mem::take(&mut self.passed);
+        self.idle = 0;
+        if n == 0 {
+            return;
+        }
+        for p in self.pulses.iter_mut().filter(|p| p.active()) {
+            p.counter = p.counter.wrapping_sub(n);
+        }
+        if self.triangle.active() {
+            self.triangle.counter = self.triangle.counter.wrapping_sub(n);
+        }
+        if self.noise.length.counter > 0 {
+            self.noise.counter -= n;
+        }
+        self.dmc.counter -= n;
+        self.counter -= n;
+        self.odd ^= n & 1 != 0;
+    }
+    /// Pendant combien de cycles chaque compteur ne fera que descendre.
+    fn quiet(&self) -> u16 {
+        if self.changed || self.clear_irq || self.restart != [false; 2] || self.dmc.delay > 0 {
+            return 0;
+        }
+        let mut n = self.counter.min(self.dmc.counter);
+        for p in self.pulses.iter().filter(|p| p.active()) {
+            n = n.min(p.counter.wrapping_sub(1).saturating_add(1));
+        }
+        if self.triangle.active() {
+            n = n.min(self.triangle.counter.wrapping_sub(1).saturating_add(1));
+        }
+        if self.noise.length.counter > 0 {
+            n = n.min(self.noise.counter);
+        }
+        n - 1
+    }
+    fn full_clock(&mut self) {
+        let restart = self.restart[0];
+        let before = (self.pulses.map(|p| p.step), self.triangle.step, self.noise.lfsr, self.dmc.bit, self.step);
         let n = &mut self.noise;
         let mut noise = 0;
         if n.length.counter > 0 {
@@ -463,10 +526,13 @@ impl Apu {
             let rest = v[2] / 8227.0 + v[3] / 12241.0 + v[4] / 22638.0;
             self.mixed = pulse_level(v[0] + v[1]) + if rest == 0.0 { 0.0 } else { 159.79 / (100.0 + 1.0 / rest) };
         }
-        self.mixed
+        // Ce qui vient d'avancer ne s'entend qu'au cycle suivant.
+        self.changed = restart || before != (self.pulses.map(|p| p.step), self.triangle.step, self.noise.lfsr, self.dmc.bit, self.step);
     }
     /// Un volume a changé : le mélange est à refaire.
     pub fn remix(&mut self) {
+        self.settle();
+        self.changed = true;
         self.seen = [0xFF; 5];
     }
 }

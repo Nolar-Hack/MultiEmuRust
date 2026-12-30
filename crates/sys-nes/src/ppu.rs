@@ -13,6 +13,8 @@ pub const HIDDEN: u16 = 0xFFFF;
 const NONE: u8 = 64;
 /// Bits horizontaux de l'adresse de défilement ; les autres sont verticaux.
 const HORIZONTAL: u16 = 0x041F;
+/// Le bit bas de chacun des quatre registres à décalage.
+const LANES: u64 = 0x0001_0001_0001_0001;
 
 const BOOT_COLORS: [u8; 32] = [
     0x09, 0x01, 0x00, 0x01, 0x00, 0x02, 0x02, 0x0D, 0x08, 0x10, 0x08, 0x24, 0x00, 0x00, 0x04, 0x2C,
@@ -54,6 +56,10 @@ pub struct Ppu {
     quiet: bool,
     /// Vrai si la ligne montre au moins un sprite.
     busy: bool,
+    /// Premiers points de la ligne pas encore dessinés, et pas encore cherchés dans la liste des sprites.
+    /// Les deux avancent par paquets : seul le moment des lectures de la cartouche compte vraiment.
+    drawn: u16,
+    seen: u16,
     /// Sprites au-delà de la limite matérielle, pour la ligne en cours.
     extra: [u8; 256],
 
@@ -123,7 +129,7 @@ impl Ppu {
     pub fn new(region: Region) -> Self {
         let mut p = Self {
             region, view: View { background: true, sprites: true, sprite_limit: true }, pixels: vec![0x0F; 256 * 240],
-            scenery: vec![HIDDEN; 256 * 240], scrolls: vec![[0; 2]; 240], frame_done: false, quiet: false, busy: true, extra: [0; 256],
+            scenery: vec![HIDDEN; 256 * 240], scrolls: vec![[0; 2]; 240], frame_done: false, quiet: false, busy: true, drawn: 0, seen: 0, extra: [0; 256],
             oam: vec![0; 256], soam: [0; 32], colors: BOOT_COLORS, lx: 0, ly: 0, bus: 0, mdr: 0, field: false, skip: false,
             nmi_hold: false, nmi_flag: false, nmi_line: false, nmi: false, step32: false, sprite_table: 0, back_table: 0,
             tall: false, nmi_enable: false, grayscale: false, back_edge: false, sprite_edge: false, back_on: false,
@@ -191,15 +197,12 @@ impl Ppu {
         }
     }
 
-    fn shift(&mut self) -> u8 {
-        if !self.enable() {
-            return 0;
+    /// Avance les registres de `k` points.
+    fn shift(&mut self, k: u16) {
+        if self.enable() && k > 0 {
+            let low = (1u64 << k) - 1;
+            self.shift = self.shift << k & !(low * LANES) | low << 16;
         }
-        const LANES: u64 = 0x0001_0001_0001_0001;
-        // La multiplication rassemble les quatre bits, un par registre.
-        let bits = self.shift >> (15 - self.fine) & LANES;
-        self.shift = self.shift << 1 & !LANES | 1 << 16;
-        (bits.wrapping_mul(1 << 48 | 1 << 33 | 1 << 18 | 1 << 3) >> 48) as u8 & 15
     }
     fn reload(&mut self) {
         let fill = |bit: u8| if self.attribute & bit != 0 { 0xFFu64 } else { 0 };
@@ -209,55 +212,108 @@ impl Ppu {
         self.tints = std::array::from_fn(|i| self.emphasis | self.color(i as u8));
     }
 
-    fn pixel(&mut self) {
-        let x = self.lx as usize - 1;
-        let mut back = self.shift();
-        if back & 3 == 0 || !self.back_on || !self.back_edge && x < 8 {
-            back = 0;
+    /// Rattrape le dessin et la recherche des sprites : le programme va regarder, ou changer un réglage.
+    pub fn sync(&mut self) {
+        self.draw_to(self.lx);
+        self.evaluate_to(self.lx);
+    }
+    /// Après un retour à un état gardé, où tout était à jour.
+    pub fn synced(&mut self) {
+        (self.drawn, self.seen) = (self.lx, self.lx);
+    }
+
+    /// Dessine les points avant `end`. Jamais plus d'un motif à la fois : `reload` passe toujours par ici.
+    fn draw_to(&mut self, end: u16) {
+        let from = std::mem::replace(&mut self.drawn, end);
+        if from >= end {
+            return;
         }
-        let on = self.enable();
-        let (mut object, mut behind) = (0, false);
+        if self.ly < 240 && from <= 256 {
+            let (a, b) = (from.max(1), end.min(257));
+            if a < b {
+                self.pixels(a as usize - 1, (b - a) as usize);
+            }
+        }
+        let (a, b) = (from.max(321), end.min(337));
+        if a < b && (self.ly < 240 || self.ly == self.lines() - 1) {
+            self.shift(b - a);
+        }
+    }
+
+    fn pixels(&mut self, x: usize, k: usize) {
+        let (on, edge) = (self.enable(), x < 8);
+        let mut back = [0u8; 8];
+        if on {
+            if self.back_on && (self.back_edge || !edge) {
+                for (i, b) in back[..k].iter_mut().enumerate() {
+                    // La multiplication rassemble les quatre bits, un par registre.
+                    let bits = self.shift >> (15 - self.fine as usize - i) & LANES;
+                    let v = (bits.wrapping_mul(1 << 48 | 1 << 33 | 1 << 18 | 1 << 3) >> 48) as u8 & 15;
+                    *b = if v & 3 == 0 { 0 } else { v };
+                }
+            }
+            self.shift(k as u16);
+        }
+        // Couleur, et bit 5 : derrière le décor.
+        let mut object = [0u8; 8];
         // Rien à parcourir sur la plupart des lignes.
-        let list: &mut [Sprite] = if self.busy { &mut self.sprites } else { &mut [] };
-        for s in list.iter_mut().rev() {
-            if s.id == NONE {
-                continue;
+        if self.busy {
+            let shown = self.sprite_on && (self.sprite_edge || !edge);
+            for s in self.sprites.iter_mut().rev() {
+                if s.id == NONE {
+                    continue;
+                }
+                let mut from = 0;
+                if s.counting {
+                    if s.x as usize >= k {
+                        s.x -= k as u8;
+                        continue;
+                    }
+                    from = s.x as usize;
+                    (s.x, s.counting) = (0, false);
+                }
+                if !on || s.low | s.high == 0 {
+                    continue;
+                }
+                for i in from..k {
+                    let p = s.low >> 7 | s.high >> 7 << 1;
+                    s.low <<= 1;
+                    s.high <<= 1;
+                    if p == 0 || !shown {
+                        continue;
+                    }
+                    if s.id == 0 && back[i] != 0 && x + i != 255 {
+                        self.hit = true;
+                    }
+                    object[i] = 16 | (s.attr & 3) << 2 | p | s.attr & 0x20;
+                }
             }
-            if s.x == 0 {
-                s.counting = false;
-            }
-            if s.counting {
-                s.x -= 1;
-                continue;
-            }
-            if !on {
-                continue;
-            }
-            let p = s.low >> 7 | s.high >> 7 << 1;
-            s.low <<= 1;
-            s.high <<= 1;
-            if p == 0 || !self.sprite_on || !self.sprite_edge && x < 8 {
-                continue;
-            }
-            if s.id == 0 && back != 0 && x != 255 {
-                self.hit = true;
-            }
-            (object, behind) = (16 | (s.attr & 3) << 2 | p, s.attr & 0x20 != 0);
         }
-        if object == 0 && self.extra[x] != 0 && self.sprite_on && (self.sprite_edge || x >= 8) {
-            (object, behind) = (self.extra[x] & 31, self.extra[x] & 0x20 != 0);
+        if !self.view.sprite_limit && self.sprite_on && (self.sprite_edge || !edge) {
+            for i in 0..k {
+                if object[i] == 0 {
+                    object[i] = self.extra[x + i];
+                }
+            }
         }
         if !self.view.sprites {
-            object = 0;
+            object = [0; 8];
         }
         let at = self.ly as usize * 256 + x;
-        self.scenery[at] = if self.back_on && (self.back_edge || x >= 8) { self.tints[back as usize & 31] } else { HIDDEN };
-        if !self.view.background {
-            back = 0;
+        let visible = self.back_on && (self.back_edge || !edge);
+        for (out, b) in self.scenery[at..at + k].iter_mut().zip(&back) {
+            *out = if visible { self.tints[*b as usize & 31] } else { HIDDEN };
         }
-        let shown = if object != 0 && (back == 0 || !behind) { object } else { back };
-        let shown = if on || self.v & 0x3FFF < 0x3F00 { shown } else { self.v as u8 & 31 };
-        self.pixels[at] = self.tints[shown as usize & 31];
+        if !self.view.background {
+            back = [0; 8];
+        }
+        // Écran éteint : la couleur montrée est celle que désigne l'adresse courante.
+        let fixed = (!on && self.v & 0x3FFF >= 0x3F00).then_some(self.v as u8 & 31);
+        for (i, out) in self.pixels[at..at + k].iter_mut().enumerate() {
+            let (o, b) = (object[i], back[i]);
+            let shown = if o != 0 && (b == 0 || o & 0x20 == 0) { o & 31 } else { b };
+            *out = self.tints[fixed.unwrap_or(shown) as usize & 31];
+        }
     }
 
     /// Lectures de la cartouche et dessin : ce qui précède chaque point.
@@ -273,6 +329,7 @@ impl Ppu {
                 match lx & 7 {
                     1 => {
                         if lx != 1 && lx != 321 {
+                            self.draw_to(lx);
                             self.reload();
                         }
                         let a = self.name_address();
@@ -286,14 +343,11 @@ impl Ppu {
                     7 => self.high = self.load(cart, self.name + 8),
                     _ => {}
                 }
-                if lx > 256 {
-                    self.shift();
-                } else if self.ly < 240 {
-                    self.pixel();
-                }
             }
             257..=320 => {
                 if lx == 257 {
+                    self.draw_to(lx);
+                    self.evaluate_to(lx);
                     self.reload();
                     for (i, s) in self.sprites.iter_mut().enumerate() {
                         let [y, tile, attr, x] = self.soam[i * 4..][..4].try_into().unwrap();
@@ -318,6 +372,7 @@ impl Ppu {
             }
             337 | 339 => {
                 if lx == 337 {
+                    self.draw_to(lx);
                     self.reload();
                 }
                 self.load(cart, self.name_address());
@@ -377,9 +432,55 @@ impl Ppu {
         }
     }
 
+    /// Cherche les sprites de la ligne suivante, pour les points avant `end`.
+    fn evaluate_to(&mut self, end: u16) {
+        let mut lx = std::mem::replace(&mut self.seen, end);
+        if lx >= end || !self.enable() || !self.evaluates() {
+            return;
+        }
+        if lx <= 1 && end > 64 {
+            (self.soam, self.oam_data, self.soam_at) = ([0xFF; 32], 0xFF, 0);
+            lx = 65;
+        }
+        while lx < end {
+            if lx == 65 && end > 256 {
+                self.evaluate_line();
+                lx = 257;
+            } else if lx > 256 {
+                // Seul le dernier point laisse une trace.
+                if lx <= 320 {
+                    self.evaluate(end.min(321) - 1);
+                }
+                if end > 321 {
+                    self.oam_data = self.soam[0];
+                }
+                return;
+            } else {
+                self.evaluate(lx);
+                lx += 1;
+            }
+        }
+    }
+    /// Les points 65 à 256 d'un coup : même travail que `evaluate`, deux points par tour.
+    fn evaluate_line(&mut self) {
+        for i in 0..96 {
+            if self.oam_done {
+                // Plus rien à trouver : la puce ne fait qu'avancer.
+                let left = 96 - i as u8;
+                self.oam_data = self.oam[self.oam_at.wrapping_add((left - 1).wrapping_mul(4)) as usize];
+                self.oam_at = self.oam_at.wrapping_add(left.wrapping_mul(4));
+                if self.soam_full {
+                    self.oam_data = self.soam[self.soam_at as usize];
+                }
+                return;
+            }
+            self.oam_data = self.oam[self.oam_at as usize];
+            self.evaluate(66 + i * 2);
+        }
+    }
+
     #[inline]
-    fn evaluate(&mut self) {
-        let lx = self.lx;
+    fn evaluate(&mut self, lx: u16) {
         match lx {
             0 => {}
             1..=64 => {
@@ -467,8 +568,9 @@ impl Ppu {
 
     #[inline]
     pub fn dot(&mut self, cart: &mut Cart) {
-        // Pendant les lignes cachées, il ne se passe presque rien.
-        if self.ly >= 240 && self.quiet && self.lx > 2 && self.lx < 340 && self.delay == 0 {
+        // Rien à lire un point sur deux, ni pendant les lignes cachées.
+        let idle = if self.ly < 240 { 0b0101_0100 >> (self.lx & 7) & 1 != 0 } else { self.quiet };
+        if idle && self.lx > 2 && self.lx < 340 && self.delay == 0 {
             self.blocking = self.blocking.saturating_sub(1);
             self.lx += 1;
             return;
@@ -487,21 +589,28 @@ impl Ppu {
                 self.start_line();
             }
             self.fetch(cart);
+            // Au milieu d'une ligne visible, il ne reste qu'à faire avancer l'adresse.
+            if ly < 240 && self.delay == 0 && (3..340).contains(&lx) {
+                self.blocking = self.blocking.saturating_sub(1);
+                if (lx & 7 == 0 || lx == 257) && self.enable() {
+                    self.scroll();
+                }
+                self.lx += 1;
+                return;
+            }
         }
 
         self.blocking = self.blocking.saturating_sub(1);
         if self.delay > 0 {
             self.delay -= 1;
             if self.delay == 0 {
+                self.draw_to(lx + 1);
                 self.transfer(cart);
             }
         }
         if self.enable() {
             if ly == last && (1..=8).contains(&lx) && self.oam_at >= 8 {
                 self.oam[lx as usize - 1] = self.oam[(self.oam_at as usize & 0xF8) + lx as usize - 1];
-            }
-            if self.evaluates() {
-                self.evaluate();
             }
             if drawn {
                 self.scroll();
@@ -530,6 +639,8 @@ impl Ppu {
 
         self.lx += 1;
         if self.lx == 341 || self.lx == 340 && std::mem::take(&mut self.skip) {
+            self.evaluate_to(self.lx);
+            (self.drawn, self.seen) = (0, 0);
             self.lx = 0;
             self.ly += 1;
             if self.ly == 240 {
@@ -561,6 +672,7 @@ impl Ppu {
     }
 
     pub fn read(&mut self, a: u16, cart: &mut Cart) -> u8 {
+        self.sync();
         let mut v = self.mdr;
         match a & 7 {
             2 => {
@@ -586,6 +698,7 @@ impl Ppu {
 
     /// `open` : dernière valeur vue sur le bus, encore présente au début de l'écriture.
     pub fn write(&mut self, a: u16, v: u8, open: u8, cart: &mut Cart) {
+        self.sync();
         self.mdr = v;
         let on = |b: u8| v >> b & 1 != 0;
         let glitch = self.lx == 257 && self.rendering();

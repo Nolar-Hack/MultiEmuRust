@@ -10,11 +10,14 @@
 
 use emu_core::cheat::Patch;
 use emu_core::{Button, Core, Frame, Input, Media, Region, Settings};
-use std::collections::{BTreeMap, HashMap};
-use std::hash::{Hash, Hasher};
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+#[path = "../robot.rs"]
+mod robot;
+use robot::{GIVE_UP, LENGTH, Robot, Shot, apart, small};
 
 fn load(sys: &str, path: &str, bios: &str) -> Option<Box<dyn Core>> {
     let system = systems::all().find(|s| s.info.id == sys)?;
@@ -32,134 +35,6 @@ fn load(sys: &str, path: &str, bios: &str) -> Option<Box<dyn Core>> {
     }).collect();
     if rom.is_empty() { return None }
     (system.load)(Media { rom, name, firmware }, &Settings::with_defaults(system.info.settings)).ok()
-}
-
-/// Durée d'une partie, et moment où l'on renonce à trouver le jeu derrière les menus.
-const LENGTH: usize = 7500;
-const GIVE_UP: usize = 3600;
-
-/// Un robot qui sait s'il joue : il essaie de temps en temps droite et gauche, et regarde si
-/// l'image s'en éloigne de plus en plus. Sinon, c'est un menu, qu'il explore méthodiquement.
-struct Robot {
-    seed: u32,
-    /// 0 : fonce à droite sans se défendre. 1 : va partout et attaque.
-    style: usize,
-    playing: bool,
-    /// Première image où l'on joue vraiment.
-    since: Option<usize>,
-    /// Ce qu'on a déjà essayé devant chaque écran.
-    tried: HashMap<u64, [u16; 8]>,
-    plan: std::collections::VecDeque<Input>,
-    failed: usize,
-    next_probe: usize,
-    idle: usize,
-    /// L'image du dernier essai, et combien de fois de suite elle n'a pas changé : on bute.
-    last: Option<Shot>,
-    stuck: usize,
-}
-impl Robot {
-    fn new(style: usize, seed: u32) -> Self {
-        Self { seed: seed.wrapping_mul(0x9E37_79B9) | 1, style, playing: false, since: None, tried: HashMap::new(), plan: Default::default(), failed: 0, next_probe: 240, idle: 0, last: None, stuck: 0 }
-    }
-    fn dice(&mut self, n: u32) -> u32 {
-        self.seed ^= self.seed << 13;
-        self.seed ^= self.seed >> 17;
-        self.seed ^= self.seed << 5;
-        (self.seed >> 8) % n
-    }
-    fn add(&mut self, frames: usize, buttons: &[Button]) {
-        let mut i = Input::default();
-        buttons.iter().for_each(|b| i.pads[0].set(*b, true));
-        self.plan.extend(std::iter::repeat_n(i, frames));
-    }
-    /// Droite et gauche mènent-elles à des images de plus en plus différentes ?
-    fn probe(core: &mut dyn Core) -> bool {
-        let s = core.save_state();
-        let mut f = Frame::default();
-        let mut shots: Vec<Shot> = vec![];
-        for b in [Button::Right, Button::Left] {
-            if core.load_state(&s).is_err() { return false }
-            let mut i = Input::default();
-            i.pads[0].set(b, true);
-            for n in 0..40 {
-                core.run_frame(&i, &mut f);
-                if n == 11 || n == 39 { shots.push(small(&f)) }
-            }
-        }
-        _ = core.load_state(&s);
-        let (near, far) = (apart(&shots[0], &shots[2]), apart(&shots[1], &shots[3]));
-        far > 0.008 && far > near * 1.2
-    }
-    /// L'écran en très gros, pour le reconnaître.
-    fn screen(f: &Frame) -> u64 {
-        let mut h = std::hash::DefaultHasher::new();
-        for y in 0..6 {
-            for x in 0..8 {
-                let (w, k) = (f.width / 8, f.height / 6);
-                let sum: u32 = (0..k).step_by(4).flat_map(|b| (0..w).step_by(4).map(move |a| (a, b))).map(|(a, b)| f.pixels[(y * k + b) * f.width + x * w + a][..3].iter().map(|v| *v as u32).sum::<u32>()).sum();
-                (sum / ((k.div_ceil(4) * w.div_ceil(4)).max(1) as u32 * 150)).hash(&mut h);
-            }
-        }
-        h.finish()
-    }
-    fn next(&mut self, n: usize, core: &mut dyn Core, f: &Frame) -> Input {
-        use Button::*;
-        if n >= self.next_probe && self.plan.is_empty() {
-            let ok = Self::probe(core);
-            self.failed = if ok { 0 } else { self.failed + 1 };
-            // Une scène ou une mort coupe les commandes un moment : on attend une fois.
-            let pause = !ok && self.playing && self.failed < 2;
-            self.playing = ok || pause;
-            if ok && self.since.is_none() { self.since = Some(n) }
-            self.next_probe = n + if pause { 60 } else if ok { 300 } else { 90 };
-            if pause { self.add(60, &[]) }
-            if ok {
-                let now = small(f);
-                self.stuck = if self.last.as_ref().is_some_and(|l| apart(l, &now) < 0.05) { self.stuck + 1 } else { 0 };
-                self.last = Some(now);
-            }
-        }
-        if self.plan.is_empty() {
-            if n < 200 {
-                self.add(20, &[]);
-            } else if !self.playing {
-                // Le bouton le moins essayé devant cet écran ; à égalité, le plus utile d'abord.
-                const MOVES: [Button; 8] = [Start, A, Down, B, Right, Select, Up, Left];
-                let t = self.tried.entry(Self::screen(f)).or_default();
-                let i = (0..8).min_by_key(|i| t[*i] as usize * 4 + [0, 0, 5, 6, 7, 9, 9, 10][*i]).unwrap_or(0);
-                t[i] += 1;
-                self.add(6, &[MOVES[i]]);
-                self.add(30, &[]);
-                // Start a pu lancer le jeu, ou lever une pause : on regarde tout de suite.
-                if i == 0 { self.next_probe = n + 36 }
-            } else if self.stuck > 0 && self.dice(4) > 0 {
-                // Bloqué : une longue marche au hasard, en sautant.
-                let d = [Up, Down, Left, Right][self.dice(4) as usize];
-                let b = [A, B][self.dice(2) as usize];
-                for _ in 0..1 + self.dice(4) { self.add(26, &[d]); self.add(20, &[d, b]) }
-            } else {
-                let (kind, long) = (self.dice(20), 30 + self.dice(50) as usize);
-                match (self.style, kind) {
-                    (_, 0) => self.add(90, &[]),
-                    // Un dialogue, une porte : les deux styles essaient parfois.
-                    (_, 1) => { self.add(6, &[A]); self.add(20, &[]); self.add(6, &[B]); self.add(20, &[]) }
-                    (0, 2..=3) => self.add(long, &[Left]),
-                    (0, 4) => self.add(long, &[Down]),
-                    (0, 5) => self.add(long, &[Up]),
-                    (0, 6..=11) => { self.add(long, &[Right]); self.add(18, &[Right, A]) }
-                    (0, _) => { self.add(long * 2, &[Right]); self.add(18, &[Right, B]) }
-                    (_, 2..=5) => self.add(long, &[Left]),
-                    (_, 6..=8) => self.add(long, &[Down]),
-                    (_, 9..=11) => self.add(long, &[Up]),
-                    (_, 12..=14) => { self.add(long, &[Right]); (0..3).for_each(|_| { self.add(5, &[B]); self.add(9, &[]) }) }
-                    _ => { self.add(long, &[Right]); (0..3).for_each(|_| { self.add(14, &[Right, A]); self.add(9, &[Right]) }) }
-                }
-            }
-        }
-        let i = self.plan.pop_front().unwrap_or_default();
-        self.idle = if i.pads[0].0 == 0 { self.idle + 1 } else { 0 };
-        i
-    }
 }
 
 /// La mémoire de travail, à la suite, et l'adresse que voit le processeur.
@@ -181,16 +56,6 @@ impl Ram {
             _ => a,
         }
     }
-}
-
-/// Une image réduite, pour comparer deux parties.
-fn small(f: &Frame) -> Vec<[u8; 4]> {
-    (1..f.height).step_by(3).flat_map(|y| (1..f.width).step_by(3).map(move |x| (x, y))).map(|(x, y)| f.pixels[y * f.width + x]).collect()
-}
-/// Part de l'image qui diffère.
-fn apart(a: &[[u8; 4]], b: &[[u8; 4]]) -> f32 {
-    if a.len() != b.len() || a.is_empty() { return 1.0 }
-    a.iter().zip(b).filter(|(a, b)| (0..3).any(|n| a[n].abs_diff(b[n]) > 24)).count() as f32 / a.len() as f32
 }
 
 /// Une baisse : quand, de combien à combien.
@@ -239,9 +104,8 @@ const AFTER: usize = 420;
 /// Avant le coup, seul un compteur à l'écran peut changer.
 const CALM: f32 = 0.05;
 
-type Shot = Vec<[u8; 4]>;
 
-struct Hunt<'a> { core: &'a mut dyn Core, ram: Ram, first: usize, tape: Vec<Input>, states: Vec<Vec<u8>>, f: Frame, spent: usize }
+struct Hunt<'a> { core: &'a mut dyn Core, ram: Ram, first: usize, tape: Vec<Input>, states: Vec<Vec<u8>>, /** La partie normale, une image sur dix. */ shots: Vec<Shot>, f: Frame, spent: usize }
 
 impl Hunt<'_> {
     fn read(&self, i: usize) -> u8 {
@@ -269,8 +133,17 @@ impl Hunt<'_> {
         }
         self.core.set_cheats(&[]);
     }
+    /// L'image entière juste avant le coup.
+    fn full(&mut self, slot: usize, event: usize) -> Frame {
+        let mut full = Frame::default();
+        self.replay(slot, None, event / 10 * 10, 0, &mut |n, h| {
+            if n + 1 == event / 10 * 10 { full.width = h.f.width; full.height = h.f.height; full.pixels.clone_from(&h.f.pixels) }
+            false
+        });
+        full
+    }
     /// Écart avec la partie normale, avant puis après le coup.
-    fn effect(&mut self, slot: usize, poke: (usize, u8), event: usize, base: &BTreeMap<usize, Shot>, full: &Frame, seen: &mut [usize; 5], long: bool) -> [f32; 2] {
+    fn effect(&mut self, slot: usize, poke: (usize, u8), event: usize, full: &Frame, seen: &mut [usize; 5], long: bool) -> [f32; 2] {
         let (mut before, mut after) = (0.0f32, 0.0f32);
         self.replay(slot, Some(poke), event + AFTER, 0, &mut |n, h| {
             // Le jeu recalcule cette case : ce n'est qu'une copie, la changer ne sert à rien.
@@ -286,7 +159,7 @@ impl Hunt<'_> {
                 }
                 if b[0] > 0 { *seen = b }
             }
-            let Some(b) = base.get(&n) else { return false };
+            let Some(b) = h.shots.get(n / 10) else { return false };
             let d = apart(&small(&h.f), b);
             if n < event { before = before.max(d) } else { after = after.max(d) }
             // Rien n'a bougé longtemps après le coup : cette valeur ne sert à rien ici.
@@ -313,13 +186,13 @@ fn hunt(core: &mut dyn Core, sys: &'static str, truth: &[u32], style: usize, unt
     let (mut last, mut seen) = (vec![0u8; size], false);
     let (mut count, mut top, mut back) = (vec![0u8; size], vec![0u8; size], vec![0u8; size]);
     let mut log: Vec<Drop> = vec![];
-    let mut h = Hunt { core, ram, first, tape: vec![], states: vec![], f: Frame::default(), spent: 0 };
+    let mut h = Hunt { core, ram, first, tape: vec![], states: vec![], shots: vec![], f: Frame::default(), spent: 0 };
     let mut robot = Robot::new(style, style as u32 + 1);
     // On ne regarde la mémoire qu'une fois en jeu.
     let mut from = GIVE_UP;
     let mut still = vec![false; LENGTH];
     // Coupures : l'image change d'un coup, comme après une mort.
-    let (mut cuts, mut view): (Vec<usize>, Shot) = (vec![], vec![]);
+    let mut cuts: Vec<usize> = vec![];
     for n in 0..LENGTH {
         if n % KEEP == 0 { let s = h.core.save_state(); h.states.push(s) }
         let i = robot.next(n, &mut *h.core, &h.f);
@@ -332,10 +205,10 @@ fn hunt(core: &mut dyn Core, sys: &'static str, truth: &[u32], style: usize, unt
             let raw: Vec<u8> = h.f.pixels.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
             _ = image::RgbImage::from_raw(h.f.width as u32, h.f.height as u32, raw).unwrap().save(format!("{d}-{style}-{n}.png"));
         }
-        if n >= from && n % 10 == 9 {
+        if n % 10 == 9 {
             let now = small(&h.f);
-            if apart(&now, &view) > 0.6 { cuts.push(n) }
-            view = now;
+            if n >= from + 10 && h.shots.last().is_some_and(|l| apart(&now, l) > 0.6) { cuts.push(n) }
+            h.shots.push(now);
         }
         if n < from || (n - from) % 2 == 1 { continue }
         let mut base = 0;
@@ -412,7 +285,7 @@ fn hunt(core: &mut dyn Core, sys: &'static str, truth: &[u32], style: usize, unt
         l.len() <= 7 && count[**at as usize] as usize <= l.len() + 2 && l.iter().all(|d| d.from <= 9 && d.from == d.to + 1 && (d.frame as usize) > from + 30)
             && d_far(l)
     }).map(|(at, l)| (*at as usize, l.clone())).collect();
-    let mut bases: BTreeMap<(usize, usize), (Frame, BTreeMap<usize, Shot>)> = BTreeMap::new();
+    let mut bases: BTreeMap<usize, Frame> = BTreeMap::new();
     let mut out: Vec<Found> = vec![];
     for (rank, (_, mut k, drops)) in list.into_iter().take(many).enumerate() {
         if std::time::Instant::now() > until { break }
@@ -422,23 +295,16 @@ fn hunt(core: &mut dyn Core, sys: &'static str, truth: &[u32], style: usize, unt
         for (n, d) in picks.iter().enumerate() {
             let event = d.frame as usize;
             let slot = (event - 16) / KEEP;
-            let (full, base) = bases.entry((slot, event / 10)).or_default();
-            if base.is_empty() {
-                h.replay(slot, None, event + AFTER, 0, &mut |n, h| {
-                    if n % 10 == 9 { base.insert(n, small(&h.f)); }
-                    if n + 1 == event / 10 * 10 { full.width = h.f.width; full.height = h.f.height; full.pixels.clone_from(&h.f.pixels) }
-                    false
-                });
-            }
+            let full = &*bases.entry(event / 10).or_insert_with(|| h.full(slot, event));
             let mut seen = [0; 5];
             if n == 0 {
-                k.dark = base.range(event..).any(|(_, p)| p.iter().filter(|c| c[..3].iter().all(|v| *v < 24)).count() * 20 > p.len() * 19);
+                k.dark = h.shots[event / 10..].iter().take(AFTER / 10).any(|p| p.iter().filter(|c| c[..3].iter().all(|v| *v < 24)).count() * 20 > p.len() * 19);
             }
             let need = d.from - d.to;
-            let a = if d.from == need { [0.0; 2] } else { h.effect(slot, (k.at, need), event, base, full, &mut seen, false) };
+            let a = if d.from == need { [0.0; 2] } else { h.effect(slot, (k.at, need), event, full, &mut seen, false) };
             // Une case recalculée, ou sans le moindre effet, ne mérite pas de second essai.
             let dead = d.from != need && (a[0] >= 9.0 || a == [0.0; 2] && rank > 5);
-            let b = if dead || fatal(a[0], a[1]) { [0.0; 2] } else { h.effect(slot, (k.at, 0), event, base, full, &mut seen, false) };
+            let b = if dead || fatal(a[0], a[1]) { [0.0; 2] } else { h.effect(slot, (k.at, 0), event, full, &mut seen, false) };
             k.shown.push(seen);
             k.tests.push([a[0], a[1], b[0], b[1]]);
             if !fatal(a[0], a[1]) && !fatal(b[0], b[1]) {
@@ -476,19 +342,12 @@ fn hunt(core: &mut dyn Core, sys: &'static str, truth: &[u32], style: usize, unt
         for d in l.iter().filter(|d| (d.frame as usize) < LENGTH - 100).take(2) {
             let event = d.frame as usize;
             let slot = (event - 16) / KEEP;
-            let (full, base) = bases.entry((slot, event / 10)).or_default();
-            if base.is_empty() {
-                h.replay(slot, None, event + AFTER, 0, &mut |n, h| {
-                    if n % 10 == 9 { base.insert(n, small(&h.f)); }
-                    if n + 1 == event / 10 * 10 { full.width = h.f.width; full.height = h.f.height; full.pixels.clone_from(&h.f.pixels) }
-                    false
-                });
-            }
+            let full = &*bases.entry(event / 10).or_insert_with(|| h.full(slot, event));
             let mut seen = [0; 5];
-            let a = h.effect(slot, (at, 0), event, base, full, &mut seen, true);
-            let b = if fatal(a[0], a[1]) || d.from == 1 { [0.0; 2] } else { h.effect(slot, (at, 1), event, base, full, &mut seen, true) };
+            let a = h.effect(slot, (at, 0), event, full, &mut seen, true);
+            let b = if fatal(a[0], a[1]) || d.from == 1 { [0.0; 2] } else { h.effect(slot, (at, 1), event, full, &mut seen, true) };
             let good = fatal(a[0], a[1]) || fatal(b[0], b[1]);
-            let c = if good { h.effect(slot, (at, d.from + 3), event, base, full, &mut seen, true) } else { [1.0; 2] };
+            let c = if good { h.effect(slot, (at, d.from + 3), event, full, &mut seen, true) } else { [1.0; 2] };
             k.tests.push([a[0], a[1], b[0], b[1], c[0], c[1]]);
             k.shown = seen;
             if !good || c[1] > 0.12 { break }
@@ -508,13 +367,13 @@ fn confirm(core: &mut dyn Core, sys: &'static str, address: u32) -> String {
     let size = first + ram.parts(core)[1].len();
     let Some(at) = (0..size).find(|i| ram.address(first, *i) == address) else { return "HORS MEMOIRE".into() };
     let fresh = core.save_state();
-    let mut h = Hunt { core, ram, first, tape: vec![], states: vec![], f: Frame::default(), spent: 0 };
+    let mut h = Hunt { core, ram, first, tape: vec![], states: vec![], shots: vec![], f: Frame::default(), spent: 0 };
     let (mut kill, mut spare, mut save, mut clock) = ([0; 2], [0; 2], [0; 2], [0; 2]);
     let (mut falls, mut top, mut rises, mut gaps, mut boxes, mut moved) = (0, 0, 0, vec![], vec![], 0);
     for style in [2, 3, 4, 5] {
         // Assez de preuves, ou rien à espérer : une valeur qui ne bouge jamais.
         if clock[1] >= 4 || style == 4 && falls == 0 || h.core.load_state(&fresh).is_err() { break }
-        (h.tape, h.states) = (vec![], vec![]);
+        (h.tape, h.states, h.shots) = (vec![], vec![], vec![]);
         let mut robot = Robot::new(style & 1, style as u32 + 1);
         let (mut log, mut was): (Vec<Drop>, Option<u8>) = (vec![], None);
         for n in 0..LENGTH {
@@ -522,6 +381,7 @@ fn confirm(core: &mut dyn Core, sys: &'static str, address: u32) -> String {
             let i = robot.next(n, &mut *h.core, &h.f);
             h.tape.push(i.clone());
             h.core.run_frame(&i, &mut h.f);
+            if n % 10 == 9 { let s = small(&h.f); h.shots.push(s) }
             if n < robot.since.unwrap_or(GIVE_UP) { continue }
             let v = h.read(at);
             if let Some(a) = was {
@@ -540,17 +400,12 @@ fn confirm(core: &mut dyn Core, sys: &'static str, address: u32) -> String {
         for d in picks {
             let event = d.frame as usize;
             let slot = (event - 16) / KEEP;
-            let (mut full, mut base) = (Frame::default(), BTreeMap::new());
-            h.replay(slot, None, event + AFTER, 0, &mut |n, h| {
-                if n % 10 == 9 { base.insert(n, small(&h.f)); }
-                if n + 1 == event / 10 * 10 { full.width = h.f.width; full.height = h.f.height; full.pixels.clone_from(&h.f.pixels) }
-                false
-            });
+            let full = h.full(slot, event);
             let (need, mut seen) = (d.from - d.to, [0; 5]);
             if d.to > 0 {
                 kill[1] += 1;
-                let a = h.effect(slot, (at, need), event, &base, &full, &mut seen, false);
-                let good = fatal(a[0], a[1]) || { let b = h.effect(slot, (at, 0), event, &base, &full, &mut seen, false); fatal(b[0], b[1]) };
+                let a = h.effect(slot, (at, need), event, &full, &mut seen, false);
+                let good = fatal(a[0], a[1]) || { let b = h.effect(slot, (at, 0), event, &full, &mut seen, false); fatal(b[0], b[1]) };
                 kill[0] += good as usize;
             }
             // Le plus haut, puis la même baisse : le jeu compte bien à partir de ce qu'on a écrit.
@@ -563,7 +418,7 @@ fn confirm(core: &mut dyn Core, sys: &'static str, address: u32) -> String {
                     false
                 });
                 spare = [spare[0] + ok as usize, spare[1] + 1];
-                let a = h.effect(slot, (at, top), event, &base, &full, &mut seen, false);
+                let a = h.effect(slot, (at, top), event, &full, &mut seen, false);
                 if d.to == 0 { save = [save[0] + fatal(a[0], a[1]) as usize, save[1] + 1] }
                 moved += (a[0] > 2.0 * CALM) as usize;
             }
