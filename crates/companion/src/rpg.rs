@@ -84,6 +84,10 @@ pub enum Bag {
     Pairs(u32, u32),
     /// Pareil, pour une seule sorte d'objets : adresse, cases, premier nom.
     Sort(u32, u32, usize),
+    /// Un objet, puis sa sorte et sa quantité dans le même octet : adresse, cases. Chaque sorte a 256 noms.
+    Kinds(u32, u32),
+    /// Objets d'un côté, quantités de l'autre, pour une seule sorte : adresse des uns, des autres, cases, premier nom.
+    Aside(u32, u32, u32, usize),
     /// Objets d'un côté, quantités de l'autre : adresse des uns, des autres, cases.
     Split(u32, u32, u32),
     /// Un objet par case : adresse, cases, code d'une case vide.
@@ -96,8 +100,8 @@ pub enum Bag {
     Words(u32, u32, u32),
     /// Objet et quantité sur deux octets chacun : adresse, cases.
     Wide(u32, u32),
-    /// Objets sur deux octets d'un côté, quantités sur un de l'autre : adresse des uns, des autres, cases.
-    Apart(u32, u32, u32),
+    /// Objets sur deux octets d'un côté, quantités sur un de l'autre : adresse des uns, des autres, cases, premier nom.
+    Apart(u32, u32, u32, usize),
     /// Le sac propre à chacun, dans sa fiche : écart, cases, code d'une case vide.
     Carried(u32, u32, u8),
     /// Pareil, un mot par case, avec la quantité et si l'objet est porté : écart, cases.
@@ -124,6 +128,10 @@ pub enum Who {
     Clear(u32, u8),
     /// Adresses complètes des fiches des présents : adresse de la liste, nombre.
     Linked(u32, u32),
+    /// Numéros des présents, chacun écrit aussi dans sa fiche : adresse de la liste, nombre, écart dans la fiche.
+    Tagged(u32, u32, u32),
+    /// Présent quand cet octet de la fiche n'est pas à 255 : écart.
+    Enrolled(u32),
     /// Un bit par personnage, le plus faible d'abord : adresse.
     Flagged(u32),
     /// Adresses des fiches des présents : adresse de la liste, nombre.
@@ -134,6 +142,8 @@ pub enum Who {
 pub enum Called {
     /// Dans la fiche : écart, longueur.
     Inside(u32, u32),
+    /// Pareil, fini par ce code : écart, longueur, code.
+    Until(u32, u32, u8),
     /// Ailleurs : adresse, écart d'un nom à l'autre, longueur.
     Beside(u32, u32, u32),
     /// Ailleurs, rangé par personnage : écart et bits de son numéro dans la fiche, puis adresse, écart, longueur.
@@ -172,10 +182,12 @@ pub struct Team {
     bare: u8,
     /// L'objet porté tient sur deux octets.
     wide: bool,
-    /// Niveau et vie maximale, quand le jeu les calcule au lieu de les garder.
-    grown: Option<fn(Read, u32) -> (u8, u16)>,
+    /// Ce qu'il porte en plus, un objet et sa sorte par case, comme dans `Bag::Kinds` : écart, cases.
+    extra: (u32, u32),
+    /// Niveau, vie et vie maximale, quand le jeu les calcule au lieu de les garder.
+    grown: Option<fn(Read, u32) -> (u8, u16, u16)>,
 }
-const TEAM: Team = Team { at: 0, step: 0, seats: 1, who: Who::Filled, called: Called::Inside(0, 0), level: 0, raise: 0, hp: (0, 0), now: None, low: false, tiny: false, arms: None, mp: None, worn: &[], from: &[], bare: 0, wide: false, grown: None };
+const TEAM: Team = Team { at: 0, step: 0, seats: 1, who: Who::Filled, called: Called::Inside(0, 0), level: 0, raise: 0, hp: (0, 0), now: None, low: false, tiny: false, arms: None, mp: None, worn: &[], from: &[], bare: 0, wide: false, extra: (0, 0), grown: None };
 
 pub struct Sheet {
     pub system: &'static str,
@@ -279,6 +291,52 @@ const XENOGEARS: Sheet = Sheet {
     }),
     bags: &[], shelves: &[],
 };
+const BREATH3: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SLUS_004.22")],
+    letters: ASCII, names: Names::Live(shelf_disc::breath3), tales: None, own: &[], money: Some((0x144F50, 4)),
+    team: Some(Team {
+        at: 0x144968, step: 0xA4, seats: 8, who: Who::Tagged(0x144F5A, 3, 5), called: Called::Inside(0, 5),
+        level: NO_LEVEL, hp: (0x14, 0x1C), grown: Some(shelf_disc::breath3_grown), mp: Some((0x16, 0x1E)), from: &[256, 512, 512, 512, 768, 768],
+        worn: &[("Arme", 0xE), ("Bouclier", 0xF), ("Tête", 0x10), ("Corps", 0x11), ("Accessoire", 0x12), ("Accessoire", 0x13)], ..TEAM
+    }),
+    bags: &[Bag::Aside(0x14504C, 0x14524C, 128, 0), Bag::Aside(0x1450CC, 0x1452CC, 128, 256), Bag::Aside(0x14514C, 0x14534C, 128, 512), Bag::Aside(0x1451CC, 0x1453CC, 128, 768)],
+    shelves: &[(0, "Objets", Flask), (256, "Armes", Ammo), (512, "Protections", Shield), (768, "Accessoires", Ring)],
+};
+const CROSS: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SLUS_010.41")],
+    letters: Letters { runs: &[(0x28, '0', 10), (0x32, 'A', 26), (0x4C, 'a', 26)], odd: &[(0x20, " "), (0x23, "-"), (0x73, "'")] },
+    names: Names::Live(shelf_disc::cross), tales: None, own: &[], money: Some((0x719A8, 4)),
+    team: Some(Team {
+        at: 0x6EBDE, step: 0xCC, seats: 44, who: Who::Listed(0x719AC, 3, 0), called: Called::Beside(0x719B0, 16, 16),
+        level: NO_LEVEL, hp: (0xA2, 0), wide: true,
+        worn: &[("Arme", 0xA), ("Corps", 0xC), ("Accessoire", 0xE), ("Accessoire", 0x10), ("Accessoire", 0x12)], ..TEAM
+    }),
+    bags: &[Bag::Apart(0x712E0, 0x715E0, 384, 0), Bag::Apart(0x71760, 0x718E0, 192, 256)],
+    shelves: &[(0, "Matériaux", Leaf), (32, "Armes", Ammo), (150, "Tenues", Shield), (192, "Accessoires", Ring), (256, "Éléments", Star), (353, "Soins", Flask), (364, "Éléments", Star)],
+};
+const TACTICS: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SCUS_942.21")],
+    letters: Letters { runs: &[(0, '0', 10), (0x0A, 'A', 26), (0x24, 'a', 26)], odd: &[(0xFA, " ")] },
+    names: Names::Disc(shelf_disc::tactics), tales: None, own: &[], money: Some((0x577CC, 4)),
+    team: Some(Team {
+        at: 0x57F74, step: 0x100, seats: 20, who: Who::Enrolled(1), called: Called::Until(0xBE, 16, 0xFE),
+        level: 0x16, hp: (0, 0), grown: Some(shelf_disc::tactics_grown), bare: 0xFF,
+        worn: &[("Main droite", 0x11), ("Main droite", 0x12), ("Main gauche", 0x13), ("Main gauche", 0x14), ("Tête", 0xE), ("Corps", 0xF), ("Accessoire", 0x10)], ..TEAM
+    }),
+    bags: &[Bag::Counts(0x596E0, 254, 0)],
+    shelves: &[(1, "Armes", Ammo), (128, "Boucliers", Shield), (144, "Coiffes", Shield), (172, "Tenues", Shield), (208, "Accessoires", Ring), (240, "Objets", Flask)],
+};
+const SUIKODEN2: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SLUS_009.58")],
+    letters: Letters { runs: &[(0x11, 'a', 26), (0x3B, 'A', 26), (0x98, '0', 10)], odd: &[(0x10, " "), (0x66, "."), (0xA6, "'")] },
+    names: Names::Live(shelf_disc::suikoden2), tales: None, own: &[], money: Some((0x6A4F8, 4)),
+    team: Some(Team {
+        at: 0x69892, step: 0x24, seats: 83, who: Who::Listed(0x6A465, 6, 1), called: Called::Beside(0x68921, 9, 9),
+        level: 0, hp: (4, 6), worn: &[("Tête", 0x13), ("Corps", 0x19), ("Bouclier", 0x1A)], from: &[256, 256, 256], extra: (0x1B, 3), ..TEAM
+    }),
+    bags: &[Bag::Kinds(0x6A4AE, 30)],
+    shelves: &[(0, "Objets", Flask), (21, "Pierres", Star), (28, "Outils et souvenirs", Key), (256, "Coiffes", Shield), (269, "Tenues", Shield), (294, "Boucliers", Shield), (301, "Accessoires", Ring), (341, "Tenues", Shield), (512, "", Flask)],
+};
 const MANA: Sheet = Sheet {
     system: "snes", mark: &[(0xFFC0, b"Secret of MANA"), (0xA88F9, b"\0\x9C\x8F\x8E\x82\x8F\x8E\0")],
     letters: Letters { runs: &[(0x81, 'a', 26), (0x9B, 'A', 26), (0xB5, '0', 10)], odd: &[(0x80, " "), (0xC2, "'"), (0xD8, "é"), (0xD9, "è")] },
@@ -373,7 +431,7 @@ const FF5_GBA: Sheet = Sheet {
     system: "gba", mark: &[(0xA0, b"FF5ADVANCE\0\0BZ5P")],
     letters: PIXEL, names: Names::Bank(Bank { at: 0x385F74, first: 3366, line: false, accents: 105, odd: &[(5, ' '), (0x1E, '\''), (0x2D, '-'), (0x61, '+')], speeches: 5, speech: 0x200DEB4 }), tales: None, own: &[], money: Some((0x200DE88, 4)),
     team: Some(WARRIORS),
-    bags: &[Bag::Apart(0x200DA00, 0x200DC20, 272)],
+    bags: &[Bag::Apart(0x200DA00, 0x200DC20, 272, 0)],
     shelves: &[(1, "Armes", Ammo), (0x81, "Protections", Shield), (0xE0, "Objets", Flask)],
 };
 const FF6_GBA: Sheet = Sheet {
@@ -441,6 +499,11 @@ pub static SHEETS: &[Sheet] = &[
     BREATH4,
     LEGAIA,
     XENOGEARS,
+    BREATH3,
+    CROSS,
+    Sheet { mark: &[(0, b"SLUS_010.80")], ..CROSS },
+    TACTICS,
+    SUIKODEN2,
     Sheet { mark: &[(0, b"SLUS_006.69")], ..XENOGEARS },
     Sheet { mark: &[(0, b"SLUS_012.51")], ..FF9_SHEET },
     Sheet { mark: &[(0, b"SLUS_012.9")], ..FF9_SHEET },
@@ -555,7 +618,7 @@ pub static SHEETS: &[Sheet] = &[
         mark: &[(0xA0, b"FF5ADVANCE\0\0BZ5E")],
         names: Names::Bank(Bank { at: 0x36DD58, first: 3311, line: false, accents: 9999, odd: &[(0, ' '), (0x1A, '\''), (0x26, '-')], speeches: 1, speech: 0 }),
         team: Some(Team { at: 0x200DABC, called: Called::Numbered(0, 7, 0x200E124, 6, 6), ..WARRIORS }),
-        bags: &[Bag::Apart(0x200DC4C, 0x200DE6C, 272)],
+        bags: &[Bag::Apart(0x200DC4C, 0x200DE6C, 272, 0)],
         money: Some((0x200E0D4, 4)),
         ..FF5_GBA
     },
@@ -642,6 +705,8 @@ impl Rpg {
             // État : 4 tombé, 8 laissé de côté, 0x10000 absent.
             Who::Units => (0..t.seats).map(place).filter(|(_, at)| read(at + 3) == 8 && read(at + 0xC) & 0xC == 0 && read(at + 0xE) & 1 == 0).collect(),
             Who::Clear(o, bits) => (0..t.seats).map(place).filter(|(_, at)| read(at + o) & bits == 0).collect(),
+            Who::Tagged(at, n, o) => (0..n).map(|i| read(at + i)).filter(|v| *v != 0xFF).filter_map(|v| (0..t.seats).map(place).find(|(_, a)| read(a + o) == v)).collect(),
+            Who::Enrolled(o) => (0..t.seats).map(place).filter(|(_, at)| read(at + o) != 0xFF).collect(),
             Who::Flagged(at) => (0..t.seats).filter(|i| read(at + i / 8) >> (i % 8) & 1 != 0).map(place).collect(),
             Who::Linked(at, n) => (0..n).map(|i| (i, u32::from_le_bytes([0, 1, 2, 3].map(|k| read(at + i * 4 + k))) & 0x1F_FFFF)).filter(|(_, a)| *a >= t.at && *a < t.at + t.seats * t.step).collect(),
             Who::Pointed(at, n) => (0..n).map(|i| (i, two(at + i * 2) as u32)).filter(|(_, a)| *a != 0).map(|(i, a)| (i, 0x7E0000 | a)).collect(),
@@ -654,13 +719,14 @@ impl Rpg {
         let one = |a: u32| if t.tiny { read(a) as u16 } else { two(a) };
         self.seats(t, read).into_iter().filter_map(|(i, at)| {
             let (hp, hp_max, level) = (one(t.now.map_or(at + t.hp.0, |(a, step)| a + i * step)), one(at + t.hp.1), if t.level == NO_LEVEL { 0 } else { read(at + t.level).wrapping_add(t.raise) });
-            let (level, hp_max) = t.grown.map_or((level, hp_max), |f| f(read, at));
+            let (level, hp, hp_max) = t.grown.map_or((level, hp, hp_max), |f| f(read, at));
             if hp_max == 0 || hp_max > 9999 || hp > 9999 || t.level != NO_LEVEL && !(1..=99).contains(&level) {
                 return None;
             }
             let bytes = |a: u32, n: u32| (0..n).map(|i| read(a + i)).collect::<Vec<_>>();
             let name = match t.called {
                 Called::Inside(o, n) => self.sheet.letters.read(&bytes(at + o, n)),
+                Called::Until(o, n, end) => self.sheet.letters.read(bytes(at + o, n).split(|c| *c == end).next().unwrap_or(&[])),
                 Called::Beside(a, step, n) => self.sheet.letters.read(&bytes(a + i * step, n)),
                 Called::Numbered(o, bits, a, step, n) => self.sheet.letters.read(&bytes(a + (read(at + o) & bits) as u32 * step, n)),
                 Called::People => if let Names::Emblem(e) = &self.sheet.names { self.card(&self.people, e.people, 52, at, read) } else { String::new() },
@@ -680,7 +746,7 @@ impl Rpg {
                     unit.push((kind, if left == 0 || self.name(id, read).is_empty() { self.name(id, read).to_string() } else { format!("{}  ·  {left}", self.name(id, read)) }));
                 }
             }
-            let worn = unit.into_iter().chain(t.worn.iter().enumerate().map(|(k, (what, o))| (*what, if t.wide { two(at + o) as usize } else { read(at + o) as usize }, t.from.get(k).copied().unwrap_or(0))).filter(|(_, i, _)| *i != t.bare as usize && !(t.wide && *i == 0)).map(|(what, i, from)| (what, self.name(i + from, read).to_string()))).chain(packed).filter(|(_, n)| !n.is_empty()).collect();
+            let worn = unit.into_iter().chain(t.worn.iter().enumerate().map(|(k, (what, o))| (*what, if t.wide { two(at + o) as usize } else { read(at + o) as usize }, t.from.get(k).copied().unwrap_or(0))).filter(|(_, i, _)| *i != t.bare as usize && !(t.wide && *i == 0)).map(|(what, i, from)| (what, self.name(i + from, read).to_string()))).chain(packed).chain((0..t.extra.1).filter_map(|k| kind(read, at + t.extra.0 + k * 2)).map(|(i, n)| ("Autre", if n > 1 { format!("{} x{n}", self.name(i, read)) } else { self.name(i, read).to_string() }))).filter(|(_, n)| !n.is_empty()).collect();
             Some(Monster {
                 species: name.clone(), name, level, hp, hp_max, status: (hp == 0).then_some("K.-O."), types: vec![], moves: vec![], picture: None, weak: vec![], secret: None,
                 hero: Some(Hero { mp: t.mp.map(|(a, b)| if t.low { (read(at + a) as u16, read(at + b) as u16) } else { (two(at + a), two(at + b)) }).filter(|m| m.1 > 0), worn }),
@@ -697,9 +763,11 @@ impl Rpg {
         for b in self.sheet.bags {
             match *b {
                 Bag::Sort(at, n, first) => have.extend((0..n).map(|i| (read(at + i * 2) as usize, read(at + i * 2 + 1) as u32)).filter(|(i, _)| *i > 0).map(|(i, n)| (first + i, n))),
+                Bag::Kinds(at, n) => have.extend((0..n).filter_map(|i| kind(read, at + i * 2))),
+                Bag::Aside(at, to, n, first) => have.extend((0..n).map(|i| (read(at + i) as usize, read(to + i) as u32)).filter(|(i, _)| *i > 0).map(|(i, n)| (first + i, n))),
                 Bag::Pairs(at, n) => have.extend((0..n).map(|i| (read(at + i * 2) as usize, read(at + i * 2 + 1) as u32))),
                 Bag::Wide(at, n) => have.extend((0..n).map(|i| at + i * 4).map(|a| (read(a) as usize | (read(a + 1) as usize) << 8, read(a + 2) as u32))),
-                Bag::Apart(at, to, n) => have.extend((0..n).map(|i| (read(at + i * 2) as usize | (read(at + i * 2 + 1) as usize) << 8, read(to + i) as u32))),
+                Bag::Apart(at, to, n, first) => have.extend((0..n).map(|i| (read(at + i * 2) as usize | (read(at + i * 2 + 1) as usize) << 8, read(to + i) as u32)).filter(|(i, _)| first == 0 || *i > 0).map(|(i, n)| (first + i, n))),
                 Bag::Split(at, to, n) => have.extend((0..n).map(|i| (read(at + i) as usize, read(to + i) as u32))),
                 Bag::Each(at, n, none) => each(&mut have, at, n, none),
                 Bag::Carried(o, n, none) => self.sheet.team.iter().flat_map(|t| self.seats(t, read)).for_each(|(_, at)| each(&mut have, at + o, n, none)),
@@ -727,6 +795,12 @@ impl Rpg {
             (!things.is_empty()).then_some(Shelf { title, icon: *icon, things })
         }).collect()
     }
+}
+
+/// Un objet et, dans l'octet d'après, sa sorte et sa quantité ; une tenue n'a pas de quantité.
+fn kind(read: Read, at: u32) -> Option<(usize, u32)> {
+    let (i, k) = (read(at) as usize, read(at + 1));
+    (i > 0).then_some(((k >> 4) as usize * 256 + i, (k as u32 & 15).max(1)))
 }
 
 /// Cases d'un sac de Golden Sun : objet, quantité, porté ou non.

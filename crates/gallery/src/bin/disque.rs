@@ -113,6 +113,8 @@ fn main() {
                 0
             }
             "ram" => { std::fs::write(v, core.memory(emu_core::Region::Ram)).unwrap(); 0 }
+            // Un code de triche en service jusqu'au prochain, pour essayer une adresse.
+            "code" => { core.set_cheats(&emu_core::cheat::parse(&id, v).unwrap_or_default()); 0 }
             "save" => { std::fs::write(v, core.save_state()).unwrap(); 0 }
             "load" => { core.load_state(&std::fs::read(v).unwrap()).unwrap(); guide.jumped(); 0 }
             "lire" => { println!("{v} : {:?}", core.file(v).map(|d| (d.len(), String::from_utf8_lossy(&d[..d.len().min(80)]).into_owned()))); 0 }
