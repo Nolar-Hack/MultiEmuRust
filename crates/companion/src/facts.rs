@@ -364,8 +364,8 @@ const WORDS: &[(&[&str], Icon, &str, u32)] = &[
     (&["hp character 4", "character 4 hp"], Energy, "Énergie 4", 65_000),
     (&["exp", "exp.", "experience", "experience points", "exp points", "xp"], Star, "Expérience", 9_999_999),
     (&["ability points", "attribute points", "skill points", "bonus points", "stat points"], Star, "Points à répartir", 9999),
-    (&["team 1 score", "home team score"], Badge, "Score 1", 9999),
-    (&["team 2 score", "away team score"], Badge, "Score 2", 9999),
+    (&["team 1 score", "home team score", "team 1 points", "home team points"], Badge, "Score 1", 9999),
+    (&["team 2 score", "away team score", "team 2 points", "away team points"], Badge, "Score 2", 9999),
     (&["score", "points"], Badge, "Score", 99_999_999),
 ];
 /// Caractéristiques du héros, dans un jeu de rôle seulement : ailleurs, « level » est un tableau.
@@ -382,8 +382,10 @@ const MANY: usize = 10;
 
 pub(crate) fn is_ram(system: &str, a: u32) -> bool {
     match system {
-        "nes" | "fds" => a < 0x2000,
-        "gb" | "gbc" => (0xC000..0xE000).contains(&(a & 0xFFFF)) || a >= 0xFF80 && a < 0x1_0000,
+        // Beaucoup de jeux de rôle rangent tout dans la mémoire de la cartouche, ou du lecteur de disquettes.
+        "nes" => a < 0x2000 || (0x6000..0x8000).contains(&a),
+        "fds" => a < 0x2000 || (0x6000..0xE000).contains(&a),
+        "gb" | "gbc" => (0xA000..0xC000).contains(&a) || (0xC000..0xE000).contains(&(a & 0xFFFF)) || a >= 0xFF80 && a < 0x1_0000,
         "sms" | "gg" => a >= 0xC000,
         "md" => a >= 0xFF_0000,
         "snes" => a >> 17 == 0x3F,
@@ -394,15 +396,18 @@ pub(crate) fn is_ram(system: &str, a: u32) -> bool {
 
 /// Déduit des codes connus où le jeu range ses valeurs.
 fn guess(system: &str, hints: &[Hint], rom: &[u8]) -> Vec<Watch> {
-    // Ce que chaque code désigne : intitulé, adresse, forme, plus grand octet écrit, lu en mémoire.
-    let mut clues: Vec<(String, u32, As, bool)> = vec![];
+    // Ce que chaque code désigne : intitulé, adresse, forme, et combien il compte.
+    // Une adresse écrite noir sur blanc compte plus qu'une adresse déduite.
+    const DIRECT: u32 = 3;
+    const TRACED: u32 = 2;
+    let mut clues: Vec<(String, u32, As, u32)> = vec![];
     // Ce que le jeu donne au départ : moins sûr, car il peut le recopier ailleurs.
-    let mut starts: Vec<(String, u32, As, bool)> = vec![];
+    let mut starts: Vec<(String, u32, As, u32)> = vec![];
     for h in hints {
         if h.patches.len() <= 2 && let Some(topic) = learn::opening(&h.name) && WORDS.iter().any(|w| w.0.contains(&topic.as_str())) {
             for p in &h.patches {
                 if let Some((at, n, _)) = learn::source(system, rom, p.addr, p.compare).filter(|f| is_ram(system, f.0)) {
-                    starts.push((topic.clone(), at, Num(n), false));
+                    starts.push((topic.clone(), at, Num(n), TRACED));
                 }
             }
             continue;
@@ -440,12 +445,14 @@ fn guess(system: &str, hints: &[Hint], rom: &[u8]) -> Vec<Watch> {
             } else {
                 Num(n)
             };
-            clues.push((topic, bytes[0].0, how, true));
+            // « Max HP » écrit souvent le maximum, pas ce qu'il reste.
+            let ceiling = h.name.to_lowercase().starts_with("max") && WORDS.iter().any(|w| matches!(w.2, "Énergie" | "Magie") && w.0.contains(&topic.as_str()));
+            clues.push((topic, bytes[0].0, how, if ceiling { 1 } else { DIRECT }));
         } else if keeps {
             // Le code change le jeu : l'instruction qu'il neutralise dit où est la valeur.
             for p in &h.patches {
                 if let Some((at, n, bcd)) = learn::trace(system, rom, p.addr, p.value, p.compare).filter(|f| is_ram(system, f.0) || system == "nes") {
-                    clues.push((topic.clone(), at, if bcd { Bcd(n) } else { Num(n) }, false));
+                    clues.push((topic.clone(), at, if bcd { Bcd(n) } else { Num(n) }, TRACED));
                 }
             }
         }
@@ -464,9 +471,7 @@ fn guess(system: &str, hints: &[Hint], rom: &[u8]) -> Vec<Watch> {
         }
         // Adresse, forme, voix.
         let mut seen: Vec<(u32, As, u32)> = vec![];
-        for (_, at, how, direct) in clues.iter().filter(|c| words.contains(&c.0.as_str())) {
-            // Une adresse écrite noir sur blanc compte plus qu'une adresse déduite.
-            let votes = if *direct { 3 } else { 2 };
+        for (_, at, how, votes) in clues.iter().filter(|c| words.contains(&c.0.as_str())) {
             // Un code peut n'écrire que l'octet faible d'un mot de la Mega Drive.
             let same = |s: &(u32, As, u32)| s.0 == *at || system == "md" && s.0 & !1 == *at & !1 && (s.1 == Num(2) && s.0 & 1 == 0 || *how == Num(2) && *at & 1 == 0);
             match seen.iter_mut().find(|s| same(s)) {
@@ -476,18 +481,22 @@ fn guess(system: &str, hints: &[Hint], rom: &[u8]) -> Vec<Watch> {
                     // Un 99 en décimal codé tranche ; un code plus long aussi.
                     if matches!(how, Bcd(_)) { s.1 = *how }
                 }
-                None => seen.push((*at, *how, votes)),
+                None => seen.push((*at, *how, *votes)),
             }
         }
         // À voix égales, le premier : les listes les plus fournies viennent d'abord.
         let best = seen.iter().map(|s| s.2).max().unwrap_or(0);
+        // Le même code pour chaque ville ou chaque armée : aucune n'est « le joueur ».
+        if matches!(*label, "Argent" | "Nourriture" | "Vies") && seen.iter().filter(|s| s.2 == best).count() > 5 {
+            continue;
+        }
         if let Some(s) = seen.iter().find(|s| s.2 == best) && !out.iter().any(|w| w.at == s.0) {
             let mut s = *s;
             if system == "md" && s.1 == Num(2) {
                 // L'instruction lue dans le jeu connaît la taille exacte ; à défaut, un code d'un seul octet.
-                let near = |c: &&(String, u32, As, bool)| words.contains(&c.0.as_str()) && c.1 & !1 == s.0;
-                let traced = clues.iter().filter(near).find(|c| !c.3);
-                let short = clues.iter().filter(near).find(|c| c.3 && c.2 == Num(1) && c.1 == s.0);
+                let near = |c: &&(String, u32, As, u32)| words.contains(&c.0.as_str()) && c.1 & !1 == s.0;
+                let traced = clues.iter().filter(near).find(|c| c.3 == TRACED);
+                let short = clues.iter().filter(near).find(|c| c.3 != TRACED && c.2 == Num(1) && c.1 == s.0);
                 if let Some(c) = traced.or(short) { (s.0, s.1) = (c.1, c.2) }
             }
             let how = match s.1 { Num(n) if matches!(*label, "Énergie" | "Énergie 2" | "Énergie 3" | "Énergie 4" | "Carburant" | "Air") => Gauge(n), h => h };
@@ -857,12 +866,26 @@ impl Guide for Known {
     }
 }
 
+/// Comment une valeur est lue, corrections d'abord : « -1 x10 m Num(2) ».
+fn told(w: &Watch) -> String {
+    let add = if w.add != 0 { format!("{:+} ", w.add as i32) } else { String::new() };
+    let by = if w.by != 1 { format!("x{} ", w.by) } else { String::new() };
+    format!("{add}{by}{}{:?}", if w.clock { "m " } else { "" }, w.how)
+}
+
+/// Pour les outils de contrôle : la valeur dont parle un code, et s'il l'empêche de baisser.
+#[doc(hidden)]
+pub fn subject(code: &str) -> Option<(&'static str, bool)> {
+    let (t, keeps) = learn::topic(code)?;
+    WORDS.iter().find(|w| w.0.contains(&t.as_str())).map(|w| (w.2, keeps))
+}
+
 /// Pour les outils de contrôle : ce qui serait lu, où, sur combien d'octets,
 /// et si c'est écrit à la main plutôt que déduit des codes.
 #[doc(hidden)]
 pub fn sources(core: &dyn Core, name: &str, hints: &[Hint]) -> (bool, Vec<(&'static str, u32, String)>) {
     let (id, title) = (core.info().id, key(name));
-    let show = |l: &[Watch]| l.iter().map(|w| (w.label, w.at, format!("{:?}", w.how))).collect();
+    let show = |l: &[Watch]| l.iter().map(|w| (w.label, w.at, told(w))).collect();
     match SHEETS.iter().find(|s| s.system.contains(&id) && s.title.contains(&title.as_str())) {
         Some(s) => (true, show(s.list)),
         None => {
@@ -892,6 +915,15 @@ mod tests {
 
     fn hint(name: &str, sys: &str, code: &str) -> Hint {
         Hint { name: name.into(), patches: emu_core::cheat::parse(sys, code).unwrap() }
+    }
+
+    #[test]
+    fn reads_the_cartridge_memory_and_not_the_maximum() {
+        let l = guess("nes", &[hint("Max HP", "nes", "6012:FF"), hint("Infinite HP", "nes", "6010:FF"), hint("Max Gold", "nes", "601C:FF+601D:FF")], &[]);
+        assert_eq!(l.iter().map(|w| (w.label, w.at)).collect::<Vec<_>>(), [("Énergie", 0x6010), ("Argent", 0x601C)]);
+        // Une ville parmi d'autres.
+        let l: Vec<Hint> = (0..8).map(|n| hint("Max Gold", "nes", &format!("70{n}0:FF"))).collect();
+        assert!(guess("nes", &l, &[]).is_empty());
     }
 
     #[test]

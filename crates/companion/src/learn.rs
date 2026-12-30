@@ -45,12 +45,26 @@ pub fn topic(name: &str) -> Option<(String, bool)> {
             _ => {}
         }
     }
+    let out = out.replace("inf.", "infinite ").replace("character's", "character");
     let mut words: Vec<&str> = out.split_whitespace().collect();
+    // « Character 1 », « first character », « unit 1 » : le premier est le joueur ; les suivants gardent leur numéro.
+    let count = words.len();
+    let mut nth = 1;
+    if let Some(i) = words.windows(2).position(|w| matches!(w[0], "character" | "char" | "char." | "unit" | "ally") && matches!(w[1], "1" | "2" | "3" | "4")) {
+        nth = words[i + 1].parse().unwrap_or(1);
+        words.drain(i..i + 2);
+    } else if let Some(i) = words.windows(2).position(|w| matches!(w[0], "first" | "second" | "third" | "fourth") && w[1] == "character") {
+        nth = ["first", "second", "third", "fourth"].iter().position(|n| *n == words[i]).map_or(1, |n| n + 1);
+        words.drain(i..i + 2);
+    }
+    let cast = words.len() < count;
     let mut keeps = false;
     let mut told = false;
     while let Some(w) = words.first() {
         match *w {
             "infinite" | "inf" | "inf." | "unlimited" | "endless" => { (keeps, told) = (true, true) }
+            // « Stop timer », « freeze lives ».
+            "stop" | "freeze" | "frozen" | "stopped" if words.len() > 1 => { (keeps, told) = (true, true) }
             "max" | "maximum" | "full" | "lots" | "always" => told = true,
             "have" | "of" | "p1" | "1p" | "the" | "player" | "1" | "one" | "p1's" => {}
             w if told && w.bytes().all(|b| b.is_ascii_digit()) => {}
@@ -70,7 +84,14 @@ pub fn topic(name: &str) -> Option<(String, bool)> {
     if words.first() == Some(&"supply") {
         words.drain(..words.len().min(2));
     }
-    (told && !words.is_empty()).then(|| (words.join(" "), keeps))
+    // Au-delà du premier, seule l'énergie se montre.
+    let word = match (nth, words.join(" ")) {
+        (1, w) if cast && w == "power" => "power character 1".into(),
+        (1, w) => w,
+        (n, w) if matches!(w.as_str(), "hp" | "health" | "energy" | "life" | "current hp") => format!("hp character {n}"),
+        (n, w) => format!("{w} character {n}"),
+    };
+    (told && !words.is_empty()).then_some((word, keeps))
 }
 
 /// Accès à la cartouche, comme le processeur la voit autour d'un octet.
@@ -324,6 +345,11 @@ mod tests {
         assert_eq!(t("Have Infinite Ammo For All Weapons"), Some(("ammo".into(), true)));
         assert_eq!(t("Max Gold"), Some(("gold".into(), false)));
         assert_eq!(t("Current HP Modifier"), Some(("current hp".into(), false)));
+        assert_eq!(t("P1 Inf.Health"), Some(("health".into(), true)));
+        assert_eq!(t("Freeze Timer"), Some(("timer".into(), true)));
+        assert_eq!(t("Infinite HP - Character 1"), Some(("hp".into(), true)));
+        assert_eq!(t("Second Character Infinite Health"), Some(("hp character 2".into(), true)));
+        assert_eq!(t("Character 1 Power Modifier"), Some(("power character 1".into(), false)));
         assert_eq!(t("Infinite supply of balls"), Some(("balls".into(), true)));
         assert_eq!(t("Infinite Health P2"), None);
         assert_eq!(t("Start With 9 Lives"), None);

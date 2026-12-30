@@ -378,12 +378,12 @@ impl Guide for Automap {
             return None;
         }
         let mut o = b"MRAM3".to_vec();
-        // D'abord qui fait mal et ce qui se ramasse.
-        let known = self.cast.as_ref().map(|c| &c.known);
-        o.extend((known.map_or(0, |k| k.len()) as i32).to_le_bytes());
-        for (l, v) in known.into_iter().flatten() {
+        // D'abord qui fait mal, ce qui se ramasse, et à quoi ressemble le joueur.
+        let known = self.cast.as_ref().map(|c| c.memory()).unwrap_or_default();
+        o.extend((known.len() as i32).to_le_bytes());
+        for (l, v) in known {
             o.extend(l.to_le_bytes());
-            o.extend([v[0], v[1], 0, 0]);
+            o.extend(v);
         }
         // Un écran seul (titre, menu) n'est pas un lieu.
         for z in self.zones.iter().filter(|z| z.keys.len() > 1) {
@@ -416,7 +416,7 @@ impl Guide for Automap {
             for _ in 0..int(&mut d).unwrap_or(0) {
                 let (Some(l), Some(v)) = (int(&mut d), int(&mut d)) else { return };
                 if let Some(c) = &mut self.cast {
-                    c.known.insert(l, [v as u8, (v >> 8) as u8]);
+                    c.remember(l, v.to_le_bytes());
                 }
             }
         }

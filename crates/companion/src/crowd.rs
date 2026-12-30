@@ -143,6 +143,8 @@ pub struct Cast {
     actors: Vec<Actor>,
     /// Celui que la caméra suit, ou qui obéit à la manette.
     hero: Option<usize>,
+    /// Le milieu de ses seuls dessins, quand il est collé à quelqu'un.
+    spot: Option<Pos>,
     /// Flèches tenues : vers la droite et vers le bas.
     pub pad: Pos,
     /// Les précédentes, et images depuis qu'elles ont changé.
@@ -156,6 +158,8 @@ pub struct Cast {
     pub known: BTreeMap<i32, [u8; 2]>,
     /// Les dessins du joueur, et combien de temps on les a vus sur lui.
     own: BTreeMap<i32, u32>,
+    /// Ces mêmes dessins, vus sur d'autres pendant que le joueur était connu.
+    shared: BTreeMap<i32, u32>,
     /// Clignotement du joueur : est-il visible, images depuis sa première absence,
     /// nombre d'absences, et qui le touchait à ce moment.
     blink: (bool, u32, u32, Vec<Vec<i32>>),
@@ -257,7 +261,42 @@ impl Cast {
                 *self.own.entry(l).or_default() += 1;
             }
         }
+        // Perdu dans la mêlée : on le reconnaît à ses dessins.
+        if self.hero.is_none() && !self.own.is_empty() {
+            let mut like: Vec<(f32, usize)> = self.actors.iter().enumerate().filter(|(_, k)| k.gone == 0 && k.drawn).map(|(i, k)| {
+                let (mut all, mut his) = (0, 0);
+                for l in on(&k.area) {
+                    all += 1;
+                    his += self.signs(l) as usize;
+                }
+                (his as f32 / all.max(1) as f32, i)
+            }).collect();
+            like.sort_by(|a, b| b.0.total_cmp(&a.0));
+            if like.first().is_some_and(|b| b.0 >= 0.6) && like.get(1).is_none_or(|b| b.0 < 0.3) {
+                let i = like[0].1;
+                self.actors[i].obey = self.actors[i].obey.max(4.0);
+                self.hero = Some(i);
+            }
+        } else if let Some(h) = hero {
+            for (_, k) in self.actors.iter().enumerate().filter(|(i, k)| *i != h && k.gone == 0) {
+                for l in on(&k.area) {
+                    if self.own.contains_key(&l) { *self.shared.entry(l).or_default() += 1 }
+                }
+            }
+        }
         let body = hero.map(|h| self.actors[h].area);
+        self.spot = body.and_then(|b| {
+            let inside = |s: &&Sprite| s[4] != 0 && (0..2).all(|n| s[n] >= b[n] && s[n] + s[n + 2] <= b[n] + b[n + 2]);
+            let (mut all, mut his, mut r) = (0, 0, [i32::MAX, i32::MAX, i32::MIN, i32::MIN]);
+            for s in sprites.iter().filter(inside) {
+                all += 1;
+                if self.signs(s[4]) {
+                    his += 1;
+                    r = [r[0].min(s[0]), r[1].min(s[1]), r[2].max(s[0] + s[2]), r[3].max(s[1] + s[3])];
+                }
+            }
+            (his > 0 && his < all).then(|| [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2])
+        });
         for (_, k) in self.actors.iter_mut().enumerate().filter(|(i, k)| Some(*i) != hero && k.gone == 0) {
             for l in on(&k.area) {
                 if k.looks.len() < 24 && !k.looks.contains(&l) {
@@ -287,7 +326,30 @@ impl Cast {
             g => g.map(|g| g - 1),
         };
         // Des dessins refaits à chaque image rempliraient la mémoire pour rien.
-        if self.own.len() > 4000 { self.own.clear() }
+        if self.own.len() > 4000 {
+            self.own.clear();
+            self.shared.clear();
+        }
+    }
+
+    /// Ce qu'il faut retenir d'une partie à l'autre : pour chaque dessin, combien de fois il a fait mal,
+    /// a été ramassé, et s'il est au joueur.
+    pub fn memory(&self) -> BTreeMap<i32, [u8; 4]> {
+        let mut out: BTreeMap<i32, [u8; 4]> = self.known.iter().map(|(l, v)| (*l, [v[0], v[1], 0, 0])).collect();
+        for l in self.own.keys().filter(|l| self.signs(**l)).take(2000) {
+            out.entry(*l).or_default()[2] = 1;
+        }
+        out
+    }
+    pub fn remember(&mut self, look: i32, [bad, good, own, _]: [u8; 4]) {
+        if bad | good > 0 { self.known.insert(look, [bad, good]); }
+        // Juste assez pour le reconnaître : s'il change, on doit pouvoir l'oublier.
+        if own > 0 { self.own.insert(look, 60); }
+    }
+
+    /// Un dessin que l'on ne voit que sur le joueur.
+    fn signs(&self, look: i32) -> bool {
+        self.own.get(&look).is_some_and(|n| *n >= 60 && *n > 5 * self.shared.get(&look).copied().unwrap_or(0))
     }
 
     /// Surtout des dessins du joueur : c'est lui, perdu de vue un instant.
@@ -460,7 +522,7 @@ impl Cast {
     pub fn list(&self, size: Pos) -> impl Iterator<Item = (Pos, MarkKind)> {
         self.actors.iter().enumerate().filter_map(move |(i, k)| {
             let hero = self.hero == Some(i);
-            (hero || k.drawn && k.gone < 4 && !k.fixed(size)).then(|| (k.center(), if hero { MarkKind::Player } else { self.kind(k) }))
+            (hero || k.drawn && k.gone < 4 && !k.fixed(size)).then(|| (self.spot.filter(|_| hero).unwrap_or(k.center()), if hero { MarkKind::Player } else { self.kind(k) }))
         })
     }
 }
@@ -544,6 +606,29 @@ mod tests {
         assert!(l.contains(&([228, 88], MarkKind::Person)), "{l:?}");
         c.learn(&[9], 1, 1);
         assert!(c.list(size).any(|k| k == ([228, 88], MarkKind::Item)));
+    }
+
+    #[test]
+    fn recognizes_the_player_in_a_crowd() {
+        let (mut c, size) = (Cast::default(), [256, 224]);
+        let play = |c: &mut Cast, sprites: Vec<Sprite>| {
+            c.sprites = sprites;
+            let areas = gather(&c.sprites, size);
+            c.track(areas, size, [0, 0]);
+            c.actors.iter_mut().for_each(|k| k.drawn = true);
+            c.meet();
+        };
+        for i in 0..200 {
+            // Il obéit ; l'autre se promène.
+            c.pad = [(i % 20 < 12) as i32, 0];
+            let x = 40 + i / 20 * 12 + (i % 20).min(12);
+            play(&mut c, vec![[x, 100, 16, 16, 7], [250 - i, 40, 16, 16, 8]]);
+        }
+        // Une autre partie : on le connaît déjà, où qu'il soit.
+        let mut d = Cast::default();
+        c.memory().into_iter().for_each(|(l, v)| d.remember(l, v));
+        (0..3).for_each(|_| play(&mut d, vec![[90, 60, 16, 16, 8], [180, 120, 16, 16, 7]]));
+        assert_eq!(d.list(size).find(|k| k.1 == MarkKind::Player).map(|k| k.0), Some([188, 128]));
     }
 
     #[test]

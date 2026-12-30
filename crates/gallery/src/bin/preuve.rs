@@ -111,7 +111,15 @@ fn game(line: &str, codes: &str, bios: &str) -> String {
     if let Ok(d) = std::env::var("CARTES") {
         return chart(sys, name, &mut *core, &d);
     }
-    let (known, list) = companion::sources(&*core, name, &hints(codes, sys, name));
+    let (mut known, mut list) = companion::sources(&*core, name, &hints(codes, sys, name));
+    // `DONNE` : essaie ces valeurs-là à la place. Console, jeu, intitulé, adresse, forme.
+    if let Ok(d) = std::env::var("DONNE") {
+        known = false;
+        list = std::fs::read_to_string(d).unwrap().leak().lines().filter_map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            (c[0] == sys && c[1] == name).then(|| Some((c[2], u32::from_str_radix(c[3], 16).ok()?, c[4].into()))).flatten()
+        }).collect();
+    }
     let mut out = String::new();
     let views = std::env::var("VUES").ok();
     if list.is_empty() && views.is_none() {
@@ -146,11 +154,11 @@ fn game(line: &str, codes: &str, bios: &str) -> String {
         }
         for ((_, a, how), r) in list.iter().zip(&mut seen) {
             let size: u32 = how.trim_end_matches(')').rsplit('(').next().and_then(|n| n.parse().ok()).unwrap_or(1);
-            let low = if sys == "md" || how.starts_with("Digits") || how.starts_with("Pairs") { a + size - 1 } else { *a };
+            let low = if sys == "md" || how.contains("Digits") || how.contains("Pairs") { a + size - 1 } else { *a };
             let two: [Frame; 2] = [3, 7].map(|v| {
                 let mut f = Frame::default();
                 core.load_state(&s).unwrap();
-                core.set_cheats(&[Patch { addr: low, value: if how.starts_with("Digits") { v } else { v | v << 4 & 0x30 }, compare: None, wide: false }]);
+                core.set_cheats(&[Patch { addr: low, value: if how.contains("Digits") { v } else { v | v << 4 & 0x30 }, compare: None, wide: false }]);
                 (0..30).for_each(|_| core.run_frame(&Input::default(), &mut f));
                 f
             });
