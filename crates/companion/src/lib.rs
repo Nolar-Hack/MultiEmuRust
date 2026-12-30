@@ -21,7 +21,7 @@ pub mod loot;
 mod walk;
 mod zelda;
 
-pub use facts::{Hint, boosts, complete, foresee, heading, key, names};
+pub use facts::{Hint, boosts, complete, foresee, heading, key, names, same_land};
 #[doc(hidden)]
 pub use facts::{offered, peek, sources, subject};
 

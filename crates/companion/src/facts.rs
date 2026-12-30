@@ -40,6 +40,29 @@ pub fn names(system: &str, name: &str) -> Vec<String> {
     out
 }
 
+/// Pays d'une édition, tels qu'écrits entre parenthèses dans un nom de fichier.
+fn lands(name: &str) -> Vec<&'static str> {
+    const ALL: &[(&str, &str)] = &[
+        ("USA", "USA"), ("U", "USA"), ("Canada", "USA"), ("Europe", "Europe"), ("E", "Europe"), ("Australia", "Europe"), ("Japan", "Japan"), ("J", "Japan"), ("Asia", "Japan"),
+        ("France", "France"), ("F", "France"), ("Germany", "Germany"), ("G", "Germany"), ("Spain", "Spain"), ("Italy", "Italy"),
+    ];
+    for part in name.split('(').skip(1) {
+        let part = part.split(')').next().unwrap_or("");
+        if part == "World" { return vec!["USA", "Europe", "Japan"] }
+        let found: Vec<_> = part.split(',').filter_map(|w| ALL.iter().find(|l| l.0 == w.trim()).map(|l| l.1)).collect();
+        if !found.is_empty() { return found }
+    }
+    vec![]
+}
+
+/// Ces codes valent-ils pour ce jeu ? Sur PlayStation et Nintendo 64, chaque édition range
+/// ses valeurs ailleurs : un code américain est faux sur un jeu européen.
+pub fn same_land(system: &str, list: &str, game: &str) -> bool {
+    if !matches!(system, "psx" | "n64") { return true }
+    let own = match lands(game) { l if l.is_empty() => vec!["USA"], l => l };
+    lands(list).iter().any(|l| own.contains(l))
+}
+
 /// Titre d'une liste de codes : « #Titre ». Un code peut aussi commencer par ce signe.
 pub fn heading(line: &str) -> Option<&str> {
     line.strip_prefix('#').filter(|t| !t.contains('\t'))
@@ -1084,6 +1107,15 @@ pub fn sources(core: &dyn Core, name: &str, hints: &[Hint]) -> (bool, Vec<(&'sta
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_follow_the_country() {
+        assert!(same_land("n64", "Super Mario 64 (E) (V1.0)", "Super Mario 64 (Europe) (En,Fr,De)"));
+        assert!(!same_land("n64", "Super Mario 64 (USA)", "Super Mario 64 (Europe) (En,Fr,De)"));
+        assert!(same_land("psx", "Final Fantasy VII (USA) (GameShark)", "Final Fantasy VII (Disc 1)"));
+        assert!(!same_land("psx", "Final Fantasy VII (France) (Disc 1) (Game Buster)", "Final Fantasy VII (Disc 1)"));
+        assert!(same_land("snes", "Chrono Trigger (USA)", "Chrono Trigger (France)"));
+    }
 
     #[test]
     fn the_same_game_under_another_name_is_found() {

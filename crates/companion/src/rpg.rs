@@ -3,7 +3,8 @@
 
 use crate::shelf_disc::{self, File};
 use crate::{Hero, Icon, Monster, Shelf, Thing};
-use Icon::{Ammo, Flask, Key, Leaf, Ring, Shield, Star};
+use std::cell::OnceCell;
+use Icon::{Ammo, Book, Flask, Key, Leaf, Ring, Shield, Star};
 
 /// Comment le jeu écrit ses lettres : premier code, première lettre, nombre ; puis les cas à part.
 pub struct Letters { runs: &'static [(u8, char, u8)], odd: &'static [(u8, &'static str)] }
@@ -38,6 +39,8 @@ pub enum Names {
     Bank(Bank),
     /// Textes comprimés des Fire Emblem.
     Emblem(Emblem),
+    /// Dans la mémoire du jeu, dès qu'il les y a mis : les noms, une fois trouvés.
+    Live(fn(Read) -> Option<Vec<String>>),
     /// Dans des fichiers du disque : les noms, puis ce que le jeu en dit.
     Disc(fn(File) -> [Vec<String>; 2]),
 }
@@ -79,6 +82,8 @@ pub struct Emblem {
 pub enum Bag {
     /// Objet et quantité côte à côte : adresse, cases.
     Pairs(u32, u32),
+    /// Pareil, pour une seule sorte d'objets : adresse, cases, premier nom.
+    Sort(u32, u32, usize),
     /// Objets d'un côté, quantités de l'autre : adresse des uns, des autres, cases.
     Split(u32, u32, u32),
     /// Un objet par case : adresse, cases, code d'une case vide.
@@ -109,12 +114,16 @@ pub enum Who {
     Filled,
     /// Liste des présents : adresse, nombre, numéro du premier.
     Listed(u32, u32, u8),
+    /// Combien sont présents, puis leurs numéros : adresse du nombre, de la liste.
+    Counted(u32, u32),
     /// Groupe de chacun : adresse, bits du groupe, adresse du groupe joué ; zéro là-bas, c'est le premier groupe formé.
     Grouped(u32, u8, u32),
     /// Unités de Fire Emblem : une fiche remplie, ni tombée, ni absente, ni laissée de côté.
     Units,
     /// Présent quand ces bits de la fiche sont à zéro : écart, bits.
     Clear(u32, u8),
+    /// Adresses complètes des fiches des présents : adresse de la liste, nombre.
+    Linked(u32, u32),
     /// Un bit par personnage, le plus faible d'abord : adresse.
     Flagged(u32),
     /// Adresses des fiches des présents : adresse de la liste, nombre.
@@ -163,8 +172,10 @@ pub struct Team {
     bare: u8,
     /// L'objet porté tient sur deux octets.
     wide: bool,
+    /// Niveau et vie maximale, quand le jeu les calcule au lieu de les garder.
+    grown: Option<fn(Read, u32) -> (u8, u16)>,
 }
-const TEAM: Team = Team { at: 0, step: 0, seats: 1, who: Who::Filled, called: Called::Inside(0, 0), level: 0, raise: 0, hp: (0, 0), now: None, low: false, tiny: false, arms: None, mp: None, worn: &[], from: &[], bare: 0, wide: false };
+const TEAM: Team = Team { at: 0, step: 0, seats: 1, who: Who::Filled, called: Called::Inside(0, 0), level: 0, raise: 0, hp: (0, 0), now: None, low: false, tiny: false, arms: None, mp: None, worn: &[], from: &[], bare: 0, wide: false, grown: None };
 
 pub struct Sheet {
     pub system: &'static str,
@@ -213,6 +224,60 @@ const FF4_SNES: Sheet = Sheet {
     }),
     bags: &[Bag::Pairs(0x7E1440, 48)],
     shelves: &[(1, "Armes", Ammo), (0x61, "Boucliers", Shield), (0x6D, "Coiffes", Shield), (0x81, "Tenues", Shield), (0x9C, "Bras", Ring), (0xB0, "Objets", Flask), (0xFE, "", Flask)],
+};
+const FF8_SHEET: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SLUS_008.92")],
+    letters: ASCII, names: Names::Live(shelf_disc::ff8), tales: None, own: &[], money: Some((0x77E84, 4)),
+    team: Some(Team {
+        at: 0x77808, step: 0x98, seats: 8, who: Who::Listed(0x77E6C, 3, 0),
+        called: Called::Fixed(Some((8, 0xF)), &["Squall", "Zell", "Irvine", "Quistis", "Rinoa", "Selphie", "Seifer", "Edea", "Laguna", "Kiros", "Ward"]),
+        level: NO_LEVEL, hp: (0, 0), grown: Some(shelf_disc::ff8_grown), worn: &[("Arme", 9)], from: &[256], bare: 0xFF, ..TEAM
+    }),
+    bags: &[Bag::Pairs(0x77EBC, 198)],
+    shelves: &[(0, "Objets", Flask), (39, "Rouleaux et outils", Star), (101, "Munitions", Ammo), (109, "Matériaux", Leaf), (177, "Magazines", Book), (199, "", Flask)],
+};
+const FF9_SHEET: Sheet = Sheet {
+    system: "psx", mark: &[],
+    letters: Letters { runs: &[(0, '0', 10), (0x10, 'A', 26), (0x30, 'a', 26)], odd: &[(0x0B, "-"), (0x0F, " "), (0x7E, "'")] },
+    names: Names::Live(shelf_disc::ff9), tales: None, own: &[], money: Some((0x8B7B0, 4)),
+    team: Some(Team {
+        at: 0x8B28C, step: 0x90, seats: 9, who: Who::Linked(0x8B79C, 4), called: Called::Inside(0, 10),
+        level: 0xB, hp: (0x10, 0x18), mp: Some((0x12, 0x1A)), worn: &[("Arme", 0x39), ("Tête", 0x3A), ("Poignet", 0x3B), ("Corps", 0x3C), ("Accessoire", 0x3D)], bare: 0xFF, ..TEAM
+    }),
+    bags: &[Bag::Pairs(0x8B7C4, 256)],
+    shelves: &[(0, "Armes", Ammo), (88, "Poignets", Shield), (112, "Coiffes", Shield), (148, "Tenues", Shield), (192, "Accessoires", Ring), (224, "Pierres", Star), (236, "Objets", Flask), (255, "", Flask)],
+};
+/// Chaque sorte d'objets a ses propres numéros : on les range à la suite, 256 par sorte.
+const BREATH4: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SLUS_013.24")],
+    letters: ASCII, names: Names::Live(shelf_disc::breath4), tales: None, own: &[], money: Some((0x11AD80, 4)),
+    team: Some(Team {
+        at: 0x11A94C, step: 0x98, seats: 7, who: Who::Listed(0x11B6AE, 6, 0), called: Called::Inside(0, 9),
+        level: 0xA, hp: (0x14, 0x5C), mp: Some((0x18, 0x60)), worn: &[("Arme", 0x80), ("Protection", 0x81), ("Accessoire", 0x82)], from: &[256, 512, 768], ..TEAM
+    }),
+    bags: &[Bag::Sort(0x11AD98, 256, 0), Bag::Sort(0x11AF98, 256, 256), Bag::Sort(0x11B198, 256, 512), Bag::Sort(0x11B398, 256, 768)],
+    shelves: &[(0, "Objets", Flask), (45, "Pêche et trouvailles", Leaf), (88, "Graines", Leaf), (105, "Objets", Flask), (256, "Armes", Ammo), (512, "Protections", Shield), (768, "Accessoires", Ring)],
+};
+const LEGAIA: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SCUS_942.54")],
+    letters: ASCII, names: Names::Live(shelf_disc::legaia), tales: None, own: &[], money: Some((0x8459C, 4)),
+    team: Some(Team {
+        at: 0x84708, step: 0x414, seats: 3, who: Who::Counted(0x84594, 0x84598), called: Called::Inside(0x2A7, 9),
+        level: 0x130, hp: (0x106, 0x104), mp: Some((0x10A, 0x108)), bare: 0,
+        worn: &[("Arme", 0x198), ("Arme", 0x199), ("Tête", 0x197), ("Corps", 0x196), ("Pieds", 0x19A), ("Accessoire", 0x19B), ("Accessoire", 0x19C), ("Accessoire", 0x19D)], ..TEAM
+    }),
+    bags: &[Bag::Pairs(0x85958, 128)],
+    shelves: &[(0, "Armes", Ammo), (52, "Coiffes", Shield), (67, "Tenues", Shield), (89, "Bottes", Shield), (106, "Clés", Star), (119, "Objets", Flask), (152, "Clés", Star), (192, "Accessoires", Ring), (253, "Clés", Star)],
+};
+const XENOGEARS: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SLUS_006.64")],
+    letters: ASCII, names: Names::Live(|_| None), tales: None, own: &[], money: Some((0x6EF58, 4)),
+    team: Some(Team {
+        at: 0x6D8EC, step: 0xA4, seats: 11, who: Who::Listed(0x6F368, 3, 0),
+        called: Called::Fixed(None, &["Fei", "Elly", "Citan", "Bart", "Billy", "Rico", "Emeralda", "Chu-Chu", "Maria", "Citan", "Emeralda"]),
+        level: 0x16, hp: (0, 2), mp: Some((4, 6)), ..TEAM
+    }),
+    bags: &[], shelves: &[],
 };
 const MANA: Sheet = Sheet {
     system: "snes", mark: &[(0xFFC0, b"Secret of MANA"), (0xA88F9, b"\0\x9C\x8F\x8E\x82\x8F\x8E\0")],
@@ -370,6 +435,15 @@ pub static SHEETS: &[Sheet] = &[
         bags: &[Bag::Words(0x9CBE0, 320, 0x1FF), Bag::Loose(0x9CE60, 200, 4, 320, 0xFF)],
         shelves: &[(0, "Objets", Flask), (128, "Armes", Ammo), (256, "Bracelets", Shield), (288, "Accessoires", Ring), (320, "Matérias", Star)],
     },
+    FF8_SHEET,
+    Sheet { mark: &[(0, b"SLUS_009.0")], ..FF8_SHEET },
+    Sheet { mark: &[(0, b"SLUS_009.1")], ..FF8_SHEET },
+    BREATH4,
+    LEGAIA,
+    XENOGEARS,
+    Sheet { mark: &[(0, b"SLUS_006.69")], ..XENOGEARS },
+    Sheet { mark: &[(0, b"SLUS_012.51")], ..FF9_SHEET },
+    Sheet { mark: &[(0, b"SLUS_012.9")], ..FF9_SHEET },
     Sheet {
         mark: &[(0x7FC0, b"FINAL FANTASY 2 ")],
         ..FF4_SNES
@@ -506,9 +580,9 @@ pub static SHEETS: &[Sheet] = &[
 ];
 
 /// Fiche et mémoire d'un jeu de rôle connu.
-pub struct Rpg { sheet: &'static Sheet, names: Vec<String>, tales: Vec<String>, people: Vec<String>, classes: Vec<String>, kinds: Vec<u8> }
+pub struct Rpg { sheet: &'static Sheet, names: Vec<String>, tales: Vec<String>, people: Vec<String>, classes: Vec<String>, kinds: Vec<u8>, live: OnceCell<Vec<String>> }
 
-type Read<'a> = &'a dyn Fn(u32) -> u8;
+pub(crate) type Read<'a> = &'a dyn Fn(u32) -> u8;
 
 impl Rpg {
     /// Son sac se lit.
@@ -525,11 +599,15 @@ impl Rpg {
         };
         if let Names::Disc(read) = sheet.names {
             let [names, tales] = read(file);
-            return Some(Self { sheet, people, classes, kinds, names, tales });
+            return Some(Self { sheet, people, classes, kinds, names, tales, live: OnceCell::new() });
         }
-        Some(Self { sheet, people, classes, kinds, names: names(sheet, &sheet.names, rom), tales: sheet.tales.as_ref().map_or(vec![], |t| names(sheet, t, rom)) })
+        Some(Self { live: OnceCell::new(), sheet, people, classes, kinds, names: names(sheet, &sheet.names, rom), tales: sheet.tales.as_ref().map_or(vec![], |t| names(sheet, t, rom)) })
     }
     fn name(&self, i: usize, read: Read) -> &str {
+        if let Names::Live(find) = self.sheet.names {
+            if self.live.get().is_none() && let Some(all) = find(read) { let _ = self.live.set(all); }
+            return self.live.get().and_then(|l| l.get(i)).map_or("", |n| n);
+        }
         // Un jeu en plusieurs langues les range bout à bout.
         let speech = self.speech(read);
         let i = if let Some(k) = speech { i.min(OWN - 1) + OWN * k } else if i >= OWN { return self.sheet.own.get(i - OWN).copied().unwrap_or("") } else { i };
@@ -554,6 +632,7 @@ impl Rpg {
         let place = |i: u32| (i, t.at + i * t.step);
         match t.who {
             Who::Filled => (0..t.seats).map(place).collect(),
+            Who::Counted(n, at) => (0..(read(n) as u32).min(t.seats)).map(|i| read(at + i) as u32).filter(|i| *i < t.seats).map(place).collect(),
             Who::Listed(at, n, first) => (0..n).map(|i| read(at + i).wrapping_sub(first) as u32).filter(|i| *i < t.seats).map(place).collect(),
             Who::Grouped(at, bits, now) => {
                 let group = |i: u32| read(at + i) & bits;
@@ -564,6 +643,7 @@ impl Rpg {
             Who::Units => (0..t.seats).map(place).filter(|(_, at)| read(at + 3) == 8 && read(at + 0xC) & 0xC == 0 && read(at + 0xE) & 1 == 0).collect(),
             Who::Clear(o, bits) => (0..t.seats).map(place).filter(|(_, at)| read(at + o) & bits == 0).collect(),
             Who::Flagged(at) => (0..t.seats).filter(|i| read(at + i / 8) >> (i % 8) & 1 != 0).map(place).collect(),
+            Who::Linked(at, n) => (0..n).map(|i| (i, u32::from_le_bytes([0, 1, 2, 3].map(|k| read(at + i * 4 + k))) & 0x1F_FFFF)).filter(|(_, a)| *a >= t.at && *a < t.at + t.seats * t.step).collect(),
             Who::Pointed(at, n) => (0..n).map(|i| (i, two(at + i * 2) as u32)).filter(|(_, a)| *a != 0).map(|(i, a)| (i, 0x7E0000 | a)).collect(),
         }
     }
@@ -574,6 +654,7 @@ impl Rpg {
         let one = |a: u32| if t.tiny { read(a) as u16 } else { two(a) };
         self.seats(t, read).into_iter().filter_map(|(i, at)| {
             let (hp, hp_max, level) = (one(t.now.map_or(at + t.hp.0, |(a, step)| a + i * step)), one(at + t.hp.1), if t.level == NO_LEVEL { 0 } else { read(at + t.level).wrapping_add(t.raise) });
+            let (level, hp_max) = t.grown.map_or((level, hp_max), |f| f(read, at));
             if hp_max == 0 || hp_max > 9999 || hp > 9999 || t.level != NO_LEVEL && !(1..=99).contains(&level) {
                 return None;
             }
@@ -615,6 +696,7 @@ impl Rpg {
         });
         for b in self.sheet.bags {
             match *b {
+                Bag::Sort(at, n, first) => have.extend((0..n).map(|i| (read(at + i * 2) as usize, read(at + i * 2 + 1) as u32)).filter(|(i, _)| *i > 0).map(|(i, n)| (first + i, n))),
                 Bag::Pairs(at, n) => have.extend((0..n).map(|i| (read(at + i * 2) as usize, read(at + i * 2 + 1) as u32))),
                 Bag::Wide(at, n) => have.extend((0..n).map(|i| at + i * 4).map(|a| (read(a) as usize | (read(a + 1) as usize) << 8, read(a + 2) as u32))),
                 Bag::Apart(at, to, n) => have.extend((0..n).map(|i| (read(at + i * 2) as usize | (read(at + i * 2 + 1) as usize) << 8, read(to + i) as u32))),
@@ -748,7 +830,7 @@ fn names(s: &Sheet, from: &Names, rom: &[u8]) -> Vec<String> {
     let read = |b: &[u8]| s.letters.read(b);
     let upto = |at: usize, end: u8| rom.get(at..).map(|r| &r[..r.iter().take(40).position(|b| *b == end).unwrap_or(0)]).unwrap_or(&[]);
     match *from {
-        Names::Disc(_) => vec![],
+        Names::Disc(_) | Names::Live(_) => vec![],
         Names::Bank(b) => bank(rom, b).unwrap_or_default(),
         Names::Emblem(e) => emblem(rom, e, e.items, 36),
         Names::Trees(trees, blocks, first) => (first..first + OWN).map(|n| camelot(rom, trees, blocks, n).unwrap_or_default()).collect(),

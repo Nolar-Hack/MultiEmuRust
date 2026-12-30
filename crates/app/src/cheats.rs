@@ -30,6 +30,8 @@ pub struct Known {
     /// « USA, Europe — Game Genie ».
     pub title: String,
     pub list: Vec<(String, String)>,
+    /// De la même édition que le jeu : ses adresses sont justes.
+    pub ours: bool,
 }
 
 /// Code connu proposé en un geste : liste et ligne, ce qu'il rend illimité.
@@ -106,14 +108,15 @@ fn known(system: &str, name: &str) -> Vec<Known> {
                 keep = want.contains(&key(game));
                 if keep {
                     let what: Vec<_> = game.split(['(', '[']).skip(1).map(|p| p.trim_end_matches([')', ']', ' '])).collect();
-                    out.push(Known { title: if what.is_empty() { game.into() } else { what.join(" — ") }, list: vec![] });
+                    out.push(Known { title: if what.is_empty() { game.into() } else { what.join(" — ") }, list: vec![], ours: companion::same_land(system, game, name) });
                 }
             } else if keep && let (Some(k), Some((n, c))) = (out.last_mut(), l.split_once('\t')) {
                 k.list.push((n.into(), c.into()));
             }
         }
     }
-    // Les plus fournies d'abord.
+    // Celles de la bonne édition, puis les plus fournies.
+    if out.iter().any(|k| k.ours) { out.retain(|k| k.ours) }
     out.sort_by_key(|k| std::cmp::Reverse(k.list.len()));
     out
 }
@@ -132,7 +135,7 @@ impl Cheats {
 
     /// De quoi apprendre au compagnon où sont les vies, l'énergie, l'argent.
     pub fn hints(&self) -> Vec<Hint> {
-        self.known.iter().flat_map(|k| &k.list).filter_map(|(n, c)| Some(Hint { name: n.clone(), patches: parse(self.system, c).ok()? })).collect()
+        self.known.iter().filter(|k| k.ours).flat_map(|k| &k.list).filter_map(|(n, c)| Some(Hint { name: n.clone(), patches: parse(self.system, c).ok()? })).collect()
     }
 
     /// Retouches à donner à la console. Un code illisible est ignoré.
@@ -148,7 +151,7 @@ impl Cheats {
     /// Retient les codes utiles qui correspondent vraiment à ce jeu.
     pub fn find_boosts(&mut self, core: &dyn emu_core::Core, title: &str) {
         let (mut at, mut hints) = (vec![], vec![]);
-        for (i, k) in self.known.iter().enumerate() {
+        for (i, k) in self.known.iter().enumerate().filter(|k| k.1.ours) {
             for (j, (n, c)) in k.list.iter().enumerate() {
                 if let Ok(patches) = parse(self.system, c) {
                     at.push((i, j));

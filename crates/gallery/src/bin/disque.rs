@@ -87,7 +87,7 @@ fn main() {
         let (want, mut keep) = (companion::names(&id, &title), false);
         for l in text.lines() {
             if let Some(g) = companion::heading(l) {
-                keep = want.contains(&companion::key(g));
+                keep = want.contains(&companion::key(g)) && companion::same_land(&id, g, &title);
             } else if keep && let Some((n, c)) = l.split_once('\t') && let Ok(patches) = emu_core::cheat::parse(&id, c) {
                 hints.push(companion::Hint { name: n.into(), patches });
             }
