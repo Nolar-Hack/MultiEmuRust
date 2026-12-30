@@ -22,8 +22,21 @@ NTPE NTQ-rc NTRErc NTS-c NTT-c NTU-c NTWEc NTXEr NUBFc NUMSr NUTSrc NV2-rc NV3-r
 NWCEr NWD-rc NWF-r NWG-c NWI-rc NWK-rc NWLSr NWM-rc NWN-rc NWO-rc NWP-rc NWQErc NWS-c NWUE NWV-rc NWW-rc NWXSrc NWZ-rc NX2-c NX3-rc NXC-rc NXF-rc NXG-c NXOEr NY2-c NYKEr \
 NYP-rc NYSFr NYW-c NYWS NZLSr NZO-rc NZSLr";
 
+/// `code` : les trois lettres, le pays, puis le numéro de la version.
 pub fn traits(code: &[u8]) -> &'static str {
-    let code = std::str::from_utf8(code).unwrap_or("???");
+    let (japan, version) = (code[3] == b'J', code[4]);
+    let code = std::str::from_utf8(&code[..3]).unwrap_or("???");
+    // Ces jeux ne sauvegardent pas de la même façon dans chaque pays ou chaque version.
+    match code {
+        "N3H" => return if japan { "Sr" } else { "-rc" },
+        "ND3" | "ND4" => return if japan { "Fr" } else { "-c" },
+        "NSM" => return if japan && version == 3 { "Er" } else { "E" },
+        "NWR" => return if japan && version == 2 { "Erc" } else { "Ec" },
+        "NK4" => return if japan && version < 2 { "Sr" } else { "Fr" },
+        "NDK" => return if japan { "E" } else { "-" },
+        "NWT" => return if japan { "E" } else { "-c" },
+        _ => {}
+    }
     GAMES.split_whitespace().find_map(|g| g.strip_prefix(code)).unwrap_or("-r")
 }
 
@@ -54,6 +67,8 @@ impl Save {
     }
     pub fn pack(&self) -> Vec<u8> { [&self.eeprom[..], &self.sram, &self.card].concat() }
     pub fn unpack(&mut self, d: &[u8]) {
+        // Une sauvegarde d'avant, où il n'y avait que les cartes mémoire.
+        if d.len() == self.card.len() { self.card.copy_from_slice(d); return }
         let mut at = 0;
         for part in [&mut self.eeprom, &mut self.sram, &mut self.card] {
             let n = part.len();
@@ -155,6 +170,13 @@ mod tests {
         }
         let free = (5..128).filter(|k| m[0x100 + k * 2..][..2] == [0, 3]).count();
         assert_eq!((free, m[0x101], &m[0x100..0x200] == &m[0x200..0x300]), (123, 0x71, true));
+    }
+
+    #[test]
+    fn games_know_how_to_save() {
+        for (code, want) in [(b"NSME\0", "E"), (b"NSMP\0", "E"), (b"NK4P\0", "Fr"), (b"NK4J\0", "Sr"), (b"ND3P\0", "-c"), (b"NWRE\0", "Ec"), (b"CZLE\0", "Sr"), (b"NMQP\0", "Lr"), (b"NXXE\0", "-r")] {
+            assert_eq!(traits(code), want, "{}", String::from_utf8_lossy(code));
+        }
     }
 
     #[test]

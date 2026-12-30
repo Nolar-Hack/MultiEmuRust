@@ -143,7 +143,7 @@ impl N64 {
         straighten(&mut rom)?;
         // Quelques essais jamais vendus n'ont pas de région : le nom du fichier la dit.
         let pal = match rom[0x3E] { 0 => m.name.contains("(Europe"), r => b"DFHILPSUWXYZ".contains(&r) };
-        let traits = save::traits(&rom[0x3B..0x3E]);
+        let traits = save::traits(&rom[0x3B..0x40]);
         let (cpu, hw) = Self::start(rom, Save::new(traits), pal, s.bool("n64.memory"), Look { scale: 1, smooth: false, blocky: false });
         let mut c = Self { cpu, hw, pal, traits, range: 1.0, pace: None, trim: Trim::default(), more: s.bool("n64.memory"), cross: None, moved: false, codes: vec![], owed: 0.0 };
         c.configure(s);
