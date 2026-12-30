@@ -167,7 +167,9 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         dir.mkdirs();
         File out = new File(dir, name);
         if (rom) tidy(dir, out);
-        try (InputStream in = getContentResolver().openInputStream(uri); OutputStream o = new FileOutputStream(out)) {
+        String low = name.toLowerCase(java.util.Locale.ROOT);
+        if (rom && (low.endsWith(".chd") || low.endsWith(".cue"))) disc(uri, name, out);
+        else try (InputStream in = getContentResolver().openInputStream(uri); OutputStream o = new FileOutputStream(out)) {
             if (in == null) throw new java.io.IOException("fichier vide");
             byte[] b = new byte[1 << 16];
             for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
@@ -177,6 +179,43 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
             o.write(folderOf(uri).getBytes("UTF-8"));
         }
         return out.getPath();
+    }
+
+    /**
+     * Un disque est trop gros pour être recopié : on le garde ouvert, et `out` ne contient
+     * que les numéros des fichiers ouverts, que game.rs sait reprendre.
+     */
+    private void disc(Uri uri, String name, File out) throws Exception {
+        StringBuilder m = new StringBuilder("MultiEmuRust disque\n").append(android.os.Process.myPid()).append('\n').append(uri).append('\n');
+        m.append(hold(uri)).append(' ').append(name).append('\n');
+        if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".cue")) {
+            byte[] text = new byte[1 << 16];
+            int n = 0;
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                for (int k; in != null && n < text.length && (k = in.read(text, n, text.length - n)) > 0; ) n += k;
+            }
+            java.util.regex.Matcher f = java.util.regex.Pattern.compile("(?im)^\\s*FILE\\s+(?:\"([^\"]+)\"|(\\S+))").matcher(new String(text, 0, n, "UTF-8"));
+            while (f.find()) {
+                String own = new File((f.group(1) != null ? f.group(1) : f.group(2)).replace('\\', '/')).getName();
+                try {
+                    String id = android.provider.DocumentsContract.getDocumentId(uri);
+                    Uri next = android.provider.DocumentsContract.buildDocumentUriUsingTree(uri, id.substring(0, id.lastIndexOf('/') + 1) + own);
+                    m.append(hold(next)).append(' ').append(own).append('\n');
+                } catch (Exception e) {
+                    throw new java.io.IOException("il manque « " + own + " ». Ajoutez le dossier du jeu dans la bibliothèque, puis lancez-le de là");
+                }
+            }
+        }
+        try (OutputStream o = new FileOutputStream(out)) {
+            o.write(m.toString().getBytes("UTF-8"));
+        }
+    }
+
+    /** Ouvre un fichier pour Rust, qui le lira tant que l'application vit. */
+    private int hold(Uri uri) throws Exception {
+        android.os.ParcelFileDescriptor p = getContentResolver().openFileDescriptor(uri, "r");
+        if (p == null) throw new java.io.IOException("fichier introuvable");
+        return p.detachFd();
     }
 
     /** Garde les derniers jeux ouverts, pour les relancer depuis l'accueil, sans remplir l'appareil. */
@@ -324,6 +363,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
                 case "tree": tree(); break;
                 case "scan": new Thread(() -> scan(arg.split(String.valueOf(SEP), 2))).start(); break;
                 case "open": openFor(arg); break;
+                case "disc": case "bios": new Thread(() -> bring(command, arg)).start(); break;
                 case "lit":
                     if (arg.equals("1")) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                     else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -452,6 +492,16 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
                 send("error", "Jeu illisible : " + Uri.decode(Uri.parse(source).getLastPathSegment()));
             }
         }).start();
+    }
+
+    /** Un autre disque du jeu en cours, ou un bios trouvé dans la bibliothèque. */
+    private void bring(String what, String source) {
+        try {
+            String path = open(source, what.equals("disc") ? "rom" : "bios");
+            if (what.equals("disc")) send("disc", path);
+        } catch (Exception e) {
+            if (what.equals("disc")) send("error", "Disque illisible : " + e.getMessage());
+        }
     }
 
     /** Appelée par Rust hors du fil principal : rend le fichier reçu, ou « ! » et la raison. */

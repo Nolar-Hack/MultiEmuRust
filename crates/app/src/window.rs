@@ -125,7 +125,7 @@ pub struct App {
     inputs: Inputs,
     touch: Touch,
     /// Boutons tenus depuis le compagnon, en rafale, et quand il l'a dit.
-    pressed: (u16, u16, Instant),
+    pressed: (u32, u32, Instant),
     /// Ce qu'attend une boîte d'Android encore ouverte.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     picking: Option<BrowseFor>,
@@ -330,6 +330,7 @@ impl App {
     /// Lance un jeu de la bibliothèque. Sous Android, Java ouvre d'abord le fichier.
     fn play(&mut self, source: String, options: Vec<(&'static str, String)>) {
         let source = if source.starts_with("content:") { source } else { self.library.source(Path::new(&source)).unwrap_or(source) };
+        let source = self.library.disc_left(source, &self.dirs.sub("temps"));
         let profile = self.cfg.profile().map(String::from);
         #[cfg(target_os = "android")]
         if source.starts_with("content:") {
@@ -342,6 +343,42 @@ impl App {
         let mut l = Launch { rom: Some(source.into()), profile, ..Default::default() };
         options.iter().for_each(|(k, v)| l.accept(k, v));
         self.open_game(l);
+    }
+
+    /// Les disques d'un jeu : ceux de la bibliothèque, sinon ceux rangés à côté de lui.
+    fn discs_of(&self, path: &Path, name: &str) -> Vec<(u32, String)> {
+        if let Some((_, g)) = self.library.from(path, name).filter(|g| g.1.discs.len() > 1) {
+            return g.discs.clone();
+        }
+        let mut out: Vec<_> = path.parent().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().map(|e| e.path())
+            .filter(|p| p.extension() == path.extension() && crate::game::title_of(p) == name)
+            .filter_map(|p| Some((crate::game::split_disc(&p.file_stem()?.to_string_lossy()).1?, p.to_string_lossy().into_owned()))).collect();
+        out.sort();
+        out
+    }
+
+    /// Met le disque suivant ; s'il est inconnu, demande où il est.
+    fn change_disc(&mut self) {
+        let Some(g) = &self.game else { return };
+        let Some((_, source)) = g.next_disc().cloned() else { return self.browse(&["chd", "cue"], BrowseFor::Disc) };
+        #[cfg(target_os = "android")]
+        if source.starts_with("content:") {
+            return crate::android::ask("disc", &source);
+        }
+        let source = crate::game::origin(Path::new(&source)).unwrap_or(source);
+        self.insert(source.into());
+    }
+    fn insert(&mut self, path: PathBuf) {
+        let Some(g) = &mut self.game else { return };
+        match g.insert(&path) {
+            Ok(()) => {
+                let t = g.disc.map_or("Disque changé".into(), |n| format!("Disque {n} dans la console"));
+                self.launch.rom = Some(path);
+                self.show_menu(false);
+                self.tell(t);
+            }
+            Err(e) => self.say(e),
+        }
     }
 
     /// Règle un jeu, son dossier ou sa console, sans le lancer.
@@ -402,6 +439,9 @@ impl App {
         match opened {
             Ok(mut g) => {
                 self.lone(g.system.info.id);
+                if g.disc.is_some() && let Some(p) = &launch.rom {
+                    g.discs = self.discs_of(p, &g.name);
+                }
                 self.settings = self.cfg.effective();
                 let auto = launch.state.is_none() && self.settings.bool("emu.auto_state") && g.can_resume();
                 if launch.state.as_deref() == Some("none") && self.settings.bool("emu.auto_state") && g.can_resume() {
@@ -426,7 +466,8 @@ impl App {
                     self.say(format!("Option de lancement écartée : {e}"));
                 }
                 if let Some(p) = launch.rom.as_ref().and_then(|p| std::path::absolute(p).ok()) {
-                    self.recents.retain(|r| *r != p && (r.is_file() || r.file_stem() != p.file_stem()));
+                    let title = crate::game::title_of(&p);
+                    self.recents.retain(|r| *r != p && (crate::game::title_of(r) != title || r.is_file() && g.disc.is_none()));
                     self.recents.insert(0, p);
                     self.recents.truncate(crate::recents::MANY);
                     self.keep_recents();
@@ -520,7 +561,7 @@ impl App {
 
     #[cfg(target_os = "android")]
     fn browse(&mut self, _: &[&str], target: BrowseFor) {
-        crate::android::ask("pick", if target == BrowseFor::Game { "rom" } else { "import" });
+        crate::android::ask("pick", if matches!(target, BrowseFor::Game | BrowseFor::Disc) { "rom" } else { "import" });
         self.picking = Some(target);
     }
 
@@ -587,9 +628,11 @@ impl App {
                 Message::File(path) => match self.picking.take() {
                     Some(BrowseFor::Game) if !path.is_empty() => self.open_file(Path::new(&path)),
                     Some(BrowseFor::Patch) if !path.is_empty() => self.open_patched(path.into()),
+                    Some(BrowseFor::Disc) if !path.is_empty() => self.insert(path.into()),
                     Some(BrowseFor::Setting(k)) if !path.is_empty() => self.set(self.menu.scope, k, Some(Value::Text(path))),
                     _ => {}
                 },
+                Message::Disc(path) => self.insert(path.into()),
                 Message::Tree(root) => self.library.add(root),
                 Message::Library(root, found) => {
                     self.library.waiting = self.library.waiting.saturating_sub(1);
@@ -684,6 +727,7 @@ impl App {
         match (picked, target) {
             (Some(p), BrowseFor::Game) => self.open_file(&p),
             (Some(p), BrowseFor::Patch) => self.open_patched(p),
+            (Some(p), BrowseFor::Disc) => self.insert(p),
             (Some(p), BrowseFor::Setting(k)) => {
                 self.set(self.menu.scope, k, Some(Value::Text(p.to_string_lossy().into())))
             }
@@ -702,6 +746,7 @@ impl App {
                     self.show_menu(false);
                 }
             }
+            Action::Disc => self.change_disc(),
             Action::Slot(s) => {
                 if let Some(g) = &mut self.game {
                     g.slot = s;
@@ -1153,7 +1198,7 @@ impl App {
             speed *= s.int("emu.fast_speed") as f64;
         }
         let rate = g.core.audio_rate();
-        let frame = 1.0 / g.system.info.fps;
+        let frame = 1.0 / g.core.fps();
         self.owed += dt * speed;
         if one {
             self.owed = frame;
@@ -1167,7 +1212,7 @@ impl App {
                 fresh |= g.step_back();
                 continue;
             }
-            let mut input = self.inputs.state(s, g.tick);
+            let mut input = self.inputs.state(s, g.tick, g.core.sticks());
             input.pointer = pointer;
             if let Some(size) = size {
                 self.touch.press(&mut input.pads[0], size, g.system.info.buttons, s);
@@ -1583,7 +1628,7 @@ impl App {
             let all = ui.ctx().content_rect();
             if let Some(g) = game.filter(|_| role.main && role.game && !self.menu_open && self.touch.visible(s)) {
                 let (size, buttons) = (egui::vec2(play.0, play.1), g.system.info.buttons);
-                let mut pad = self.inputs.state(s, g.tick).pads[0];
+                let mut pad = self.inputs.state(s, g.tick, g.core.sticks()).pads[0];
                 self.touch.press(&mut pad, size, buttons, s);
                 self.touch.draw(ui.ctx(), size, buttons, s, &pad);
             }
@@ -1593,7 +1638,7 @@ impl App {
                     DashAt::Side => egui::Rect::from_min_max(egui::pos2(play.0 / scale, 0.0), all.max),
                 };
                 actions.extend(dash.show(ui, area, &dash::View {
-                    look, now: s, core: game.map(|g| g.core.as_ref()), buttons: game.map_or(&[], |g| g.system.info.buttons), keys: game.map_or(&[], |g| &g.keys.list), system: game.map_or("", |g| g.system.info.id), guide: game.map(|g| g.guide.as_ref()), pins: game.map_or(&[], |g| &g.pins.list), game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
+                    look, now: s, core: game.map(|g| g.core.as_ref()), buttons: game.map_or(&[], |g| g.system.info.buttons), keys: game.map_or(&[], |g| &g.keys.list), disc: game.and_then(crate::ui::disc), system: game.map_or("", |g| g.system.info.id), guide: game.map(|g| g.guide.as_ref()), pins: game.map_or(&[], |g| &g.pins.list), game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), backups: game.map(|g| &g.backups), behind: game.map_or(0.0, |g| g.behind(s)), fast: self.fast, paused: self.paused, muted,
                     next, known, tells: picked.filter(|p| p.known).map_or(&[], |p| &p.tells), first: choice.as_ref().is_some_and(|c| c.rank == Some(0)), console: menu.home().console(&self.library, &self.lasts).filter(|_| game.is_none()), cover: art.clone(), shelf, letters: letters.clone(), moments: game.map_or(past, |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
                     played: game.map_or(0, |g| g.played as u64), cheats: game.map(|g| &g.cheats), journal: game.map(|g| &g.journal), resumed: game.is_some_and(|g| g.resumed), undo: game.is_some_and(|g| g.can_undo().0), favorites: &self.favorites, presets: &menu.presets,
@@ -1606,7 +1651,7 @@ impl App {
             let g = game.map(|g| (g.name.as_str(), g.system.info.name, g.system.info.id)).or(target.map(|t| (t.0.as_str(), t.1.info.name, t.1.info.id)));
             let view = menu::View {
                 cfg: &self.cfg, now: s, look, game: g, core_defs: game.map(|g| g.system).or(target.map(|t| t.1)).map_or(&[], |s| s.info.settings), aim: ui::aim(game.map(|g| g.system).or(target.map(|t| t.1)).map(|s| s.info), game.map(|g| g.guide.status())),
-                library: &self.library, covers: &self.covers, mine: &self.mine, lasts: &self.lasts, live: game.is_some(),
+                library: &self.library, covers: &self.covers, mine: &self.mine, lasts: &self.lasts, live: game.is_some(), disc: game.and_then(crate::ui::disc),
                 slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
                 shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: self.shown.as_deref().unwrap_or(&[]), undo: game.map_or((false, None), |g| g.can_undo()), backups: game.map(|g| &g.backups), launch: &self.launch, fast: self.fast,
                 frame: game.map(|g| (&g.frame, g.tick)), hole, battery: self.battery, by_touch: self.by_touch, helped: role.helped, sheet: role.detail && role.dash.is_some(),

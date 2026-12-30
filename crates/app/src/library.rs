@@ -9,6 +9,8 @@ pub struct Entry {
     pub name: String,
     /// Chemin du fichier, ou adresse `content://` sous Android.
     pub source: String,
+    /// Pour un jeu en plusieurs disques : leur numéro et leur source, dans l'ordre.
+    pub discs: Vec<(u32, String)>,
 }
 
 pub struct Shelf {
@@ -47,33 +49,37 @@ pub struct Library {
     pub waiting: usize,
 }
 
+const LATER: [&str; 6] = ["playstation2", "playstation3", "playstation4", "playstation5", "playstationportable", "playstationvita"];
+
 /// Console d'après le nom d'un dossier, quelle que soit la façon de l'écrire.
 pub fn system_of(folder: &str) -> Option<&'static str> {
     let n: String = folder.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
-    if n.contains("bios") {
+    // Les consoles qui ont suivi la PlayStation portent aussi son nom.
+    if n.contains("bios") || LATER.iter().any(|w| n.contains(w)) {
         return None;
     }
     // Du plus précis au plus vague : « Super Famicom » n'est pas « Famicom ».
-    const WORDS: [(&str, &str); 20] = [
+    const WORDS: [(&str, &str); 22] = [
         ("supernintendo", "snes"), ("superfamicom", "snes"), ("supernes", "snes"), ("snes", "snes"), ("sfc", "snes"),
         ("famicomdisk", "fds"), ("familycomputerdisk", "fds"), ("nintendoentertainment", "nes"), ("famicom", "nes"),
         ("gameboyadvance", "gba"), ("gameboycolor", "gbc"), ("gameboycolour", "gbc"), ("gameboy", "gb"),
         ("megadrive", "md"), ("genesis", "md"), ("mastersystem", "sms"), ("markiii", "sms"), ("gamegear", "gg"), ("gba", "gba"), ("gbc", "gbc"),
+        ("playstation", "psx"), ("psx", "psx"),
     ];
     if let Some(w) = WORDS.iter().find(|w| n.contains(w.0)) {
         return Some(w.1);
     }
     // Les sigles trop courts doivent être le nom entier.
     folder.to_lowercase().split(|c: char| !c.is_alphanumeric()).find_map(|w| match w {
-        "nes" | "fc" => Some("nes"), "gb" => Some("gb"), "gg" => Some("gg"), "md" | "smd" => Some("md"), "sms" => Some("sms"), "fds" => Some("fds"), _ => None,
+        "nes" | "fc" => Some("nes"), "gb" => Some("gb"), "gg" => Some("gg"), "md" | "smd" => Some("md"), "sms" => Some("sms"), "fds" => Some("fds"), "ps1" | "psone" => Some("psx"), _ => None,
     })
 }
 
 /// Une console qu'on reconnaît, mais que MultiEmuRust n'émule pas.
 fn foreign(folder: &str) -> bool {
     let n: String = folder.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
-    ["nintendo64", "n64", "nintendods", "nds", "3ds", "gamecube", "wii", "switch", "playstation", "psx", "ps1", "ps2", "psp", "vita", "saturn", "dreamcast", "megacd", "segacd", "32x", "neogeo", "pcengine", "turbografx",
-        "atari", "amiga", "mame", "arcade", "fbneo", "wonderswan", "virtualboy", "lynx", "jaguar", "msx", "commodore", "scummvm", "3do", "xbox", "amstrad", "spectrum", "colecovision", "vectrex", "intellivision"].iter().any(|w| n.contains(w))
+    ["nintendo64", "n64", "nintendods", "nds", "3ds", "gamecube", "wii", "switch", "ps2", "ps3", "psp", "vita", "saturn", "dreamcast", "megacd", "segacd", "32x", "neogeo", "pcengine", "turbografx",
+        "atari", "amiga", "mame", "arcade", "fbneo", "wonderswan", "virtualboy", "lynx", "jaguar", "msx", "commodore", "scummvm", "3do", "xbox", "amstrad", "spectrum", "colecovision", "vectrex", "intellivision"].iter().chain(&LATER).any(|w| n.contains(w))
 }
 
 /// « Nintendo - Super Nintendo Entertainment System - Hacks » devient « Super Nintendo · Hacks ».
@@ -83,7 +89,7 @@ fn label(folder: &str, system: &str) -> String {
     for part in folder.split(" - ") {
         let n = part.trim().to_lowercase();
         match n.as_str() {
-            "nintendo" | "sega" | "mark iii" | "genesis" => {}
+            "nintendo" | "sega" | "sony" | "mark iii" | "genesis" => {}
             "famicom" => base = "Famicom".into(),
             "super famicom" => base = "Super Famicom".into(),
             _ if system_of(part).is_some() => {}
@@ -195,7 +201,10 @@ impl Library {
                     _ => own,
                 };
                 match system {
-                    Some(s) => kinds.entry(s).or_default().push(Entry { name: name.into(), source: source.clone() }),
+                    Some(s) => {
+                        let (name, disc) = crate::game::split_disc(name);
+                        kinds.entry(s).or_default().push(Entry { name, source: source.clone(), discs: disc.map(|n| (n, source.clone())).into_iter().collect() })
+                    }
                     None => lost |= ext == "zip",
                 }
             }
@@ -205,7 +214,13 @@ impl Library {
             let Some(main) = main else { continue };
             let mut games: Vec<Entry> = kinds.into_values().flatten().collect();
             games.sort_by_cached_key(|g| sort_key(&g.name));
-            games.dedup_by(|a, b| a.name == b.name);
+            // Tous les disques d'un jeu n'en font qu'un, qui commence au premier.
+            games.dedup_by(|a, b| a.name == b.name && { b.discs.append(&mut a.discs); true });
+            for g in games.iter_mut().filter(|g| !g.discs.is_empty()) {
+                g.discs.sort();
+                g.discs.dedup_by_key(|d| d.0);
+                g.source = g.discs[0].1.clone();
+            }
             let name = if system_of(own).is_some() { label(own, main) } else { format!("{} · {own}", label(above, main)) };
             self.shelves.push(Shelf { dir: dir.into(), name: if system_of(own).is_none() && system_of(above).is_none() { own.into() } else { name }, system: main, games });
         }
@@ -316,6 +331,18 @@ impl Library {
         if found.is_empty() && self.found.get(&root).is_some_and(|f| !f.is_empty()) {
             return Err(format!("Dossier introuvable pour l'instant : {}", root_name(&root)));
         }
+        // Un dossier de bios n'est pas une étagère, mais ses fichiers servent.
+        for (_, name, source) in found.iter().filter(|f| crate::game::firmware_named(&f.1)) {
+            let dir = self.place.join("bios");
+            if !dir.join(name).exists() {
+                #[cfg(target_os = "android")]
+                if source.starts_with("content:") {
+                    crate::android::ask("bios", source);
+                    continue;
+                }
+                crate::game::install_firmware(Path::new(source), &dir);
+            }
+        }
         if self.roots.contains(&root) {
             self.found.insert(root, found);
             self.build();
@@ -353,10 +380,24 @@ impl Library {
 
     /// Où trouver un jeu déjà joué : Android efface parfois la copie, l'original reste.
     pub fn source(&self, path: &Path) -> Option<String> {
+        if let Some(s) = crate::game::origin(path) {
+            return Some(s);
+        }
         if path.is_file() {
             return Some(path.to_string_lossy().into());
         }
-        self.named(&path.file_stem()?.to_string_lossy()).map(|(_, g)| g.source.clone())
+        self.named(&crate::game::title_of(path)).map(|(_, g)| g.source.clone())
+    }
+
+    /// Les disques du jeu dont voici l'un d'eux, et le nom du jeu.
+    pub fn discs(&self, source: &str) -> Option<&Entry> {
+        self.shelves.iter().flat_map(|s| &s.games).find(|g| g.discs.iter().any(|d| d.1 == source))
+    }
+    /// Le disque où la dernière partie s'est arrêtée, à la place de celui demandé.
+    pub fn disc_left(&self, source: String, times: &Path) -> String {
+        let Some(g) = self.discs(&source) else { return source };
+        let left = std::fs::read_to_string(times.join("psx").join(format!("{}.disque", g.name))).ok().and_then(|t| t.trim().parse::<u32>().ok());
+        g.discs.iter().find(|d| Some(d.0) == left).map_or(source, |d| d.1.clone())
     }
 
     fn key(&self, (s, g): (usize, usize)) -> String {
@@ -449,6 +490,7 @@ mod tests {
             ("Nintendo - Famicom - Classics", Some("nes"), "Famicom · Classics"), ("Nintendo - Super Famicom", Some("snes"), "Super Famicom"),
             ("Nintendo - Famicom Disk System", Some("fds"), ""), ("Sega - Master System - Mark III", Some("sms"), "Master System"),
             ("Sega - Mega Drive - Genesis - Sports", Some("md"), "Mega Drive · Sports"), ("gb", Some("gb"), "Game Boy"), ("gbc", Some("gbc"), "Game Boy Color"),
+            ("Sony - PlayStation", Some("psx"), "PlayStation"), ("ps1", Some("psx"), "PlayStation"), ("Sony - PlayStation 2", None, ""), ("Sony - PlayStation Portable", None, ""),
             ("Nintendo - Nintendo 64", None, ""), ("Sega - Mega-CD", None, ""), ("BIOS - Game Boy", None, ""), ("SNK - Neo Geo Pocket Color", None, ""), ("Nintendo - GameCube", None, ""),
         ] {
             assert_eq!(system_of(n), s, "{n}");
@@ -486,9 +528,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("multiemurust-bib-{}", std::process::id()));
         let mut l = Library { place: dir.clone(), roots: vec!["r".into()], ..Default::default() };
         let f = |d: &str, n: &str| (d.to_string(), n.to_string(), format!("{d}/{n}"));
-        l.take("r".into(), vec![f("/x/Game Boy", "Tetris 10.zip"), f("/x/Game Boy", "Tetris 2.gb"), f("/x/PSX", "jeu.bin"), f("/x/BIOS - RetroArch/system", "a.sms"), f("/x/divers", "a.zip"), f("/x/Mega Drive", "README.md"), f("/x/Mega Drive", "The Ooze.md")]).unwrap();
-        assert_eq!(l.shelves.iter().map(|s| (s.name.as_str(), s.games.len())).collect::<Vec<_>>(), [("Game Boy", 2), ("Mega Drive", 1)]);
-        assert!(foreign("Nintendo - Nintendo 64") && foreign("Sony - PlayStation") && !foreign("divers"));
+        l.take("r".into(), vec![f("/x/Game Boy", "Tetris 10.zip"), f("/x/Game Boy", "Tetris 2.gb"), f("/x/PSX", "jeu.bin"), f("/x/PSX", "Aventure (Disc 2).chd"), f("/x/PSX", "Aventure (Disc 1).chd"), f("/x/PSX", "Autre.cue"), f("/x/BIOS - RetroArch/system", "a.sms"), f("/x/divers", "a.zip"), f("/x/Mega Drive", "README.md"), f("/x/Mega Drive", "The Ooze.md")]).unwrap();
+        assert_eq!(l.shelves.iter().map(|s| (s.name.as_str(), s.games.len())).collect::<Vec<_>>(), [("Game Boy", 2), ("Mega Drive", 1), ("PlayStation", 2)]);
+        let g = &l.shelves[2].games[1];
+        assert_eq!((g.name.as_str(), g.source.as_str(), g.discs.len()), ("Aventure", "/x/PSX/Aventure (Disc 1).chd", 2));
+        std::fs::create_dir_all(dir.join("temps/psx")).unwrap();
+        std::fs::write(dir.join("temps/psx/Aventure.disque"), "2").unwrap();
+        assert_eq!(l.disc_left(g.source.clone(), &dir.join("temps")), "/x/PSX/Aventure (Disc 2).chd");
+        assert!(foreign("Nintendo - Nintendo 64") && foreign("Sony - PlayStation 2") && !foreign("Sony - PlayStation") && !foreign("divers"));
         assert_eq!((l.shelves[0].games[0].name.as_str(), l.unknown.len()), ("Tetris 2", 1));
         l.tell("/x/divers".into(), "nes").unwrap();
         assert_eq!((l.shelves.iter().find(|s| s.name == "divers").map(|s| s.system), l.unknown.len(), Library::load(&dir).unknown.len()), (Some("nes"), 0, 0));
@@ -500,7 +547,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("temps/gb")).unwrap();
         std::fs::write(dir.join("temps/gb/Tetris 10.txt"), "60").unwrap();
         std::fs::write(dir.join("temps/gb/Ailleurs.txt"), "60").unwrap();
-        assert_eq!(l.lasts(&dir.join("temps")), [Some(1), None]);
+        assert_eq!(l.lasts(&dir.join("temps")), [Some(1), None, None]);
         assert_eq!(l.source(Path::new("/cache/Tetris 2.zip")).as_deref(), Some("/x/Game Boy/Tetris 2.gb"));
         assert_eq!(l.source(Path::new("/cache/Absent.zip")), None);
         assert!(sort_key("Équipe") < sort_key("Fable") && letter("Équipe") == 'E' && letter("3D") == '#');

@@ -24,7 +24,14 @@ pub enum TextFor { Game, Profile, Search, Setting, Cheat, Code, /// Jeu à régl
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum BrowseFor { Game, /// Modification à appliquer au jeu en cours.
-    Patch, Setting(&'static str) }
+    Patch, /// Autre disque du jeu en cours.
+    Disc, Setting(&'static str) }
+
+/// « Disque 1 sur 3 », pour un jeu qui en a plusieurs.
+pub fn disc(g: &crate::game::Game) -> Option<String> {
+    let n = g.disc?;
+    Some(if g.discs.len() > 1 { format!("Disque {n} sur {}", g.discs.len()) } else { format!("Disque {n}") })
+}
 
 /// Ce que l'interface demande à l'application.
 pub enum Action {
@@ -32,6 +39,8 @@ pub enum Action {
     Resume,
     Menu,
     Reset,
+    /// Met le disque suivant dans la console.
+    Disc,
     Save(u32),
     Load(u32),
     Erase(u32),
@@ -45,7 +54,7 @@ pub enum Action {
     Pin(crate::pins::Pin, bool),
     Keys(Vec<crate::keys::Key>),
     /// Boutons tenus depuis le compagnon, puis ceux en rafale. Envoyé à chaque image.
-    Press(u16, u16),
+    Press(u32, u32),
     /// Lieu à montrer sur la carte ; `None` : celui du joueur.
     Look(Option<u64>),
     /// Lance un jeu de la bibliothèque, avec des options comme celles d'un frontend.
@@ -214,6 +223,7 @@ fn own(system: &str) -> [u8; 3] {
         "snes" => [0x9B, 0x86, 0xF5],
         "gba" => [0x7C, 0x7B, 0xFF],
         "nes" => [0xF2, 0x5C, 0x5C],
+        "psx" => [0x5B, 0xB4, 0xF0],
         _ => [0x7E, 0x8C, 0xFF],
     }
 }

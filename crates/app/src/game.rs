@@ -5,7 +5,7 @@ use crate::config::{Config, Dirs, write_atomic};
 use crate::launch::Launch;
 use crate::picture::Picture;
 use companion::Guide;
-use emu_core::{Core, Frame, Input, Media, Settings, System};
+use emu_core::{Core, Files, Frame, Input, Media, Settings, System};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -35,9 +35,89 @@ pub const BACKUPS: [&str; 3] = [BACKUP, "secours-2", "secours-3"];
 
 const MAX_ROM: u64 = 64 << 20;
 
+/// « Final Fantasy VII (Disc 2) » : le titre du jeu, et le numéro du disque.
+pub fn split_disc(stem: &str) -> (String, Option<u32>) {
+    let low = stem.to_ascii_lowercase();
+    for word in ["(disc ", "(disk ", "(cd "] {
+        let Some(at) = low.find(word) else { continue };
+        let rest = &low[at + word.len()..];
+        let Some(end) = rest.find(')') else { continue };
+        // « Disc 1 of 3 » existe aussi.
+        let Some(n) = rest[..end].split(' ').next().and_then(|n| n.parse().ok()) else { continue };
+        let title = format!("{} {}", stem[..at].trim_end(), stem[at + word.len() + end + 1..].trim_start());
+        return (title.trim().into(), Some(n));
+    }
+    (stem.into(), None)
+}
+/// Nom d'un jeu d'après son fichier. Tous ses disques n'en font qu'un.
+pub fn title_of(path: &Path) -> String {
+    split_disc(&path.file_stem().unwrap_or_default().to_string_lossy()).0
+}
+
+/// Première ligne d'un petit fichier que `MainActivity.java` laisse à la place d'un disque : les
+/// disques sont trop gros pour être recopiés. Suivent le processus qui tient le vrai fichier
+/// ouvert, son adresse Android, puis un numéro de fichier ouvert et un nom par ligne.
+const STUB: &str = "MultiEmuRust disque";
+
+struct Stub { pid: u32, from: String, files: Vec<(i32, String)> }
+
+fn stub(path: &Path) -> Option<Stub> {
+    if !on_disc(&extension(path)) { return None }
+    let mut head = vec![];
+    std::fs::File::open(path).ok()?.take(1 << 16).read_to_end(&mut head).ok()?;
+    let text = String::from_utf8(head).ok()?;
+    let mut l = text.lines();
+    (l.next()? == STUB).then_some(())?;
+    let (pid, from) = (l.next()?.parse().ok()?, l.next()?.into());
+    Some(Stub { pid, from, files: l.filter_map(|l| { let (n, name) = l.split_once(' ')?; Some((n.parse().ok()?, name.into())) }).collect() })
+}
+/// L'adresse Android d'un disque ouvert plus tôt : il faut la rouvrir à chaque fois.
+pub fn origin(path: &Path) -> Option<String> {
+    stub(path).map(|s| s.from)
+}
+
+#[cfg(unix)]
+fn held(fd: i32) -> std::io::Result<std::fs::File> {
+    use std::os::fd::{AsRawFd, BorrowedFd};
+    if fd <= std::io::stderr().as_raw_fd() { return Err(std::io::ErrorKind::InvalidInput.into()) }
+    // SAFETY: Java a ouvert ce fichier pour nous dans ce même processus et ne le ferme jamais.
+    unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned().map(Into::into)
+}
+#[cfg(not(unix))]
+fn held(_: i32) -> std::io::Result<std::fs::File> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+fn on_disc(ext: &str) -> bool {
+    matches!(ext, "chd" | "cue")
+}
+
+/// Ouvre un disque et les fichiers qu'il cite, sans rien en lire d'avance.
+pub fn disc_files(path: &Path) -> Result<Files, String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    if let Some(s) = stub(path) {
+        if s.pid != std::process::id() { return Err(format!("{name} : à relancer depuis l'accueil")) }
+        return s.files.into_iter().map(|(fd, n)| Ok((n.clone(), Box::new(held(fd).map_err(|e| format!("{n} : {e}"))?) as _))).collect();
+    }
+    let mut out: Files = vec![(name.clone(), Box::new(std::fs::File::open(path).map_err(|e| format!("{name} : {e}"))?))];
+    if extension(path) == "cue" {
+        let mut text = vec![];
+        std::fs::File::open(path).and_then(|f| f.take(1 << 16).read_to_end(&mut text)).map_err(|e| format!("{name} : {e}"))?;
+        for c in disc::cited(&String::from_utf8_lossy(&text)) {
+            let own = c.rsplit(['/', '\\']).next().unwrap_or(&c).to_string();
+            let f = std::fs::File::open(path.with_file_name(&own)).map_err(|_| format!("Il manque le fichier « {own} », qui va avec {name}"))?;
+            out.push((own, Box::new(f)));
+        }
+    }
+    Ok(out)
+}
+
+/// Un jeu lu : sa console, son contenu en mémoire ou son disque, et son nom de fichier.
+struct Opened { system: &'static System, rom: Vec<u8>, disc: Files, name: String }
+
 /// Lit le jeu, au besoin dans une archive zip, et reconnaît sa console.
 /// Le nom rendu est celui du jeu dans l'archive.
-fn open_rom(path: &Path, forced: Option<&str>) -> Result<(&'static System, Vec<u8>, String), String> {
+fn open_rom(path: &Path, forced: Option<&str>) -> Result<Opened, String> {
     // Un nom inconnu ne doit pas gêner : le fichier dit en général sa console.
     let forced = forced.and_then(|id| systems().find(|s| s.info.id == id));
     let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
@@ -58,7 +138,10 @@ fn open_rom(path: &Path, forced: Option<&str>) -> Result<(&'static System, Vec<u
         let sys = choose(forced, system_for(&extension(path)))
             .ok_or_else(|| err(&"console non reconnue, précisez --system"))?;
         let name = path.file_name().unwrap_or_default().to_string_lossy().into();
-        return Ok((sys, read(&mut file)?, name));
+        if on_disc(&extension(path)) {
+            return Ok(Opened { system: sys, rom: vec![], disc: disc_files(path)?, name });
+        }
+        return Ok(Opened { system: sys, rom: read(&mut file)?, disc: vec![], name });
     }
     let mut zip = zip::ZipArchive::new(file).map_err(|e| err(&e))?;
     let names: Vec<String> = zip.file_names().filter_map(|n| Some(n.ok()?.to_string())).collect();
@@ -68,17 +151,18 @@ fn open_rom(path: &Path, forced: Option<&str>) -> Result<(&'static System, Vec<u
             Some((n, choose(forced, Some(s))?))
         })
         .ok_or_else(|| err(&"aucun jeu reconnu dans l'archive"))?;
+    if on_disc(&extension(Path::new(name))) {
+        return Err(err(&"ce jeu sur disque doit d'abord être sorti de son archive zip"));
+    }
     let mut f = zip.by_name(name).map_err(|e| err(&e))?;
-    Ok((sys, read(&mut f)?, name.clone()))
+    Ok(Opened { system: sys, rom: read(&mut f)?, disc: vec![], name: name.clone() })
 }
 
 /// Console et nom d'un jeu, sans le lancer.
 pub fn identify(path: &Path, forced: Option<&str>) -> Result<(&'static System, String), String> {
-    let (s, ..) = open_rom(path, forced)?;
-    Ok((s, path.file_stem().unwrap_or_default().to_string_lossy().into_owned()))
+    Ok((open_rom(path, forced)?.system, title_of(path)))
 }
 
-/// Range un fichier de bios ouvert comme un jeu. Rend le nom de la console servie.
 /// Fichier de modification : celui du lancement, sinon celui qui porte le nom du jeu à côté de lui.
 fn find_patch(rom: &Path, asked: Option<&Path>) -> Result<Option<(PathBuf, Vec<u8>)>, String> {
     if let Some(p) = asked {
@@ -87,13 +171,20 @@ fn find_patch(rom: &Path, asked: Option<&Path>) -> Result<Option<(PathBuf, Vec<u
     Ok(["bps", "ups", "ips"].into_iter().map(|e| rom.with_extension(e)).find_map(|p| Some((p.clone(), std::fs::read(&p).ok()?))))
 }
 
+/// Vrai si ce nom est celui d'un bios que MultiEmuRust sait utiliser.
+pub fn firmware_named(name: &str) -> bool {
+    systems().flat_map(|s| s.info.firmware).any(|f| f.names.iter().any(|n| n.eq_ignore_ascii_case(name)))
+}
+
+/// Range un fichier de bios ouvert comme un jeu. Rend le nom de la console servie.
 pub fn install_firmware(path: &Path, dir: &Path) -> Option<&'static str> {
     let size = std::fs::metadata(path).ok()?.len();
     let name = path.file_name()?;
     let known = |f: &&emu_core::Firmware| f.size as u64 == size && f.names.iter().any(|n| name.eq_ignore_ascii_case(n));
     let (system, f) = systems().find_map(|s| Some((s, s.info.firmware.iter().find(known)?)))?;
     std::fs::create_dir_all(dir).ok()?;
-    std::fs::copy(path, dir.join(f.names[0])).ok()?;
+    let own = f.names.iter().find(|n| name.eq_ignore_ascii_case(n))?;
+    std::fs::copy(path, dir.join(own)).ok()?;
     Some(system.info.name)
 }
 
@@ -177,6 +268,11 @@ pub struct Game {
     title: String,
     /// Les relevés déduits des codes sont voulus.
     guess: bool,
+    /// Disque dans la console, pour un jeu qui en a plusieurs.
+    pub disc: Option<u32>,
+    /// Tous ceux qu'on connaît : leur numéro et où les trouver.
+    pub discs: Vec<(u32, String)>,
+    disc_path: PathBuf,
     /// Options de lancement écartées, à dire au joueur.
     pub ignored: Vec<String>,
 }
@@ -191,13 +287,16 @@ impl Drop for Game {
 impl Game {
     pub fn open(launch: &Launch, dirs: &Dirs, cfg: &mut Config) -> Result<Self, String> {
         let path = launch.rom.as_deref().ok_or("aucun jeu à ouvrir")?;
-        let (system, mut rom, file_name) = open_rom(path, launch.system.as_deref())?;
+        let Opened { system, mut rom, disc: files, name: file_name } = open_rom(path, launch.system.as_deref())?;
         let id = system.info.id;
-        let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "jeu".into());
+        let name = Some(title_of(path)).filter(|n| !n.is_empty()).unwrap_or_else(|| "jeu".into());
         // Les codes connus portent le nom du jeu d'origine.
         let title = name.clone();
         let (mut name, mut patched) = (name, None);
-        if let Some((file, data)) = find_patch(path, launch.patch.as_deref())? {
+        if launch.patch.is_some() && !files.is_empty() {
+            return Err("Une modification ne s'applique pas à un jeu sur disque".into());
+        }
+        if files.is_empty() && let Some((file, data)) = find_patch(path, launch.patch.as_deref())? {
             let stem = |p: &Path| p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             rom = crate::patch::apply(&rom, &data).map_err(|e| format!("{} : {e}", file.display()))?;
             // Un fichier choisi à part donne un autre jeu, avec ses propres sauvegardes.
@@ -220,7 +319,7 @@ impl Game {
         if let Some(f) = system.info.firmware.iter().find(|f| f.required && !firmware.contains_key(f.id)) {
             return Err(format!("il manque le bios {} ({} octets) : ouvrez-le avec « Ouvrir un jeu… », ou placez-le dans {}", f.names[0], f.size, bios[0].display()));
         }
-        let mut core = (system.load)(Media { rom, name: file_name, firmware, ..Default::default() }, &s)?;
+        let mut core = (system.load)(Media { rom, disc: files, name: file_name, firmware }, &s)?;
         let place = |key: &str, name: &str| match s.text(key) { "" => dirs.sub(name), p => p.into() };
         let save_path = place("dir.saves", "saves").join(id).join(format!("{name}.srm"));
         match std::fs::read(&save_path) {
@@ -238,6 +337,7 @@ impl Game {
         if s.bool("map.keep") && let Some(d) = std::fs::read(&map_path).ok().and_then(|d| unpack(&d)) {
             guide.load(&d);
         }
+        let disc_name = name.clone();
         let played_path = dirs.sub("temps").join(id).join(format!("{name}.txt"));
         let played = std::fs::read_to_string(&played_path).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0) as f64;
         let mut game = Self {
@@ -250,11 +350,31 @@ impl Game {
             moments: crate::moments::Moments::load(place("dir.states", "states").join(id).join(format!("{name}.moments"))),
             journal: crate::journal::Journal::load(dirs.sub("temps").join(id).join(format!("{name}.journal"))), active: false, resumed: false,
             state_dir: place("dir.states", "states").join(id), screenshot_dir: place("dir.screenshots", "screenshots"), name,
-            past: Default::default(), tick: 0, ignored,
+            past: Default::default(), tick: 0, ignored, disc: None, discs: vec![], disc_path: dirs.sub("temps").join(id).join(format!("{disc_name}.disque")),
         };
+        game.on_disc(path);
         game.slots = (0..10).map(|n| game.look(&n.to_string())).collect();
         game.backups = BACKUPS.map(|n| game.look(n));
         Ok(game)
+    }
+
+    /// Retient quel disque est dans la console : c'est lui qu'il faudra pour reprendre.
+    fn on_disc(&mut self, path: &Path) {
+        self.disc = split_disc(&path.file_stem().unwrap_or_default().to_string_lossy()).1;
+        if let Some(n) = self.disc {
+            let _ = write_atomic(&self.disc_path, n.to_string().as_bytes());
+        }
+    }
+    /// Le disque suivant de ce jeu : après le dernier, le premier.
+    pub fn next_disc(&self) -> Option<&(u32, String)> {
+        self.discs.iter().find(|d| Some(d.0) > self.disc).or(self.discs.first()).filter(|d| Some(d.0) != self.disc)
+    }
+    pub fn insert(&mut self, path: &Path) -> Result<(), String> {
+        self.core.change_disc(disc_files(path)?)?;
+        self.on_disc(path);
+        // Revenir avant l'échange demanderait l'ancien disque.
+        self.past.clear();
+        Ok(())
     }
 
     /// Change les codes de triche, et les applique aussitôt.
@@ -337,12 +457,12 @@ impl Game {
 
     /// Secondes qu'on peut encore remonter.
     pub fn behind(&self, set: &Settings) -> f64 {
-        self.past.len() as f64 * set.int("emu.rewind_step").max(1) as f64 / self.system.info.fps
+        self.past.len() as f64 * set.int("emu.rewind_step").max(1) as f64 / self.core.fps()
     }
 
     /// Recule d'un coup. Faux si la mémoire ne va pas si loin : on revient alors au plus ancien point.
     pub fn jump_back(&mut self, seconds: u32, set: &Settings) -> bool {
-        let want = (seconds as f64 * self.system.info.fps / set.int("emu.rewind_step").max(1) as f64).round() as usize;
+        let want = (seconds as f64 * self.core.fps() / set.int("emu.rewind_step").max(1) as f64).round() as usize;
         let far = want <= self.past.len();
         for _ in 1..want.min(self.past.len()) {
             self.past.pop();
@@ -576,6 +696,34 @@ pub fn unpack(d: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discs_of_a_game_share_its_name() {
+        let s = |t| split_disc(t);
+        assert_eq!(s("Final Fantasy VII (Disc 2)"), ("Final Fantasy VII".into(), Some(2)));
+        assert_eq!(s("Chrono Cross (USA) (Disc 1) (Rev 1)"), ("Chrono Cross (USA) (Rev 1)".into(), Some(1)));
+        assert_eq!(s("Jeu (CD 3 of 4)"), ("Jeu".into(), Some(3)));
+        assert_eq!(s("Aventure (Disc)"), ("Aventure (Disc)".into(), None));
+        assert_eq!(s("Gran Turismo 2 (Arcade Mode)").1, None);
+    }
+
+    #[test]
+    fn a_disc_is_opened_without_being_read() {
+        let dir = std::env::temp_dir().join(format!("multiemurust-disque-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cue = dir.join("Jeu (Disc 1).cue");
+        std::fs::write(&cue, "FILE \"piste 1.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n").unwrap();
+        assert!(disc_files(&cue).err().unwrap().contains("piste 1.bin"));
+        std::fs::write(dir.join("piste 1.bin"), [7; 10]).unwrap();
+        let mut f = disc_files(&cue).unwrap();
+        assert_eq!((f.len(), f[1].0.clone(), f[1].1.size()), (2, "piste 1.bin".into(), 10));
+        // Laissé par un autre lancement : le fichier n'est plus ouvert, mais son adresse reste connue.
+        let old = dir.join("Vieux.chd");
+        std::fs::write(&old, format!("{STUB}\n0\ncontent://x/y\n5 Vieux.chd\n")).unwrap();
+        assert_eq!(origin(&old).as_deref(), Some("content://x/y"));
+        assert!(disc_files(&old).is_err() && origin(&cue).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn the_file_corrects_the_launcher() {

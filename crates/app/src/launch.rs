@@ -75,6 +75,7 @@ pub fn system_id(name: &str) -> String {
         "superfamicom" | "sfc" | "superfamicon" | "supernintendo" | "supernes" | "supernintendoentertainmentsystem" => "snes",
         "gameboy" | "nintendogameboy" | "dmg" => "gb",
         "gameboycolor" | "nintendogameboycolor" | "cgb" => "gbc",
+        "playstation" | "playstation1" | "sonyplaystation" | "ps1" | "psone" | "ps" => "psx",
         "gameboyadvance" | "nintendogameboyadvance" | "agb" => "gba",
         _ => &n,
     }.into()

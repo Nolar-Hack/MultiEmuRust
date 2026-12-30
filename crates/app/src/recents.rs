@@ -29,7 +29,7 @@ pub struct Recent {
 }
 
 pub fn look(path: &Path, dirs: &Dirs, s: &Settings) -> Recent {
-    let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let name = crate::game::title_of(path);
     // Un zip ne dit pas sa console : ce que le jeu a déjà laissé, si.
     let ext = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
     about(path, name, |clock| crate::game::system_for(&ext).or_else(|| crate::game::systems().filter(|s| clock(s.info.id).is_file()).max_by_key(|s| time(&clock(s.info.id)))), crate::config::folder_of(path).as_deref(), dirs, s)

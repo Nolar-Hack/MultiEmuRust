@@ -84,7 +84,7 @@ pub struct Dash {
     hand: usize,
     editing: bool,
     /// Boutons gardés enfoncés, et touche en préparation.
-    kept: u16,
+    kept: u32,
     draft: Key,
     /// La carte montre toute la région, et le lieu qu'on y a touché.
     region: bool,
@@ -137,6 +137,8 @@ pub struct View<'a> {
     pub core: Option<&'a dyn emu_core::Core>,
     pub buttons: &'a [Button],
     pub keys: &'a [Key],
+    /// Quel disque est dans la console, si le jeu en a plusieurs.
+    pub disc: Option<String>,
     pub pins: &'a [Pin],
     pub status: Option<&'a Status>,
     pub slots: &'a [Option<Slot>],
@@ -709,7 +711,7 @@ impl Dash {
     }
 
     /// Page principale : la carte d'un côté, l'état de la partie de l'autre. Elle se réorganise selon ce que l'on sait du jeu.
-    fn home(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images, held: &mut (u16, u16), out: &mut Vec<Action>) {
+    fn home(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images, held: &mut (u32, u32), out: &mut Vec<Action>) {
         // Les cartes laissent passer un peu de la lueur du jeu.
         let look = Look { card: if v.now.bool("second.ambient") { v.look.card.gamma_multiply(0.78) } else { v.look.card }, ..v.look };
         let r = r.shrink(10.0);
@@ -762,7 +764,7 @@ impl Dash {
             self.tip(ui, v, &look, out);
             if let Some(s) = v.status {
                 self.facts(ui, v, &look, s, out);
-                self.picks(ui, &look, s, out);
+                self.picks(ui, &look, v, s, out);
                 self.nearby(ui, v, s, images);
             }
             // Ailleurs, ces interrupteurs sont dans « Actions ».
@@ -849,7 +851,7 @@ impl Dash {
     }
 
     /// Touches choisies par le joueur.
-    fn pads(&mut self, ui: &mut Ui, r: Rect, v: &View, look: &Look, (cols, shown, h): (usize, usize, f32), held: &mut (u16, u16)) {
+    fn pads(&mut self, ui: &mut Ui, r: Rect, v: &View, look: &Look, (cols, shown, h): (usize, usize, f32), held: &mut (u32, u32)) {
         let w = (r.width() + 7.0) / cols as f32 - 7.0;
         for i in 0..shown {
             let q = Rect::from_min_size(r.min + vec2((i % cols) as f32 * (w + 7.0), (i / cols) as f32 * (h + 7.0)), vec2(w, h));
@@ -867,7 +869,7 @@ impl Dash {
             let ink = if down || on { look.over(look.accent) } else { look.text };
             let mark = match k.mode { Mode::Press => "", Mode::Keep => icon::FOCUS, Mode::Turbo => icon::FAST };
             let shift = if mark.is_empty() { 0.0 } else { 9.0 };
-            label(p, q.center() + vec2(shift, 0.0), Align2::CENTER_CENTER, &keys::name(k.pad), bold(14.0), ink, w - 12.0 - shift * 2.0);
+            label(p, q.center() + vec2(shift, 0.0), Align2::CENTER_CENTER, &keys::name(k.pad, v.system), bold(14.0), ink, w - 12.0 - shift * 2.0);
             p.text(pos2(q.left() + 13.0, q.center().y), Align2::CENTER_CENTER, mark, icons(13.0), if down || on { ink } else { look.accent });
             match k.mode {
                 Mode::Press if down => held.0 |= k.pad,
@@ -1002,7 +1004,7 @@ impl Dash {
                         label(p, pos2(b.left() + 42.0, b.center().y + 9.0), Align2::LEFT_CENTER, &f.value, bold(15.0), look.text, w - 50.0);
                     }
                 }
-                self.picks(ui, &look, s, out);
+                self.picks(ui, &look, v, s, out);
             }
             let only = self.shelf;
             for x in s.stock.iter().filter(|x| only.is_none_or(|n| n == x.title)) {
@@ -1084,13 +1086,13 @@ impl Dash {
     }
 
     /// Armes et objets à prendre en main d'un doigt.
-    fn picks(&mut self, ui: &mut Ui, look: &Look, s: &Status, out: &mut Vec<Action>) {
+    fn picks(&mut self, ui: &mut Ui, look: &Look, v: &View, s: &Status, out: &mut Vec<Action>) {
         if s.picks.is_empty() || s.hands.is_empty() {
             return;
         }
         head(ui, look, "Prendre en main");
         if s.hands.len() > 1 {
-            let names: Vec<String> = s.hands.iter().map(|b| format!("Sur {}", keys::label(*b))).collect();
+            let names: Vec<String> = s.hands.iter().map(|b| format!("Sur {}", keys::label(*b, v.system))).collect();
             if let Some(i) = chips(ui, look, "main", &names.iter().enumerate().map(|(i, n)| (n.as_str(), i == self.hand)).collect::<Vec<_>>()) {
                 self.hand = i;
             }
@@ -1109,7 +1111,7 @@ impl Dash {
                 if on {
                     p.rect_stroke(b, 13.0, Stroke::new(2.0, look.accent), StrokeKind::Inside);
                 }
-                let tag = k.on.filter(|_| s.hands.len() > 1).map(keys::label);
+                let tag = k.on.filter(|_| s.hands.len() > 1).map(|b| keys::label(b, v.system));
                 label(p, b.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, &k.name, bold(13.5), look.text, w - if tag.is_some() { 40.0 } else { 20.0 });
                 if let Some(t) = tag {
                     label(p, b.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, t, bold(14.0), look.accent, 30.0);
@@ -1161,16 +1163,16 @@ impl Dash {
             }
             if v.keys.len() < 7 {
                 head(ui, &look, "Nouvelle touche : choisissez un ou plusieurs boutons");
-                let list: Vec<(&str, bool)> = v.buttons.iter().map(|b| (keys::label(*b), self.draft.pad >> *b as u16 & 1 != 0)).collect();
+                let list: Vec<(&str, bool)> = v.buttons.iter().map(|b| (keys::label(*b, v.system), self.draft.pad >> *b as u32 & 1 != 0)).collect();
                 if let Some(i) = chips(ui, &look, "boutons", &list) {
-                    self.draft.pad ^= 1 << v.buttons[i] as u16;
+                    self.draft.pad ^= 1 << v.buttons[i] as u32;
                 }
                 if let Some(i) = chips(ui, &look, "façon", &keys::MODES.map(|m| (m.1, m.0 == self.draft.mode))) {
                     self.draft.mode = keys::MODES[i].0;
                 }
                 let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::hover());
                 let ready = self.draft.pad != 0;
-                let text = if ready { format!("Ajouter {}", keys::name(self.draft.pad)) } else { "Ajouter".into() };
+                let text = if ready { format!("Ajouter {}", keys::name(self.draft.pad, v.system)) } else { "Ajouter".into() };
                 if tile(ui, q, &look, Tile { icon: icon::PLUS, text: &text, on: ready, enabled: ready, hold: false }).clicked() {
                     out.push(Action::Keys(v.keys.iter().copied().chain([self.draft]).collect()));
                     self.draft.pad = 0;
@@ -1181,7 +1183,7 @@ impl Dash {
             }
             for (i, k) in v.keys.iter().enumerate() {
                 let mode = keys::MODES.iter().find(|m| m.0 == k.mode).map_or("", |m| m.1);
-                if ui.push_id(i, |ui| choice(ui, &look, icon::TRASH, &keys::name(k.pad), mode, false)).inner {
+                if ui.push_id(i, |ui| choice(ui, &look, icon::TRASH, &keys::name(k.pad, v.system), mode, false)).inner {
                     self.kept = 0;
                     out.push(Action::Keys(v.keys.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, k)| *k).collect()));
                 }
@@ -1600,7 +1602,7 @@ impl Dash {
         }
     }
 
-    fn battle(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images, held: &mut (u16, u16), out: &mut Vec<Action>) {
+    fn battle(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images, held: &mut (u32, u32), out: &mut Vec<Action>) {
         let look = v.look;
         let Some(b) = v.status.and_then(|s| s.battle.as_ref()) else { return };
         let r = r.shrink(10.0);
@@ -1667,7 +1669,7 @@ impl Dash {
             // Pendant les textes, le combat se poursuit aussi du doigt.
             for (i, (ico, text, button)) in [(icon::RIGHT, "Continuer", Button::A), (icon::LEFT, "Retour", Button::B)].into_iter().enumerate() {
                 if tile(ui, cell(i, 2), &look, Tile { icon: ico, text, on: i == 0, enabled: true, hold: true }).is_pointer_button_down_on() {
-                    held.0 |= 1 << button as u16;
+                    held.0 |= 1 << button as u32;
                 }
             }
             return;
@@ -1808,6 +1810,9 @@ impl Dash {
         if entry(ui, &look, icon::FAST, "Vitesse", &format!("{} %", v.now.int("emu.speed"))) { self.act = Act::Speed }
         if entry(ui, &look, icon::SLIDERS, "Mes touches", &match v.keys.len() { 0 => "Aucune".into(), n => n.to_string() }) {
             (self.tab, self.editing) = (Tab::Home, true);
+        }
+        if let Some(d) = &v.disc && entry(ui, &look, icon::DISC, "Changer de disque", d) {
+            out.push(Action::Disc);
         }
         for (key, ico, name, a) in [("redémarrer", icon::RESET, "Redémarrer le jeu", Action::Reset), ("accueil", icon::HOME, "Retour à l'accueil", Action::Home)] {
             let text = if self.sure(key, clock) { "Toucher encore pour confirmer" } else { name };

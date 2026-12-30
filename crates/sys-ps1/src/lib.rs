@@ -167,6 +167,7 @@ impl Core for Ps1 {
         if d.len() >= sio::CARD && d.starts_with(b"MC") { self.hw.sio.card.data.copy_from_slice(&d[..sio::CARD]) }
     }
     fn take_save_dirty(&mut self) -> bool { std::mem::take(&mut self.hw.sio.card.dirty) }
+    fn sticks(&self) -> bool { self.hw.sio.sticks() }
     fn take_shake(&mut self) -> bool { self.hw.sio.shakes() }
     fn set_cheats(&mut self, list: &[Patch]) { self.codes = list.to_vec() }
 

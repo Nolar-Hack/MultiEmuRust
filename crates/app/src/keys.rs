@@ -9,7 +9,7 @@ pub const MODES: [(Mode, &str); 3] = [(Mode::Press, "Appuyer"), (Mode::Keep, "Ga
 
 /// Boutons pressés ensemble, un bit chacun comme dans `Pad`.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Key { pub pad: u16, pub mode: Mode }
+pub struct Key { pub pad: u32, pub mode: Mode }
 
 #[derive(Default)]
 pub struct Keys { path: PathBuf, pub list: Vec<Key> }
@@ -30,15 +30,22 @@ impl Keys {
 }
 
 /// « A + B », dans les mots de la console.
-pub fn name(pad: u16) -> String {
-    Button::ALL.iter().filter(|b| pad >> **b as u16 & 1 != 0).map(|b| label(*b)).collect::<Vec<_>>().join(" + ")
+pub fn name(pad: u32, system: &str) -> String {
+    Button::ALL.iter().filter(|b| pad >> **b as u32 & 1 != 0).map(|b| label(*b, system)).collect::<Vec<_>>().join(" + ")
 }
 /// Nom d'un bouton tel qu'on le montre.
-pub fn label(b: Button) -> &'static str {
+pub fn label(b: Button, system: &str) -> &'static str {
+    if system == "psx" {
+        match b {
+            Button::A => return "Rond", Button::B => return "Croix", Button::X => return "Triangle", Button::Y => return "Carré",
+            Button::L => return "L1", Button::R => return "R1", _ => {}
+        }
+    }
     match b {
         Button::Up => "Haut", Button::Down => "Bas", Button::Left => "Gauche", Button::Right => "Droite",
         Button::A => "A", Button::B => "B", Button::X => "X", Button::Y => "Y", Button::C => "C", Button::Z => "Z",
         Button::L => "L", Button::R => "R", Button::Start => "Start", Button::Select => "Select",
+        Button::L2 => "L2", Button::R2 => "R2", Button::L3 => "L3", Button::R3 => "R3",
     }
 }
 
@@ -47,7 +54,7 @@ fn keys_survive_a_restart() {
     let path = std::env::temp_dir().join(format!("multiemurust-touches-{}.txt", std::process::id()));
     let mut a = Keys::load(path.clone());
     assert!(a.list.is_empty());
-    let list = vec![Key { pad: 1 << Button::A as u16 | 1 << Button::B as u16, mode: Mode::Keep }];
+    let list = vec![Key { pad: 1 << Button::A as u32 | 1 << Button::B as u32, mode: Mode::Keep }];
     a.set(list.clone()).unwrap();
     assert_eq!(Keys::load(path.clone()).list, list);
     // Une liste vidée exprès le reste.

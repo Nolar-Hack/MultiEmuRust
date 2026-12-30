@@ -152,7 +152,7 @@ pub fn fits(key: &str, a: Aim) -> bool {
         // Les autres coques ne montrent pas de manette.
         "bezel.pad" => a.system.is_none_or(|s| !matches!(s.id, "fds" | "sms" | "md")),
         "bezel.version" => a.system.is_some_and(|s| matches!(s.id, "nes" | "snes")),
-        "input.rumble" => a.system.is_some_and(|s| matches!(s.id, "gb" | "gbc" | "gba")),
+        "input.rumble" => a.system.is_some_and(|s| matches!(s.id, "gb" | "gbc" | "gba" | "psx")),
         "second.battle" | "second.hints" | "tab.team" | "tab.battle" | "tab.dex" => a.creatures,
         _ => true,
     }
@@ -176,6 +176,7 @@ pub fn title(d: &SettingDef, a: Aim) -> String {
         ("sms" | "gg", Some(Button::A)) => "Bouton 2",
         ("sms", Some(Button::Start)) => "Pause",
         ("md", Some(Button::Select)) => "Mode",
+        ("psx", Some(b @ (Button::A | Button::B | Button::X | Button::Y | Button::L | Button::R))) => crate::keys::label(b, "psx"),
         _ => return name.into(),
     };
     if d.key.contains("turbo_") { format!("{own} turbo") } else { own.into() }
@@ -274,7 +275,7 @@ mod tests {
     #[test]
     fn a_console_only_sees_its_own() {
         let aim = |id: &str| Aim { system: crate::game::systems().find(|s| s.info.id == id).map(|s| s.info), creatures: false };
-        for (id, x, l, c, select) in [("", false, false, false, true), ("snes", true, true, false, true), ("md", true, false, true, true), ("gba", false, true, false, true), ("nes", false, false, false, true), ("sms", false, false, false, false)] {
+        for (id, x, l, c, select) in [("", false, false, false, true), ("snes", true, true, false, true), ("md", true, false, true, true), ("gba", false, true, false, true), ("nes", false, false, false, true), ("sms", false, false, false, false), ("psx", true, true, false, true)] {
             let a = aim(id);
             assert_eq!(["pad.x", "pad.l", "key.c", "key2.select"].map(|k| fits(k, a)), [x, l, c, select], "{id}");
             assert_eq!(fits("pad.turbo_x", a), x);
@@ -282,6 +283,7 @@ mod tests {
         }
         let b = crate::options::OPTIONS.iter().find(|d| d.key == "pad.b").unwrap();
         assert_eq!((title(b, aim("sms")), title(b, aim("snes"))), ("Bouton 1".into(), "B".into()));
+        assert_eq!((title(b, aim("psx")), fits("pad.l2", aim("psx")), fits("pad.l2", aim("snes"))), ("Croix".into(), true, false));
     }
 
     #[test]

@@ -227,6 +227,10 @@ pub trait Core: Send {
         false
     }
 
+    /// Vrai quand le jeu en cours lit lui-même le stick : il ne double alors plus la croix.
+    fn sticks(&self) -> bool {
+        false
+    }
     /// Vrai si le moteur de vibration de la cartouche a tourné depuis le dernier appel.
     fn take_shake(&mut self) -> bool {
         false

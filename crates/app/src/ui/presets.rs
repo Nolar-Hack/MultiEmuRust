@@ -26,7 +26,7 @@ pub const GROUPS: &[(&str, &str, &str)] = &[
 ];
 
 pub const FAMILIES: &[Family] = &[
-    Family { group: "Console de salon", name: "Télévision", icon: icon::SCREEN, systems: &["nes", "fds", "snes", "md", "sms"], list: &[
+    Family { group: "Console de salon", name: "Télévision", icon: icon::SCREEN, systems: &["nes", "fds", "snes", "md", "sms", "psx"], list: &[
         ("crt/crt-guest-advanced-fast.slangp", "Vieille télévision", "La plus fidèle, et la plus réglable"),
         ("crt/crt-easymode.slangp", "Télévision nette", "Légère, convient partout"),
         ("crt/crt-geom.slangp", "Télévision bombée", "Verre arrondi, coins courbes"),

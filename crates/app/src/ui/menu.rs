@@ -188,6 +188,8 @@ pub struct View<'a> {
     pub mine: &'a crate::mine::Mine,
     /// Dernier jeu joué de chaque étagère : son rang et ce qu'on en sait.
     pub lasts: &'a [Option<(usize, crate::recents::Recent)>],
+    /// Quel disque est dans la console, si le jeu en a plusieurs.
+    pub disc: Option<String>,
     /// Un jeu tourne ; sinon `game` est seulement celui qu'on règle.
     pub live: bool,
     /// Où le jeu reste visible, en points.
@@ -327,6 +329,7 @@ fn tell(row: &str, p: Page) -> &'static str {
         "Avance rapide" => "Le jeu accélère jusqu'à ce qu'on la coupe.",
         "Capture d'écran" => "Enregistre l'image du jeu.",
         "Codes de triche" => "Des codes connus pour ce jeu, ou les vôtres.",
+        "Changer de disque" => "Met le disque suivant dans la console, quand le jeu le demande.",
         "Redémarrer la console" => "Comme le bouton Reset : ce qui n'est pas sauvegardé est perdu.",
         "Retour à l'accueil" => "Ferme le jeu et montre les derniers joués.",
         "Quitter" => "Ferme MultiEmuRust.",
@@ -1743,6 +1746,9 @@ impl Menu {
         }
         if r.button(icon::LOAD, "Reprendre la sauvegarde", "", &used.map_or("Vide".into(), |s| ago(s.age())), used.is_some()).ok {
             out.push(Action::Load(v.slot));
+        }
+        if let Some(d) = &v.disc && r.button(icon::DISC, "Changer de disque", "", d, true).ok {
+            out.push(Action::Disc);
         }
         if v.undo.0 && r.button(icon::BACK, "Annuler le chargement", "", "", true).ok {
             out.push(Action::UndoLoad);

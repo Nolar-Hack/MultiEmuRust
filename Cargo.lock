@@ -2186,6 +2186,7 @@ dependencies = [
  "bytemuck",
  "companion",
  "cpal",
+ "disc",
  "egui",
  "egui-wgpu",
  "emu-core",

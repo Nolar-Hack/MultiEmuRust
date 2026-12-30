@@ -219,6 +219,8 @@ impl Sio {
     pub fn analog(&mut self, on: bool) {
         for p in &mut self.pads { if p.dual && !p.locked { p.analog = on } }
     }
+    /// Vrai si le jeu a demandé les sticks de la première manette.
+    pub fn sticks(&self) -> bool { self.pads[0].analog }
     pub fn shakes(&self) -> bool {
         self.pads[0].motors[0] != 0 || self.pads[0].motors[1] > 0x30
     }

@@ -21,6 +21,8 @@ struct Place { spot: Spot, at: Pos2, radius: f32, label: &'static str }
 
 /// Place des commandes, en pixels, selon les boutons qu'a la console.
 fn places(size: Vec2, buttons: &[Button], s: &Settings) -> Vec<Place> {
+    // Quatre gâchettes : la manette de la PlayStation, avec ses formes.
+    let four = buttons.contains(&Button::L2) && buttons.contains(&Button::X);
     let u = size.x.min(size.y) * 0.085 * s.int("touch.size") as f32 / 100.0;
     let has = |b| buttons.contains(&b);
     let low = size.y - 3.2 * u;
@@ -34,7 +36,12 @@ fn places(size: Vec2, buttons: &[Button], s: &Settings) -> Vec<Place> {
             v.push(Place { spot: Spot::Key(b), at: right + d * u, radius: 0.95 * u, label });
         }
     };
-    if has(Button::X) || has(Button::Y) {
+    if four {
+        key(Button::A, vec2(1.6, 0.0), "○");
+        key(Button::B, vec2(0.0, 1.6), "✕");
+        key(Button::X, vec2(0.0, -1.6), "△");
+        key(Button::Y, vec2(-1.6, 0.0), "□");
+    } else if has(Button::X) || has(Button::Y) {
         key(Button::A, vec2(1.6, 0.0), "A");
         key(Button::B, vec2(0.0, 1.6), "B");
         key(Button::X, vec2(0.0, -1.6), "X");
@@ -43,7 +50,8 @@ fn places(size: Vec2, buttons: &[Button], s: &Settings) -> Vec<Place> {
         key(Button::A, vec2(1.2, -0.5), "A");
         key(Button::B, vec2(-1.2, 0.5), "B");
     }
-    for (b, x, label) in [(Button::L, 1.8 * u, "L"), (Button::R, size.x - 1.8 * u, "R")] {
+    let (l, r) = if four { ("L1", "R1") } else { ("L", "R") };
+    for (b, x, label) in [(Button::L, 1.8 * u, l), (Button::R, size.x - 1.8 * u, r), (Button::L2, 4.2 * u, "L2"), (Button::R2, size.x - 4.2 * u, "R2")] {
         if has(b) {
             v.push(Place { spot: Spot::Key(b), at: pos2(x, 1.4 * u), radius: 0.95 * u, label });
         }

@@ -1,7 +1,7 @@
 //! Configuration à quatre niveaux : globale, par console, par dossier de jeux, par jeu. Chaque fichier
 //! ne contient que ce qui diffère du niveau supérieur.
 
-use emu_core::{SettingDef, Settings, Value};
+use emu_core::{Button, SettingDef, Settings, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -194,6 +194,8 @@ pub struct Config {
     /// Valeurs passées en ligne de commande : prioritaires, jamais enregistrées.
     pub forced: BTreeMap<String, Value>,
     pub defs: Vec<&'static SettingDef>,
+    /// Boutons de la console en cours.
+    buttons: &'static [Button],
     /// Fichiers effacés par la dernière remise à zéro, pour pouvoir y revenir.
     wiped: Vec<(PathBuf, String)>,
     /// À montrer à l'utilisateur.
@@ -212,6 +214,7 @@ impl Config {
             profile: None,
             forced: BTreeMap::new(),
             defs: crate::options::OPTIONS.iter().collect(),
+            buttons: &[],
             warnings,
             wiped: vec![],
         })
@@ -232,6 +235,7 @@ impl Config {
         self.usual = crate::ui::presets::usual(system).filter(|p| self.dirs_root.join("shaders").join(p).exists());
         self.layers[3] = if game.is_empty() { Layer::default() } else { Layer::load(self.dirs_root.join("games").join(system).join(format!("{game}.toml")), w)? };
         self.defs = crate::options::OPTIONS.iter().chain(core).collect();
+        self.buttons = crate::game::systems().find(|s| s.info.id == system).map_or(&[], |s| s.info.buttons);
         Ok(())
     }
 
@@ -241,6 +245,7 @@ impl Config {
         self.layers[1..].iter_mut().for_each(|l| *l = Layer::default());
         self.folder.clear();
         self.usual = None;
+        self.buttons = &[];
         self.defs = crate::options::OPTIONS.iter().collect();
         r
     }
@@ -307,7 +312,20 @@ impl Config {
         for l in &self.layers[..=scope as usize] {
             self.merge(&mut out, &l.values);
         }
+        if scope != Scope::Global { self.share(&mut out) }
         out
+    }
+
+    /// Sur une console à quatre gâchettes, elles servent au jeu : les raccourcis
+    /// posés sur les mêmes boutons se font alors en tenant Select.
+    fn share(&self, s: &mut Settings) {
+        let used: Vec<String> = [Button::L2, Button::R2, Button::L3, Button::R3].iter().filter(|b| self.buttons.contains(b))
+            .map(|b| s.text(&format!("pad.{}", crate::options::button_name(*b))).to_string()).filter(|t| !t.is_empty()).collect();
+        for (k, v) in &mut s.0 {
+            if let Value::Text(t) = v && k.starts_with("hot.") && k.ends_with("_pad") && used.contains(t) {
+                *t = format!("pad:Select+{t}");
+            }
+        }
     }
 
     pub fn effective(&self) -> Settings {
@@ -316,6 +334,7 @@ impl Config {
             self.merge(&mut out, &l.values);
         }
         self.merge(&mut out, &self.forced);
+        self.share(&mut out);
         out
     }
 
@@ -532,6 +551,18 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Les gâchettes servent au jeu : accélérer demande alors de tenir Select.
+    #[test]
+    fn shortcuts_leave_the_triggers_to_the_game() {
+        let root = std::env::temp_dir().join(format!("multiemurust-gachettes-{}", std::process::id()));
+        let mut c = Config::load(&Dirs { root: root.clone() }).unwrap();
+        assert_eq!(c.effective().text("hot.fast_pad"), "pad:RightTrigger2");
+        c.open_game("psx", "x", None, &[]).unwrap();
+        assert_eq!((c.effective().text("hot.fast_pad"), c.effective().text("pad.r2")), ("pad:Select+pad:RightTrigger2", "pad:RightTrigger2"));
+        c.open_game("snes", "x", None, &[]).unwrap();
+        assert_eq!(c.effective().text("hot.fast_pad"), "pad:RightTrigger2");
+    }
 
     #[test]
     fn each_console_has_its_own_shader_until_one_is_chosen() {

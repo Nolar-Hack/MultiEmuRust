@@ -30,6 +30,8 @@ pub enum Message {
     /// Fichier choisi dans le sélecteur d'Android ; vide si l'on a renoncé.
     File(String),
     Text(String),
+    /// Un autre disque du jeu en cours.
+    Disc(String),
     /// Dossier de jeux choisi.
     Tree(String),
     /// Fichiers trouvés dans ce dossier.
@@ -65,6 +67,7 @@ fn parse(text: &str) -> Option<Message> {
         }
         "error" => Message::Error(next()?.into()),
         "note" => Message::Note(next()?.into()),
+        "disc" => Message::Disc(next()?.into()),
         "button" => Message::Button { pad: next()?.parse().ok()?, code: next()?.parse().ok()?, down: next()? == "1" },
         "key" => Message::Key { code: next()?.parse().ok()?, down: next()? == "1" },
         "axes" => {

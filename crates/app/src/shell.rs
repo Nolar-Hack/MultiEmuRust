@@ -709,6 +709,55 @@ fn console(p: &mut Paper, g: &Plan, id: &str, coat: Option<Rgb>, band: f32) {
             }
             tube(p, g, hex(0x2A2B30), Some(hex(0xA81E28)), band);
         }
+        "psx" => {
+            let (shell, dark) = (coat(0xBDBCB8), hex(0x77767A));
+            body(p, shell);
+            p.slab(0.0, 41.5, g.half * 2.0 + 9.0, 19.0, 0.0, Skin { fade: 0.08, ..flat(mix(shell, INK, 0.14)) });
+            p.line((-g.half, 32.0), (g.half, 32.0), 0.3, sunk(mix(shell, INK, 0.45), 0.3));
+            if full {
+                // Le couvercle rond du disque, à moitié caché par l'écran.
+                let (x, y, big) = (g.half - 1.0, -14.0, g.room * 1.02);
+                p.disc(x, y, big + 1.4, sunk(mix(shell, INK, 0.35), 0.8));
+                p.disc(x, y, big, raised(shell, 0.9));
+                p.disc(x, y, big * 0.80, sunk(mix(shell, INK, 0.05), 0.5));
+                p.disc(x, y, big * 0.77, raised(shell, 0.4));
+                p.slab(r, 23.0, 13.0 * k, 5.0, 2.4, raised(mix(shell, INK, 0.10), 0.7));
+                p.text("OPEN", r, 28.6, 2.2 * k, 12.0 * k, legible(dark, shell));
+                p.text("PLAYSTATION", l, -43.0, 4.4 * k, room, legible(hex(0x55545A), shell));
+                if g.pad {
+                    // La manette : une croix en quatre touches, et les quatre formes.
+                    p.disc(l, -20.0, 12.4 * k, raised(mix(shell, INK, 0.10), 0.7));
+                    p.cross(l, -20.0, 8.8 * k, hex(0x3A3A3F));
+                    p.disc(l, 9.0, 12.4 * k, raised(mix(shell, INK, 0.10), 0.7));
+                    let d = 6.4 * k;
+                    for (n, (dx, dy, ink)) in [(0.0, -1.0, hex(0x3FA78C)), (1.0, 0.0, hex(0xD8574F)), (0.0, 1.0, hex(0x7C9BD2)), (-1.0, 0.0, hex(0xCF86B4))].into_iter().enumerate() {
+                        let (x, y, s) = (l + dx * d, 9.0 + dy * d, 1.5 * k);
+                        p.button(x, y, 3.5 * k, hex(0x3A3A3F), "", INK);
+                        let mut line = |a: (f32, f32), b: (f32, f32)| p.line((x + a.0 * s, y + a.1 * s), (x + b.0 * s, y + b.1 * s), 0.24 * k, flat(ink));
+                        match n {
+                            0 => for (a, b) in [((0.0, -1.0), (0.95, 0.7)), ((0.95, 0.7), (-0.95, 0.7)), ((-0.95, 0.7), (0.0, -1.0))] { line(a, b) },
+                            1 => { p.disc(x, y, s, flat(ink)); p.disc(x, y, s - 0.5 * k, flat(hex(0x3A3A3F))); }
+                            2 => for (a, b) in [((-0.8, -0.8), (0.8, 0.8)), ((0.8, -0.8), (-0.8, 0.8))] { line(a, b) },
+                            _ => for (a, b) in [((-0.8, -0.8), (0.8, -0.8)), ((0.8, -0.8), (0.8, 0.8)), ((0.8, 0.8), (-0.8, 0.8)), ((-0.8, 0.8), (-0.8, -0.8))] { line(a, b) },
+                        }
+                    }
+                } else {
+                    p.slots(l, -14.0, room, 9, 2.7, 0.0, shell);
+                }
+                // Marche, remise à zéro, voyant.
+                p.disc(l - 5.0 * k, 26.5, 2.7 * k, raised(mix(shell, INK, 0.10), 0.6));
+                p.disc(l + 5.0 * k, 26.5, 1.9 * k, raised(mix(shell, INK, 0.10), 0.5));
+                p.led(l, 26.5, 0.6, hex(0x52E070), g.led);
+                // Prises des manettes, et cartes mémoire au-dessus.
+                for (x, t) in [(l, "1"), (r, "2")] {
+                    p.slab(x, 37.0, room * 0.66, 2.4, 0.6, sunk(hex(0x1C1C20), 0.5));
+                    p.slab(x, 43.6, room * 0.74, 6.4, 2.6, sunk(hex(0x24242A), 0.6));
+                    for i in 0..9 { p.disc(x + (i as f32 - 4.0) * room * 0.07, 43.6, 0.42, flat(hex(0xC0A050))); }
+                    p.text(t, x - room * 0.44, 43.6, 2.6 * k, 4.0, legible(dark, shell));
+                }
+            }
+            tube(p, g, hex(0x6E6D70), Some(hex(0x8D8C90)), band);
+        }
         _ => plain(p, g, hex(0x2A2C31), false, band),
     }
 }

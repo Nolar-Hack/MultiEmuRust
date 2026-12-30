@@ -31,6 +31,8 @@ pub struct Inputs {
     /// Appuis depuis la dernière image, pour les raccourcis et la capture.
     pressed: Vec<String>,
     stick: HashMap<usize, [f32; 2]>,
+    /// Le stick droit.
+    stick2: HashMap<usize, [f32; 2]>,
     /// Dernières valeurs d'une manette Android : sa croix peut arriver par deux voies.
     axes: HashMap<usize, [f32; 8]>,
     /// Appuis qu'aucune image n'a encore vus, et ceux déjà relâchés entre-temps :
@@ -59,7 +61,7 @@ impl Inputs {
             #[cfg(not(target_os = "android"))]
             buzz: None,
             buzz_end: None,
-            keys: HashSet::new(), pads: HashMap::new(), order: vec![], pressed: vec![], stick: HashMap::new(), axes: HashMap::new(),
+            keys: HashSet::new(), pads: HashMap::new(), order: vec![], pressed: vec![], stick: HashMap::new(), stick2: HashMap::new(), axes: HashMap::new(),
             unseen: HashSet::new(), late: vec![],
         }
     }
@@ -102,6 +104,7 @@ impl Inputs {
         self.keys.clear();
         self.pads.clear();
         self.stick.clear();
+        self.stick2.clear();
         self.axes.clear();
         self.unseen.clear();
         self.late.clear();
@@ -150,14 +153,13 @@ impl Inputs {
         for (side, on) in [("Left", x < -STICK), ("Right", x > STICK), ("Up", y < -STICK), ("Down", y > STICK)] {
             self.button(pad, &format!("{p}{side}"), on);
         }
-        if !right {
-            self.stick.insert(pad, [x, y]);
-        }
+        if right { &mut self.stick2 } else { &mut self.stick }.insert(pad, [x, y]);
     }
 
     pub fn unplug(&mut self, pad: usize) {
         self.pads.remove(&pad);
         self.stick.remove(&pad);
+        self.stick2.remove(&pad);
         self.axes.remove(&pad);
         self.order.retain(|o| *o != pad);
     }
@@ -242,11 +244,12 @@ impl Inputs {
 
     /// `frame` : numéro de l'image émulée. Le turbo la suit, il reste donc régulier
     /// et n'est pas dépassé par l'avance rapide.
-    pub fn state(&self, s: &Settings, frame: u32) -> Input {
+    /// `sticks` : le jeu lit lui-même le stick, qui ne remplace donc plus la croix.
+    pub fn state(&self, s: &Settings, frame: u32, sticks: bool) -> Input {
         let mut input = Input::default();
         let period = (60.0 / s.int("input.turbo_rate").max(1) as f64).round().max(2.0) as u32;
         let turbo = frame % period < period.div_ceil(2);
-        let use_stick = s.bool("input.stick_dpad");
+        let use_stick = !sticks && s.bool("input.stick_dpad");
         for b in Button::ALL {
             let n = button_name(b);
             let get = |device: &str| s.text(&format!("{device}.{n}"));
@@ -272,13 +275,14 @@ impl Inputs {
                 input.pads[1].set(b, true);
             }
         }
-        if let Some(v) = self.order.first().and_then(|id| self.stick.get(id)) {
-            let dead = s.int("input.deadzone") as f32 / 100.0;
+        let dead = s.int("input.deadzone") as f32 / 100.0;
+        for (from, to) in [(&self.stick, &mut input.stick), (&self.stick2, &mut input.stick2)] {
+            let Some(v) = self.order.first().and_then(|id| from.get(id)) else { continue };
             let len = v[0].hypot(v[1]);
             if len > dead {
                 // Le mouvement repart de zéro au bord de la zone morte.
                 let k = (len.min(1.0) - dead) / (1.0 - dead) / len;
-                input.stick = v.map(|a| a * k);
+                *to = v.map(|a| a * k);
             }
         }
         input
@@ -306,17 +310,17 @@ mod tests {
         let s = settings(&[("key.turbo_a", "key:KeyV"), ("input.turbo_rate", "30")]);
         let mut i = inputs();
         i.key(KeyCode::KeyV, true);
-        let a: Vec<bool> = (0..6).map(|n| i.state(&s, n).pads[0].pressed(Button::A)).collect();
+        let a: Vec<bool> = (0..6).map(|n| i.state(&s, n, false).pads[0].pressed(Button::A)).collect();
         assert_eq!(a, [true, false, true, false, true, false]);
         let s = settings(&[("key.turbo_a", "key:KeyV"), ("input.turbo_rate", "12")]);
         let count = (0..60).filter(|n| {
-            let on = |n| i.state(&s, n).pads[0].pressed(Button::A);
+            let on = |n| i.state(&s, n, false).pads[0].pressed(Button::A);
             on(*n) && (*n == 0 || !on(n - 1))
         }).count();
         assert_eq!(count, 12);
         i.seen();
         i.key(KeyCode::KeyV, false);
-        assert!((0..60).all(|n| !i.state(&s, n).pads[0].pressed(Button::A)));
+        assert!((0..60).all(|n| !i.state(&s, n, false).pads[0].pressed(Button::A)));
     }
 
     #[test]
@@ -346,9 +350,11 @@ mod tests {
         i.order = vec![5, 3];
         i.pads.insert(3, HashSet::from(["pad:DPadUp".to_string()]));
         i.pads.insert(5, HashSet::from(["pad:StickLeft".to_string()]));
-        let p = i.state(&s, 0).pads;
+        let p = i.state(&s, 0, false).pads;
         assert!(p[1].pressed(Button::A) && !p[0].pressed(Button::A));
         assert!(p[1].pressed(Button::Up) && p[0].pressed(Button::Left) && !p[0].pressed(Button::Up));
+        // Un jeu qui lit le stick ne reçoit pas la croix en double.
+        assert!(!i.state(&s, 0, true).pads[0].pressed(Button::Left));
     }
 
     #[test]
@@ -358,7 +364,7 @@ mod tests {
         i.order = vec![0];
         let mut at = |x: f32, y: f32| {
             i.stick.insert(0, [x, y]);
-            i.state(&s, 0).stick
+            i.state(&s, 0, false).stick
         };
         assert_eq!(at(0.15, 0.1), [0.0, 0.0]);
         assert!((at(1.0, 0.0)[0] - 1.0).abs() < 1e-5 && (at(0.6, 0.0)[0] - 0.5).abs() < 1e-5);
@@ -372,18 +378,18 @@ mod tests {
         i.button(0xFFFF, "South", true);
         i.button(0xFFFF, "South", false);
         i.button(2, "DPadUp", true);
-        assert!(!i.state(&s, 0).pads[0].pressed(Button::Up));
+        assert!(!i.state(&s, 0, false).pads[0].pressed(Button::Up));
         i.present(&[2]);
-        assert!(i.state(&s, 0).pads[0].pressed(Button::Up));
+        assert!(i.state(&s, 0, false).pads[0].pressed(Button::Up));
         i.present(&[]);
-        assert!(!i.state(&s, 0).pads[0].pressed(Button::Up));
+        assert!(!i.state(&s, 0, false).pads[0].pressed(Button::Up));
     }
 
     #[test]
     fn android_cross_may_come_twice() {
         let s = settings(&[]);
         let mut i = inputs();
-        let up = |i: &Inputs| i.state(&s, 0).pads[0].pressed(Button::Up);
+        let up = |i: &Inputs| i.state(&s, 0, false).pads[0].pressed(Button::Up);
         i.button(7, "DPadUp", true);
         i.seen();
         // Un mouvement du stick ne doit pas relâcher la croix.
@@ -401,7 +407,7 @@ mod tests {
     fn very_short_presses_last_one_frame() {
         let s = settings(&[]);
         let mut i = inputs();
-        let a = |i: &Inputs| i.state(&s, 0).pads[0].pressed(Button::A);
+        let a = |i: &Inputs| i.state(&s, 0, false).pads[0].pressed(Button::A);
         i.button(0, "East", true);
         i.button(0, "East", false);
         assert!(a(&i));

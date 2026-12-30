@@ -9,6 +9,7 @@ name = "multiemurust_app"
 [dependencies]
 emu-core.workspace = true
 systems.workspace = true
+disc.workspace = true
 bytemuck = "1"
 cpal = "0.18"
 # 0.38.1 demande une version de ses polices absente de crates.io.
