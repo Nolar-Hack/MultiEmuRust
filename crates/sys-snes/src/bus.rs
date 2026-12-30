@@ -147,6 +147,10 @@ impl Hw {
         if self.h + clocks < self.next {
             self.h += clocks;
             self.clock = self.clock.wrapping_add(clocks);
+            // Une demande que le jeu n'a pas encore acquittée se répète tous les quatre cycles.
+            if self.irq_line && self.irq_mode != 0 && (clocks >= 4 || self.h & 2 != 0) {
+                self.irq_edge = true;
+            }
         } else {
             self.careful(clocks);
         }
@@ -197,7 +201,7 @@ impl Hw {
     /// Jusqu'où l'on peut avancer sans que rien ne change.
     fn schedule(&mut self) {
         let hirq = self.irq_mode & 1 != 0;
-        if self.h < 16 || self.irq_line || self.irq_hold || self.nmi_hold || hirq && self.irq_valid {
+        if self.h < 16 || self.irq_hold || self.nmi_hold || hirq && self.irq_valid {
             self.next = 0;
             return;
         }

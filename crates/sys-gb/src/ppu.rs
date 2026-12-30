@@ -64,6 +64,11 @@ pub struct Ppu {
     /// L'écran reste vide pendant la première image après son allumage.
     warming: bool,
     off_dots: u32,
+    /// À revoir au prochain point, même si rien n'a l'air d'avoir changé. Non sauvegardé, comme les deux suivants.
+    pub stale: bool,
+    /// Position du prochain sprite à charger, et fin du dernier chargé.
+    next_sprite: u8,
+    sprites_end: u8,
 
     pub cgb: bool,
     /// Faux pour un jeu Game Boy lancé sur une Game Boy Color.
@@ -99,7 +104,7 @@ impl Ppu {
             irq_line: false, lyc_flag: false, stall: 0, px: 0, tile: Tile::default(), refetch: true,
             window_on: false, window_line: 0, window_x: 0, wy_hit: false,
             sprites: vec![Sprite::default(); 40], sprite_count: 0, sprite_tile: 0xFF,
-            warming: false, off_dots: 0, cgb, cgb_mode, double: false, irq: 0,
+            warming: false, off_dots: 0, stale: true, next_sprite: 0, sprites_end: 255, cgb, cgb_mode, double: false, irq: 0,
             hblank_edge: false, frame_done: false,
             fb: vec![if cgb { 0x7FFF } else { 0 }; W * H],
             scenery: vec![HIDDEN; W * H], scrolls: [[0; 2]; H], controls: [0; H],
@@ -244,8 +249,24 @@ impl Ppu {
         u16::from_le_bytes([self.pal[index * 2], self.pal[index * 2 + 1]]) & 0x7FFF
     }
 
+    /// Après la reprise d'une sauvegarde : ce qui n'y figure pas est à retrouver.
+    pub fn restored(&mut self) {
+        (self.stale, self.next_sprite, self.sprites_end) = (true, 0, 255);
+    }
+
+    /// Deux cycles à 4 MHz. Hors du dessin, rien ne change au milieu d'une ligne.
+    pub fn tick2(&mut self) {
+        if self.mode != 3 && !self.stale && matches!(self.lx, 16..=76 | 80..=452) && self.on() {
+            self.lx += 2;
+            self.mode_history = self.mode_history << 4 | self.mode as u32 * 5;
+            return;
+        }
+        self.tick();
+        self.tick();
+    }
+
     /// Un cycle à 4 MHz.
-    pub fn tick(&mut self) {
+    fn tick(&mut self) {
         if !self.on() {
             self.off_dots += 1;
             if self.off_dots == DOTS_PER_FRAME {
@@ -262,6 +283,7 @@ impl Ppu {
         if self.lx == 0 || self.lx == 4 {
             self.start_line();
         }
+        let mode = self.mode;
         if self.ly < 144 {
             if self.lx == 80 {
                 self.start_drawing();
@@ -271,7 +293,11 @@ impl Ppu {
             }
         }
         self.mode_history = self.mode_history << 2 | self.mode as u32;
-        self.update_stat();
+        // Passé le début de la ligne, seul un changement de mode ou de registre compte.
+        if self.lx < 17 || self.mode != mode || self.stale {
+            self.stale = false;
+            self.update_stat();
+        }
     }
 
     fn start_line(&mut self) {
@@ -295,6 +321,7 @@ impl Ppu {
     fn start_drawing(&mut self) {
         self.wy_hit |= self.ly >= self.wy && self.lcdc & 0x20 != 0;
         self.sprite_count = 0;
+        (self.next_sprite, self.sprites_end) = (0, 0);
         if self.mode == 2 {
             self.scan_sprites();
         }
@@ -357,6 +384,7 @@ impl Ppu {
         }
         let s = &mut self.sprites[n];
         (s.lo, s.hi, s.ready) = (lo, hi, true);
+        self.sprites_end = self.sprites_end.max(s.x);
     }
 
     fn draw(&mut self) {
@@ -379,10 +407,15 @@ impl Ppu {
             self.stall = 5;
             return;
         }
-        if self.lcdc & 2 != 0 || self.cgb {
+        if px + 8 >= self.next_sprite && (self.lcdc & 2 != 0 || self.cgb) {
+            let mut next = 255;
             for n in 0..self.sprite_count as usize {
                 let s = self.sprites[n];
-                if s.ready || s.x > px + 8 {
+                if s.ready {
+                    continue;
+                }
+                if s.x > px + 8 {
+                    next = next.min(s.x);
                     continue;
                 }
                 self.fetch_sprite(n);
@@ -400,6 +433,7 @@ impl Ppu {
                     }
                 }
             }
+            self.next_sprite = next;
             if self.stall > 0 {
                 self.stall -= 1;
                 return;
@@ -437,7 +471,7 @@ impl Ppu {
         self.scenery[self.ly as usize * W + px as usize] = if in_window || !bg_on { HIDDEN } else { scene };
 
         let mut sprite = None;
-        if self.lcdc & 2 != 0 && self.layers.sprites {
+        if px < self.sprites_end && self.lcdc & 2 != 0 && self.layers.sprites {
             for s in &self.sprites[..self.sprite_count as usize] {
                 let sx = (px + 8).wrapping_sub(s.x);
                 if s.ready && sx < 8 {

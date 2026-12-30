@@ -33,7 +33,7 @@ fn game(line: &str, frames: usize, bios: &str) -> Option<String> {
         set(Button::B, n % 71 < 5 && n > 600);
         set([Button::Right, Button::Down, Button::Right, Button::Up, Button::Left][n / 83 % 5], n > 300 && n % 83 < 70);
         // Un état gardé puis repris ne doit rien changer.
-        if n % 400 == 399 { let s = core.save_state(); core.load_state(&s).ok()? }
+        if n % 400 == 399 { let s = core.save_state(); if std::env::var_os("SANS_ETAT").is_none() { s.hash(&mut h) } core.load_state(&s).ok()? }
         core.run_frame(&i, &mut f);
         f.pixels.iter().for_each(|p| p.hash(&mut h));
         f.audio.iter().for_each(|a| a.map(f32::to_bits).hash(&mut h));

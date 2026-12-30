@@ -21,7 +21,7 @@ mod zelda;
 
 pub use facts::{Hint, boosts, key};
 #[doc(hidden)]
-pub use facts::{sources, subject};
+pub use facts::{peek, sources, subject};
 
 use emu_core::{Button, Core, Frame, Pad};
 use std::sync::Arc;

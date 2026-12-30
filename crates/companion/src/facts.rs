@@ -149,7 +149,7 @@ static SHEETS: &[Sheet] = &[
         w(Life, LIVES, 0x736, Num(1)).limit(99), w(Coin, "Pièces", 0x7DA2, Num(1)).limit(99), w(Place, "Monde", 0x727, Num(1)).add(1).limit(8),
         w(Time, "Temps", 0x5EE, Digits(3)),
     ] },
-    Sheet { system: &["nes", "fds"], title: &["legendofzelda", "zeldanodensetsu1hyrulefantasy", "zeldanodensetsuhyrulefantasy"], items: &[
+    Sheet { system: &["nes", "fds"], title: &["legendofzelda", "zeldanodensetsu1hyrulefantasy", "zeldanodensetsuhyrulefantasy", "fallofthemoon", "legendofzeldaoutlandsfinalbygamemakr24"], items: &[
         (0x657, &["Épée en bois", "Épée blanche", "Épée magique"]), (0x659, &["Flèche", "Flèche d'argent"]), (0x65A, &["Arc"]),
         (0x65B, &["Bougie bleue", "Bougie rouge"]), (0x65C, &["Flûte"]), (0x65D, &["Appât"]), (0x65E, &["Potion bleue", "Potion rouge"]),
         (0x65F, &["Baguette magique"]), (0x660, &["Radeau"]), (0x661, &["Livre de magie"]), (0x662, &["Anneau bleu", "Anneau rouge"]),
@@ -179,7 +179,7 @@ static SHEETS: &[Sheet] = &[
         w(Heart, "Réserve", 0x7E09D6, Num(2)).max(0x7E09D4).limit(400),
         w(Place, "Lieu", 0x7E079F, Name(&["Crateria", "Brinstar", "Norfair", "Épave", "Maridia", "Tourian", "Colonie Ceres"])),
     ] },
-    Sheet { system: &["snes"], title: &["legendofzeldaalinktopast", "zeldanodensetsukamigaminotriforce"], items: &[
+    Sheet { system: &["snes"], title: &["legendofzeldagodessofwisdom", "legendofzeldaalinktopast", "zeldanodensetsukamigaminotriforce"], items: &[
         (0x7EF340, &["Arc", "Arc", "Arc et flèches d'argent", "Arc et flèches d'argent"]),
         (0x7EF341, &["Boomerang", "Boomerang magique"]), (0x7EF342, &["Grappin"]), (0x7EF343, &["Bombes"]), (0x7EF344, &["Champignon", "Poudre magique"]),
         (0x7EF345, &["Baguette de feu"]), (0x7EF346, &["Baguette de glace"]), (0x7EF347, &["Médaillon Bombos"]), (0x7EF348, &["Médaillon Éther"]),
@@ -871,6 +871,12 @@ fn told(w: &Watch) -> String {
     let add = if w.add != 0 { format!("{:+} ", w.add as i32) } else { String::new() };
     let by = if w.by != 1 { format!("x{} ", w.by) } else { String::new() };
     format!("{add}{by}{}{:?}", if w.clock { "m " } else { "" }, w.how)
+}
+
+/// Pour les outils de contrôle : un octet de la mémoire du jeu, à l'adresse que donnent les codes.
+#[doc(hidden)]
+pub fn peek(core: &dyn Core, a: u32) -> Option<u8> {
+    byte(core, a)
 }
 
 /// Pour les outils de contrôle : la valeur dont parle un code, et s'il l'empêche de baisser.

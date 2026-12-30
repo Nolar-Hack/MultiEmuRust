@@ -158,8 +158,7 @@ impl Hw {
 
     /// Un demi-cycle machine à vitesse simple : 2 points d'écran, 1 cycle audio.
     fn video_audio(&mut self) {
-        self.ppu.tick();
-        self.ppu.tick();
+        self.ppu.tick2();
         self.apu.run();
         self.cart.tick(2);
         self.take_video_irq();
@@ -374,7 +373,7 @@ impl Hw {
             }
             0x42 => self.ppu.scy = v,
             0x43 => self.ppu.scx = v,
-            0x45 => self.ppu.lyc = v,
+            0x45 => (self.ppu.lyc, self.ppu.stale) = (v, true),
             0x46 => {
                 self.dma_page = v;
                 self.dma_start = true;
@@ -384,7 +383,7 @@ impl Hw {
             0x49 => self.ppu.obp[1] = v,
             0x4A => self.ppu.wy = v,
             0x4B => self.ppu.wx = v,
-            0x4C if self.ppu.cgb && self.boot_on => self.ppu.cgb_mode = v & 0x0C == 0,
+            0x4C if self.ppu.cgb && self.boot_on => (self.ppu.cgb_mode, self.ppu.stale) = (v & 0x0C == 0, true),
             0x4D if color => self.key1 = v & 1,
             0x4F if color => self.ppu.vbk = v & 1,
             0x50 if v & 1 != 0 => self.boot_on = false,
@@ -480,7 +479,7 @@ impl Bus for Hw {
             for _ in 0..2050 {
                 self.cycle();
             }
-            self.ppu.double = !self.ppu.double;
+            (self.ppu.double, self.ppu.stale) = (!self.ppu.double, true);
             self.set_div(0);
         }
     }
@@ -661,6 +660,7 @@ impl Core for Gb {
             sprites: s.bool("gb.show_sprites"),
             sprite_limit: s.bool("gb.sprite_limit"),
         };
+        self.hw.apu.settle();
         self.hw.apu.gains = ["gb.vol_square1", "gb.vol_square2", "gb.vol_wave", "gb.vol_noise"]
             .map(|k| s.int(k) as f32 / 100.0);
     }
@@ -719,6 +719,7 @@ impl Core for Gb {
     }
 
     fn save_state(&mut self) -> Vec<u8> {
+        self.hw.apu.settle();
         StateIo::save(STATE_TAG, &mut Snapshot(&mut self.cpu, &mut self.hw))
     }
     fn load_state(&mut self, data: &[u8]) -> Result<(), String> {
@@ -732,6 +733,7 @@ impl Core for Gb {
         if r.is_err() {
             StateIo::load(STATE_TAG, &backup, &mut Snapshot(&mut self.cpu, &mut self.hw))?;
         }
+        self.hw.ppu.restored();
         self.hw.cart.dirty = true;
         r
     }

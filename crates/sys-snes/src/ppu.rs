@@ -152,6 +152,16 @@ persist!(Ppu { pal, h, v, field, latched, pio, vram, cgram, oam, mdr, brightness
 fn bit(v: u8, n: u32) -> bool {
     v >> n & 1 != 0
 }
+/// Huit points d'un plan, un par octet, le plus à gauche dans l'octet de poids faible.
+static SPREAD: [u64; 256] = {
+    let mut t = [0; 256];
+    let mut i = 0;
+    while i < 2048 {
+        t[i >> 3] |= (i as u64 >> 3 >> (7 - (i & 7)) & 1) << ((i & 7) * 8);
+        i += 1;
+    }
+    t
+};
 fn sign13(v: u16) -> i32 {
     ((v << 3) as i16 >> 3) as i32
 }
@@ -579,12 +589,20 @@ impl Ppu {
             }
         }
 
+        let luma = (self.brightness as u32) << 15;
+        let calm = !self.view.color_math || self.math_masks[1] == 3 || self.math == [false; 7];
+        if calm && self.math_masks[0] == 0 && !hires {
+            // Ni mélange ni fenêtre noire : la couleur du dessus, telle quelle.
+            for (p, d) in self.pixels[at + from * 2..at + to * 2].chunks_exact_mut(2).zip(&above[from..to]) {
+                p.fill(luma | d.color as u32);
+            }
+            return;
+        }
         let mut inside = [false; 256];
-        if self.view.windows {
+        if self.view.windows && self.math_masks.iter().any(|m| matches!(m, 1 | 2)) {
             self.window(&self.math_window, &mut inside);
         }
         let allow = |mask: u8, inside: bool| match mask { 0 => true, 1 => inside, 2 => !inside, _ => false };
-        let luma = (self.brightness as u32) << 15;
         let mut pixels = std::mem::take(&mut self.pixels);
         for x in from..to {
             let lit = allow(self.math_masks[0], inside[x]);
@@ -713,6 +731,35 @@ impl Ppu {
                 continue;
             }
             let base = palette + ((group as usize) << (2 << b.depth)) & 0xFF;
+            if !hires && !mosaic {
+                let mut dots = 0;
+                for k in 0..2 << b.depth {
+                    dots |= SPREAD[(data >> (k * 8)) as usize & 0xFF] << k;
+                }
+                let dots = if mirror { dots.to_be_bytes() } else { dots.to_le_bytes() };
+                let priority = b.priority[(tile >> 13 & 1) as usize];
+                let high = (tile << 2 & 0x8000) as u16;
+                let (one, two) = ((from - x).max(0) as usize, (end - x).min(8) as usize);
+                if one < two {
+                    let at = (x + one as i32) as usize;
+                    let n = two - one;
+                    let plane = &mut self.planes[i][line << 8 | at..][..n];
+                    let (above, below) = (&mut above[at..][..n], &mut below[at..][..n]);
+                    let (hide, mute) = (&m[0][at..][..n], &m[1][at..][..n]);
+                    for (k, color) in dots[one..two].iter().enumerate() {
+                        if *color == 0 {
+                            continue;
+                        }
+                        let rgb = if direct { Self::direct_color(*color as u32, group) } else { self.cgram[(base + *color as usize) & 0xFF] };
+                        let d = Dot { source: i as u8, priority, color: rgb };
+                        if b.above && !hide[k] && priority > above[k].priority { above[k] = d }
+                        if b.below && !mute[k] && priority > below[k].priority { below[k] = d }
+                        if !(hide[k] || mute[k]) { plane[k] = rgb | high }
+                    }
+                }
+                x += 8;
+                continue;
+            }
             for tx in 0..8 {
                 let at = x + tx;
                 if at < 0 || at >= end {

@@ -99,20 +99,24 @@ struct Square {
 persist!(Square { len, env, duty, freq, period, phase, out, sweep_reg, sweep_timer, sweep_on, sweep_negated, shadow });
 
 impl Square {
-    fn run(&mut self) {
-        if self.period > 0 {
-            self.period -= 1;
-            if self.period == 0 {
-                self.period = 2 * (2048 - self.freq);
-                self.phase = (self.phase + 1) & 7;
-                self.out = match self.duty {
-                    0 => self.phase == 6,
-                    1 => self.phase >= 6,
-                    2 => self.phase >= 4,
-                    _ => self.phase <= 5,
-                };
-            }
+    /// Avance de `n` cycles et rend la somme des niveaux de chacun.
+    fn run(&mut self, mut n: u16) -> u32 {
+        let mut sum = 0;
+        while self.period > 0 && n >= self.period {
+            sum += self.sample() as u32 * (self.period - 1) as u32;
+            n -= self.period;
+            self.period = 2 * (2048 - self.freq);
+            self.phase = (self.phase + 1) & 7;
+            self.out = match self.duty {
+                0 => self.phase == 6,
+                1 => self.phase >= 6,
+                2 => self.phase >= 4,
+                _ => self.phase <= 5,
+            };
+            sum += self.sample() as u32;
         }
+        self.period = self.period.saturating_sub(n);
+        sum + self.sample() as u32 * n as u32
     }
     fn sample(&self) -> u8 {
         if self.len.on && self.out { self.env.volume } else { 0 }
@@ -179,17 +183,20 @@ struct Wave {
 persist!(Wave { len, dac, volume, freq, period, ram, pos, sample, hold });
 
 impl Wave {
-    fn run(&mut self) {
-        self.hold = self.hold.saturating_sub(1);
-        if self.period > 0 {
-            self.period -= 1;
-            if self.period == 0 {
-                self.period = 2048 - self.freq;
-                self.pos = (self.pos + 1) & 31;
-                self.sample = self.ram[self.pos as usize >> 1] >> (if self.pos & 1 != 0 { 0 } else { 4 }) & 15;
-                self.hold = 1;
-            }
+    fn run(&mut self, mut n: u16) -> u32 {
+        let mut sum = 0;
+        while self.period > 0 && n >= self.period {
+            sum += self.out() as u32 * (self.period - 1) as u32;
+            n -= self.period;
+            self.period = 2048 - self.freq;
+            self.pos = (self.pos + 1) & 31;
+            self.sample = self.ram[self.pos as usize >> 1] >> (if self.pos & 1 != 0 { 0 } else { 4 }) & 15;
+            self.hold = 1;
+            sum += self.out() as u32;
         }
+        self.period = self.period.saturating_sub(n);
+        self.hold = self.hold.saturating_sub(n as u8);
+        sum + self.out() as u32 * n as u32
     }
     fn out(&self) -> u8 {
         if self.len.on { self.sample >> [4, 0, 1, 2][self.volume as usize] } else { 0 }
@@ -236,21 +243,24 @@ impl Noise {
         let d = self.reg as u32 & 7;
         (if d == 0 { 4 } else { d * 8 }) << (self.reg >> 4)
     }
-    fn run(&mut self) {
-        if self.period > 0 {
-            self.period -= 1;
-            if self.period == 0 {
-                self.period = self.full_period();
-                if self.reg >> 4 < 14 {
-                    let bit = (self.lfsr ^ self.lfsr >> 1) & 1;
-                    self.lfsr >>= 1;
-                    self.lfsr = self.lfsr & !(1 << 14) | bit << 14;
-                    if self.reg & 8 != 0 {
-                        self.lfsr = self.lfsr & !(1 << 6) | bit << 6;
-                    }
+    fn run(&mut self, mut n: u32) -> u32 {
+        let mut sum = 0;
+        while self.period > 0 && n >= self.period {
+            sum += self.sample() as u32 * (self.period - 1);
+            n -= self.period;
+            self.period = self.full_period();
+            if self.reg >> 4 < 14 {
+                let bit = (self.lfsr ^ self.lfsr >> 1) & 1;
+                self.lfsr >>= 1;
+                self.lfsr = self.lfsr & !(1 << 14) | bit << 14;
+                if self.reg & 8 != 0 {
+                    self.lfsr = self.lfsr & !(1 << 6) | bit << 6;
                 }
             }
+            sum += self.sample() as u32;
         }
+        self.period = self.period.saturating_sub(n);
+        sum + self.sample() as u32 * n
     }
     fn sample(&self) -> u8 {
         if self.len.on && self.lfsr & 1 == 0 { self.env.volume } else { 0 }
@@ -273,6 +283,8 @@ pub struct Apu {
     acc: [f32; 2],
     acc_n: u8,
     cap: [f32; 2],
+    /// Cycles passés, pas encore calculés : rien ne les distingue tant que personne ne regarde.
+    owed: u8,
     pub cgb: bool,
     /// Volume par voie, choisi par l'utilisateur.
     pub gains: [f32; 4],
@@ -287,12 +299,20 @@ impl Apu {
 
     /// Un cycle à 2 MHz.
     pub fn run(&mut self) {
-        self.sq1.run();
-        self.sq2.run();
-        self.wave.run();
-        self.noise.run();
+        self.owed += 1;
+        if self.acc_n + self.owed == 16 {
+            self.settle();
+        }
+    }
+
+    /// Rattrape les cycles en attente. À faire avant toute lecture, écriture ou sauvegarde.
+    pub fn settle(&mut self) {
+        let n = std::mem::take(&mut self.owed);
+        if n == 0 {
+            return;
+        }
+        let s = [self.sq1.run(n as u16), self.sq2.run(n as u16), self.wave.run(n as u16), self.noise.run(n as u32)];
         if self.on {
-            let s = [self.sq1.sample(), self.sq2.sample(), self.wave.out(), self.noise.sample()];
             for (i, s) in s.iter().enumerate() {
                 let s = *s as f32 * self.gains[i];
                 if self.nr51 >> (4 + i) & 1 != 0 {
@@ -303,7 +323,7 @@ impl Apu {
                 }
             }
         }
-        self.acc_n += 1;
+        self.acc_n += n;
         if self.acc_n == 16 {
             let mut o = [0.0; 2];
             for c in 0..2 {
@@ -323,6 +343,7 @@ impl Apu {
         if !self.on {
             return;
         }
+        self.settle();
         if self.phase & 1 == 0 {
             self.sq1.len.clock();
             self.sq2.len.clock();
@@ -346,7 +367,8 @@ impl Apu {
         self.phase = (self.phase + 1) & 7;
     }
 
-    pub fn read(&self, a: u8) -> u8 {
+    pub fn read(&mut self, a: u8) -> u8 {
+        self.settle();
         let len = |l: &Length| 0xBF | (l.counter as u8) << 6;
         match a {
             0x10 => 0x80 | self.sq1.sweep_reg,
@@ -379,6 +401,7 @@ impl Apu {
     }
 
     pub fn write(&mut self, a: u8, mut v: u8) {
+        self.settle();
         if let 0x30..=0x3F = a {
             if let Some(i) = self.wave.slot(a, self.cgb) {
                 self.wave.ram[i] = v;
