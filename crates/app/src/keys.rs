@@ -41,6 +41,11 @@ pub fn label(b: Button, system: &str) -> &'static str {
             Button::L => return "L1", Button::R => return "R1", _ => {}
         }
     }
+    if system == "n64" {
+        match b {
+            Button::L2 => return "Z", Button::X => return "C bas", Button::Y => return "C gauche", Button::R2 => return "C droite", Button::R3 => return "C haut", _ => {}
+        }
+    }
     match b {
         Button::Up => "Haut", Button::Down => "Bas", Button::Left => "Gauche", Button::Right => "Droite",
         Button::A => "A", Button::B => "B", Button::X => "X", Button::Y => "Y", Button::C => "C", Button::Z => "Z",

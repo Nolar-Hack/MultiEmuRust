@@ -758,6 +758,53 @@ fn console(p: &mut Paper, g: &Plan, id: &str, coat: Option<Rgb>, band: f32) {
             }
             tube(p, g, hex(0x6E6D70), Some(hex(0x8D8C90)), band);
         }
+        "n64" => {
+            let shell = coat(0x3B3C42);
+            let (dark, pale) = (mix(shell, INK, 0.35), legible(hex(0xC9C9CE), shell));
+            body(p, shell);
+            // Le socle avance sous la façade, plus sombre.
+            p.slab(0.0, 42.5, g.half * 2.0 + 9.0, 17.0, 0.0, Skin { fade: 0.1, ..flat(mix(shell, INK, 0.28)) });
+            p.line((-g.half, 34.0), (g.half, 34.0), 0.3, sunk(dark, 0.3));
+            if full {
+                // La cartouche dépasse de sa fente, entre deux bosses.
+                p.slab(r, -30.0, room * 0.92, 26.0, 3.0, raised(mix(shell, [1.0; 3], 0.06), 0.8));
+                p.slab(r, -20.0, room * 0.78, 4.0, 0.8, sunk([0.02; 3], 0.7));
+                p.slab(r, -31.0, room * 0.66, 19.0, 2.4, raised(hex(0x6B6C72), 0.8));
+                p.slab(r, -32.0, room * 0.52, 12.0, 0.8, flat(hex(0xE9E4D6)));
+                p.slab(r, -35.2, room * 0.52, 5.6, 0.4, flat(hex(0x2F6FC4)));
+                p.text("64", r, -29.0, 4.4 * k, room * 0.4, hex(0x3A3A40));
+                p.slots(r, -6.0, room * 0.82, 5, 2.6, 0.0, shell);
+                // Marche à gauche, remise à zéro à droite, voyant au milieu.
+                for (x, t) in [(-5.2, "POWER"), (5.2, "RESET")] {
+                    p.slab(r + x * k, 17.0, 7.4 * k, 9.0, 1.6, raised(mix(shell, [1.0; 3], 0.10), 0.8));
+                    p.text(t, r + x * k, 25.4, 2.2 * k, 8.6 * k, pale);
+                }
+                p.led(r, 17.0, 0.7, RED, g.led);
+                p.text("NINTENDO 64", l, -43.0, 4.4 * k, room, pale);
+                if g.pad {
+                    // La manette à trois branches : la croix, le stick, et six boutons de couleur.
+                    let grey = hex(0xA9A9AE);
+                    p.disc(l, -12.0, 13.4 * k, raised(grey, 0.9));
+                    p.cross(l, -22.5 + 4.0, 5.4 * k, hex(0x4A4A50));
+                    p.disc(l, 5.0, 5.2 * k, sunk(mix(grey, INK, 0.25), 0.7));
+                    p.disc(l, 5.0, 3.2 * k, raised(hex(0xC9C9CC), 1.0));
+                    p.disc(l, 5.0, 1.8 * k, sunk(hex(0xB4B4B8), 0.5));
+                    p.button(l + 9.0 * k, -2.0, 1.8 * k, hex(0x2F9A4E), "B", INK);
+                    p.button(l + 11.4 * k, 3.4, 1.8 * k, hex(0x2C5FC0), "A", INK);
+                    for (x, y) in [(-9.6, -4.6), (-11.8, -1.0), (-7.4, -1.0), (-9.6, 2.6)] { p.button(l + x * k, y, 1.35 * k, hex(0xE8BE34), "", INK) }
+                    p.button(l, -8.6, 1.3 * k, RED, "", INK);
+                } else {
+                    p.slots(l, -14.0, room, 9, 2.7, 0.0, shell);
+                }
+                // Les quatre prises des manettes.
+                for (i, x) in [l - 5.0 * k, l + 5.0 * k, r - 5.0 * k, r + 5.0 * k].into_iter().enumerate() {
+                    p.slab(x, 43.0, 8.4 * k, 7.4, 3.0, sunk(hex(0x0D0D10), 0.7));
+                    for n in 0..3 { p.disc(x + (n as f32 - 1.0) * 1.8 * k, 43.0, 0.5, flat(hex(0xC0A050))); }
+                    p.text(["1", "2", "3", "4"][i], x, 37.0, 2.4 * k, 4.0, pale);
+                }
+            }
+            tube(p, g, hex(0x2C2D32), Some(hex(0x6B6C72)), band);
+        }
         _ => plain(p, g, hex(0x2A2C31), false, band),
     }
 }

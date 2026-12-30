@@ -25,7 +25,7 @@ fn remote(system: &str) -> Option<&'static str> {
         "gb" => "Nintendo - Game Boy", "gbc" => "Nintendo - Game Boy Color", "gba" => "Nintendo - Game Boy Advance",
         "nes" => "Nintendo - Nintendo Entertainment System", "fds" => "Nintendo - Family Computer Disk System",
         "snes" => "Nintendo - Super Nintendo Entertainment System", "md" => "Sega - Mega Drive - Genesis",
-        "sms" => "Sega - Master System - Mark III", "gg" => "Sega - Game Gear", "psx" => "Sony - PlayStation", _ => return None,
+        "sms" => "Sega - Master System - Mark III", "gg" => "Sega - Game Gear", "psx" => "Sony - PlayStation", "n64" => "Nintendo - Nintendo 64", _ => return None,
     })
 }
 

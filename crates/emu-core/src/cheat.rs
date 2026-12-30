@@ -81,7 +81,7 @@ pub fn parse(system: &str, text: &str) -> Result<Vec<Patch>, String> {
     while i < parts.len() {
         // Codes en deux moitiés de la Game Boy Advance et de la Mega Drive.
         let two = parts.get(i + 1).map(|b| format!("{}{b}", parts[i]));
-        if let Some(p) = two.filter(|_| matches!(system, "gba" | "md")).and_then(|t| one(system, &t)) {
+        if let Some(p) = two.filter(|_| matches!(system, "gba" | "md" | "psx" | "n64")).and_then(|t| one(system, &t)) {
             out.extend(p);
             i += 2;
             continue;
@@ -131,6 +131,16 @@ fn one(system: &str, text: &str) -> Option<Vec<Patch>> {
         });
     }
     let t: String = text.chars().filter(|c| *c != '-').collect();
+    if matches!(system, "psx" | "n64") {
+        // GameShark : la sorte, l'adresse, la valeur. Les codes à condition ne sont pas gérés.
+        if t.len() != 12 { return None }
+        let (kind, a, v) = (hex(t.get(..2)?)?, hex(t.get(2..8)?)?, hex(t.get(8..)?)?);
+        return match (system, kind) {
+            ("psx", 0x80) | ("n64", 0x81 | 0xA1) => Some(vec![word(a, v)]),
+            ("psx", 0x30) | ("n64", 0x80 | 0xA0) => Some(vec![byte(a, v, None)]),
+            _ => None,
+        };
+    }
     if !t.is_ascii() {
         return None;
     }
@@ -254,6 +264,9 @@ mod tests {
         assert_eq!(parse("md", "FFFE12:0009").unwrap(), [word(0xFFFE12, 9)]);
         assert_eq!(parse("gba", "82025BC4+03E7").unwrap(), [word(0x2025BC4, 0x3E7)]);
         assert_eq!(parse("snes", "7E0DBE:63 7E0DBF:01").unwrap().len(), 2);
+        assert_eq!(parse("psx", "8009ABCC 03E7").unwrap(), [word(0x9ABCC, 0x3E7)]);
+        assert_eq!(parse("n64", "8033B21E 0008+8133B176 0008").unwrap(), [byte(0x33B21E, 8, None), word(0x33B176, 8)]);
+        assert!(parse("n64", "D033B21E 0008").is_err());
         assert!(parse("nes", "é").is_err() && parse("gba", "").is_err());
     }
 

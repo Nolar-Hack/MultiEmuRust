@@ -141,6 +141,7 @@ fn cell(tab: Tab, l: &Library) -> Vec2 {
     match tab {
         Tab::Shelf(i) => match l.shelves.get(i).map_or("", |s| s.system) {
             "snes" if !l.shelves[i].name.starts_with("Super Famicom") => vec2(190.0, 138.0),
+            "n64" => vec2(190.0, 138.0),
             "gb" | "gbc" | "gba" | "psx" => vec2(150.0, 150.0),
             _ => vec2(126.0, 172.0),
         },

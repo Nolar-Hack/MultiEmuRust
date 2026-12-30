@@ -4,7 +4,7 @@
 //! toutes les 60 images), `etat` (sauve, joue une seconde, recharge et vérifie que la même seconde se
 //! rejoue à l'identique). Les vues sont réunies sur une planche, quatre par ligne.
 //! `SON=fichier.wav` garde le son, `VUE=960` change la largeur des vues, `REGLAGES="clé=valeur …"`
-//! règle la console.
+//! règle la console, `CHRONO=1` donne la vitesse de chaque geste.
 
 use emu_core::{Button, Frame, Input, Media, Settings, Source, Value};
 
@@ -87,6 +87,7 @@ fn main() {
                 n
             }
         };
+        let (part, before) = (std::time::Instant::now(), tick);
         for n in 0..count + if k == "press" { 10 } else { 0 } {
             if n == count { i = Input::default() }
             let t = std::time::Instant::now();
@@ -96,6 +97,7 @@ fn main() {
             tick += 1;
             if every > 0 && tick % every == 0 { shots.push((tick, f.width, f.height, f.pixels.clone())) }
         }
+        if std::env::var("CHRONO").is_ok() && tick > before + 50 { println!("{g} : {:.0} par seconde", (tick - before) as f64 / part.elapsed().as_secs_f64()) }
     }
     let t = start.elapsed().as_secs_f64();
     println!("{tick} images en {t:.1} s : {:.0} par seconde, la pire en {:.1} ms ; {} vues", tick as f64 / t, slowest * 1000.0, shots.len());

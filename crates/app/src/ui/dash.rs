@@ -127,6 +127,12 @@ pub struct Dash {
     own: Option<usize>,
 }
 
+/// Ce que dit la carte tant qu'elle est vide. En 3D, il n'y a pas de décor à plat à recopier.
+fn unmapped(system: &str) -> &'static str {
+    if solid(system) { "Ce jeu est en 3D : il n'a pas de carte à dessiner. Vos moments gardés, vos touches et vos astuces sont à côté." } else { "La carte se dessine toute seule pendant que vous jouez." }
+}
+fn solid(system: &str) -> bool { matches!(system, "psx" | "n64") }
+
 pub struct View<'a> {
     pub look: Look,
     pub now: &'a Settings,
@@ -354,7 +360,7 @@ impl Dash {
         let Some(m) = status.and_then(|s| s.map.as_ref()) else {
             let p = ui.painter();
             p.text(r.center() - vec2(0.0, 40.0), Align2::CENTER_CENTER, icon::MAP, icons(64.0), look.raised);
-            let g = p.layout("La carte se dessine toute seule pendant que vous jouez.".into(), body(16.0), look.dim, r.width() * 0.7);
+            let g = p.layout(unmapped(v.system).into(), body(16.0), look.dim, r.width() * 0.7);
             p.galley(pos2(r.center().x - g.size().x / 2.0, r.center().y + 10.0), g, look.dim);
             return;
         };
@@ -628,7 +634,7 @@ impl Dash {
         let Some(m) = v.status.and_then(|s| s.map.as_ref()) else {
             let p = ui.painter();
             p.text(r.center() - vec2(0.0, 20.0), Align2::CENTER_CENTER, icon::MAP, icons(44.0), look.raised);
-            let g = p.layout("La carte se dessine pendant que vous jouez.".into(), body(14.0), look.dim, r.width() - 40.0);
+            let g = p.layout(unmapped(v.system).into(), body(14.0), look.dim, r.width() - 40.0);
             p.galley(pos2(r.center().x - g.size().x / 2.0, r.center().y + 12.0), g, look.dim);
             return;
         };
@@ -2657,11 +2663,12 @@ fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Actio
         }
         if v.known {
             head(ui, look, "Pendant le jeu, cet écran montrera");
-            let mut list = vec![(icon::MAP, "Carte")];
+            let solid = v.next.and_then(|g| g.system).is_some_and(|s| solid(s.0));
+            let mut list = if solid { vec![] } else { vec![(icon::MAP, "Carte")] };
             list.extend(v.tells.iter().map(|t| (fact_icon(t.1), t.0)));
             list.push((icon::CLOCK, "Moments"));
             marks(ui, look, &list);
-            note(ui, look, if v.tells.is_empty() { "Ce jeu-là n'est pas encore connu du compagnon : la carte se dessine à mesure que vous avancez, et l'on peut revenir à un moment gardé." }
+            note(ui, look, if solid { "Toucher un moment gardé y ramène la partie. Les jeux en 3D n'ont pas de carte." } else if v.tells.is_empty() { "Ce jeu-là n'est pas encore connu du compagnon : la carte se dessine à mesure que vous avancez, et l'on peut revenir à un moment gardé." }
                 else { "La carte se dessine à mesure que vous avancez. Toucher un moment gardé y ramène la partie." });
         }
     });

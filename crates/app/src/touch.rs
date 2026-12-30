@@ -22,7 +22,9 @@ struct Place { spot: Spot, at: Pos2, radius: f32, label: &'static str }
 /// Place des commandes, en pixels, selon les boutons qu'a la console.
 fn places(size: Vec2, buttons: &[Button], s: &Settings) -> Vec<Place> {
     // Quatre gâchettes : la manette de la PlayStation, avec ses formes.
-    let four = buttons.contains(&Button::L2) && buttons.contains(&Button::X);
+    let four = buttons.contains(&Button::L2) && buttons.contains(&Button::Select);
+    // Quatre gâchettes sans Select : celle de la Nintendo 64, et ses boutons C.
+    let sixty = buttons.contains(&Button::L2) && !four;
     let u = size.x.min(size.y) * 0.085 * s.int("touch.size") as f32 / 100.0;
     let has = |b| buttons.contains(&b);
     let low = size.y - 3.2 * u;
@@ -41,6 +43,12 @@ fn places(size: Vec2, buttons: &[Button], s: &Settings) -> Vec<Place> {
         key(Button::B, vec2(0.0, 1.6), "✕");
         key(Button::X, vec2(0.0, -1.6), "△");
         key(Button::Y, vec2(-1.6, 0.0), "□");
+    } else if sixty {
+        key(Button::A, vec2(-0.3, 1.5), "A");
+        key(Button::B, vec2(-1.7, 0.0), "B");
+        for (b, x, y, label) in [(Button::X, 1.0, 0.1, "C▼"), (Button::Y, 0.0, -1.0, "C◀"), (Button::R2, 2.0, -1.0, "C▶"), (Button::R3, 1.0, -2.1, "C▲")] {
+            v.push(Place { spot: Spot::Key(b), at: right + vec2(x, y) * u, radius: 0.68 * u, label });
+        }
     } else if has(Button::X) || has(Button::Y) {
         key(Button::A, vec2(1.6, 0.0), "A");
         key(Button::B, vec2(0.0, 1.6), "B");
@@ -51,8 +59,8 @@ fn places(size: Vec2, buttons: &[Button], s: &Settings) -> Vec<Place> {
         key(Button::B, vec2(-1.2, 0.5), "B");
     }
     let (l, r) = if four { ("L1", "R1") } else { ("L", "R") };
-    for (b, x, label) in [(Button::L, 1.8 * u, l), (Button::R, size.x - 1.8 * u, r), (Button::L2, 4.2 * u, "L2"), (Button::R2, size.x - 4.2 * u, "R2")] {
-        if has(b) {
+    for (b, x, label) in [(Button::L, 1.8 * u, l), (Button::R, size.x - 1.8 * u, r), (Button::L2, 4.2 * u, if sixty { "Z" } else { "L2" }), (Button::R2, size.x - 4.2 * u, "R2")] {
+        if has(b) && !(sixty && b == Button::R2) {
             v.push(Place { spot: Spot::Key(b), at: pos2(x, 1.4 * u), radius: 0.95 * u, label });
         }
     }
@@ -181,6 +189,13 @@ mod tests {
         let mut s = Settings(crate::options::OPTIONS.iter().map(|d| (d.key.to_string(), d.default())).collect());
         s.0.insert("touch.controls".into(), emu_core::Value::Text("on".into()));
         let buttons = [Button::Up, Button::Down, Button::Left, Button::Right, Button::A, Button::B, Button::Start, Button::Select];
+        let sixty = [Button::Up, Button::Down, Button::Left, Button::Right, Button::A, Button::B, Button::L, Button::R, Button::Start, Button::X, Button::Y, Button::L2, Button::R2, Button::R3];
+        assert_eq!(places(vec2(1920.0, 1080.0), &sixty, &s).len(), 12);
+        for (buttons, size) in [(&buttons[..], vec2(1920.0, 1080.0)), (&sixty, vec2(1920.0, 1080.0)), (&sixty, vec2(1080.0, 2400.0))] {
+            for (i, p) in places(size, buttons, &s).iter().enumerate() {
+                for q in &places(size, buttons, &s)[i + 1..] { assert!(p.at.distance(q.at) > p.radius + q.radius, "{:?} et {:?} se touchent", p.spot, q.spot) }
+            }
+        }
         // En paysage, en portrait, et sur le second écran d'une console portable.
         for size in [vec2(1920.0, 1080.0), vec2(1080.0, 2400.0), vec2(768.0, 1024.0)] {
             let all = places(size, &buttons, &s);

@@ -3,6 +3,7 @@
 //! Comportement d'après ares (voir THIRD-PARTY.md). Le temps se compte en cycles du processeur
 //! principal, à 93,75 MHz.
 
+use crate::duo::{Desk, Duo};
 use crate::ram::{Ram, persist_list};
 use crate::rdp::{Look, Rdp};
 use crate::rsp::Rsp;
@@ -62,8 +63,8 @@ pub struct Hw {
     pub rom: Vec<u8>,
     pub save: Save,
     pub flash: Flash,
-    pub rsp: Rsp,
-    pub rdp: Rdp,
+    /// Le coprocesseur et la puce de dessin.
+    pub duo: Desk,
     pub pif: Pif,
     pub snd: Sound,
     pub mi_irq: u32,
@@ -90,10 +91,10 @@ pub struct Hw {
 impl emu_core::Persist for Hw {
     fn persist(&mut self, s: &mut emu_core::StateIo) {
         use emu_core::Persist as P;
-        self.rdp.persist(s);
+        self.duo.get().rdp.persist(s);
         self.ram.0.persist(s);
         (P::persist(&mut self.now, s), P::persist(&mut self.next, s), self.due.persist(s), self.check.persist(s));
-        (self.save.persist(s), self.flash.persist(s), self.rsp.persist(s), self.pif.persist(s), self.snd.persist(s));
+        (self.save.persist(s), self.flash.persist(s), self.duo.get().rsp.persist(s), self.pif.persist(s), self.snd.persist(s));
         (self.mi_irq.persist(s), self.mi_mask.persist(s), self.mi_mode.persist(s), self.count_base.persist(s), self.compare.persist(s));
         (self.vi.persist(s), self.field.persist(s), self.field_start.persist(s), self.frame.persist(s), self.pi.persist(s), self.pi_busy.persist(s));
         (self.pi_latch.persist(s), self.si_addr.persist(s), self.si_busy.persist(s), self.ri.persist(s), self.rsp_busy.persist(s));
@@ -115,14 +116,14 @@ impl emu_core::Persist for Sound {
 }
 
 /// Instructions que le RSP fait d'une traite.
-const SLICE: u32 = 20_000;
+const SLICE: u32 = 30_000;
 
 impl Hw {
     pub fn new(rom: Vec<u8>, save: Save, pal: bool, look: Look) -> Self {
         let ram = Arc::new(Ram::new());
         let field_time = if pal { CLOCK / 50 } else { CLOCK * 1001 / 60_000 };
         let mut h = Self {
-            now: 0, next: 0, due: [NEVER; EVENTS], check: false, rdp: Rdp::new(ram.clone(), look), ram, rom, save, flash: Flash::default(), rsp: Rsp::new(), pif: Pif::default(), snd: Sound::default(),
+            now: 0, next: 0, due: [NEVER; EVENTS], check: false, duo: Desk::new(Duo { rsp: Rsp::new(), rdp: Rdp::new(ram.clone(), look) }, ram.clone(), SLICE), ram, rom, save, flash: Flash::default(), pif: Pif::default(), snd: Sound::default(),
             mi_irq: 0, mi_mask: 0, mi_mode: 0, count_base: 0, compare: 0, vi: [0; 14], field: 0, field_start: 0, field_time, frame: false, pi: [0; 13], pi_busy: false, pi_latch: 0,
             si_addr: 0, si_busy: false, ri: [0; 8], rsp_busy: false,
         };
@@ -174,7 +175,7 @@ impl Hw {
                 4 => { self.pi_busy = false; self.raise(PI) }
                 5 => { self.si_busy = false; self.raise(SI) }
                 6 => self.rsp_turn(),
-                7 => { self.rdp.wait(); self.raise(DP) }
+                7 => { self.duo.get().rdp.wait(); self.raise(DP) }
                 _ => { self.flash.finish(); self.save.busy = false }
             }
         }
@@ -188,21 +189,21 @@ impl Hw {
     }
 
     fn rsp_turn(&mut self) {
-        if self.rsp.halt {
-            self.rsp_busy = false;
-            if std::mem::take(&mut self.rsp.irq) { self.raise(SP) }
-            return;
-        }
-        self.rsp_busy = true;
-        let n = self.rsp.run(SLICE, &self.ram, &mut self.rdp) as u64;
-        let end = n * 3 / 2 + 20;
-        if std::mem::take(&mut self.rsp.lower) { self.lower(SP) }
-        self.after(Event::Rsp, end);
-        self.drawing(end);
+        let r = &mut self.duo.get().rsp;
+        let (halt, lower) = (r.halt, std::mem::take(&mut r.lower));
+        let irq = halt && std::mem::take(&mut r.irq);
+        if lower { self.lower(SP) }
+        self.drawing();
+        self.rsp_busy = !halt;
+        if irq { self.raise(SP) }
+        if halt { return }
+        self.duo.go();
+        self.after(Event::Rsp, SLICE as u64 * 3 / 2);
     }
     /// Le jeu apprend que l'image est peinte après un temps voisin de celui de la console.
-    fn drawing(&mut self, wait: u64) {
-        if std::mem::take(&mut self.rdp.sync) { let w = std::mem::take(&mut self.rdp.work); self.after(Event::Drawn, wait + 1000 + w * 3 / 2) }
+    fn drawing(&mut self) {
+        let p = &mut self.duo.get().rdp;
+        if std::mem::take(&mut p.sync) { let w = std::mem::take(&mut p.work); self.after(Event::Drawn, 1000 + w * 3 / 2) }
     }
 
     // --- Lectures et écritures hors de la mémoire principale ---
@@ -212,12 +213,12 @@ impl Hw {
             0x00..=0x3E => 0,
             0x3F => 0,
             0x40 => match a >> 16 & 15 {
-                0..=3 => { let i = a as usize & 0xFFC; let m = if a & 0x1000 != 0 { &self.rsp.imem } else { &self.rsp.dmem }; u32::from_be_bytes(m[i..i + 4].try_into().unwrap()) }
-                4..=7 => { let v = self.rsp.read(a >> 2); if a >> 2 & 7 == 4 && self.rsp_busy { v & !3 } else { v } }
-                8 => self.rsp.pc,
+                0..=3 => { let i = a as usize & 0xFFC; let r = &self.duo.get().rsp; if a & 0x1000 != 0 { r.imem[i / 4] } else { u32::from_be_bytes(r.dmem[i..i + 4].try_into().unwrap()) } }
+                4..=7 => { let v = self.duo.get().rsp.read(a >> 2); if a >> 2 & 7 == 4 && self.rsp_busy { v & !3 } else { v } }
+                8 => self.duo.get().rsp.pc,
                 _ => 0,
             },
-            0x41 => self.rdp.read(a >> 2),
+            0x41 => self.duo.get().rdp.read(a >> 2),
             0x43 => match a >> 2 & 3 { 0 => self.mi_mode, 1 => 0x0202_0102, 2 => self.mi_irq, _ => self.mi_mask },
             0x44 => {
                 let r = (a >> 2 & 15) as usize;
@@ -249,21 +250,23 @@ impl Hw {
                 0..=3 => {
                     // Cette mémoire ne connaît que les mots entiers.
                     let i = a as usize & 0xFFC;
-                    let m = if a & 0x1000 != 0 { &mut self.rsp.imem } else { &mut self.rsp.dmem };
-                    m[i..i + 4].copy_from_slice(&v.to_be_bytes());
+                    let r = &mut self.duo.get().rsp;
+                    if a & 0x1000 != 0 { r.imem[i / 4] = v } else { r.dmem[i..i + 4].copy_from_slice(&v.to_be_bytes()) }
                 }
                 4..=7 => {
                     let r = a >> 2 & 7;
-                    if r != 4 { return self.rsp.write(r, v, &self.ram) }
+                    if r != 4 { return self.duo.get().rsp.write(r, v, &self.ram) }
                     match v >> 3 & 3 { 1 => self.lower(SP), 2 => self.raise(SP), _ => {} }
-                    let was = self.rsp.halt;
-                    self.rsp.write(4, v & !0x18, &self.ram);
-                    if was && !self.rsp.halt { self.after(Event::Rsp, 0) }
+                    let r = &mut self.duo.get().rsp;
+                    let was = r.halt;
+                    r.write(4, v & !0x18, &self.ram);
+                    let starts = was && !r.halt;
+                    if starts { self.after(Event::Rsp, 0) }
                 }
-                8 => self.rsp.set_pc(v),
+                8 => self.duo.get().rsp.set_pc(v),
                 _ => {}
             },
-            0x41 => { self.rdp.write(a >> 2, v, &self.ram, &self.rsp.dmem); self.drawing(0) }
+            0x41 => { let Duo { rsp, rdp } = self.duo.get(); rdp.write(a >> 2, v, &self.ram, &rsp.dmem); self.drawing() }
             0x43 => match a >> 2 & 3 {
                 0 => { self.mi_mode = v & 0x7F; if v & 0x800 != 0 { self.lower(DP) } }
                 3 => { for k in 0..6 { match v >> (k * 2) & 3 { 1 => self.mi_mask &= !(1 << k), 2 => self.mi_mask |= 1 << k, _ => {} } } self.poke() }

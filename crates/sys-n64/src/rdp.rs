@@ -91,7 +91,7 @@ fn fill(t: &Target, ram: &Ram, value: u32, y: i32, x0: i32, x1: i32) {
         store(t, ram, i, v);
         if t.scale > 0 && i < t.pitch * t.rows {
             let s = t.scale;
-            let f = if t.depth { unpack_z(v as i32) << 4 | ((v & 3) << 2) as i32 } else { full(v, t.bytes) as i32 } as u32;
+            let f = if t.depth { unpack_z(v as i32) << 4 | ((v & 3) << 2) as i32 } else { (full(v, t.bytes) | 0xFF00_0000) as i32 } as u32;
             for j in 0..s { for k in 0..s { t.fine.set32((((y as u32 * s + j) * t.pitch + x as u32) * s + k) as usize * 4, f) } }
         }
     }
@@ -166,7 +166,7 @@ impl Rdp {
     }
     fn team(ram: &Arc<Ram>) -> Crew<Order> {
         let ram = ram.clone();
-        Crew::new(hands(6), Arc::new(move |k, n, o| draw(&ram, k, n, o)))
+        Crew::new(hands(5), Arc::new(move |k, n, o| draw(&ram, k, n, o)))
     }
     pub fn look(&self) -> Look { self.look }
     pub fn restyle(&mut self, look: Look) {
@@ -506,7 +506,7 @@ impl Rdp {
                     // Vidéo : la teinte est partagée par deux points voisins, et rangée à part.
                     let y = self.tm((((row + s) & 0x7FF) ^ odd) | 0x800);
                     let uv = (row + (s & !1)) & 0x7FF;
-                    return y << 24 | byte(uv) << 16 | byte(uv + 1) << 8 | y;
+                    return y << 24 | y << 16 | byte(uv + 1) << 8 | byte(uv);
                 }
                 let a = (row + s * 2) & bank;
                 let v = byte(a) << 8 | byte(a + 1);
@@ -517,7 +517,7 @@ impl Rdp {
                 let a = ((row + s * 2) & 0x7FF) ^ odd;
                 let (r, g, b, o) = (self.tm(a), self.tm(a + 1), self.tm(a + 0x800), self.tm(a + 0x801));
                 if lut.is_some() { return palette(r) }
-                o << 24 | r << 16 | g << 8 | b
+                o << 24 | b << 16 | g << 8 | r
             }
         }
     }
@@ -656,25 +656,29 @@ impl Rdp {
         });
         let s = from.map_or(1, |f| f.0.scale);
         out.clear();
-        out.resize((w * h * s * s) as usize, [0, 0, 0, 255]);
-        let rgba = |c: u32| [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255];
+        out.reserve((w * h * s * s) as usize);
         for y in 0..h {
-            for x in 0..w {
-                let a = addr + (y * pitch + x) * bytes;
-                let v = match bytes { 2 => ram.r16(a) as u32, _ => ram.r32(a) };
-                let at = ((y * s * w + x) * s) as usize;
-                if let Some((t, x0, y0)) = from {
-                    let (tx, ty) = (x0 + x, y0 + y * (pitch / t.pitch));
-                    if tx < t.pitch && ty < t.rows && t.seen.get32(((ty * t.pitch + tx) * 4) as usize) == !v {
-                        for j in 0..s {
-                            let row = ((ty * s + j) * t.pitch + tx) * s;
-                            for k in 0..s { out[at + ((j * w * s) + k) as usize] = rgba(t.fine.get32((row + k) as usize * 4)) }
-                        }
-                        continue;
+            let line = addr + y * pitch * bytes;
+            let raw = |x: u32| match bytes { 2 => ram.r16(line + x * 2) as u32, _ => ram.r32(line + x * 4) };
+            let fine = from.map(|(t, x0, y0)| (t, x0, y0 + y * (pitch / t.pitch))).filter(|(t, x0, ty)| *ty < t.rows && x0 + w <= t.pitch);
+            // Le plus souvent, toute la ligne vient de la copie fine.
+            let same = fine.is_some_and(|(t, x0, ty)| { let i = ty * t.pitch + x0; (0..w).fold(true, |ok, x| ok & (t.seen.get32(((i + x) * 4) as usize) == !raw(x))) });
+            for j in 0..s {
+                if let (true, Some((t, x0, ty))) = (same, fine) {
+                    let at = (((ty * s + j) * t.pitch + x0) * s) as usize * 4;
+                    out.extend_from_slice(t.fine.bytes()[at..at + (w * s) as usize * 4].as_chunks::<4>().0);
+                    continue;
+                }
+                for x in 0..w {
+                    let v = raw(x);
+                    if let Some((t, x0, ty)) = fine && t.seen.get32(((ty * t.pitch + x0 + x) * 4) as usize) == !v {
+                        let row = ((ty * s + j) * t.pitch + x0 + x) * s;
+                        for k in 0..s { out.push(t.fine.get32((row + k) as usize * 4).to_le_bytes()) }
+                    } else {
+                        let c = (pixel::full(v, bytes) | 0xFF00_0000).to_le_bytes();
+                        for _ in 0..s { out.push(c) }
                     }
                 }
-                let c = rgba(pixel::full(v, bytes));
-                for j in 0..s { for k in 0..s { out[at + ((j * w * s) + k) as usize] = c } }
             }
         }
         s

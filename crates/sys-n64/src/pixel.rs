@@ -49,7 +49,7 @@ impl Target {
             // Le bit du haut distingue « jamais vu » de zéro.
             if self.seen.get32(i as usize * 4) == !v { continue }
             self.seen.set32(i as usize * 4, !v);
-            let f = if self.depth { unpack_z(v as i32) << 4 | ((v & 3) << 2) as i32 } else { full(v, self.bytes) as i32 } as u32;
+            let f = if self.depth { unpack_z(v as i32) << 4 | ((v & 3) << 2) as i32 } else { (full(v, self.bytes) | 0xFF00_0000) as i32 } as u32;
             for j in 0..s {
                 let row = (y * s + j) * self.pitch * s + x * s;
                 for k in 0..s { self.fine.set32((row + k) as usize * 4, f) }
@@ -58,16 +58,16 @@ impl Target {
     }
 }
 
-/// Un pixel de la console en couleurs complètes.
+/// Un pixel de la console en couleurs complètes, rouge en premier.
 #[inline(always)]
 pub fn full(v: u32, bytes: u32) -> u32 {
     match bytes {
         1 => 0xFF00_0000 | v * 0x10101,
         2 => {
             let (r, g, b) = (v >> 11 & 31, v >> 6 & 31, v >> 1 & 31);
-            (v & 1) * 0xFF00_0000 | (r << 3 | r >> 2) << 16 | (g << 3 | g >> 2) << 8 | (b << 3 | b >> 2)
+            (v & 1) * 0xFF00_0000 | (b << 3 | b >> 2) << 16 | (g << 3 | g >> 2) << 8 | (r << 3 | r >> 2)
         }
-        _ => v >> 8 | v << 24,
+        _ => v.swap_bytes(),
     }
 }
 
@@ -130,7 +130,7 @@ impl Tex {
     pub fn sample(&self, s: &L, t: &L, filter: u8) -> [L; 4] {
         let (s0, s1, sf) = self.axis(0, s);
         let (t0, t1, tf) = self.axis(1, t);
-        let split = |c: [u32; N]| -> [L; 4] { [lanes!(|n| (c[n] >> 16 & 255) as i32), lanes!(|n| (c[n] >> 8 & 255) as i32), lanes!(|n| (c[n] & 255) as i32), lanes!(|n| (c[n] >> 24) as i32)] };
+        let split = |c: [u32; N]| -> [L; 4] { [lanes!(|n| (c[n] & 255) as i32), lanes!(|n| (c[n] >> 8 & 255) as i32), lanes!(|n| (c[n] >> 16 & 255) as i32), lanes!(|n| (c[n] >> 24) as i32)] };
         let a = split(std::array::from_fn(|n| self.at(s0[n], t0[n])));
         if filter == 0 { return a }
         let b = split(std::array::from_fn(|n| self.at(s1[n], t0[n])));
@@ -332,7 +332,7 @@ fn chunk<const FINE: bool>(st: &Style, sh: &Shape, ram: &Ram, start: &[(f32, f32
         let mut mem = [[0; N]; 3];
         if st.uses.memory {
             let v: [u32; N] = std::array::from_fn(|n| if FINE { c.fine.get32(at(n) as usize * 4) } else { full(c.raw(ram, at(n)), c.bytes) });
-            mem = [lanes!(|n| (v[n] >> 16 & 255) as i32), lanes!(|n| (v[n] >> 8 & 255) as i32), lanes!(|n| (v[n] & 255) as i32)];
+            mem = [lanes!(|n| (v[n] & 255) as i32), lanes!(|n| (v[n] >> 8 & 255) as i32), lanes!(|n| (v[n] >> 16 & 255) as i32)];
         }
         let shade = reg[SHADE as usize + 3];
         for pass in 0..st.cycles as usize {
@@ -358,7 +358,7 @@ fn chunk<const FINE: bool>(st: &Style, sh: &Shape, ram: &Ram, start: &[(f32, f32
         if live[n] == 0 { continue }
         let i = at(n);
         let (r, g, b) = (px[0][n] as u32 & 255, px[1][n] as u32 & 255, px[2][n] as u32 & 255);
-        if FINE { c.fine.set32(i as usize * 4, 0xFF00_0000 | r << 16 | g << 8 | b) }
+        if FINE { c.fine.set32(i as usize * 4, 0xFF00_0000 | b << 16 | g << 8 | r) }
         else {
             let v = match c.bytes { 1 => r, 2 => r >> 3 << 11 | g >> 3 << 6 | b >> 3 << 1 | 1, _ => r << 24 | g << 16 | b << 8 | 0xE0 };
             store(c, ram, i, v);

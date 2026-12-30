@@ -13,6 +13,7 @@ const PLATFORMS: &[(&str, &str, &str, bool)] = &[
     ("genesis", "Sega Mega Drive", "md|gen|smd|bin|zip", true),
     ("mastersystem", "Master System", "sms|ms|zip", true),
     ("psx", "PlayStation", "chd|cue", true),
+    ("n64", "Nintendo 64", "z64|n64|v64|zip", true),
 ];
 
 fn text(t: &str) -> String {
@@ -72,7 +73,7 @@ mod tests {
     #[test]
     fn a_profile_becomes_an_entry_everywhere() {
         let f = super::files(&["Mon \"Salon\"".into()]);
-        assert_eq!(f.len(), 10);
+        assert_eq!(f.len(), 11);
         for (_, t) in f {
             assert!(t.contains(r#""name": "MultiEmuRust (Mon \"Salon\")""#) && t.contains(r"-e profile Mon%20\"));
             assert_eq!(t.matches('{').count(), t.matches('}').count());

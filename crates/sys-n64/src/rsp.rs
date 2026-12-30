@@ -21,7 +21,8 @@ pub struct Rsp {
     pub pc: u32,
     next: u32,
     pub dmem: Box<[u8; 0x1000]>,
-    pub imem: Box<[u8; 0x1000]>,
+    /// Le programme, un mot par instruction.
+    pub imem: Box<[u32; 0x400]>,
     pub halt: bool,
     pub broke: bool,
     single: bool,
@@ -109,7 +110,7 @@ impl Rsp {
     pub fn new() -> Self {
         Self {
             r: [0; 32], v: [NONE; 32], ah: NONE, am: NONE, al: NONE, co_h: NONE, co_l: NONE, cc_h: NONE, cc_l: NONE, ce: NONE, div_in: 0, div_out: 0, div_double: false,
-            pc: 0, next: 4, dmem: Box::new([0; 0x1000]), imem: Box::new([0; 0x1000]), halt: true, broke: false, single: false, irq_break: false, signals: 0, semaphore: false,
+            pc: 0, next: 4, dmem: Box::new([0; 0x1000]), imem: Box::new([0; 0x400]), halt: true, broke: false, single: false, irq_break: false, signals: 0, semaphore: false,
             dma: [0; 3], irq: false, lower: false,
         }
     }
@@ -151,12 +152,14 @@ impl Rsp {
         let [mut inner, mut outer, _] = self.dma;
         let bank = inner & 0x1000;
         for _ in 0..count {
-            let mem = if bank != 0 { &mut self.imem } else { &mut self.dmem };
             for _ in 0..len / 4 {
                 let at = (inner & 0xFFC) as usize;
-                let cell: &mut [u8; 4] = (&mut mem[at..at + 4]).try_into().unwrap();
-                if to_rsp { *cell = if outer < 0x80_0000 { ram.r32(outer).to_be_bytes() } else { [0; 4] } }
-                else if outer < 0x80_0000 { ram.w32(outer, u32::from_be_bytes(*cell)) }
+                if to_rsp {
+                    let v = if outer < 0x80_0000 { ram.r32(outer) } else { 0 };
+                    if bank != 0 { self.imem[at / 4] = v } else { self.dmem[at..at + 4].copy_from_slice(&v.to_be_bytes()) }
+                } else if outer < 0x80_0000 {
+                    ram.w32(outer, if bank != 0 { self.imem[at / 4] } else { u32::from_be_bytes(self.dmem[at..at + 4].try_into().unwrap()) })
+                }
                 (inner, outer) = (inner + 4, (outer + 4) & 0xFF_FFFF);
             }
             outer = (outer + skip) & 0xFF_FFFF;
@@ -187,8 +190,7 @@ impl Rsp {
     pub fn run(&mut self, most: u32, ram: &Ram, rdp: &mut Rdp) -> u32 {
         for n in 0..most {
             if self.halt { return n }
-            let at = self.pc as usize & 0xFFC;
-            let i = u32::from_be_bytes(self.imem[at..at + 4].try_into().unwrap());
+            let i = self.imem[self.pc as usize >> 2 & 0x3FF];
             self.pc = self.next;
             self.next = (self.next + 4) & 0xFFC;
             self.step(i, ram, rdp);
@@ -473,11 +475,11 @@ impl Rsp {
         let out = match op {
             // Produits qui remplacent le total.
             0 | 1 => {
-                for n in 0..8 {
-                    let p = (ss[n] * ts[n]) as i64 * 2 + 0x8000;
-                    self.acc_set(n, p);
-                }
-                if op == 0 { self.high() } else { each(|n| if (self.ah[n] as i16) < 0 { 0 } else if (self.ah[n] ^ self.am[n]) as i16 >= 0 { self.am[n] } else { 0xFFFF }) }
+                // Deux fois le produit, arrondi : (2p + 0x8000) >> 16 tient sur 17 bits.
+                let p = map!(|n| ss[n] * ts[n]);
+                let h = map!(|n| (p[n] + 0x4000) >> 15);
+                for n in 0..8 { (self.ah[n], self.am[n], self.al[n]) = ((h[n] >> 16) as u16, h[n] as u16, ((p[n] as u16) << 1).wrapping_add(0x8000)) }
+                if op == 0 { each(|n| sat(h[n])) } else { each(|n| if (self.ah[n] as i16) < 0 { 0 } else if (self.ah[n] ^ self.am[n]) as i16 >= 0 { self.am[n] } else { 0xFFFF }) }
             }
             2 | 10 => {
                 for n in 0..8 {
@@ -505,7 +507,9 @@ impl Rsp {
             }
             // Produits qui s'y ajoutent.
             8 | 9 => {
-                for n in 0..8 { let a = self.acc(n) + (ss[n] * ts[n]) as i64 * 2; self.acc_set(n, a) }
+                let p = map!(|n| ss[n] * ts[n]);
+                self.add(p);
+                self.add(p);
                 if op == 8 { self.high() } else { each(|n| if (self.ah[n] as i16) < 0 { 0 } else if self.ah[n] != 0 || (self.am[n] as i16) < 0 { 0xFFFF } else { self.am[n] }) }
             }
             11 => {
@@ -566,17 +570,15 @@ impl Rsp {
             }
             36 => {
                 for n in 0..8 {
-                    if self.co_l[n] != 0 {
-                        if self.co_h[n] == 0 {
-                            let sum = s[n].wrapping_add(t[n]);
-                            let carry = sum < s[n];
-                            self.cc_l[n] = all(if self.ce[n] != 0 { sum == 0 || !carry } else { sum == 0 && !carry });
-                        }
-                        self.al[n] = if self.cc_l[n] != 0 { t[n].wrapping_neg() } else { s[n] };
-                    } else {
-                        if self.co_h[n] == 0 { self.cc_h[n] = all(s[n] >= t[n]) }
-                        self.al[n] = if self.cc_h[n] != 0 { t[n] } else { s[n] };
-                    }
+                    let (cl, ch) = (self.co_l[n], self.co_h[n]);
+                    let sum = s[n].wrapping_add(t[n]);
+                    let (zero, whole) = (all(sum == 0), all(sum >= s[n]));
+                    let low = zero & whole | self.ce[n] & (zero | whole);
+                    let (a, b) = (cl & !ch, !cl & !ch);
+                    self.cc_l[n] = a & low | !a & self.cc_l[n];
+                    self.cc_h[n] = b & all(s[n] >= t[n]) | !b & self.cc_h[n];
+                    let take = cl & self.cc_l[n] | !cl & self.cc_h[n];
+                    self.al[n] = take & (t[n] ^ cl).wrapping_sub(cl) | !take & s[n];
                 }
                 self.clear_flags();
                 self.ce = NONE;
@@ -584,30 +586,31 @@ impl Rsp {
             }
             37 => {
                 for n in 0..8 {
-                    let apart = (s[n] ^ t[n]) as i16 as i32 >> 31 != 0;
-                    let r = if apart { s[n].wrapping_add(t[n]) } else { s[n].wrapping_sub(t[n]) } as i16;
-                    let neg = all(ts[n] < 0);
-                    (self.cc_l[n], self.cc_h[n]) = if apart { (all(r <= 0), neg) } else { (neg, all(r >= 0)) };
-                    self.al[n] = if apart { if r <= 0 { t[n].wrapping_neg() } else { s[n] } } else if r >= 0 { t[n] } else { s[n] };
-                    self.co_l[n] = all(apart);
-                    self.co_h[n] = all(r != 0 && s[n] != !t[n]);
-                    self.ce[n] = all(apart && r == -1);
+                    // Signes contraires : on compare à l'opposé.
+                    let apart = ((s[n] ^ t[n]) as i16 >> 15) as u16;
+                    let neg = (t[n] as i16 >> 15) as u16;
+                    let r = s[n].wrapping_add((t[n] ^ !apart).wrapping_sub(!apart));
+                    let (le, ge) = (all(r as i16 <= 0), all(r as i16 >= 0));
+                    self.cc_l[n] = apart & le | !apart & neg;
+                    self.cc_h[n] = apart & neg | !apart & ge;
+                    let take = apart & le | !apart & ge;
+                    self.al[n] = take & (t[n] ^ apart).wrapping_sub(apart) | !take & s[n];
+                    self.co_l[n] = apart;
+                    self.co_h[n] = all(r != 0) & all(s[n] != !t[n]);
+                    self.ce[n] = apart & all(r == 0xFFFF);
                 }
                 self.al
             }
             38 => {
                 for n in 0..8 {
-                    let apart = (s[n] ^ t[n]) as i16 as i32 >> 31 != 0;
-                    let neg = all(ts[n] < 0);
-                    if apart {
-                        let yes = ss[n] + ts[n] + 1 <= 0;
-                        (self.cc_h[n], self.cc_l[n]) = (neg, all(yes));
-                        self.al[n] = if yes { !t[n] } else { s[n] };
-                    } else {
-                        let yes = ss[n] - ts[n] >= 0;
-                        (self.cc_l[n], self.cc_h[n]) = (neg, all(yes));
-                        self.al[n] = if yes { t[n] } else { s[n] };
-                    }
+                    let apart = ((s[n] ^ t[n]) as i16 >> 15) as u16;
+                    let neg = (t[n] as i16 >> 15) as u16;
+                    let r = s[n].wrapping_add((t[n] ^ !apart).wrapping_sub(!apart));
+                    let (lt, ge) = (all((r as i16) < 0), all(r as i16 >= 0));
+                    self.cc_l[n] = apart & lt | !apart & neg;
+                    self.cc_h[n] = apart & neg | !apart & ge;
+                    let take = apart & lt | !apart & ge;
+                    self.al[n] = take & (t[n] ^ apart) | !take & s[n];
                 }
                 self.clear_flags();
                 self.ce = NONE;

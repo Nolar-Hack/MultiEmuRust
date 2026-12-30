@@ -49,22 +49,22 @@ pub struct Library {
     pub waiting: usize,
 }
 
-const LATER: [&str; 6] = ["playstation2", "playstation3", "playstation4", "playstation5", "playstationportable", "playstationvita"];
+const LATER: [&str; 7] = ["nintendo64dd", "playstation2", "playstation3", "playstation4", "playstation5", "playstationportable", "playstationvita"];
 
 /// Console d'après le nom d'un dossier, quelle que soit la façon de l'écrire.
 pub fn system_of(folder: &str) -> Option<&'static str> {
     let n: String = folder.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
-    // Les consoles qui ont suivi la PlayStation portent aussi son nom.
+    // Les consoles qui ont suivi la PlayStation portent aussi son nom, et le lecteur de disques de la Nintendo 64 le sien.
     if n.contains("bios") || LATER.iter().any(|w| n.contains(w)) {
         return None;
     }
     // Du plus précis au plus vague : « Super Famicom » n'est pas « Famicom ».
-    const WORDS: [(&str, &str); 22] = [
+    const WORDS: [(&str, &str); 24] = [
         ("supernintendo", "snes"), ("superfamicom", "snes"), ("supernes", "snes"), ("snes", "snes"), ("sfc", "snes"),
         ("famicomdisk", "fds"), ("familycomputerdisk", "fds"), ("nintendoentertainment", "nes"), ("famicom", "nes"),
         ("gameboyadvance", "gba"), ("gameboycolor", "gbc"), ("gameboycolour", "gbc"), ("gameboy", "gb"),
         ("megadrive", "md"), ("genesis", "md"), ("mastersystem", "sms"), ("markiii", "sms"), ("gamegear", "gg"), ("gba", "gba"), ("gbc", "gbc"),
-        ("playstation", "psx"), ("psx", "psx"),
+        ("playstation", "psx"), ("psx", "psx"), ("nintendo64", "n64"), ("n64", "n64"),
     ];
     if let Some(w) = WORDS.iter().find(|w| n.contains(w.0)) {
         return Some(w.1);
@@ -78,7 +78,7 @@ pub fn system_of(folder: &str) -> Option<&'static str> {
 /// Une console qu'on reconnaît, mais que MultiEmuRust n'émule pas.
 fn foreign(folder: &str) -> bool {
     let n: String = folder.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
-    ["nintendo64", "n64", "nintendods", "nds", "3ds", "gamecube", "wii", "switch", "ps2", "ps3", "psp", "vita", "saturn", "dreamcast", "megacd", "segacd", "32x", "neogeo", "pcengine", "turbografx",
+    ["nintendods", "nds", "3ds", "gamecube", "wii", "switch", "ps2", "ps3", "psp", "vita", "saturn", "dreamcast", "megacd", "segacd", "32x", "neogeo", "pcengine", "turbografx",
         "atari", "amiga", "mame", "arcade", "fbneo", "wonderswan", "virtualboy", "lynx", "jaguar", "msx", "commodore", "scummvm", "3do", "xbox", "amstrad", "spectrum", "colecovision", "vectrex", "intellivision"].iter().chain(&LATER).any(|w| n.contains(w))
 }
 
@@ -491,7 +491,7 @@ mod tests {
             ("Nintendo - Famicom Disk System", Some("fds"), ""), ("Sega - Master System - Mark III", Some("sms"), "Master System"),
             ("Sega - Mega Drive - Genesis - Sports", Some("md"), "Mega Drive · Sports"), ("gb", Some("gb"), "Game Boy"), ("gbc", Some("gbc"), "Game Boy Color"),
             ("Sony - PlayStation", Some("psx"), "PlayStation"), ("ps1", Some("psx"), "PlayStation"), ("Sony - PlayStation 2", None, ""), ("Sony - PlayStation Portable", None, ""),
-            ("Nintendo - Nintendo 64", None, ""), ("Sega - Mega-CD", None, ""), ("BIOS - Game Boy", None, ""), ("SNK - Neo Geo Pocket Color", None, ""), ("Nintendo - GameCube", None, ""),
+            ("Nintendo - Nintendo 64", Some("n64"), "Nintendo 64"), ("N64", Some("n64"), "Nintendo 64"), ("Nintendo - Nintendo 64DD", None, ""), ("Sega - Mega-CD", None, ""), ("BIOS - Game Boy", None, ""), ("SNK - Neo Geo Pocket Color", None, ""), ("Nintendo - GameCube", None, ""),
         ] {
             assert_eq!(system_of(n), s, "{n}");
             if let Some(s) = s.filter(|_| !l.is_empty()) { assert_eq!(label(n, s), l) }
@@ -535,7 +535,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("temps/psx")).unwrap();
         std::fs::write(dir.join("temps/psx/Aventure.disque"), "2").unwrap();
         assert_eq!(l.disc_left(g.source.clone(), &dir.join("temps")), "/x/PSX/Aventure (Disc 2).chd");
-        assert!(foreign("Nintendo - Nintendo 64") && foreign("Sony - PlayStation 2") && !foreign("Sony - PlayStation") && !foreign("divers"));
+        assert!(foreign("Nintendo - Nintendo 64DD") && !foreign("Nintendo - Nintendo 64") && foreign("Sony - PlayStation 2") && !foreign("Sony - PlayStation") && !foreign("divers"));
         assert_eq!((l.shelves[0].games[0].name.as_str(), l.unknown.len()), ("Tetris 2", 1));
         l.tell("/x/divers".into(), "nes").unwrap();
         assert_eq!((l.shelves.iter().find(|s| s.name == "divers").map(|s| s.system), l.unknown.len(), Library::load(&dir).unknown.len()), (Some("nes"), 0, 0));

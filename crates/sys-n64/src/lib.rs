@@ -1,6 +1,7 @@
 //! Nintendo 64, d'après ares et la documentation publique de la console.
 
 mod cpu;
+mod duo;
 mod fpu;
 mod hw;
 mod pixel;
@@ -15,13 +16,15 @@ use hw::Hw;
 use rdp::Look;
 use save::Save;
 
-static SETTINGS: [SettingDef; 4] = [
+static SETTINGS: [SettingDef; 5] = [
     SettingDef { key: "n64.scale", group: "Finesse", label: "Finesse de l'image", help: "Dessine les jeux avec beaucoup plus de points : les bords deviennent nets. Plus c'est fin, plus la console travaille : revenez en arrière si le jeu ralentit.",
         kind: Kind::Choice(&[("2", "2 fois plus fine"), ("1", "D'origine"), ("3", "3 fois plus fine"), ("4", "4 fois plus fine")]), restart: false },
     SettingDef { key: "n64.surface", group: "Finesse", label: "Surfaces", help: "Comment les dessins posés sur les objets sont agrandis quand on s'en approche.",
         kind: Kind::Choice(&[("origin", "Comme la vraie console"), ("smooth", "Plus douces"), ("blocky", "En carrés nets")]), restart: false },
     SettingDef { key: "n64.plug", group: "Console", label: "Au dos de la manette", help: "La vraie manette n'accepte qu'un accessoire à la fois. « Automatique » choisit la carte mémoire si le jeu en a besoin pour sauvegarder, sinon les vibrations.",
         kind: Kind::Choice(&[("auto", "Automatique"), ("shake", "Vibrations"), ("card", "Carte mémoire"), ("none", "Rien")]), restart: false },
+    SettingDef { key: "n64.cross", group: "Console", label: "Croix", help: "Presque tous les jeux se jouent au stick. « Automatique » : la croix le remplace tant qu'aucun stick n'a bougé.",
+        kind: Kind::Choice(&[("auto", "Automatique"), ("stick", "Remplace le stick"), ("cross", "Croix d'origine")]), restart: false },
     SettingDef { key: "n64.stick", group: "Console", label: "Force du stick", help: "100 % : la course de la vraie manette. Baissez si le personnage part trop vite.", kind: Kind::Int { default: 100, min: 60, max: 120 }, restart: false },
 ];
 
@@ -32,8 +35,8 @@ static INFO: SystemInfo = SystemInfo {
     fps: 60_000.0 / 1001.0,
     audio_rate: 44_100.0,
     buttons: &[
-        Button::Up, Button::Down, Button::Left, Button::Right, Button::A, Button::B, Button::Z, Button::L, Button::R, Button::Start,
-        Button::X, Button::Y, Button::L2, Button::R2,
+        Button::Up, Button::Down, Button::Left, Button::Right, Button::A, Button::B, Button::L, Button::R, Button::Start,
+        Button::L2, Button::X, Button::Y, Button::R2, Button::R3,
     ],
     settings: &SETTINGS,
     firmware: &[],
@@ -117,6 +120,9 @@ pub struct N64 {
     pal: bool,
     traits: &'static str,
     range: f32,
+    /// La croix joue le rôle du stick : toujours, jamais, ou tant qu'il n'a pas bougé.
+    cross: Option<bool>,
+    moved: bool,
     codes: Vec<Patch>,
     /// Points de son dus, en fractions.
     owed: f64,
@@ -130,7 +136,7 @@ impl N64 {
         let pal = b"DFHILPSUWXYZ".contains(&rom[0x3E]);
         let traits = save::traits(&rom[0x3B..0x3E]);
         let (cpu, hw) = Self::start(rom, Save::new(traits), pal, Look { scale: 1, smooth: false, blocky: false });
-        let mut c = Self { cpu, hw, pal, traits, range: 1.0, codes: vec![], owed: 0.0 };
+        let mut c = Self { cpu, hw, pal, traits, range: 1.0, cross: None, moved: false, codes: vec![], owed: 0.0 };
         c.configure(s);
         Ok(c)
     }
@@ -139,25 +145,35 @@ impl N64 {
     fn start(rom: Vec<u8>, save: Save, pal: bool, look: Look) -> (Cpu, Hw) {
         let seed = seed(&rom);
         let mut hw = Hw::new(rom, save, pal, look);
-        hw.rsp.dmem.copy_from_slice(&hw.rom[..0x1000]);
+        let rsp = &mut hw.duo.get().rsp;
+        rsp.dmem.copy_from_slice(&hw.rom[..0x1000]);
         // Une des puces vérifie ce reste du programme de démarrage.
         for (i, w) in [0x3C0D_BFC0u32, 0x8DA8_07FC, 0x25AD_07C0, 0x3108_0080, 0x5500_FFFC, 0x3C0D_BFC0, 0x8DA8_0024, 0x3C0B_B000].into_iter().enumerate() {
-            hw.rsp.imem[i * 4..i * 4 + 4].copy_from_slice(&w.to_be_bytes());
+            rsp.imem[i] = w;
         }
         (Cpu::new(seed, pal), hw)
     }
 
     fn hold(&mut self, input: &Input) {
+        self.moved |= input.stick.iter().any(|v| v.abs() > 0.4);
+        let swap = self.cross.unwrap_or(!self.moved);
         for i in 0..4 {
             // Toujours une manette ; les autres apparaissent dès qu'on touche un bouton.
             let p = input.pads[i];
             if i > 0 && self.hw.pif.pads[i].is_none() && p.0 == 0 { continue }
             let on = |b: Button| p.pressed(b);
-            let (c, st) = if i == 0 { (input.stick2, input.stick) } else { ([0.0; 2], [0.0; 2]) };
+            let (c, mut st) = if i == 0 { (input.stick2, input.stick) } else { ([0.0; 2], [0.0; 2]) };
+            // Les autres joueurs n'ont pas de stick à eux : leur croix en tient lieu.
+            let swap = if i == 0 { swap } else { self.cross != Some(false) };
+            if swap {
+                let axis = |a: Button, b: Button| on(b) as i32 as f32 - on(a) as i32 as f32;
+                st = [(st[0] + axis(Button::Left, Button::Right)).clamp(-1.0, 1.0), (st[1] + axis(Button::Up, Button::Down)).clamp(-1.0, 1.0)];
+            }
+            let arrow = |b: Button| !swap && on(b);
             let bits = [
-                (31, on(Button::A)), (30, on(Button::B)), (29, on(Button::Z) || on(Button::L2)), (28, on(Button::Start)),
-                (27, on(Button::Up)), (26, on(Button::Down)), (25, on(Button::Left)), (24, on(Button::Right)), (21, on(Button::L)), (20, on(Button::R)),
-                (19, c[1] < -0.5), (18, c[1] > 0.5 || on(Button::X)), (17, c[0] < -0.5 || on(Button::Y)), (16, c[0] > 0.5 || on(Button::R2)),
+                (31, on(Button::A)), (30, on(Button::B)), (29, on(Button::L2)), (28, on(Button::Start)),
+                (27, arrow(Button::Up)), (26, arrow(Button::Down)), (25, arrow(Button::Left)), (24, arrow(Button::Right)), (21, on(Button::L)), (20, on(Button::R)),
+                (19, c[1] < -0.5 || on(Button::R3)), (18, c[1] > 0.5 || on(Button::X)), (17, c[0] < -0.5 || on(Button::Y)), (16, c[0] > 0.5 || on(Button::R2)),
             ];
             let keys = bits.iter().fold(0u32, |k, (n, b)| k | (*b as u32) << n);
             // Le stick d'origine s'arrête sur un octogone : 85 dans les axes, 69 en diagonale.
@@ -187,10 +203,10 @@ impl N64 {
         let mut w = w.min(pitch).min(640);
         // Entrelacé : une image sur deux commence une ligne plus bas ; on montre toujours la même.
         if vi[0] & 0x40 != 0 && h <= 300 && w > 320 && pitch >= w * 2 { h *= 2; if addr % (pitch * bytes) >= pitch * bytes / 2 { addr -= pitch * bytes / 2 } h = h.min(480 + 96 * self.pal as u32); w = w.min(pitch / 2);
-            let s = self.hw.rdp.show(addr, pitch / 2, bytes, w, h, &mut out.pixels);
+            let s = self.hw.duo.get().rdp.show(addr, pitch / 2, bytes, w, h, &mut out.pixels);
             return self.sized(out, w, h, s, h1 - h0, v1 - v0);
         }
-        let s = self.hw.rdp.show(addr, pitch, bytes, w, h, &mut out.pixels);
+        let s = self.hw.duo.get().rdp.show(addr, pitch, bytes, w, h, &mut out.pixels);
         self.sized(out, w, h, s, h1 - h0, v1 - v0);
     }
     fn sized(&self, out: &mut Frame, w: u32, h: u32, s: u32, wide: u32, tall: u32) {
@@ -229,7 +245,7 @@ impl Core for N64 {
 
     fn reset(&mut self) {
         let old = &mut self.hw;
-        let look = old.rdp.look();
+        let look = old.duo.get().rdp.look();
         let (cpu, mut hw) = Self::start(std::mem::take(&mut old.rom), std::mem::take(&mut old.save), self.pal, look);
         hw.pif.plug = old.pif.plug;
         (self.cpu, self.hw) = (cpu, hw);
@@ -238,8 +254,9 @@ impl Core for N64 {
     fn configure(&mut self, s: &Settings) {
         let scale = s.text("n64.scale").parse().unwrap_or(1).clamp(1, 4);
         let kind = s.text("n64.surface");
-        self.hw.rdp.restyle(Look { scale, smooth: kind == "smooth", blocky: kind == "blocky" });
+        self.hw.duo.get().rdp.restyle(Look { scale, smooth: kind == "smooth", blocky: kind == "blocky" });
         self.range = s.int("n64.stick") as f32 / 100.0;
+        self.cross = match s.text("n64.cross") { "stick" => Some(true), "cross" => Some(false), _ => None };
         // Un jeu qui garde ses parties dans la cartouche n'a pas besoin de la carte.
         let plug = match s.text("n64.plug") { "shake" => 2, "card" => 1, "none" => 0, _ => if self.traits.contains('c') && (self.traits.starts_with('-') || !self.traits.contains('r')) { 1 } else { 2 } };
         self.hw.pif.plug = [plug; 4];

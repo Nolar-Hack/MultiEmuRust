@@ -76,6 +76,7 @@ pub fn system_id(name: &str) -> String {
         "gameboy" | "nintendogameboy" | "dmg" => "gb",
         "gameboycolor" | "nintendogameboycolor" | "cgb" => "gbc",
         "playstation" | "playstation1" | "sonyplaystation" | "ps1" | "psone" | "ps" => "psx",
+        "nintendo64" | "nintendon64" | "ultra64" => "n64",
         "gameboyadvance" | "nintendogameboyadvance" | "agb" => "gba",
         _ => &n,
     }.into()
