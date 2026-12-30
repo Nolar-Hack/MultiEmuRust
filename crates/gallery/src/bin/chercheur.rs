@@ -446,10 +446,11 @@ fn confirm(core: &mut dyn Core, sys: &'static str, address: u32) -> String {
 fn hints(sys: &str, name: &str) -> Vec<companion::Hint> {
     let (mut hints, mut keep) = (vec![], false);
     let Ok(d) = std::env::var("CODES") else { return hints };
+    let want = companion::names(sys, name);
     for s in match sys { "gb" => vec!["gb", "gbc"], "gbc" => vec!["gbc", "gb"], s => vec![s] } {
         for l in std::fs::read_to_string(format!("{d}/{s}.txt")).unwrap_or_default().lines() {
-            if let Some(g) = l.strip_prefix('#') {
-                keep = companion::key(g) == companion::key(name);
+            if let Some(g) = companion::heading(l) {
+                keep = want.contains(&companion::key(g));
             } else if keep && let Some((n, c)) = l.split_once('\t') && let Ok(patches) = emu_core::cheat::parse(sys, c) {
                 hints.push(companion::Hint { name: n.into(), patches });
             }

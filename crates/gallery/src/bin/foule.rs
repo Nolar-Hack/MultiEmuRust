@@ -139,11 +139,11 @@ fn game(line: &str, bios: &str) -> String {
     let (sys, name) = (c[0], c[1]);
     let Some(mut core) = load(sys, c[2], bios) else { return format!("{sys}\t{name}\tILLISIBLE\n") };
     // CODES : dossier des bases de codes, pour lire l'énergie et le reste.
-    let (mut hints, mut keep) = (vec![], false);
+    let (mut hints, mut keep, want) = (vec![], false, companion::names(sys, name));
     if let Ok(d) = std::env::var("CODES") {
         for l in std::fs::read_to_string(format!("{d}/{sys}.txt")).unwrap_or_default().lines() {
-            if let Some(g) = l.strip_prefix('#') {
-                keep = companion::key(g) == companion::key(name);
+            if let Some(g) = companion::heading(l) {
+                keep = want.contains(&companion::key(g));
             } else if keep && let Some((n, c)) = l.split_once('\t') && let Ok(patches) = emu_core::cheat::parse(core.info().id, c) {
                 hints.push(companion::Hint { name: n.into(), patches });
             }

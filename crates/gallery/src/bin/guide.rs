@@ -133,8 +133,8 @@ fn main() {
     if let Some(d) = std::env::var_os("CODES") {
         let mut keep = false;
         for l in std::fs::read_to_string(PathBuf::from(d).join(format!("{}.txt", sys.info.id))).unwrap().lines() {
-            if let Some(g) = l.strip_prefix('#') {
-                keep = companion::key(g) == companion::key(&title);
+            if let Some(g) = companion::heading(l) {
+                keep = companion::names(sys.info.id, &title).contains(&companion::key(g));
             } else if keep && let Some((n, c)) = l.split_once('\t') && let Ok(patches) = emu_core::cheat::parse(sys.info.id, c) {
                 hints.push(companion::Hint { name: n.into(), patches });
             }

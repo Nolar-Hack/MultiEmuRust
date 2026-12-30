@@ -25,6 +25,26 @@ pub fn key(name: &str) -> String {
     t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty() && *w != "the").collect()
 }
 
+/// Titres sous lesquels chercher ce jeu dans une liste : le sien, puis celui d'un autre pays.
+/// « Shadow Warriors » s'appelle « Ninja Gaiden » dans les codes américains.
+pub fn names(system: &str, name: &str) -> Vec<String> {
+    let own = key(name);
+    let same = |s: &str| s == system || matches!((s, system), ("gb", "gbc") | ("gbc", "gb"));
+    let mut out = vec![own.clone()];
+    for l in include_str!("noms.txt").lines().filter(|l| !l.starts_with('#')) {
+        if let [s, a, b] = l.split('|').collect::<Vec<_>>()[..] && same(s) && key(a) == own {
+            let b = key(b);
+            if !out.contains(&b) { out.push(b) }
+        }
+    }
+    out
+}
+
+/// Titre d'une liste de codes : « #Titre ». Un code peut aussi commencer par ce signe.
+pub fn heading(line: &str) -> Option<&str> {
+    line.strip_prefix('#').filter(|t| !t.contains('\t'))
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum As {
     /// Nombre de tant d'octets, dans l'ordre du processeur.
@@ -44,6 +64,8 @@ enum As {
     Tiles(u32),
     /// Fractions : tant d'unités par cœur.
     Part(u32),
+    /// Cœurs entiers et leur nombre dans le même octet, puis ce qui reste du dernier.
+    Hearts,
     /// Nom choisi dans une liste.
     Name(&'static [&'static str]),
     /// Énergie sans unité connue : en pourcentage du plus haut vu.
@@ -233,31 +255,34 @@ static CHECKED: &str = include_str!("valeurs.txt");
 static FOUND: &str = include_str!("trouvailles.txt");
 
 /// Corrige une liste devinée avec ce qui a été vérifié. Rend les intitulés dont on est sûr.
-fn correct(system: &str, title: &str, list: &mut Vec<Watch>) -> Vec<&'static str> {
+fn correct(system: &str, titles: &[String], list: &mut Vec<Watch>) -> Vec<&'static str> {
     let (mut sure, mut changed) = (vec![], false);
-    // Ce qui a été vérifié à la main passe en dernier : il a raison, et se montre tel quel.
-    // Le reste vaut pour une version du jeu, pas toujours pour les autres : on continue de le surveiller.
-    let lines = FOUND.lines().map(|l| (l, false)).chain(CHECKED.lines().map(|l| (l, true)));
-    for (l, trusted) in lines.filter(|(l, _)| l.starts_with(system) && !l.starts_with('#')) {
-        let c: Vec<&'static str> = l.split('|').collect();
-        let [sys, game, label, spec] = c[..] else { continue };
-        if sys != system || key(game) != title {
-            continue;
+    // L'autre nom d'abord : ce qui porte le nom exact du jeu le corrige ensuite.
+    for title in titles.iter().rev() {
+        // Ce qui a été vérifié à la main passe en dernier : il a raison, et se montre tel quel.
+        // Le reste vaut pour une version du jeu, pas toujours pour les autres : on continue de le surveiller.
+        let lines = FOUND.lines().map(|l| (l, false)).chain(CHECKED.lines().map(|l| (l, true)));
+        for (l, trusted) in lines.filter(|(l, _)| l.starts_with(system) && !l.starts_with('#')) {
+            let c: Vec<&'static str> = l.split('|').collect();
+            let [sys, game, label, spec] = c[..] else { continue };
+            if sys != system || key(game) != *title {
+                continue;
+            }
+            let old = list.iter().position(|w| w.label == label);
+            if spec == "-" {
+                if let Some(i) = old { list.remove(i); }
+                continue;
+            }
+            if let Some(add) = spec.strip_prefix('=') {
+                if let (Some(i), Ok(n)) = (old, add.parse::<i32>()) { list[i].add = n as u32 }
+            } else if let Some(mut w) = place(spec) {
+                let word = WORDS.iter().chain(TRAITS).find(|x| x.2 == label);
+                (w.label, w.icon, w.limit) = (label, word.map_or(Badge, |x| x.1), word.map_or(99_999_999, |x| x.3));
+                match old { Some(i) => list[i] = w, None => list.push(w) }
+            }
+            changed = true;
+            if trusted { sure.push(label) }
         }
-        let old = list.iter().position(|w| w.label == label);
-        if spec == "-" {
-            if let Some(i) = old { list.remove(i); }
-            continue;
-        }
-        if let Some(add) = spec.strip_prefix('=') {
-            if let (Some(i), Ok(n)) = (old, add.parse::<i32>()) { list[i].add = n as u32 }
-        } else if let Some(mut w) = place(spec) {
-            let word = WORDS.iter().chain(TRAITS).find(|x| x.2 == label);
-            (w.label, w.icon, w.limit) = (label, word.map_or(Badge, |x| x.1), word.map_or(99_999_999, |x| x.3));
-            match old { Some(i) => list[i] = w, None => list.push(w) }
-        }
-        changed = true;
-        if trusted { sure.push(label) }
     }
     // Les plus parlantes d'abord, comme pour les valeurs devinées.
     if changed {
@@ -269,12 +294,16 @@ fn correct(system: &str, title: &str, list: &mut Vec<Watch>) -> Vec<&'static str
 /// « C0E0 n2-1x10 » : adresse, forme, correction, facteur.
 fn place(spec: &str) -> Option<Watch> {
     let (at, form) = spec.split_once(' ')?;
+    let (form, max) = match form.split_once('/') { Some((f, m)) => (f, Some(u32::from_str_radix(m, 16).ok()?)), None => (form, None) };
+    if form == "h" {
+        return Some(w(Badge, "", u32::from_str_radix(at, 16).ok()?, Hearts));
+    }
     let (form, clock) = form.strip_suffix('m').map_or((form, false), |f| (f, true));
     let (form, by) = form.split_once('x').map_or((form, 1), |(f, b)| (f, b.parse().unwrap_or(1)));
     let cut = form.find(['+', '-']).unwrap_or(form.len());
     let (n, add) = (form.get(1..cut)?.parse().ok()?, form[cut..].parse::<i32>().unwrap_or(0));
     let how = match form.as_bytes()[0] { b'n' => Num(n), b'N' => Big(n), b'b' => Bcd(n), b'p' => Pairs(n), b'd' => Digits(n), b'e' => Slid(n), b'c' => Cent(n), b't' => Tiles(n), b'g' => Gauge(n), _ => return None };
-    Some(Watch { by, clock, ..w(Badge, "", u32::from_str_radix(at, 16).ok()?, how).add(add as u32) })
+    Some(Watch { by, clock, max, ..w(Badge, "", u32::from_str_radix(at, 16).ok()?, how).add(add as u32) })
 }
 
 /// Octet vu par le processeur, sans effet sur le jeu.
@@ -301,6 +330,7 @@ fn number(core: &dyn Core, at: u32, how: As) -> Option<u32> {
     Some(match how {
         Num(n) | Gauge(n) => get(n)?,
         Part(_) | Name(_) => get(1)?,
+        Hearts => get(1)?,
         Bcd(n) => {
             let v = get(n)?;
             (0..n * 2).rev().try_fold(0, |x, i| Some(v >> (4 * i) & 15).filter(|d| *d < 10).map(|d| x * 10 + d))?
@@ -348,6 +378,8 @@ const WORDS: &[(&[&str], Icon, &str, u32)] = &[
     (&["seeds"], Leaf, "Graines", 999),
     (&["balls"], Ball, "Balles", 99),
     (&["items", "item", "tools"], Bag, "Objets", 99),
+    (&["lines"], Badge, "Lignes", 9999),
+    (&["viruses", "virus"], Badge, "Virus restants", 99),
     (&["time", "timer"], Time, "Temps", 9999),
     (&["shotgun ammo", "shotgun shells", "shells", "shotgun"], Ammo, "Fusil", 9999),
     (&["machine gun ammo", "machinegun ammo", "chaingun ammo", "machine gun"], Ammo, "Mitrailleuse", 9999),
@@ -626,7 +658,10 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
         None if name.contains(" + ") => (vec![], &[][..]),
         None => (guess(id, hints, core.memory(Region::Rom)), &[][..]),
     };
-    let sure = correct(id, &title, &mut list);
+    let sure = correct(id, &names(id, name), &mut list);
+    // Deux noms pour le même endroit : un seul dit vrai, et c'est presque toujours le premier.
+    let mut seen = vec![];
+    list.retain(|w| sure.contains(&w.label) || !matches!(w.how, Num(1) | Gauge(1)) || { let new = !seen.contains(&w.at); seen.push(w.at); new });
     let gear = stock::GEARS.iter().find(|g| g.system.contains(&id) && g.title.contains(&title.as_str())).map_or(&[][..], |g| g.shelves);
     // Une fiche écrite à la main vaut mieux que ce qu'on déduit des codes.
     let mut bag = Bag::new(id, if gear.is_empty() && items.is_empty() && !name.contains(" + ") { hints } else { &[] });
@@ -657,6 +692,10 @@ impl Known {
                 }
                 if self.top[i] == 0 { return None }
                 format!("{} %", (v as u64 * 100).div_ceil(self.top[i] as u64).min(100))
+            }
+            Hearts => {
+                let last = byte(core, x.at + 1).filter(|l| *l > 0 || v > 0)?;
+                format!("{}{} / {}", (v & 15) + (last >= 0x80) as u32, if (1..0x80).contains(&last) { ",5" } else { "" }, (v >> 4) + 1)
             }
             Part(n) => {
                 let max = max.filter(|m| *m > 0 && *m >= v)?;
@@ -763,6 +802,7 @@ impl Guide for Known {
         self.feel(core);
         self.inner.update(core, screen);
         self.status = self.inner.status().clone();
+        let mut still = false;
         for i in 0..self.list.len() {
             let sure = self.sure.contains(&self.list[i].label);
             let (coded, how) = &mut self.coded[i];
@@ -781,6 +821,14 @@ impl Guide for Known {
             // Une énergie vide depuis cinq secondes : le jeu n'a pas commencé, ou ce n'en était pas une.
             if !sure && self.clock.is_some() && matches!(x.how, Gauge(_)) && self.calm[i].last == 0 && self.calm[i].since > 75 {
                 continue;
+            }
+            // Un compteur deviné qui n'a jamais quitté zéro n'apprend rien : il attend d'avoir bougé.
+            if !sure && self.clock.is_some() && !matches!(x.how, Gauge(_) | Name(_)) && let Some(v) = number(core, x.at, self.list[i].how) {
+                self.top[i] = self.top[i].max(v.wrapping_add(x.add));
+                if self.top[i] == 0 {
+                    still = true;
+                    continue;
+                }
             }
             if let Some(value) = self.read(core, i) {
                 self.status.facts.push(Fact { icon: self.list[i].icon, label: self.list[i].label, value });
@@ -805,7 +853,7 @@ impl Guide for Known {
                 }).collect() });
             }
             // Rien du tout : écran titre, ou partie pas encore chargée. Un inventaire vide se montre dès que la partie est lue.
-            if self.status.facts.is_empty() && (!self.list.is_empty() || !all.iter().any(|s| s.things.iter().any(|t| t.have))) {
+            if self.status.facts.is_empty() && !still && (!self.list.is_empty() || !all.iter().any(|s| s.things.iter().any(|t| t.have))) {
                 all.clear();
             }
             self.stock = Arc::new(all);
@@ -814,7 +862,7 @@ impl Guide for Known {
         self.status.stock = self.stock.clone();
         if let Some(a) = self.arsenal {
             let read = |at| byte(core, at).unwrap_or(0);
-            self.owned = if self.status.facts.is_empty() { vec![] } else { (0..a.list.len()).filter(|i| a.list[*i].3 == 0 || read(a.list[*i].2) & a.list[*i].3 != 0).collect() };
+            self.owned = if self.status.facts.is_empty() && !still { vec![] } else { (0..a.list.len()).filter(|i| a.list[*i].3 == 0 || read(a.list[*i].2) & a.list[*i].3 != 0).collect() };
             self.status.hands = a.hands;
             self.status.picks = self.owned.iter().map(|i| Pick { name: a.list[*i].1.into(), on: (a.list[*i].0 == read(a.at)).then_some(a.hands[0]) }).collect();
         }
@@ -923,7 +971,7 @@ pub fn sources(core: &dyn Core, name: &str, hints: &[Hint]) -> (bool, Vec<(&'sta
         Some(s) => (true, show(s.list)),
         None => {
             let mut l = guess(id, hints, core.memory(Region::Rom));
-            correct(id, &title, &mut l);
+            correct(id, &names(id, name), &mut l);
             (false, show(&l))
         }
     }
@@ -934,6 +982,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_same_game_under_another_name_is_found() {
+        assert_eq!(names("nes", "Shadow Warriors - Ninja Gaiden (Europe)"), ["shadowwarriorsninjagaiden", "ninjagaiden"]);
+        assert_eq!(names("gb", "Shadow Warriors (Europe)"), ["shadowwarriors", "ninjagaidenshadow"]);
+        assert_eq!(names("snes", "Super Metroid (Europe)"), ["supermetroid"]);
+        for l in include_str!("noms.txt").lines().filter(|l| !l.starts_with('#')) {
+            let c: Vec<&str> = l.split('|').collect();
+            assert!(c.len() == 3 && !key(c[1]).is_empty() && !key(c[2]).is_empty() && key(c[1]) != key(c[2]), "{l}");
+        }
+        assert_eq!((heading("#Zelda (USA)"), heading("# of Lives\t7E0010")), (Some("Zelda (USA)"), None));
+    }
+
+    #[test]
     fn checked_values_are_well_formed() {
         for l in FOUND.lines().chain(CHECKED.lines()).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             let c: Vec<_> = l.split('|').collect();
@@ -942,7 +1002,7 @@ mod tests {
             assert!(WORDS.iter().chain(TRAITS).any(|w| w.2 == c[2]) || matches!(c[2], "Lignes" | "Monde" | "Tours" | "Position" | "Vitesse"), "{l}");
         }
         let mut l = vec![w(Life, "Vies", 1, Num(1)), w(Money, "Argent", 0xC0E1, Num(1))];
-        assert_eq!(correct("gb", "atomicpunk", &mut l), ["Argent"]);
+        assert_eq!(correct("gb", &["atomicpunk".into()], &mut l), ["Argent"]);
         assert_eq!((l[1].at, l[1].how), (0xC0E0, Num(2)));
     }
 

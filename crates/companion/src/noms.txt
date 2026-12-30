@@ -1,0 +1,191 @@
+# Le même jeu sous un autre nom, le plus souvent en Europe : console|titre|titre dans les listes de codes.
+gba|Asterix & Obelix - Bash Them All!|Asterix and Obelix - Bash Them All!
+gba|Asterix & Obelix - Paf! Par Toutatis!|Asterix and Obelix - Bash Them All!
+gba|Castlevania|Castlevania - Circle of the Moon
+gba|Crash Bandicoot Fusion|Crash Bandicoot Purple - Ripto's Rampage
+gba|Crash Bandicoot XS|Crash Bandicoot - The Huge Adventure
+gba|Deadly Skies|AirForce Delta Storm
+gba|Eggo Mania|Egg Mania
+gba|Golden Sun - L'Age Perdu|Golden Sun - The Lost Age
+gba|Gradius Advance|Gradius Galaxies
+gba|Hobbit, The - The Prelude to the Lord of the Rings|Hobbit, The
+gba|Lilo & Stitch 2|Lilo & Stitch 2 - Haemsterviel Havoc
+gba|Ninja Cop|Ninja Five-0
+gba|Spyro Adventure|Spyro - Attack of the Rhynocs
+gba|Super Mario Ball|Mario Pinball Land
+gba|Tarzan - L'Appel de la Jungle|Tarzan - Return to the Jungle
+gba|Tarzan|Tarzan - Return to the Jungle
+gba|WarioWare, Inc. - Minigame Mania|WarioWare, Inc. - Mega Microgame$!
+gbc|102 Dalmatiens a la Rescousse, Les|102 Dalmatians - Puppies to the Rescue
+gbc|Adventures of Elmo in Grouchland, The|Sesame Street - The Adventures of Elmo in Grouchland
+gbc|Arcade Hits - Joust & Defender|Midway presents Arcade Hits - Joust & Defender
+gbc|Asterix & Obelix vs Caesar|Asterix & Obelix Contre Cesar
+gbc|Asterix - Search for Dogmatix|Asterix - Sur la Trace D'Idefix
+gbc|Aventures de Buzz l'Eclair, Les|Buzz Lightyear of Star Command
+gbc|Batman of the Future - Return of the Joker|Batman Beyond - Return of the Joker
+gbc|Bomberman Max - Blue Champion|Bomberman Max - Blue Champion & Red Challenger
+gbc|Bomberman Max - Red Challenger|Bomberman Max - Blue Champion & Red Challenger
+gbc|Bugs Bunny & Lola Bunny - Operation Carrots|Bugs Bunny & Lola Bunny - Operation Carrot Patch
+gbc|Bugs Bunny et le Chateau des Catastrophes|Bugs Bunny in - Crazy Castle 4
+gbc|Catz - Your Virtual Petz Palz|Catz
+gbc|Cool Hand|Las Vegas Cool Hand
+gbc|Daikatana|John Romero's Daikatana
+gbc|Deadly Skies|AirForce Delta
+gbc|Dogz - Your Virtual Petz Palz|Dogz
+gbc|Donald Duck - Quack Attack|Donald Duck - Goin' Quackers
+gbc|Doug - La Grande Aventure|Doug's Big Game
+gbc|Freestyle Scooter|Razor Freestyle Scooter
+gbc|Gex 3 - Deep Cover Gecko|Gex 3 - Deep Pocket Gecko
+gbc|Holy Magic Century|Quest - Brian's Journey
+gbc|Konami Winter Games|Millennium Winter Sports
+gbc|Looney Tunes Collector - Martian Alert!|Looney Tunes Collector - Alert!
+gbc|Looney Tunes Collector - Martian Revenge!|Marvin Strikes Back!
+gbc|Ms. Pac-Man - Special Colour Edition|Ms. Pac-Man - Special Color Edition
+gbc|Muppets, The|Jim Henson's Muppets
+gbc|Pac-Man - Special Colour Edition|Pac-Man - Special Color Edition
+gbc|Razmoket a Paris, Les - Le Film|Rugrats in Paris - The Movie
+gbc|Razmoket, Les - 100% Angelica|Rugrats - Totally Angelica
+gbc|Razmoket, Les - Voyage dans le Temps|Rugrats - Time Travelers
+gbc|Rocket Power - La Glisse de l'Extreme|Rocket Power - Gettin' Air
+gbc|Roi Lion, Le - Les Adventures de Simba|Lion King, The - Simba's Mighty Adventure
+gbc|Stranded Kids|Survival Kids
+gbc|Supreme Snowboarding|Boarder Zone
+gbc|Sylvester and Tweety - Breakfast on the Run|Looney Tunes - Twouble!
+gbc|Tintin - Prisoners of the Sun|Tintin - Le Temple Du Soleil
+gbc|Tintin in Tibet|Tintin au Tibet
+gbc|Titi - Le Tour du Monde en 80 Chats|Tweety's High-Flying Adventure
+gbc|Top Gear Rally 2|Top Gear Pocket 2
+gbc|Top Gear Rally|Top Gear Pocket
+gbc|V-Rally - Championship Edition|V-Rally - Edition 99
+gbc|Yu-Gi-Oh! - Duel des Tenebres|Yu-Gi-Oh! - Dark Duel Stories
+gb|Arcade Classics - Battlezone & Super Breakout|Arcade Classics - Super Breakout & Battlezone
+gb|B.C. Kid 2|Bonk's Revenge
+gb|B.C. Kid|Bonk's Adventure
+gb|Blaster Master Jr.|Blaster Master Boy
+gb|Dennis|Dennis the Menace
+gb|Donald Duck - Maui Mallard|Maui Mallard in Cold Shadow
+gb|Dynablaster|Atomic Punk
+gb|Getaway, The|Getaway, The - High Speed II
+gb|Joe & Mac - Caveman Ninja|Joe & Mac
+gb|Lolo no Daibouken|Adventures of Lolo
+gb|Mario & Yoshi|Yoshi
+gb|Mini 4 Boy II - Final Evolution|Mini 4 Boy II
+gb|Monde Perdu, Le - Jurassic Park|Lost World, The - Jurassic Park
+gb|Mystic Quest|Final Fantasy Adventure
+gb|Nemesis II - The Return of the Hero|Gradius - The Interstellar Assault
+gb|Nemesis II|Gradius - The Interstellar Assault
+gb|Pang|Buster Bros.
+gb|Probotector 2|Contra - The Alien Wars
+gb|Probotector|Operation C
+gb|Race Days|Jeep Jamboree - Off-Road Adventure
+gb|Shadow Warriors|Ninja Gaiden Shadow
+gb|Spot|Spot - The Video Game
+gb|Teenage Mutant Hero Turtles - Fall of the Foot Clan|Teenage Mutant Ninja Turtles - Fall of the Foot Clan
+gb|Teenage Mutant Hero Turtles II - Back from the Sewers|Teenage Mutant Ninja Turtles II - Back from the Sewers
+gb|Teenage Mutant Hero Turtles III - Radical Rescue|Teenage Mutant Ninja Turtles III - Radical Rescue
+gg|Battleship - The Classic Naval Combat Game|Battleship
+gg|G-Sonic ~ Sonic Blast|Sonic Blast
+gg|GG Shinobi ~ Shinobi|Shinobi
+gg|Global Gladiators|Mick & Mack as the Global Gladiators
+gg|Master of Darkness|Vampire - Master of Darkness
+gg|Sonic Drift 2|Sonic Drift Racing & Sonic Drift 2
+gg|Tails Adventures|Tails Adventure & Tails Adventures
+nes|Action in New York|S.C.A.T. - Special Cybernetic Attack Team
+nes|Blue Shadow|Shadow of the Ninja
+nes|Bugs Bunny Blowout, The|Bugs Bunny Birthday Blowout, The
+nes|Corvette ZR-1 Challenge|Race America
+nes|Dynablaster|Bomberman II
+nes|EarthBound Beginnings|Earth Bound
+nes|Eric Cantona Football Challenge - Goal! 2|Goal! Two
+nes|Four Players' Tennis|Chris Evert & Ivan Lendl in Top Players' Tennis
+nes|Life Force - Salamander|Life Force
+nes|Mario & Yoshi|Yoshi
+nes|McDonaldland|M.C. Kids
+nes|NewZealand Story, The|Kiwi Kraze - A Bird-Brained Adventure!
+nes|North & South|North and South
+nes|Phantom Air Mission|Flight of the Intruder
+nes|Probotector II - Return of the Evil Forces|Super C
+nes|Probotector|Contra
+nes|Rackets & Rivals|Racket Attack
+nes|Shadow Warriors - Ninja Gaiden|Ninja Gaiden
+nes|Shadow Warriors II - Ninja Gaiden II|Ninja Gaiden II - The Dark Sword of Chaos
+nes|Snowboard Challenge|Heavy Shreddin
+nes|Solomon's Key 2|Fire 'n Ice
+nes|Stack-Up|Stack-Up & Block
+nes|Street Gangs|River City Ransom
+nes|Tecmo Cup - Football Game|Tecmo Cup - Soccer Game
+nes|Teenage Mutant Hero Turtles - Tournament Fighters|Teenage Mutant Ninja Turtles - Tournament Fighters
+nes|Teenage Mutant Hero Turtles II - The Arcade Game|Teenage Mutant Ninja Turtles II - The Arcade Game
+nes|Teenage Mutant Hero Turtles|Teenage Mutant Ninja Turtles
+nes|Turbo Racing|Al Unser Jr. Turbo Racing
+sms|Blade Eagle 3-D|Blade Eagle & Blade Eagle 3-D
+sms|Columns|Columns & Shapes and Columns
+sms|Global Gladiators|Mick & Mack as the Global Gladiators
+sms|Heavyweight Champ|James 'Buster' Douglas Knockout Boxing
+sms|Master of Darkness|Vampire
+sms|Rambo|Rambo - First Blood Part II
+sms|Shadow Dancer - The Secret of Shinobi|Shadow Dancer
+snes|Adventures of Mighty Max, The|Mighty Max
+snes|Aguri Suzuki F-1 Super Driving|Redline F-1 Racer
+snes|Another World|Out of this World
+snes|Blackhawk|Blackthorne
+snes|Blazing Skies|Wings 2 - Aces High
+snes|Brawl Brothers - Rival Turf! 2|Brawl Brothers
+snes|Castlevania - Vampire's Kiss|Castlevania - Dracula X
+snes|Chaos Engine, The|Soldiers of Fortune
+snes|Demon's Blazon - Makaimura Monshou Hen|Demon's Crest
+snes|Dennis|Dennis the Menace
+snes|Desert Fighter|A.S.P. - Air Strike Patrol
+snes|Donald in Maui Mallard|Maui Mallard in Cold Shadow
+snes|Doom Troopers|Doom Troopers - Mutant Chronicles
+snes|Euro Football Champ|Super Soccer Champ
+snes|Exhaust Heat|F1 ROC - Race of Champions
+snes|Flashback|Flashback - The Quest for Identity
+snes|Garry Kitchen's Super Battletank|Garry Kitchen's Super Battletank - War in the Gulf
+snes|Illusion of Time|Illusion of Gaia
+snes|Iron Commando|Iron Commando - Koutetsu no Senshi
+snes|J.R.R. Tolkien's The Lord of the Rings - Volume One|J.R.R. Tolkien's The Lord of the Rings - Volume 1
+snes|James Pond's Crazy Sports|Super Aquatic Games Starring the Aquabats, The
+snes|Joe & Mac - Caveman Ninja|Joe & Mac
+snes|Joe & Mac 3 - Lost in the Tropics|Joe & Mac 2 - Lost in the Tropics
+snes|Kirby's Fun Pak|Kirby Super Star
+snes|Kirby's Ghost Trap|Kirby's Avalanche
+snes|Looney Tunes - Road Runner|Road Runner's Death Valley Rally
+snes|Looney Tunes Basketball|Looney Tunes B-Ball
+snes|Lost Vikings II, The - Norse by Norsewest|Lost Vikings 2
+snes|Lost Vikings II|Lost Vikings 2
+snes|Lufia|Lufia II - Rise of the Sinistrals
+snes|Mickey Mania|Mickey Mania - The Timeless Adventures of Mickey Mouse
+snes|Mystic Quest Legend|Final Fantasy - Mystic Quest
+snes|NHL Hockey '94|NHL '94
+snes|Neugier - Umi to Kaze no Kodou|Neugier
+snes|Ninjawarriors - The New Generation|Ninjawarriors
+snes|Nintendo Scope 6|Super Scope 6
+snes|Operation Starfi5h|James Pond 3 - Operation Starfish
+snes|Pierre le Chef is... Out to Lunch|Out to Lunch
+snes|Puzzle Bobble - Bust-A-Move|Bust-A-Move
+snes|Sailormoon|Bishoujo Senshi Sailor Moon
+snes|Soccer Kid|Adventures of Kid Kleets, The
+snes|Soccer Shootout|Capcom's Soccer Shootout
+snes|Starwing - Competition|Star Fox - Super Weekend
+snes|Starwing|Star Fox
+snes|Striker|World Soccer 94 - Road to Glory
+snes|Super Air Diver|Lock On
+snes|Super Aleste|Space Megaforce
+snes|Super B.C. Kid|Super Bonk
+snes|Super Baseball 2020|2020 Super Baseball
+snes|Super Goal!|Goal!
+snes|Super James Pond|Super James Pond II
+snes|Super Pang|Super Buster Bros.
+snes|Super Probotector - Alien Rebels|Contra III - The Alien Wars
+snes|Super SWIV|Firepower 2000
+snes|Super Strike Gunner|Strike Gunner S.T.G
+snes|Teenage Mutant Hero Turtles - Tournament Fighters|Teenage Mutant Ninja Turtles - Tournament Fighters
+snes|Teenage Mutant Hero Turtles IV - Turtles in Time|Teenage Mutant Ninja Turtles IV - Turtles in Time
+snes|Tiny Toon Adventures - Wild & Wacky Sports|Tiny Toon Adventures - Wacky Sports Challenge
+snes|Trials of Mana|Seiken Densetsu 3
+snes|Tuff E Nuff ~ Fighting Spirit - Tuff E Nuff|Tuff E Nuff
+snes|Unirally|Uniracers
+snes|World League Basketball|NCAA Basketball
+snes|Yogi Bear's Cartoon Capers|Adventures of Yogi Bear
+snes|Zombies|Zombies Ate My Neighbors

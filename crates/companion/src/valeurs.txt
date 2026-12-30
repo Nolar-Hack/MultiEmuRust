@@ -2,6 +2,7 @@
 # « où » : adresse puis forme, qui remplace ce que les codes laissent deviner ;
 #   n2 nombre de 2 octets, N2 octet fort d'abord ; b2 décimal codé, p2 octet fort d'abord ;
 #   d3 un chiffre par octet, e3 unités d'abord ; ensuite +1 ou -1, puis x10 s'il y a lieu ;
+#   /ADRESSE à la fin donne le maximum, « 12 / 30 » ; h les cœurs de Zelda sur NES ;
 #   m à la fin montre des minutes et secondes : b2m pour 1:30 écrit 130, n2m pour 90 secondes.
 # « =-1 » corrige seulement le nombre affiché ; « - » retire une valeur fausse.
 gb|Atomic Punk|Argent|C0E0 n2
@@ -280,3 +281,39 @@ gba|Sonic Advance|Vies|=-1
 gba|Sonic Advance 2|Vies|=-1
 gba|Sonic Advance 3|Vies|=-1
 gba|Spider-Man - Mysterio's Menace|Vies|=-1
+snes|Final Fantasy III|Énergie|7E1609 n2/7E160B
+snes|Final Fantasy III|Magie|7E160D n2/7E160F
+snes|Final Fantasy III|Argent|7E1860 n3
+snes|Final Fantasy III|Niveau|7E1608 n1
+snes|Final Fantasy VI|Énergie|7E1609 n2/7E160B
+snes|Final Fantasy VI|Magie|7E160D n2/7E160F
+snes|Final Fantasy VI|Argent|7E1860 n3
+snes|Final Fantasy VI|Niveau|7E1608 n1
+snes|Final Fantasy IV|Énergie|7E1007 n2/7E1009
+snes|Final Fantasy IV|Magie|7E100B n2/7E100D
+snes|Final Fantasy IV|Argent|7E16A0 n3
+snes|Final Fantasy IV|Niveau|7E1002 n1
+snes|Final Fantasy V|Énergie|7E0506 n2/7E0508
+snes|Final Fantasy V|Magie|7E050A n2/7E050C
+snes|Final Fantasy V|Argent|7E0947 n3
+snes|Final Fantasy V|Niveau|7E0502 n1
+snes|Chrono Trigger|Énergie|7E2603 n2/7E2605
+snes|Chrono Trigger|Magie|7E2607 n2/7E2609
+snes|Chrono Trigger|Niveau|7E2612 n1
+nes|Final Fantasy|Argent|601C n3
+nes|Final Fantasy|Énergie|610A n2/610C
+nes|Legend of Zelda, The|Cœurs|66F h
+nes|Dr. Mario|Virus restants|324 b1
+nes|Dr. Mario|Niveau|316 n1
+gb|Tetris|Score|C0A0 b3
+gb|Tetris|Lignes|FF9E b2
+gb|Tetris|Niveau|FFA9 n1
+gba|Golden Sun|Énergie|2000538 n2/2000534
+gba|Golden Sun|Magie|200053A n2/2000536
+gba|Golden Sun|Niveau|200050F n1
+gba|Golden Sun|Pièces|2000250 n4
+gba|Golden Sun - The Lost Age|Énergie|2000A88 n2/2000A84
+gba|Golden Sun - The Lost Age|Magie|2000A8A n2/2000A86
+gba|Golden Sun - The Lost Age|Niveau|2000A5F n1
+gba|Golden Sun - The Lost Age|Pièces|2000250 n4
+gba|Golden Sun - The Lost Age|Argent|-

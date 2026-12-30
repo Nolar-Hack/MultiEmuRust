@@ -51,10 +51,11 @@ fn load(sys: &str, path: &str, bios: &str) -> Option<Box<dyn Core>> {
 fn codes(sys: &str, name: &str, known: &[&str]) -> Vec<(&'static str, Vec<Patch>)> {
     let Ok(dir) = std::env::var("CODES") else { return vec![] };
     let (mut out, mut keep): (Vec<(&'static str, Vec<Patch>)>, bool) = (vec![], false);
+    let want = companion::names(sys, name);
     for s in match sys { "gb" => vec!["gb", "gbc"], "gbc" => vec!["gbc", "gb"], s => vec![s] } {
         for l in std::fs::read_to_string(format!("{dir}/{s}.txt")).unwrap_or_default().lines() {
-            if let Some(g) = l.strip_prefix('#') {
-                keep = companion::key(g) == companion::key(name);
+            if let Some(g) = companion::heading(l) {
+                keep = want.contains(&companion::key(g));
                 continue;
             }
             let Some((n, c)) = l.split_once('\t').filter(|_| keep) else { continue };
@@ -212,10 +213,11 @@ fn game(line: &str, bios: &str) -> String {
 
 fn hints(dir: &str, sys: &str, name: &str) -> Vec<companion::Hint> {
     let (mut hints, mut keep) = (vec![], false);
+    let want = companion::names(sys, name);
     for s in match sys { "gb" => vec!["gb", "gbc"], "gbc" => vec!["gbc", "gb"], s => vec![s] } {
         for l in std::fs::read_to_string(format!("{dir}/{s}.txt")).unwrap_or_default().lines() {
-            if let Some(g) = l.strip_prefix('#') {
-                keep = companion::key(g) == companion::key(name);
+            if let Some(g) = companion::heading(l) {
+                keep = want.contains(&companion::key(g));
             } else if keep && let Some((n, c)) = l.split_once('\t') && let Ok(patches) = parse(sys, c) {
                 hints.push(companion::Hint { name: n.into(), patches });
             }

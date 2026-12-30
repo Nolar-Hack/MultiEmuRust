@@ -88,9 +88,9 @@ fn base(system: &str) -> &'static [&'static [u8]] {
 }
 
 fn known(system: &str, name: &str) -> Vec<Known> {
-    let want = key(name);
+    let want = companion::names(system, name);
     let mut out: Vec<Known> = vec![];
-    if want.is_empty() {
+    if want[0].is_empty() {
         return out;
     }
     for file in base(system) {
@@ -100,8 +100,8 @@ fn known(system: &str, name: &str) -> Vec<Known> {
         }
         let mut keep = false;
         for l in text.lines() {
-            if let Some(game) = l.strip_prefix('#') {
-                keep = key(game) == want;
+            if let Some(game) = companion::heading(l) {
+                keep = want.contains(&key(game));
                 if keep {
                     let what: Vec<_> = game.split(['(', '[']).skip(1).map(|p| p.trim_end_matches([')', ']', ' '])).collect();
                     out.push(Known { title: if what.is_empty() { game.into() } else { what.join(" — ") }, list: vec![] });

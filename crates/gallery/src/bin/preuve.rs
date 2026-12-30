@@ -41,15 +41,15 @@ fn load(sys: &str, path: &str, bios: &str) -> Option<Box<dyn Core>> {
 }
 
 fn hints(codes: &str, sys: &str, name: &str) -> Vec<companion::Hint> {
-    let want = companion::key(name);
+    let want = companion::names(sys, name);
     let files: Vec<&str> = match sys { "gb" => vec!["gb", "gbc"], "gbc" => vec!["gbc", "gb"], s => vec![s] };
     let mut lists: Vec<Vec<companion::Hint>> = vec![];
     for f in files {
         let text = std::fs::read_to_string(format!("{codes}/{f}.txt")).unwrap_or_default();
         let mut keep = false;
         for l in text.lines() {
-            if let Some(g) = l.strip_prefix('#') {
-                keep = companion::key(g) == want;
+            if let Some(g) = companion::heading(l) {
+                keep = want.contains(&companion::key(g));
                 if keep { lists.push(vec![]) }
             } else if keep && let Some((n, c)) = l.split_once('\t') && let Ok(patches) = parse(sys, c) {
                 lists.last_mut().unwrap().push(companion::Hint { name: n.into(), patches });
@@ -204,15 +204,13 @@ fn main() {
     let bios = std::env::var("BIOS").unwrap_or_default();
     let text = std::fs::read_to_string(&a[0]).unwrap();
     let lines: Vec<&str> = text.lines().filter(|l| a.get(3).is_none_or(|f| l.contains(f.as_str()))).collect();
-    let (next, out) = (AtomicUsize::new(0), Mutex::new(vec![]));
+    let (next, out) = (AtomicUsize::new(0), Mutex::new(std::fs::File::create(&a[2]).unwrap()));
     std::thread::scope(|s| for _ in 0..std::env::var("FILS").ok().and_then(|n| n.parse().ok()).unwrap_or(9) {
         s.spawn(|| while let Some((n, l)) = Some(next.fetch_add(1, Relaxed)).and_then(|n| Some((n, lines.get(n)?))) {
             if n % 100 == 99 { eprintln!("{n} sur {}", lines.len()) }
             let r = std::panic::catch_unwind(|| game(l, &a[1], &bios)).unwrap_or_else(|_| format!("{l}\tPLANTAGE\n"));
-            out.lock().unwrap().push(r);
+            // Au fur et à mesure : une longue épreuve interrompue garde ce qu'elle a trouvé.
+            std::io::Write::write_all(&mut *out.lock().unwrap(), r.as_bytes()).unwrap();
         });
     });
-    let mut out = out.into_inner().unwrap();
-    out.sort();
-    std::fs::write(&a[2], out.concat()).unwrap();
 }
