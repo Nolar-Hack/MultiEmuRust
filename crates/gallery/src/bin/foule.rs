@@ -10,6 +10,11 @@ use std::io::{Read, Write};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
+#[path = "../robot.rs"]
+#[allow(dead_code)]
+mod robot;
+use robot::Robot;
+
 fn load(sys: &str, path: &str, bios: &str) -> Option<Box<dyn Core>> {
     let path = path.replacen("D:/", "/mnt/d/", 1);
     let system = systems::all().find(|s| s.info.id == sys)?;
@@ -30,21 +35,6 @@ fn load(sys: &str, path: &str, bios: &str) -> Option<Box<dyn Core>> {
             .and_then(|e| std::fs::read(e.path()).ok()).map(|d| (w.id, d))
     }).collect();
     (system.load)(Media { rom, name, firmware }, &Settings::with_defaults(system.info.settings)).ok()
-}
-
-/// Appuis d'un joueur pressé : Start et A pour passer les menus, puis surtout vers la droite.
-fn play(n: usize) -> Input {
-    let mut i = Input::default();
-    let mut set = |b, on| if on { i.pads[0].set(b, true) };
-    let t = n % 240;
-    set(Button::Start, n < 2400 && t < 5 || n >= 2400 && matches!(n % 1500, 0..5 | 40..45));
-    set(Button::A, matches!(t, 60..65 | 110..125 | 170..175 | 210..222));
-    set(Button::B, n > 2400 && matches!(t, 80..100 | 140..150));
-    if n > 1800 {
-        let d = [Button::Right, Button::Right, Button::Down, Button::Right, Button::Up, Button::Left][n / 90 % 6];
-        set(d, n % 90 < 70);
-    }
-    i
 }
 
 type Pos = [i32; 2];
@@ -163,16 +153,25 @@ fn game(line: &str, bios: &str) -> String {
     let mut f = Frame::default();
     let (mut seen, mut map, mut hero, mut most, mut cost, mut notes) = (0, 0, 0, 0, 0.0, [0; 3]);
     let mut shots: Vec<image::RgbImage> = vec![];
+    // Là où le robot n'a pas su jouer.
+    let mut lost: Vec<image::RgbImage> = vec![];
     // Images où l'on montre au moins un ennemi, un objet.
     let mut told = [0; 2];
-    for n in 0..4800 {
-        let mut i = play(n);
+    let mut robot = Robot::new(1, 1);
+    // Images de vrai jeu, où l'on juge.
+    let mut real = 0;
+    for n in 0..7200 {
+        let mut i = robot.next(n, &mut *core, &f);
         guide.drive(&*core, &mut i.pads[0]);
         core.run_frame(&i, &mut f);
         let t = std::time::Instant::now();
         if n % 4 == 0 { guide.update(&*core, &f) } else { guide.pace(&*core) }
         cost += t.elapsed().as_secs_f64() * 1e3;
-        if n < 2000 { continue }
+        if !robot.playing {
+            if n % 900 == 899 && lost.len() < 8 { lost.push(view(&f, &[])) }
+            continue;
+        }
+        real += 1;
         let m = marks(&*guide);
         let player = m.iter().find(|m| m.1 == MarkKind::Player).map(|m| m.0);
         map += guide.status().map.as_ref().is_some_and(|m| m.view.is_some()) as usize;
@@ -200,17 +199,18 @@ fn game(line: &str, bios: &str) -> String {
         }
     }
     if let Ok(d) = std::env::var("VUES") {
+        if real < 600 { shots = lost.split_off(lost.len().saturating_sub(4)) }
         let mut o = image::RgbImage::new(4 * 324, 244);
         for (i, s) in shots.iter().enumerate() { image::imageops::overlay(&mut o, s, i as i64 * 324, 0) }
         let file: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
         o.save(format!("{d}/{sys}-{file}.png")).unwrap();
     }
-    format!("{sys}\t{name}\t{}\t{}\t{:.1}\t{most}\t{:.2}\t{}\t{}\t{}\t{}\t{}\n", map * 100 / 2800, hero * 100 / 2800, seen as f32 / 2800.0, cost / 4800.0, notes[0], notes[1], notes[2], told[0], told[1])
+    format!("{sys}\t{name}\t{}\t{}\t{:.1}\t{most}\t{:.2}\t{}\t{}\t{}\t{}\t{}\t{}\n", map * 100 / real.max(1), hero * 100 / real.max(1), seen as f32 / real.max(1) as f32, cost / 7200.0, notes[0], notes[1], notes[2], told[0], told[1], real)
 }
 
 /// Colonnes : console, jeu, temps avec carte et avec joueur (%), autres personnages en moyenne,
 /// au plus, millisecondes par image, puis essais où le joueur est bon, faux, pas trouvé,
-/// puis images où l'on montre un ennemi, un objet.
+/// puis images où l'on montre un ennemi, un objet, et images de vrai jeu.
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let bios = std::env::var("BIOS").unwrap_or_default();

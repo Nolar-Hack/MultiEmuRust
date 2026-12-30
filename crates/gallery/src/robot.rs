@@ -70,7 +70,14 @@ impl Robot {
         }
         _ = core.load_state(&s);
         let (near, far) = (apart(&shots[0], &shots[2]), apart(&shots[1], &shots[3]));
-        far > 0.008 && far > near * 1.2
+        if far > 0.008 && far > near * 1.2 { return true }
+        // Un petit personnage sur un écran fixe : il continue d'avancer là où la direction compte.
+        // Un curseur de menu, lui, fait un pas et s'arrête.
+        let [r0, r1, l0, l1] = &shots[..] else { return false };
+        if near < 0.002 || far < 0.002 || [r0, r1, l0].iter().any(|s| s.len() != l1.len()) { return false }
+        let other = |a: &[u8; 4], b: &[u8; 4]| (0..3).any(|n| a[n].abs_diff(b[n]) > 24);
+        let going = |s0: &Shot, s1: &Shot| (0..l1.len()).filter(|i| other(&r1[*i], &l1[*i]) && other(&s0[*i], &s1[*i])).count() as f32 / l1.len() as f32;
+        going(r0, r1) > 0.001 && going(l0, l1) > 0.001
     }
     /// L'écran en très gros, pour le reconnaître.
     fn screen(f: &Frame) -> u64 {
@@ -105,15 +112,27 @@ impl Robot {
             if n < 200 {
                 self.add(20, &[]);
             } else if !self.playing {
-                // Le bouton le moins essayé devant cet écran ; à égalité, le plus utile d'abord.
                 const MOVES: [Button; 8] = [Start, A, Down, B, Right, Select, Up, Left];
-                let t = self.tried.entry(Self::screen(f)).or_default();
-                let i = (0..8).min_by_key(|i| t[*i] as usize * 4 + [0, 0, 5, 6, 7, 9, 9, 10][*i]).unwrap_or(0);
-                t[i] += 1;
-                self.add(6, &[MOVES[i]]);
-                self.add(30, &[]);
-                // Start a pu lancer le jeu, ou lever une pause : on regarde tout de suite.
-                if i == 0 { self.next_probe = n + 36 }
+                let screen = Self::screen(f);
+                let t = self.tried.entry(screen).or_default();
+                if t.iter().sum::<u16>() >= 14 && self.dice(3) > 0 {
+                    // On tourne en rond : quelques pas au hasard, puis on valide. Reculer n'aide plus.
+                    let d = [Down, Right, Up, Left][self.dice(4) as usize];
+                    for _ in 0..[0, 1, 1, 2, 4, 9][self.dice(6) as usize] { self.add(5, &[d]); self.add(7, &[]) }
+                    let ok = [A, A, A, Start, Start, Y, X, B][self.dice(8) as usize];
+                    self.add(6, &[ok]);
+                    self.add(34, &[]);
+                    if ok == Start { self.next_probe = n + self.plan.len() }
+                } else {
+                    // Le bouton le moins essayé devant cet écran ; à égalité, le plus utile d'abord.
+                    let t = self.tried.entry(screen).or_default();
+                    let i = (0..8).min_by_key(|i| t[*i] as usize * 4 + [0, 0, 5, 6, 7, 9, 9, 10][*i]).unwrap_or(0);
+                    t[i] += 1;
+                    self.add(6, &[MOVES[i]]);
+                    self.add(30, &[]);
+                    // Start a pu lancer le jeu, ou lever une pause : on regarde tout de suite.
+                    if i == 0 { self.next_probe = n + 36 }
+                }
             } else if self.stuck > 0 && self.dice(4) > 0 {
                 // Bloqué : une longue marche au hasard, en sautant.
                 let d = [Up, Down, Left, Right][self.dice(4) as usize];

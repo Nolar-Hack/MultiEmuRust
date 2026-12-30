@@ -1,12 +1,30 @@
 # Valeurs trouvées et prouvées toutes seules par l'outil `chercheur` ; format de `valeurs.txt`.
+gb|Kitchen Panic|Vies|DB27 n1
+gb|Miracle Adventure of Esparks - Ushinawareta Seiseki Perivron|Énergie|C01F g1
+gb|Nemesis II - The Return of the Hero|Vies|C980 n1
+gb|Probotector 2|Vies|C1D8 n1
+gb|Punisher, The - The Ultimate Payback|Vies|FFD4 n1
+gb|Retroid|Vies|C457 n1
 gb|Teenage Mutant Hero Turtles II - Back from the Sewers|Énergie|C7B3 g1
 gb|Teenage Mutant Ninja Turtles II - Back from the Sewers|Énergie|C7B3 g1
 gba|Comix Zone|Énergie|2002918 g1
+gba|Crash Bandicoot XS|Énergie|2000098 g1
 gba|Dragon Ball Z - Supersonic Warriors|Énergie|300273E g1
+gba|Godzilla - Domination!|Énergie|3002F02 g1
+gba|Sigma Star Saga|Énergie|30002E1 g1
+gba|Wilden Fussball-Kerle, Die - Entscheidung im Teufelstopf|Énergie|2006BD4 g1
+gbc|Densha de Go!|Énergie|D2A6 g1
 gbc|Roi Lion, Le - Les Adventures de Simba|Énergie|CB38 g1
+gbc|SD Hiryuu no Ken EX|Énergie|D4FB g1
+gbc|Tintin in Tibet|Vies|C4E6 n1
+gg|Kishin Douji Zenki|Énergie|CEFE g1
+gg|Mighty Morphin Power Rangers|Vies|C198 n1
+nes|Adventures of Bayou Billy, The|Énergie|7C5 g1
 nes|Alter Ego|Vies|6BB n1
 nes|Cheril The Goddess - Alternate Jump|Vies|5B2 n1
 nes|Defender of the Crown|Énergie|511 g1
+nes|Front Line|Vies|21 n1
+nes|Samurai Pizza Cats|Énergie|3F g1
 nes|Saturn Smash|Énergie|64E g1
 nes|Tiger Jenny|Énergie|458 g1
 sms|California Games ~ Jogos de Verao|Vies|C0A0 n1
