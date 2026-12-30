@@ -61,7 +61,7 @@ impl Cpu {
         self.sr = self.sr & !0x3F | self.sr << 2 & 0x3F;
         self.cause = self.cause & 0xFF00 | code << 2 | cop << 28 | (self.slot as u32) << 31;
         self.epc = if self.slot { self.at.wrapping_sub(4) } else { self.at };
-        if self.slot { self.target = self.pc }
+        if self.slot { self.target = if code == INT { self.next } else { self.pc } }
         (self.pc, self.next, self.jumped) = (base, base + 4, false);
         self.wrote = 0;
     }

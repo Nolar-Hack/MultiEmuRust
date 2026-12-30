@@ -67,6 +67,8 @@ pub struct Cd {
     at: usize,
     size: usize,
     fresh: usize,
+    open: bool,
+    offer: Vec<u8>,
     volume: [u8; 4],
     latch: [u8; 4],
     filter: [u8; 2],
@@ -81,7 +83,7 @@ pub struct Cd {
 }
 persist!(Cd {
     due, index, mask, flag, line, edge, params, count, reply, read, wait, wait_at, command, command_at, second, second_at, sector_at, then, seeking, reading, playing, motor,
-    failed, header, muted, mode, want, asked, head, count_read, sector, data, at, size, fresh, volume, latch, filter, xa, ring, from, held, step, phase, song
+    failed, header, muted, mode, want, asked, head, count_read, sector, data, at, size, fresh, open, offer, volume, latch, filter, xa, ring, from, held, step, phase, song
 });
 
 impl Cd {
@@ -91,7 +93,7 @@ impl Cd {
             region, due: NEVER, index: 0, mask: 0, flag: 0, line: false, edge: false, params: [0; 16], count: 0, reply: Reply::default(), read: 0,
             wait: Default::default(), wait_at: NEVER, command: 0, command_at: NEVER, second: 0, second_at: NEVER, sector_at: NEVER, then: 0, seeking: false, reading: false,
             playing: false, motor: disc.is_some(), failed: false, header: false, muted: false, mode: 0x20, want: 0, asked: false, head: 0, count_read: 0,
-            sector: vec![0; SECTOR], data: vec![0; SECTOR], at: 0, size: 0, fresh: 0, volume: [0x80, 0, 0, 0x80], latch: [0x80, 0, 0, 0x80], filter: [0; 2], xa: Xa::default(),
+            sector: vec![0; SECTOR], data: vec![0; SECTOR], at: 0, size: 0, fresh: 0, open: false, offer: vec![0; SECTOR], volume: [0x80, 0, 0, 0x80], latch: [0x80, 0, 0, 0x80], filter: [0; 2], xa: Xa::default(),
             ring: vec![[0; 2]; RING], from: 0, held: 0, step: 1 << 16, phase: 0, song: 0, disc,
         }
     }
@@ -101,6 +103,8 @@ impl Cd {
         (self.index, self.mask, self.volume, self.latch, self.due) = (old.index, old.mask, old.volume, old.latch, old.due);
         self.failed = true;
     }
+    /// Reconnaît un disque parmi ceux d'un même jeu : ils n'ont jamais la même longueur.
+    pub fn mark(&self) -> u32 { self.disc.as_ref().map_or(0, |d| d.end() as u32) }
     pub fn take_disc(&mut self) -> Option<Disc> { self.disc.take() }
 
     fn period(&self) -> u64 { PERIOD >> (self.mode >> 7) }
@@ -152,6 +156,12 @@ impl Cd {
             _ => self.flag | 0xE0,
         }
     }
+    /// Présente au jeu le secteur le plus récent, s'il a ouvert le passage.
+    fn fill(&mut self) {
+        let from = if self.fresh == 2048 { 24 } else { 12 };
+        self.data[..self.fresh].copy_from_slice(&self.offer[from..from + self.fresh]);
+        (self.at, self.size) = (0, if self.open { self.fresh } else { 0 });
+    }
     pub fn has_data(&self) -> bool { self.at < self.size }
     fn next_byte(&mut self) -> u8 {
         if !self.has_data() { return 0 }
@@ -175,14 +185,8 @@ impl Cd {
             (2, 2) => self.latch[0] = v,
             (2, 3) => self.latch[2] = v,
             (3, 0) => {
-                if v & 0x80 == 0 {
-                    (self.at, self.size) = (0, 0);
-                } else if self.fresh > 0 && !self.has_data() {
-                    // Le secteur le plus récent devient lisible.
-                    let from = if self.fresh == 2048 { 24 } else { 12 };
-                    self.data[..self.fresh].copy_from_slice(&self.sector[from..from + self.fresh]);
-                    (self.at, self.size, self.fresh) = (0, self.fresh, 0);
-                }
+                self.open = v & 0x80 != 0;
+                if !self.open || !self.has_data() { self.fill() }
             }
             (3, 1) => {
                 if v & 0x40 != 0 { self.count = 0 }
@@ -407,7 +411,9 @@ impl Cd {
         if audio && self.mode & 8 != 0 && self.sector[16..18] != self.filter { return }
         if audio && self.mode & 0x40 != 0 { return self.voice(sub) }
         if audio && self.mode & 8 != 0 { return }
+        self.offer.copy_from_slice(&self.sector);
         self.fresh = if self.mode & 0x20 != 0 { 2340 } else { 2048 };
+        self.fill();
         self.say(DATA, &[self.status()]);
     }
 

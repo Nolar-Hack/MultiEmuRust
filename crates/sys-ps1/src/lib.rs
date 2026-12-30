@@ -11,7 +11,7 @@ mod spu;
 
 use cpu::Cpu;
 use disc::Disc;
-use emu_core::{Button, Core, Firmware, Frame, Input, Kind, Media, Region, SettingDef, Settings, StateIo, System, SystemInfo, cheat::Patch, persist};
+use emu_core::{Button, Core, Files, Firmware, Frame, Input, Kind, Media, Region, SettingDef, Settings, StateIo, System, SystemInfo, cheat::Patch, persist};
 use hw::Hw;
 
 static SETTINGS: [SettingDef; 3] = [
@@ -65,7 +65,6 @@ pub struct Ps1 {
     dual: bool,
     always: bool,
     codes: Vec<Patch>,
-    debug: bool,
 }
 persist!(Ps1 { cpu, hw, watch });
 
@@ -82,7 +81,7 @@ impl Ps1 {
             .ok_or("il manque le bios de la PlayStation : un fichier comme scph5501.bin, de 512 Ko, à ouvrir avec « Ouvrir un jeu… »")?;
         let mut c = Self {
             cpu: Cpu::default(), hw: Hw::new(bios, cd, region == 1), watch: true, logo: s.bool("ps1.logo"), pal: region == 1, program,
-            dual: true, always: false, codes: vec![], debug: std::env::var_os("PS1_TTY").is_some(),
+            dual: true, always: false, codes: vec![],
         };
         c.configure(s);
         Ok(c)
@@ -109,10 +108,7 @@ impl Ps1 {
 
     fn run<const WATCH: bool>(&mut self) {
         loop {
-            if WATCH {
-                if self.watch && self.cpu.pc == SHELL { self.at_shell() }
-                if self.debug && matches!((self.cpu.pc & 0x1FFF_FFFF, self.cpu.r[9]), (0xA0, 0x3C) | (0xB0, 0x3D)) { eprint!("{}", self.cpu.r[4] as u8 as char) }
-            }
+            if WATCH && self.watch && self.cpu.pc == SHELL { self.at_shell() }
             self.cpu.step(&mut self.hw);
             if self.hw.now >= self.hw.next {
                 self.hw.events();
@@ -124,6 +120,11 @@ impl Ps1 {
 
 impl Core for Ps1 {
     fn info(&self) -> &'static SystemInfo { &INFO }
+    fn fps(&self) -> f64 { if self.hw.gpu.pal() { 53_203_425.0 / (3405.0 * 314.0) } else { INFO.fps } }
+    fn change_disc(&mut self, files: Files) -> Result<(), String> {
+        self.hw.cd.swap(Some(Disc::open(files)?));
+        Ok(())
+    }
 
     fn run_frame(&mut self, input: &Input, out: &mut Frame) {
         for i in 0..2 {
@@ -133,7 +134,7 @@ impl Core for Ps1 {
             self.hw.sio.hold(i, sio::Buttons { keys, sticks: [x, y, u, v] });
         }
         if self.always { self.hw.sio.analog(true) }
-        if self.watch || self.debug { self.run::<true>() } else { self.run::<false>() }
+        if self.watch { self.run::<true>() } else { self.run::<false>() }
         for p in &self.codes {
             let a = p.addr & 0x1F_FFFF;
             if p.compare.is_some_and(|c| c != self.hw.ram[a as usize] as u16) { continue }
@@ -177,6 +178,17 @@ impl Core for Ps1 {
         }
     }
 
-    fn save_state(&mut self) -> Vec<u8> { StateIo::save(b"MRPS1001", self) }
-    fn load_state(&mut self, d: &[u8]) -> Result<(), String> { StateIo::load(b"MRPS1001", d, self) }
+    // La fin dit quel disque tournait : le jeu ne retrouverait rien sur un autre.
+    fn save_state(&mut self) -> Vec<u8> {
+        let mut d = StateIo::save(b"MRPS1001", self);
+        d.extend(self.hw.cd.mark().to_le_bytes());
+        d
+    }
+    fn load_state(&mut self, d: &[u8]) -> Result<(), String> {
+        let (d, mark) = d.split_last_chunk::<4>().ok_or("état trop court")?;
+        if *mark != self.hw.cd.mark().to_le_bytes() {
+            return Err("cette sauvegarde vient d'un autre disque du jeu : changez de disque, puis reprenez-la".into());
+        }
+        StateIo::load(b"MRPS1001", d, self)
+    }
 }

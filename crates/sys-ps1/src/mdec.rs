@@ -36,8 +36,9 @@ pub struct Mdec {
 persist!(Mdec { command, left, quant, scale, input, output, ask, word });
 
 impl Mdec {
+    /// L'entrée est petite : tant que des pixels attendent, elle ne prend pas l'image suivante.
     pub fn full(&self) -> bool {
-        self.command >> 29 == 1 && self.output.0.len() >= 768
+        self.command >> 29 == 1 && !self.output.0.is_empty() && self.input.0.len() >= 64
     }
     pub fn pull(&mut self) -> Option<u32> {
         let v = self.output.0.pop_front();

@@ -628,6 +628,9 @@ impl Core for Md {
     fn info(&self) -> &'static SystemInfo {
         &INFO
     }
+    fn fps(&self) -> f64 {
+        if self.board.hw.vdp.pal { CLOCK_PAL / (3420.0 * 313.0) } else { INFO.fps }
+    }
     fn audio_rate(&self) -> f64 {
         if self.board.hw.vdp.pal { CLOCK_PAL / SAMPLE as f64 } else { INFO.audio_rate }
     }

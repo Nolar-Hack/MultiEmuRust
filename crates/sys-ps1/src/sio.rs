@@ -249,7 +249,8 @@ impl Sio {
             (self.rx, self.has) = (rx, true);
             if ack {
                 self.ack = true;
-                self.due = now + if self.who == 2 { 170 } else { 338 };
+                // La carte marque une longue pause le temps de trouver le bloc demandé.
+                self.due = now + match self.who { 2 if self.card.command == 0x52 && self.card.step == 8 => 31_406, 2 => 406, _ => 338 };
             }
             return false;
         }

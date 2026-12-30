@@ -444,6 +444,9 @@ impl Core for Sms {
     fn info(&self) -> &'static SystemInfo {
         self.info
     }
+    fn fps(&self) -> f64 {
+        if self.hw.vdp.pal { COLORBURST_PAL / (228.0 * 313.0) } else { self.info.fps }
+    }
     fn audio_rate(&self) -> f64 {
         if self.hw.vdp.pal { COLORBURST_PAL / SAMPLE as f64 } else { self.info.audio_rate }
     }

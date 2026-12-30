@@ -69,6 +69,7 @@ impl Hw {
         h
     }
 
+
     fn wake(&mut self) {
         self.next = self.due.iter().copied().min().unwrap_or(0);
     }
@@ -174,14 +175,18 @@ impl Hw {
         let mut hit = false;
         let t = &mut self.timers[i];
         while n > 0 {
+            // Il reste un pas sur la cible avant de repartir.
+            if t.count == t.target && t.mode >> 3 & 1 != 0 {
+                if t.target == 0 { t.mode |= 1 << 11; hit |= t.mode >> 4 & 1 != 0; break }
+                (t.count, n) = (0, n - 1);
+                continue;
+            }
             let goal = if t.count < t.target { t.target } else { 0x1_0000 };
             let step = n.min(goal - t.count);
             (t.count, n) = (t.count + step, n - step);
             if t.count == t.target {
                 t.mode |= 1 << 11;
                 hit |= t.mode >> 4 & 1 != 0;
-                // Il reste un pas sur la cible avant de repartir.
-                if t.mode >> 3 & 1 != 0 && n > 0 { (t.count, n) = (0, n - 1); if t.target == 0 { break } }
             }
             if t.count >= 0xFFFF && t.count != t.target || t.count == 0x1_0000 {
                 if t.count == 0x1_0000 { t.count = 0 }
@@ -487,7 +492,9 @@ impl Hw {
             0x1F80_10F4..=0x1F80_10F7 => {
                 let k = (p & 3) * 8;
                 let whole = match size { 1 => self.dma_irq & 0xFF_FFFF & !(0xFF << k) | (v & 0xFF) << k, _ => v32 };
-                self.dma_flags(whole & 0xFF_803F | self.dma_irq & 0x7F00_0000 & !whole);
+                // Le signal d'un canal éteint ne survit pas : sinon, celui que l'écran de démarrage a
+                // laissé allumé réveille à tort le premier jeu qui active ce canal (Breath of Fire III).
+                self.dma_flags(whole & 0xFF_803F | self.dma_irq & 0x7F00_0000 & !whole & whole << 8);
             }
             0x1F80_1100..=0x1F80_112F => {
                 self.sync_timers();
@@ -515,5 +522,26 @@ impl Hw {
             0x1F80_2023 | 0x1F80_2080 => self.tty.push(v as u8),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un chronomètre qui tombe pile sur sa cible repart de zéro au pas suivant.
+    #[test]
+    fn a_timer_restarts_after_its_target() {
+        let mut h = Hw::new(vec![0; 0x8_0000], Cd::new(None), false);
+        h.timers[2] = Timer { target: 100, mode: 1 << 3, ..Default::default() };
+        h.advance(2, 100);
+        assert_eq!(h.timers[2].count, 100);
+        h.advance(2, 1);
+        assert_eq!(h.timers[2].count, 0);
+        h.advance(2, 101 * 50 + 7);
+        assert_eq!(h.timers[2].count, 7);
+        h.timers[2] = Timer { count: 200, target: 100, mode: 1 << 3, ..Default::default() };
+        h.advance(2, 0x1_0000 - 200 + 5);
+        assert_eq!(h.timers[2].count, 5);
     }
 }

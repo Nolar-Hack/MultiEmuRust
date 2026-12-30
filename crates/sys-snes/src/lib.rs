@@ -237,6 +237,9 @@ impl Core for Snes {
     fn info(&self) -> &'static SystemInfo {
         &INFO
     }
+    fn fps(&self) -> f64 {
+        if self.hw.ppu.pal { PAL / (1364.0 * 312.0) } else { INFO.fps }
+    }
     fn reset(&mut self) {
         let h = &mut self.hw;
         let view = h.ppu.view;

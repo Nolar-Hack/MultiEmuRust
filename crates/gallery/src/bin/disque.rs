@@ -1,7 +1,8 @@
 //! Joue à un jeu sur disque sans fenêtre : `BIOS=dossier disque jeu.chd planche.png "gestes"`
 //!
 //! Gestes : `run=600`, `press=Start` (dix images), `hold=Up*60`, `shot`, `every=60` (une vue
-//! toutes les 60 images). Les vues sont réunies sur une planche, quatre par ligne.
+//! toutes les 60 images), `etat` (sauve, joue une seconde, recharge et vérifie que la même seconde se
+//! rejoue à l'identique). Les vues sont réunies sur une planche, quatre par ligne.
 //! `SON=fichier.wav` garde le son.
 
 use emu_core::{Button, Frame, Input, Media, Settings, Source, Value};
@@ -58,6 +59,18 @@ fn main() {
         let count = match k {
             "every" => { every = v.parse().unwrap(); 0 }
             "shot" => { shots.push((tick, f.width, f.height, f.pixels.clone())); 0 }
+            "etat" => {
+                let saved = core.save_state();
+                let mut second = |core: &mut Box<dyn emu_core::Core>| (0..60).map(|_| { core.run_frame(&i, &mut f); (f.pixels.clone(), f.audio.clone()) }).collect::<Vec<_>>();
+                let one = second(&mut core);
+                core.load_state(&saved).expect("état refusé");
+                let two = second(&mut core);
+                match one.iter().zip(&two).position(|(a, b)| a != b) {
+                    None => println!("état : fidèle, {} Ko", saved.len() / 1024),
+                    Some(n) => println!("état : DIFFÉRENT à l'image {n} (image {}, son {})", one[n].0 != two[n].0, one[n].1 != two[n].1),
+                }
+                0
+            }
             "run" => v.parse().unwrap(),
             _ => {
                 for b in what.split('+') { i.pads[0].set(Button::ALL.into_iter().find(|x| format!("{x:?}").eq_ignore_ascii_case(b)).expect("bouton inconnu"), true) }

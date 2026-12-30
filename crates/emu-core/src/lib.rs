@@ -166,18 +166,27 @@ impl Source for std::fs::File {
         self.metadata().map_or(0, |m| m.len())
     }
     fn read_at(&mut self, at: u64, out: &mut [u8]) -> bool {
-        use std::io::{Read, Seek, SeekFrom};
-        self.seek(SeekFrom::Start(at)).is_ok() && self.read_exact(out).is_ok()
+        // Sans déplacer le curseur : sous Android, le même fichier peut être ouvert deux fois.
+        #[cfg(unix)]
+        return std::os::unix::fs::FileExt::read_exact_at(self, out, at).is_ok();
+        #[cfg(not(unix))]
+        {
+            use std::io::{Read, Seek, SeekFrom};
+            self.seek(SeekFrom::Start(at)).is_ok() && self.read_exact(out).is_ok()
+        }
     }
 }
+
+/// Les fichiers d'un disque et leurs noms, le principal d'abord.
+pub type Files = Vec<(String, Box<dyn Source>)>;
 
 /// Tout ce qu'il faut pour démarrer un jeu. Un cœur n'ouvre jamais de fichier
 /// lui-même : sous Android, les jeux arrivent par des adresses `content://`.
 #[derive(Default)]
 pub struct Media {
     pub rom: Vec<u8>,
-    /// Pour un jeu sur disque : ses fichiers et leurs noms, le principal d'abord.
-    pub disc: Vec<(String, Box<dyn Source>)>,
+    /// Pour un jeu sur disque.
+    pub disc: Files,
     /// Nom du fichier : il indique souvent la région, ce que le jeu ne fait pas toujours.
     pub name: String,
     /// Contenu des bios trouvés, par identifiant.
@@ -195,8 +204,16 @@ pub trait Core: Send {
     fn audio_rate(&self) -> f64 {
         self.info().audio_rate
     }
+    /// Images par seconde ; moins pour un jeu européen sur certaines consoles.
+    fn fps(&self) -> f64 {
+        self.info().fps
+    }
     fn run_frame(&mut self, input: &Input, out: &mut Frame);
     fn reset(&mut self);
+    /// Ouvre le lecteur, change le disque et referme.
+    fn change_disc(&mut self, _disc: Files) -> Result<(), String> {
+        Err("cette console n'a pas de disque".into())
+    }
     /// Applique les réglages. Appelé au chargement et à chaque changement.
     fn configure(&mut self, settings: &Settings);
 

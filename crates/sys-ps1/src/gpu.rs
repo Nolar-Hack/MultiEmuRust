@@ -86,7 +86,7 @@ impl Gpu {
 
     // --- Rythme de l'écran ---
 
-    fn pal(&self) -> bool { self.mode >> 3 & 1 != 0 }
+    pub fn pal(&self) -> bool { self.mode >> 3 & 1 != 0 }
     fn interlaced(&self) -> bool { self.mode & 0x24 == 0x24 }
     fn dots(&self) -> u64 {
         if self.mode & 0x40 != 0 { 7 } else { [10, 8, 5, 4][self.mode as usize & 3] }

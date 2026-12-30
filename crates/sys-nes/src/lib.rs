@@ -442,6 +442,9 @@ impl Core for Nes {
     fn info(&self) -> &'static SystemInfo {
         self.info
     }
+    fn fps(&self) -> f64 {
+        if self.hw.ppu.region == Region::Ntsc { self.info.fps } else { 26_601_712.0 / 5.0 / (341.0 * 312.0) }
+    }
     fn audio_rate(&self) -> f64 {
         match self.hw.ppu.region {
             Region::Ntsc => self.info.audio_rate,
