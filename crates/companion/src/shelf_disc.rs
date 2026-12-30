@@ -452,6 +452,31 @@ pub fn mana_kit(look: Look, at: u32) -> Vec<(&'static str, usize, String)> {
     (0..8).map(|k| (if k == 0 { "Arme" } else { "Tenue" }, 0, (0..20).map(|i| look(at + 0x50 + k * 0x40 + i)).take_while(|c| *c != 0).map(char::from).filter(|c| c.is_ascii() && !c.is_ascii_control()).collect::<String>())).filter(|k| !k.2.is_empty()).collect()
 }
 
+/// Sur Nintendo 64, le plus grand vient d'abord.
+fn big(look: Look, a: u32) -> u32 { u32::from(look(a)) << 8 | u32::from(look(a + 1)) }
+
+/// Ogre Battle 64 : les objets, puis les métiers à partir de 300.
+pub fn ogre64(look: Look) -> Option<Vec<String>> {
+    let name = |table: u32| {
+        let at = (big(look, table) & 0x7F) << 16 | big(look, table + 2);
+        let mut out = String::new();
+        let mut from = (at..at + 40).map(look).take_while(|c| *c != 0);
+        // Le code 16 et la lettre qui le suit passent à la ligne.
+        while let Some(c) = from.next() { match c { 0x10 => { from.next(); out.push(' ') } 32..=126 => out.push(c as char), _ => {} } }
+        out
+    };
+    let mut all: Vec<String> = (0..278).map(|i| if i == 0 { String::new() } else { name(0x18C40C + i * 0x20) }).collect();
+    if all[1] != "Short Sword" || all[2] != "Baldr Sword" { return None }
+    all.resize(300, String::new());
+    all.extend((0..160).map(|i| if i == 0 { String::new() } else { name(0x187C14 + i * 0x48) }));
+    Some(all)
+}
+pub fn ogre64_grown(look: Look, at: u32) -> (u8, u16, u16) { (look(at + 0x13), big(look, at + 0x18) as u16, big(look, at + 0x16) as u16) }
+pub fn ogre64_kit(look: Look, at: u32) -> Vec<(&'static str, usize, String)> { vec![("Métier", 300 + look(at + 0x12) as usize, String::new())] }
+pub fn ogre64_bag(look: Look) -> Vec<(usize, u32)> {
+    (0..278).map(|i| 0x196B00 + i * 4).map(|a| (big(look, a) as usize, u32::from(look(a + 3)))).filter(|(i, n)| (1..278).contains(i) && *n > 0).collect()
+}
+
 /// Tactics Ogre : l'endroit de chaque mot, compté depuis le début de la liste. Le jeu nomme ses objets d'un seul mot.
 pub fn ogre(look: Look) -> Option<Vec<String>> {
     let letter = |c: u8| match c { 0x14 => b'+', 0x20 => b' ', 0x21..=0x3A => c + 0x20, 0x3B..=0x54 => c + 0x26, _ => b'?' } as char;
@@ -539,7 +564,7 @@ mod tests {
     #[test]
     fn names_wait_until_the_game_has_loaded_them() {
         let empty = |_: u32| 0u8;
-        assert!(ff8(&empty).is_none() && ff9(&empty).is_none() && breath4(&empty).is_none() && legaia(&empty).is_none() && breath3(&empty).is_none() && cross(&empty).is_none() && suikoden2(&empty).is_none() && parasite(&empty).is_none() && parasite2(&empty).is_none() && ogre(&empty).is_none() && symphony(&empty).is_none() && dungeon2(&empty).is_none() && origins(&empty).is_none() && origins2(&empty).is_none());
+        assert!(ff8(&empty).is_none() && ff9(&empty).is_none() && breath4(&empty).is_none() && legaia(&empty).is_none() && breath3(&empty).is_none() && cross(&empty).is_none() && suikoden2(&empty).is_none() && parasite(&empty).is_none() && parasite2(&empty).is_none() && ogre(&empty).is_none() && symphony(&empty).is_none() && dungeon2(&empty).is_none() && origins(&empty).is_none() && origins2(&empty).is_none() && ogre64(&empty).is_none());
     }
 
     #[test]

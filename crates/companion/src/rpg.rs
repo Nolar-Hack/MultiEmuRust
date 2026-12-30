@@ -437,6 +437,13 @@ const LEGEND: Sheet = Sheet {
     team: Some(Team { at: 0x435C8, step: 0x250, seats: 3, called: Called::Until(0, 12, 0), level: 0x20, hp: (0x24, 0x24), kit: Some(shelf_disc::mana_kit), ..TEAM }),
     bags: &[], shelves: &[],
 };
+const OGRE64: Sheet = Sheet {
+    system: "n64", mark: &[(0x20, b"OgreBattle64")],
+    letters: ASCII, names: Names::Live(shelf_disc::ogre64), tales: None, own: &[], money: Some((0x196A6C, 4)),
+    team: Some(Team { at: 0x193BF8, step: 0x38, seats: 100, called: Called::Until(0, 16, 0), level: 0x13, hp: (0x18, 0x16), grown: Some(shelf_disc::ogre64_grown), kit: Some(shelf_disc::ogre64_kit), ..TEAM }),
+    bags: &[Bag::Found(shelf_disc::ogre64_bag)],
+    shelves: &[(1, "Armes", Ammo), (135, "Boucliers", Shield), (153, "Tenues", Shield), (220, "Coiffes", Shield), (243, "Livres", Book), (253, "Accessoires", Ring)],
+};
 /// Tactics Ogre range la troupe en colonnes : tous les niveaux, puis toutes les vies… Une « fiche » est donc un rang.
 const OGRE: Sheet = Sheet {
     system: "psx", mark: &[(0, b"SLUS_005.60")],
@@ -644,6 +651,7 @@ pub static SHEETS: &[Sheet] = &[
     DUNGEON2,
     ORIGINS,
     LEGEND,
+    OGRE64,
     OGRE,
     PARASITE2,
     Sheet { mark: &[(0, b"SLUS_010.55")], ..PARASITE2 },
