@@ -86,7 +86,7 @@ impl Core for Portable {
         }
         (out.width, out.height, out.pixel_aspect) = (480, 272, 1.0);
         out.pixels.clear();
-        p.ge.finish();
+        p.ge.ready(p.screen[0]);
         let [at, pitch, format, _] = p.screen;
         for y in 0..272 {
             for x in 0..480 {

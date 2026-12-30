@@ -76,6 +76,19 @@ impl Mem {
         let n = Self::room(to, Self::room(from, n));
         unsafe { std::ptr::copy(self.ptr(place(from), n), self.ptr(place(to), n), n) }
     }
+    /// Un nombre qui change si l'un de ces octets change.
+    pub fn sum(&self, a: u32, n: usize) -> u64 {
+        const K: u64 = 0x9E37_79B9_7F4A_7C15;
+        let n = Self::room(a, n);
+        let d = unsafe { std::slice::from_raw_parts(self.ptr(place(a), n), n) };
+        let word = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap());
+        let (rows, rest) = d.as_chunks::<32>();
+        let mut l = [1u64, 2, 3, 4];
+        for r in rows { for i in 0..4 { l[i] = (l[i] ^ word(&r[i * 8..i * 8 + 8])).wrapping_mul(K).rotate_left(29) } }
+        let mut s = l.into_iter().fold(n as u64, |s, v| (s ^ v).wrapping_mul(K).rotate_left(31));
+        for b in rest { s = (s ^ *b as u64).wrapping_mul(K).rotate_left(29) }
+        s
+    }
     pub fn text(&self, a: u32) -> String {
         if a == 0 { return String::new() }
         let b: Vec<u8> = (0..512).map(|i| self.r8(a + i)).take_while(|c| *c != 0).collect();

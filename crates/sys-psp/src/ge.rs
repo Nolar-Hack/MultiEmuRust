@@ -33,7 +33,7 @@ fn small(c: u32, format: u32) -> u32 {
 }
 
 pub struct Tex { w: u32, h: u32, px: Vec<u32> }
-struct Kept { tex: Arc<Tex>, sum: u64, age: u32 }
+struct Kept { tex: Arc<Tex>, sum: u64, quick: u64, turn: u32, age: u32 }
 
 #[derive(Clone, Copy, Default)]
 struct Vert { p: [f32; 4], uv: [f32; 3], c: [f32; 4], spec: [f32; 3], fog: f32, n: [f32; 3], world: [f32; 3] }
@@ -47,8 +47,12 @@ pub struct Ge {
     pub due: Vec<[u64; 5]>,
     world: [f32; 12], view: [f32; 12], proj: [f32; 16], tgen: [f32; 12], bones: [f32; 96], at: [u32; 5],
     clut: Vec<u32>, clut_sum: u64, vaddr: u32, iaddr: u32,
-    cache: HashMap<(u32, u32, u32, u32, u64), Kept>, epoch: u32, target: (u32, u32),
+    cache: HashMap<(u32, u32, u32, u32, u64), Kept>, epoch: u32, turn: u32, target: (u32, u32),
     crew: Option<Crew<Draw>>, pub drawn: u32, loud: bool,
+    /// Le tracé en cours, que les suivants complètent tant que `changed` est faux.
+    open: Option<Draw>, changed: bool, spare: Vec<Vert>, mem: Option<Arc<Mem>>, told: u32,
+    /// Pour chaque image en mémoire, le dernier tracé qui la touche.
+    marks: Vec<(u32, u64)>,
 }
 impl Persist for Ge {
     fn persist(&mut self, s: &mut StateIo) {
@@ -70,23 +74,32 @@ impl Ge {
         (reg[0x9D], reg[0x9F], reg[0xD5], reg[0x16]) = (512, 512, 479 | 271 << 10, 479 | 271 << 10);
         Self {
             reg, lists: vec![], calls: vec![], due: vec![], world: [0.0; 12], view: [0.0; 12], proj: [0.0; 16], tgen: [0.0; 12], bones: [0.0; 96], at: [0; 5],
-            clut: vec![0; 512], clut_sum: 0, vaddr: 0, iaddr: 0, cache: HashMap::new(), epoch: 0, target: (0, 0), crew: None, drawn: 0, loud: std::env::var("PSP_GE").is_ok(),
+            clut: vec![0; 512], clut_sum: 0, vaddr: 0, iaddr: 0, cache: HashMap::new(), epoch: 0, turn: 0, target: (0, 0), crew: None, drawn: 0, open: None, changed: true, spare: vec![], mem: None, told: 0, marks: vec![], loud: std::env::var("PSP_GE").is_ok(),
         }
     }
-    pub fn finish(&mut self) { if let Some(c) = &mut self.crew { c.wait() } }
-    pub fn forget(&mut self) { self.cache.clear() }
+    /// Attend que l'image montrée soit complète ; la suivante peut continuer pendant ce temps.
+    pub fn ready(&mut self, at: u32) {
+        self.close();
+        match (self.marks.iter().find(|k| k.0 == at & 0x1F_FFFF), &mut self.crew) { (Some(k), Some(c)) => c.wait_for(k.1), _ => self.finish() }
+    }
+    pub fn finish(&mut self) { self.close(); if let Some(c) = &mut self.crew { c.wait() } }
+    pub fn forget(&mut self) { self.cache.clear(); self.changed = true }
 
     /// Avance dans les listes prêtes ; rend le temps que cela prend.
     pub fn run(&mut self, m: &Arc<Mem>, now: u64) -> u64 {
-        self.epoch += 1;
-        if self.epoch % 512 == 0 { let e = self.epoch; self.cache.retain(|_, k| e - k.age < 1024) }
+        self.turn = self.turn.wrapping_add(1);
+        self.changed = true;
+        let e = (now / (crate::kernel::MHZ * 16_683)) as u32;
+        if e != self.epoch { self.epoch = e; if e % 64 == 0 { self.cache.retain(|_, k| e.abs_diff(k.age) < 120) } }
         let before = self.drawn;
         while !self.lists.is_empty() {
             let mut l = self.lists[0].clone();
             let ended = self.follow(m, &mut l, now);
             if ended { self.lists.remove(0); } else { self.lists[0] = l; break }
         }
-        if let Some(c) = &mut self.crew { c.send() }
+        self.close();
+        // La liste attend la suite, qui vient souvent aussitôt : réveiller l'équipe pour si peu coûte plus que le dessin.
+        if (self.lists.is_empty() || self.drawn.wrapping_sub(self.told) > 30_000) && let Some(c) = &mut self.crew { c.send(); self.told = self.drawn }
         200 + (self.drawn - before) as u64 / 8
     }
     fn follow(&mut self, m: &Arc<Mem>, l: &mut List, now: u64) -> bool {
@@ -135,7 +148,11 @@ impl Ge {
                 }
                 0xC4 => self.load_clut(m, a),
                 0xEA => { self.reg[op] = a; self.transfer(m, a) }
-                _ => self.reg[op] = a,
+                _ => if self.reg[op] != a {
+                    self.reg[op] = a;
+                    // Ce qui ne sert qu'à placer et éclairer les sommets ne change rien au tracé en cours.
+                    self.changed |= !matches!(op, 0..=0x14 | 0x17..=0x1B | 0x1D | 0x2A..=0x9B | 0xB0 | 0xB1 | 0xC0 | 0xC1 | 0xCD | 0xCE);
+                }
             }
         }
         true
@@ -154,6 +171,7 @@ impl Ge {
         if place_vram(at) { self.finish() }
         let mut h = 0u64;
         for i in 0..((n & 0x3F) * 8).min(512) { let v = m.r32(at + i * 4); self.clut[i as usize] = v; h = (h ^ v as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(23) }
+        self.changed |= self.clut_sum != h;
         self.clut_sum = h;
     }
 
@@ -169,11 +187,15 @@ impl Ge {
         let paletted = (4..8).contains(&format);
         let bytes = match format { 8 => pitch * h / 2, 9 | 10 => pitch * h, _ => pitch * h * bits / 8 };
         let key = (at, format | (swizzled as u32) << 4 | pitch << 8, self.reg[0xB8], if paletted { self.reg[0xC5] } else { 0 }, if paletted { self.clut_sum } else { 0 });
-        let kept = self.cache.get(&key);
-        if !vram && let Some(k) = kept && k.age == self.epoch { return Some(k.tex.clone()) }
-        let mut sum = 0u64;
-        for i in 0..bytes / 8 { sum = (sum ^ m.r64(at + i * 8)).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29) }
-        if let Some(k) = self.cache.get_mut(&key) && k.sum == sum { k.age = self.epoch; return Some(k.tex.clone()) }
+        // Tout est vérifié une fois par image ; entre deux, quelques points répartis suffisent.
+        let quick = || { let step = (bytes / 32).max(8) & !7; (0..bytes / step).fold(0u64, |q, i| (q ^ m.r64(at + i * step)).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29)) };
+        if !vram && let Some(k) = self.cache.get_mut(&key) && k.age == self.epoch {
+            if k.turn == self.turn { return Some(k.tex.clone()) }
+            if k.quick == quick() { k.turn = self.turn; return Some(k.tex.clone()) }
+        }
+        let sum = m.sum(at, bytes as usize);
+        if let Some(k) = self.cache.get_mut(&key) && k.sum == sum { (k.age, k.turn) = (self.epoch, self.turn); return Some(k.tex.clone()) }
+        let quick = quick();
         let raw = m.take(at, bytes as usize + 16);
         let row = (pitch * bits / 8) as usize;
         // Rangée par petits blocs de 16 octets sur 8 lignes.
@@ -211,7 +233,7 @@ impl Ge {
             }
         }
         let tex = Arc::new(Tex { w, h, px });
-        self.cache.insert(key, Kept { tex: tex.clone(), sum, age: self.epoch });
+        self.cache.insert(key, Kept { tex: tex.clone(), sum, quick, turn: self.turn, age: self.epoch });
         Some(tex)
     }
 
@@ -232,7 +254,8 @@ impl Ge {
         let lit = self.reg[0x17] & 1 != 0 && !through;
         let flat = { let c = rgb(self.reg[0x55]); [c[0], c[1], c[2], (self.reg[0x58] & 255) as f32] };
         let scale = [f24(self.reg[0x48]), f24(self.reg[0x49]), f24(self.reg[0x4A]), f24(self.reg[0x4B])];
-        let mut out = Vec::with_capacity(n as usize);
+        let mut out = std::mem::take(&mut self.spare);
+        out.clear();
         let base = self.vaddr;
         for i in 0..n {
             let k = match it { 0 => i, 1 => m.r8(self.iaddr + i) as u32, 2 => m.r16(self.iaddr + i * 2) as u32, _ => m.r32(self.iaddr + i * 4) };
@@ -326,11 +349,15 @@ impl Ge {
 
     fn prim(&mut self, m: &Arc<Mem>, kind: u32, n: u32) {
         let v = self.vertices(m, n);
-        self.shapes(m, kind, v);
+        self.shapes(m, kind, &v);
+        self.spare = v;
     }
-    fn shapes(&mut self, m: &Arc<Mem>, kind: u32, v: Vec<Vert>) {
+    fn shapes(&mut self, m: &Arc<Mem>, kind: u32, v: &[Vert]) {
         let through = self.reg[0x12] >> 23 & 1 != 0;
-        let (mut tris, mut rects) = (vec![], vec![]);
+        // Des milliers de petits tracés se suivent souvent sans rien changer : ils n'en font qu'un.
+        let more = !self.changed && self.open.as_ref().is_some_and(|d| d.through == through && if (3..6).contains(&kind) { d.rects.is_empty() } else { d.tris.is_empty() });
+        let (mut tris, mut rects) = match &mut self.open { Some(d) if more => (std::mem::take(&mut d.tris), std::mem::take(&mut d.rects)), _ => (vec![], vec![]) };
+        let (t0, r0) = (tris.len(), rects.len());
         let flat = self.reg[0x50] & 1 == 0;
         let mut add = |ge: &Self, a: Vert, b: Vert, c: Vert, turn: bool| {
             let mut t = [a, b, c];
@@ -353,20 +380,33 @@ impl Ge {
                     let n = (a.p[0] - b.p[0]).abs().max((a.p[1] - b.p[1]).abs()).min(1000.0) as i32;
                     for i in 0..=n { let v = mix(&a, &b, i as f32 / n.max(1) as f32); let mut e = v; (e.p[0], e.p[1]) = (v.p[0].floor() + 1.0, v.p[1].floor() + 1.0); let mut s = v; (s.p[0], s.p[1]) = (v.p[0].floor(), v.p[1].floor()); rects.push([s, e]) }
                 };
-                match kind { 0 => for a in &v { line(*a, *a, &mut rects, self) }, 1 => for t in v.as_chunks::<2>().0 { line(t[0], t[1], &mut rects, self) }, _ => for t in v.windows(2) { line(t[0], t[1], &mut rects, self) } }
+                match kind { 0 => for a in v { line(*a, *a, &mut rects, self) }, 1 => for t in v.as_chunks::<2>().0 { line(t[0], t[1], &mut rects, self) }, _ => for t in v.windows(2) { line(t[0], t[1], &mut rects, self) } }
             }
             _ => {}
         }
+        for t in &tris[t0..] { self.drawn += ((t[1].p[0] - t[0].p[0]) * (t[2].p[1] - t[0].p[1]) - (t[2].p[0] - t[0].p[0]) * (t[1].p[1] - t[0].p[1])).abs().min(260_000.0) as u32 / 2 }
+        for t in &rects[r0..] { self.drawn += ((t[1].p[0] - t[0].p[0]) * (t[1].p[1] - t[0].p[1])).abs().min(130_000.0) as u32 }
+        if more { if let Some(d) = &mut self.open { (d.tris, d.rects) = (tris, rects) } return }
         if tris.is_empty() && rects.is_empty() { return }
-        for t in &tris { self.drawn += ((t[1].p[0] - t[0].p[0]) * (t[2].p[1] - t[0].p[1]) - (t[2].p[0] - t[0].p[0]) * (t[1].p[1] - t[0].p[1])).abs().min(260_000.0) as u32 / 2 }
-        for t in &rects { self.drawn += ((t[1].p[0] - t[0].p[0]) * (t[1].p[1] - t[0].p[1])).abs().min(130_000.0) as u32 }
+        self.close();
         let tex = if self.reg[0x1E] & 1 != 0 && self.reg[0xD3] & 1 == 0 { self.texture(m) } else { None };
-        let target = (self.reg[0x9C] | self.reg[0x9D] << 24, self.reg[0x9E] ^ self.reg[0x9D] >> 16 << 24 ^ self.reg[0xD2] << 28);
-        let apart = std::mem::replace(&mut self.target, target) != target;
         let d = Draw { r: self.reg, tex, tris, rects, through };
         if self.loud { eprintln!("regs {:X?}", [0x20usize, 0x21, 0x22, 0x23, 0x24, 0x27, 0xDB, 0xDE, 0xDC, 0xE0, 0xE1, 0xE8, 0xE9, 0xC9, 0xC5, 0xD8, 0xD4, 0xD5, 0x15, 0x16].map(|i| (i, d.r[i]))); eprintln!("trace {kind} {} tri {} rect, sommets {:06X}, image {:?} {:X} {}x{} pas {} sorte {} mode {:X}, vers {:X} f{} z{:X}, mélange {:X} clair {:X}, {:?}", d.tris.len(), d.rects.len(), d.r[0x12], d.r[0xA0], d.r[0xA8], 1 << (d.r[0xB8] & 15), 1 << (d.r[0xB8] >> 8 & 15), d.r[0xA8] & 0x7FF, d.r[0xC3], d.r[0xC2], d.r[0x9C], d.r[0xD2], d.r[0x9E], d.r[0xDF], d.r[0xD3], d.rects.first().map(|r| r.map(|v| (v.p, v.uv, v.c))).or(d.tris.first().map(|r| [r[0], r[1]].map(|v| (v.p, v.uv, v.c))))) }
+        // Une image prise dans l'écran peut changer d'un tracé à l'autre : on la relit chaque fois.
+        self.changed = d.tex.is_some() && place_vram((self.reg[0xA0] & 0xFF_FFF0 | self.reg[0xA8] << 8 & 0x0F00_0000) & 0x0FFF_FFFF);
+        self.mem.get_or_insert_with(|| m.clone());
+        self.open = Some(d);
+    }
+    /// Confie le tracé en cours à l'équipe.
+    fn close(&mut self) {
+        let (Some(d), Some(m)) = (self.open.take(), &self.mem) else { return };
+        let target = (d.r[0x9C] | d.r[0x9D] << 24, d.r[0x9E] ^ d.r[0x9D] >> 16 << 24 ^ d.r[0xD2] << 28);
+        let apart = std::mem::replace(&mut self.target, target) != target;
         let crew = self.crew.get_or_insert_with(|| { let m = m.clone(); Crew::new(hands(5), Arc::new(move |k, n, d: &Draw| paint(&m, d, k as i32, n as i32))) });
+        let to = d.r[0x9C] & 0x1F_FFFF;
         crew.push(d, apart);
+        let mark = crew.mark();
+        match self.marks.iter_mut().find(|k| k.0 == to) { Some(k) => k.1 = mark, None => self.marks.push((to, mark)) }
     }
     fn screen(&self, mut v: Vert) -> Vert {
         let r = &self.reg;
@@ -426,7 +466,7 @@ impl Ge {
                 for j in 0..dv { for i in 0..du { let q = j * (du + 1) + i; out.extend([grid[q], grid[q + 1], grid[q + du + 1], grid[q + 1], grid[q + du + 2], grid[q + du + 1]]) } }
             }
         }
-        self.shapes(m, 3, out);
+        self.shapes(m, 3, &out);
     }
 }
 fn place_vram(a: u32) -> bool { (0x0400_0000..0x0480_0000).contains(&(a & 0x0FFF_FFFF)) }
