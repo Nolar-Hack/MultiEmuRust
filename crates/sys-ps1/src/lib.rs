@@ -167,7 +167,8 @@ impl Core for Ps1 {
         out.audio.clear();
         out.audio.append(&mut self.hw.spu.out);
         let room = std::time::Duration::from_secs_f64(1.0 / self.fps());
-        if let Some(p) = &mut self.pace && p.told(since.elapsed(), room) {
+        // Pas de changement pendant l'ouverture, lourde et sans rien à affiner.
+        if !self.watch && let Some(p) = &mut self.pace && p.told(since.elapsed(), room) {
             let look = draw::Look { scale: p.level as i32, ..self.hw.gpu.art.look() };
             self.refine(look);
         }
