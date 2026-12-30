@@ -45,11 +45,11 @@ impl Gpu {
                 | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
                 | wgpu::Features::FLOAT32_FILTERABLE;
             // Pour les essais : se contente de ce qu'offre une puce de téléphone.
-            let wanted = if std::env::var_os("MULTIRUST_MOBILE").is_some() { wgpu::Features::empty() } else { wanted };
+            let wanted = if std::env::var_os("MULTIEMURUST_MOBILE").is_some() { wgpu::Features::empty() } else { wanted };
             let (device, queue) = adapter
                 .request_device(&wgpu::DeviceDescriptor {
                     required_features: adapter.features() & wanted,
-                    required_limits: match std::env::var_os("MULTIRUST_MOBILE") {
+                    required_limits: match std::env::var_os("MULTIEMURUST_MOBILE") {
                         // Comme l'Adreno de la Pocket DS.
                         Some(_) => wgpu::Limits { max_inter_stage_shader_variables: 27, ..adapter.limits() },
                         None => adapter.limits(),

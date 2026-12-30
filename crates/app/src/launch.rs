@@ -184,7 +184,7 @@ impl Launch {
     /// La commande qui relancerait le même jeu ainsi.
     pub fn command(&self) -> String {
         let quote = |t: &str| if t.contains([' ', ';', '(', '&']) { format!("\"{t}\"") } else { t.to_string() };
-        let mut out = "multirust".to_string();
+        let mut out = "multiemurust".to_string();
         let mut add = |t: String| out += &format!(" {t}");
         for (n, v) in [("system", &self.system), ("profile", &self.profile), ("state", &self.state)] {
             if let Some(v) = v {
@@ -225,7 +225,7 @@ mod tests {
         assert!(!l.set("inconnu", "1").unwrap() && l.set("state", "12").is_err());
         assert_eq!(l.extras(), "-e state 3\n-e gb.palette grey\n-e audio.volume 50\n-e video.scale integer\n-e video.fullscreen true");
         l.rom = Some("C:/Mes jeux/a.gb".into());
-        assert_eq!(l.command(), "multirust --state 3 --gb.palette=grey --audio.volume=50 --video.scale=integer --video.fullscreen=true \"C:/Mes jeux/a.gb\"");
+        assert_eq!(l.command(), "multiemurust --state 3 --gb.palette=grey --audio.volume=50 --video.scale=integer --video.fullscreen=true \"C:/Mes jeux/a.gb\"");
     }
 
     #[test]

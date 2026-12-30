@@ -20,7 +20,7 @@ const fn s(icon: &'static str, name: &'static str, help: &'static str, groups: &
 }
 
 pub static BEZEL: Section = s(icon::FRAME, "Bordure", "Le cadre autour du jeu : coque de la console, télévision, ou votre propre image.", &["Bordure", "Bordure dessinée", "Bordure en fichier", "Lumière de la bordure", "Autour de l'image"]);
-pub static FOLDERS: Section = s(icon::FOLDER, "Dossiers", "Où MultiRust range les sauvegardes, les captures et les bios.", &["Dossiers"]);
+pub static FOLDERS: Section = s(icon::FOLDER, "Dossiers", "Où MultiEmuRust range les sauvegardes, les captures et les bios.", &["Dossiers"]);
 
 /// Rubrique d'un nom gardé dans les rangements du joueur.
 pub fn tab(id: &str) -> Page {

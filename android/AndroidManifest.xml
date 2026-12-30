@@ -8,14 +8,14 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <uses-feature android:name="android.hardware.vulkan.level" android:version="0" android:required="true" />
-    <application android:label="MultiRust" android:icon="@drawable/icon" android:hasCode="true"
+    <application android:label="MultiEmuRust" android:icon="@drawable/icon" android:hasCode="true"
         android:appCategory="game" android:allowBackup="true" android:extractNativeLibs="false"
         android:theme="@style/App">
         <!-- singleTask : un frontend qui lance un autre jeu réutilise la même fenêtre. -->
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|touchscreen"
             android:resizeableActivity="true">
-            <meta-data android:name="android.app.lib_name" android:value="multirust" />
+            <meta-data android:name="android.app.lib_name" android:value="multiemurust" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

@@ -44,7 +44,7 @@ pub fn label(b: Button) -> &'static str {
 
 #[test]
 fn keys_survive_a_restart() {
-    let path = std::env::temp_dir().join(format!("multirust-touches-{}.txt", std::process::id()));
+    let path = std::env::temp_dir().join(format!("multiemurust-touches-{}.txt", std::process::id()));
     let mut a = Keys::load(path.clone());
     assert!(a.list.is_empty());
     let list = vec![Key { pad: 1 << Button::A as u16 | 1 << Button::B as u16, mode: Mode::Keep }];

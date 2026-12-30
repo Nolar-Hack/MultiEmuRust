@@ -19,9 +19,9 @@
   },
   "playerList": [
     {
-      "name": "MultiRust",
+      "name": "MultiEmuRust",
       "uniqueId": "snes.org.multirust.app",
-      "description": "MultiRust, avec ses propres réglages",
+      "description": "MultiEmuRust, avec ses propres réglages",
       "acceptedFilenameRegex": "^(.*)\\.(?:sfc|smc|swc|fig|zip)$",
       "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n--activity-clear-task\n--activity-clear-top",
       "killPackageProcesses": false,
@@ -29,9 +29,9 @@
       "extra": ""
     },
     {
-      "name": "MultiRust (télévision)",
+      "name": "MultiEmuRust (télévision)",
       "uniqueId": "snes.org.multirust.app.tele",
-      "description": "MultiRust : tube cathodique et meuble en bois",
+      "description": "MultiEmuRust : tube cathodique et meuble en bois",
       "acceptedFilenameRegex": "^(.*)\\.(?:sfc|smc|swc|fig|zip)$",
       "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e style tele\n--activity-clear-task\n--activity-clear-top",
       "killPackageProcesses": false,
@@ -39,9 +39,9 @@
       "extra": ""
     },
     {
-      "name": "MultiRust (pixels parfaits)",
+      "name": "MultiEmuRust (pixels parfaits)",
       "uniqueId": "snes.org.multirust.app.pixels",
-      "description": "MultiRust : des pixels tous de la même taille",
+      "description": "MultiEmuRust : des pixels tous de la même taille",
       "acceptedFilenameRegex": "^(.*)\\.(?:sfc|smc|swc|fig|zip)$",
       "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e style pixels\n--activity-clear-task\n--activity-clear-top",
       "killPackageProcesses": false,
@@ -49,9 +49,9 @@
       "extra": ""
     },
     {
-      "name": "MultiRust (depuis le début)",
+      "name": "MultiEmuRust (depuis le début)",
       "uniqueId": "snes.org.multirust.app.neuf",
-      "description": "MultiRust : sans reprendre la partie en cours",
+      "description": "MultiEmuRust : sans reprendre la partie en cours",
       "acceptedFilenameRegex": "^(.*)\\.(?:sfc|smc|swc|fig|zip)$",
       "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e state none\n--activity-clear-task\n--activity-clear-top",
       "killPackageProcesses": false,
@@ -59,9 +59,9 @@
       "extra": ""
     },
     {
-      "name": "MultiRust (écrans échangés)",
+      "name": "MultiEmuRust (écrans échangés)",
       "uniqueId": "snes.org.multirust.app.echange",
-      "description": "MultiRust : le jeu en bas, le compagnon en haut",
+      "description": "MultiEmuRust : le jeu en bas, le compagnon en haut",
       "acceptedFilenameRegex": "^(.*)\\.(?:sfc|smc|swc|fig|zip)$",
       "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e swap true\n--activity-clear-task\n--activity-clear-top",
       "killPackageProcesses": false,

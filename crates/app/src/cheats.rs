@@ -195,7 +195,7 @@ mod tests {
 
     #[test]
     fn keeps_its_codes_and_knows_the_game() {
-        let dir = std::env::temp_dir().join(format!("multirust-codes-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("multiemurust-codes-{}", std::process::id()));
         let path = dir.join("nes").join("a.cht");
         let open = || Cheats::load(path.clone(), "nes", vec![], "Super Mario Bros.");
         let mut c = open();

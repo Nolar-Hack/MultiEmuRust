@@ -51,7 +51,7 @@ impl Pins {
 
 #[test]
 fn pins_survive_a_restart() {
-    let path = std::env::temp_dir().join(format!("multirust-reperes-{}.txt", std::process::id()));
+    let path = std::env::temp_dir().join(format!("multiemurust-reperes-{}.txt", std::process::id()));
     let mut a = Pins::load(path.clone());
     let (p, q) = (Pin { place: u64::MAX, kind: 2, x: -5, y: 900 }, Pin { place: 1, kind: 0, x: 3, y: 4 });
     a.add(p).unwrap();

@@ -106,7 +106,7 @@ use crate::android::fetch;
 fn fetch(url: &str) -> Result<Vec<u8>, String> {
     // curl est fourni avec Windows 10 et partout ailleurs.
     let mut c = std::process::Command::new("curl");
-    c.args(["-sSfL", "--max-time", "60", "--proto", "=https", "-A", "MultiRust", url]).stdin(std::process::Stdio::null());
+    c.args(["-sSfL", "--max-time", "60", "--proto", "=https", "-A", "MultiEmuRust", url]).stdin(std::process::Stdio::null());
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
     let o = c.output().map_err(|e| format!("curl : {e}"))?;

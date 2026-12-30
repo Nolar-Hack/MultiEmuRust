@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn notes_records_and_lost_lives_once() {
-        let dir = std::env::temp_dir().join(format!("multirust-journal-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("multiemurust-journal-{}", std::process::id()));
         let status = |lives: u32, score: u32| Status { facts: vec![
             Fact { icon: Icon::Life, label: "Vies", value: lives.to_string() }, Fact { icon: Icon::Badge, label: "Score", value: score.to_string() },
         ], ..Default::default() };

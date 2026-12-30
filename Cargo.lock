@@ -2170,7 +2170,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "multirust"
+name = "multiemurust"
 version = "0.1.0"
 dependencies = [
  "arboard",
@@ -2197,11 +2197,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "multirust-android"
+name = "multiemurust-android"
 version = "0.1.0"
 dependencies = [
  "jni",
- "multirust",
+ "multiemurust",
  "winit",
 ]
 

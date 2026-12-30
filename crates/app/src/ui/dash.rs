@@ -1036,7 +1036,7 @@ impl Dash {
                 }
             }
             if s.stock.is_empty() && s.picks.is_empty() {
-                note(ui, &look, "MultiRust ne connaît pas encore d'autres objets de ce jeu.");
+                note(ui, &look, "MultiEmuRust ne connaît pas encore d'autres objets de ce jeu.");
             } else if s.stock.iter().any(|x| x.things.iter().any(|t| !t.have)) {
                 ui.add_space(6.0);
                 let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());

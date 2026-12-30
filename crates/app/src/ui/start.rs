@@ -114,7 +114,7 @@ pub fn bar(ui: &mut Ui, area: Rect, look: &super::Look, here: usize, hand: Optio
     let mut x = area.left();
     if wide {
         p.text(pos2(x, y + HIGH / 2.0), Align2::LEFT_CENTER, icon::PAD, icons(26.0), look.accent);
-        x += 36.0 + label(&p, pos2(x + 36.0, y + HIGH / 2.0), Align2::LEFT_CENTER, "MultiRust", title(21.0), look.text, 140.0) + 22.0;
+        x += 36.0 + label(&p, pos2(x + 36.0, y + HIGH / 2.0), Align2::LEFT_CENTER, "MultiEmuRust", title(21.0), look.text, 190.0) + 22.0;
     }
     for i in [HOME, GAMES, SETTINGS] {
         let w = width(i);

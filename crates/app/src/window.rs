@@ -437,7 +437,7 @@ impl App {
                 self.fast = false;
                 self.backup_at = 0;
                 if let Some(s) = &self.screen {
-                    s.window().set_title(&format!("{} — MultiRust", g.name));
+                    s.window().set_title(&format!("{} — MultiEmuRust", g.name));
                 }
                 self.game = Some(g);
                 (self.menu_open, self.paused, self.owed) = (false, false, 0.0);
@@ -739,7 +739,7 @@ impl App {
                 self.images.iter_mut().for_each(Images::clear);
                 self.fast = false;
                 if let Some(s) = &self.screen {
-                    s.window().set_title("MultiRust");
+                    s.window().set_title("MultiEmuRust");
                 }
                 self.show_menu(true);
                 self.menu.opened();
@@ -806,7 +806,7 @@ impl App {
             }
             Action::Wipe(paths) => {
                 let r = self.cfg.wipe(&paths);
-                if r.is_ok() { self.tell("Remis à zéro. « Annuler » reste possible tant que MultiRust est ouvert.") }
+                if r.is_ok() { self.tell("Remis à zéro. « Annuler » reste possible tant que MultiEmuRust est ouvert.") }
                 self.check(r);
                 (self.shown, self.picked) = (None, None);
                 self.apply();
@@ -1327,7 +1327,7 @@ impl App {
                 Ok(s) => {
                     s.window().set_fullscreen(full.then_some(Fullscreen::Borderless(None)));
                     if let Some(g) = &self.game {
-                        s.window().set_title(&format!("{} — MultiRust", g.name));
+                        s.window().set_title(&format!("{} — MultiEmuRust", g.name));
                     }
                     self.screen = Some(s);
                     (self.clock, self.fatal) = (Instant::now(), None);
@@ -1380,7 +1380,7 @@ impl App {
                     self.images[1].clear();
                 }
             } else if sc.second.is_none() {
-                let attr = Window::default_attributes().with_title("MultiRust — compagnon").with_inner_size(winit::dpi::LogicalSize::new(540.0, 720.0));
+                let attr = Window::default_attributes().with_title("MultiEmuRust — compagnon").with_inner_size(winit::dpi::LogicalSize::new(540.0, 720.0));
                 let r = events.create_window(attr).map_err(|e| e.to_string()).and_then(|w| {
                     let w = Arc::new(w);
                     let s = sc.instance.create_surface(w.clone()).map_err(|e| e.to_string())?;
@@ -1775,7 +1775,7 @@ impl Second {
 impl Screen {
     fn new(events: &ActiveEventLoop, s: &Settings) -> Result<Self, String> {
         let mut attr = Window::default_attributes()
-            .with_title("MultiRust")
+            .with_title("MultiEmuRust")
             .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0));
         if s.bool("video.fullscreen") {
             attr = attr.with_fullscreen(Some(Fullscreen::Borderless(None)));
@@ -2022,7 +2022,7 @@ impl ApplicationHandler for App {
         match Screen::new(events, &self.settings) {
             Ok(s) => {
                 if let Some(g) = &self.game {
-                    s.window().set_title(&format!("{} — MultiRust", g.name));
+                    s.window().set_title(&format!("{} — MultiEmuRust", g.name));
                 }
                 self.screen = Some(s);
             }

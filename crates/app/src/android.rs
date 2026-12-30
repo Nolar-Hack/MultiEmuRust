@@ -241,7 +241,7 @@ pub fn log(text: &str) {
     const WARN: i32 = 5;
     if let Ok(t) = std::ffi::CString::new(text.replace('\0', "")) {
         // SAFETY : deux chaînes C valides pendant l'appel.
-        unsafe { __android_log_write(WARN, c"multirust".as_ptr(), t.as_ptr()) };
+        unsafe { __android_log_write(WARN, c"multiemurust".as_ptr(), t.as_ptr()) };
     }
 }
 

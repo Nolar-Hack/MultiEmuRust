@@ -1,5 +1,5 @@
 #!/bin/bash
-# Construit dist/multirust.apk. Sans Gradle : les outils du SDK suffisent.
+# Construit dist/multiemurust.apk. Sans Gradle : les outils du SDK suffisent.
 #   ANDROID_HOME, JAVA_HOME : voir README. ABI=x86_64 pour l'émulateur d'Android.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,10 +19,10 @@ export CARGO_TARGET_${U^^}_LINKER=$NDK/bin/$RUST$API-clang
 # l'a mesuré (voir README). Sans ce fichier, ou s'il a vieilli, la construction marche quand même.
 export CARGO_PROFILE_RELEASE_LTO=${LTO:-fat} CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4
 [ -f android/usage.profdata ] && export CARGO_TARGET_${U^^}_RUSTFLAGS="-Cprofile-use=$PWD/android/usage.profdata"
-cargo build --release --target "$RUST" -p multirust-android
+cargo build --release --target "$RUST" -p multiemurust-android
 
 rm -rf "$OUT"; mkdir -p "$OUT/lib/$ABI" "$OUT/assets" "$OUT/classes" "$OUT/gen"
-"$NDK/bin/llvm-strip" -o "$OUT/lib/$ABI/libmultirust.so" "$TARGET/$RUST/release/libmultirust.so"
+"$NDK/bin/llvm-strip" -o "$OUT/lib/$ABI/libmultiemurust.so" "$TARGET/$RUST/release/libmultiemurust.so"
 cp "$NDK/sysroot/usr/lib/$RUST/libc++_shared.so" "$OUT/lib/$ABI/"
 if [ -d dist/shaders ]; then
     python3 - dist/shaders "$OUT/assets/shaders.zip" <<'PY'
@@ -52,9 +52,9 @@ PY
 )
 "$TOOLS/zipalign" -f -P 16 4 "$OUT/base.apk" "$OUT/aligned.apk"
 # Clé de développement, gardée hors du projet : la même est nécessaire pour mettre à jour l'application.
-KEY=${MULTIRUST_KEY:-$HOME/android/debug.keystore}
-[ -f "$KEY" ] || keytool -genkeypair -keystore "$KEY" -storepass android -alias debug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=MultiRust debug"
+KEY=${MULTIEMURUST_KEY:-$HOME/android/debug.keystore}
+[ -f "$KEY" ] || keytool -genkeypair -keystore "$KEY" -storepass android -alias debug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=MultiEmuRust debug"
 mkdir -p dist
-"$TOOLS/apksigner" sign --ks "$KEY" --ks-pass pass:android --out dist/multirust.apk "$OUT/aligned.apk"
-rm -f dist/multirust.apk.idsig
-ls -la dist/multirust.apk
+"$TOOLS/apksigner" sign --ks "$KEY" --ks-pass pass:android --out dist/multiemurust.apk "$OUT/aligned.apk"
+rm -f dist/multiemurust.apk.idsig
+ls -la dist/multiemurust.apk

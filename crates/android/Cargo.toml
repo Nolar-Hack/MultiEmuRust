@@ -1,13 +1,13 @@
 [package]
-name = "multirust-android"
+name = "multiemurust-android"
 version.workspace = true
 edition.workspace = true
 
 [lib]
-name = "multirust"
+name = "multiemurust"
 crate-type = ["cdylib"]
 
 [target.'cfg(target_os = "android")'.dependencies]
-multirust = { path = "../app" }
+multiemurust = { path = "../app" }
 jni = "0.22"
 winit = { version = "0.30", features = ["android-native-activity"] }

@@ -2,7 +2,7 @@
 //! `triche <console> <dossier des .cht> [dossier des jeux]` : avec les jeux, vérifie
 //! que la valeur attendue par chaque code Game Genie existe bien à son adresse.
 //! `triche --range <console> <dossier des .cht>` : écrit sur la sortie la base livrée
-//! avec l'application, sans les codes que MultiRust ne comprend pas.
+//! avec l'application, sans les codes que MultiEmuRust ne comprend pas.
 
 use std::collections::BTreeMap;
 use std::io::Read;

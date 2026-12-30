@@ -69,7 +69,7 @@ pub fn system_of(folder: &str) -> Option<&'static str> {
     })
 }
 
-/// Une console qu'on reconnaît, mais que MultiRust n'émule pas.
+/// Une console qu'on reconnaît, mais que MultiEmuRust n'émule pas.
 fn foreign(folder: &str) -> bool {
     let n: String = folder.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
     ["nintendo64", "n64", "nintendods", "nds", "3ds", "gamecube", "wii", "switch", "playstation", "psx", "ps1", "ps2", "psp", "vita", "saturn", "dreamcast", "megacd", "segacd", "32x", "neogeo", "pcengine", "turbografx",
@@ -452,7 +452,7 @@ mod tests {
 
     #[test]
     fn shelves_keep_the_order_the_player_gave() {
-        let dir = std::env::temp_dir().join(format!("multirust-ordre-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("multiemurust-ordre-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut l = Library { place: dir.clone(), roots: vec!["r".into()], ..Default::default() };
         let game = |d: &str| (format!("/x/{d}"), "a.zip".to_string(), format!("/x/{d}/a.zip"));
@@ -477,7 +477,7 @@ mod tests {
 
     #[test]
     fn a_folder_becomes_a_shelf() {
-        let dir = std::env::temp_dir().join(format!("multirust-bib-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("multiemurust-bib-{}", std::process::id()));
         let mut l = Library { place: dir.clone(), roots: vec!["r".into()], ..Default::default() };
         let f = |d: &str, n: &str| (d.to_string(), n.to_string(), format!("{d}/{n}"));
         l.take("r".into(), vec![f("/x/Game Boy", "Tetris 10.zip"), f("/x/Game Boy", "Tetris 2.gb"), f("/x/PSX", "jeu.bin"), f("/x/BIOS - RetroArch/system", "a.sms"), f("/x/divers", "a.zip"), f("/x/Mega Drive", "README.md"), f("/x/Mega Drive", "The Ooze.md")]).unwrap();

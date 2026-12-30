@@ -28,14 +28,14 @@ impl Dirs {
         });
         let root = forced.or(portable).unwrap_or_else(|| {
             let var = |k| std::env::var_os(k).map(PathBuf::from);
-            if cfg!(windows) {
-                var("APPDATA").unwrap_or_default().join("MultiRust")
+            let (base, name, old) = if cfg!(windows) {
+                (var("APPDATA"), "MultiEmuRust", "MultiRust")
             } else {
-                var("XDG_CONFIG_HOME")
-                    .or_else(|| var("HOME").map(|h| h.join(".config")))
-                    .unwrap_or_default()
-                    .join("multirust")
-            }
+                (var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config"))), "multiemurust", "multirust")
+            };
+            let base = base.unwrap_or_default();
+            // L'application s'appelait autrement : les parties déjà commencées restent où elles sont.
+            if !base.join(name).exists() && base.join(old).is_dir() { base.join(old) } else { base.join(name) }
         });
         Self { root }
     }
@@ -480,7 +480,7 @@ mod tests {
 
     #[test]
     fn each_console_has_its_own_shader_until_one_is_chosen() {
-        let root = std::env::temp_dir().join(format!("multirust-usual-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("multiemurust-usual-{}", std::process::id()));
         for f in ["crt/crt-guest-advanced-fast.slangp", "handheld/lcd1x.slangp"] {
             write_atomic(&root.join("shaders").join(f), b"").unwrap();
         }
@@ -504,7 +504,7 @@ mod tests {
 
     #[test]
     fn a_setting_without_a_file_never_blocks_the_others() {
-        let root = std::env::temp_dir().join(format!("multirust-quitte-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("multiemurust-quitte-{}", std::process::id()));
         let mut c = Config::load(&Dirs { root: root.clone() }).unwrap();
         c.open_game("gba", "", None, &[]).unwrap();
         c.leave().unwrap();
@@ -519,7 +519,7 @@ mod tests {
 
     #[test]
     fn a_reset_touches_one_level_and_can_be_undone() {
-        let root = std::env::temp_dir().join(format!("multirust-raz-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("multiemurust-raz-{}", std::process::id()));
         let mut c = Config::load(&Dirs { root: root.clone() }).unwrap();
         c.open_game("gb", "Jeu", Some(Path::new("/x/Game-Boy")), &[]).unwrap();
         for (i, s) in Scope::ALL.into_iter().enumerate() {
@@ -539,7 +539,7 @@ mod tests {
 
     #[test]
     fn layers_override_and_reload() {
-        let root = std::env::temp_dir().join(format!("multirust-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("multiemurust-test-{}", std::process::id()));
         let dirs = Dirs { root: root.clone() };
         let core = systems::all().next().unwrap().info.settings;
         let open = || {
@@ -568,7 +568,7 @@ mod tests {
 
     #[test]
     fn folder_sits_between_system_and_game() {
-        let root = std::env::temp_dir().join(format!("multirust-dossier-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("multiemurust-dossier-{}", std::process::id()));
         let dirs = Dirs { root: root.clone() };
         let core = systems::all().next().unwrap().info.settings;
         let open = |game: &str, d: Option<&str>| {
@@ -603,7 +603,7 @@ mod tests {
 
     #[test]
     fn profile_sits_between_menu_and_command_line() {
-        let root = std::env::temp_dir().join(format!("multirust-profile-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("multiemurust-profile-{}", std::process::id()));
         let dirs = Dirs { root: root.clone() };
         let mut c = Config::load(&dirs).unwrap();
         c.set(Scope::Global, "audio.volume", Some(Value::Int(30))).unwrap();
@@ -634,7 +634,7 @@ mod tests {
 
     #[test]
     fn damaged_file_is_kept_aside() {
-        let root = std::env::temp_dir().join(format!("multirust-abime-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("multiemurust-abime-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let dirs = Dirs { root: root.clone() };
         // Un fichier retouché dans le Bloc-notes peut commencer par une marque invisible.

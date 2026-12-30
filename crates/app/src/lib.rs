@@ -36,7 +36,7 @@ use game::Game;
 use launch::Launch;
 use std::path::PathBuf;
 
-const HELP: &str = r#"multirust [options] [JEU]
+const HELP: &str = r#"multiemurust [options] [JEU]
 
   --system ID          console du jeu (voir --list-systems)
   --fullscreen         plein écran
@@ -228,7 +228,7 @@ pub(crate) fn log(text: &str) {
     #[cfg(target_os = "android")]
     android::log(text);
     #[cfg(not(target_os = "android"))]
-    eprintln!("multirust : {text}");
+    eprintln!("multiemurust : {text}");
 }
 
 /// Garde une trace des plantages : sans terminal, le message serait perdu.
@@ -240,7 +240,7 @@ fn log_panics(dir: PathBuf) {
         let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let _ = std::fs::create_dir_all(&dir);
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("plantage.txt")) {
-            let _ = writeln!(f, "--- MultiRust {}, date Unix {when}\n{info}\n{}", env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
+            let _ = writeln!(f, "--- MultiEmuRust {}, date Unix {when}\n{info}\n{}", env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
         }
     }));
 }
@@ -253,7 +253,7 @@ pub fn main() {
         log(&e);
         // Lancé d'un double-clic ou par un frontend, l'erreur serait invisible.
         if !console && !std::env::args().any(|a| a == "--render" || a.starts_with("--list")) {
-            rfd::MessageDialog::new().set_title("MultiRust").set_description(&e).set_level(rfd::MessageLevel::Error).show();
+            rfd::MessageDialog::new().set_title("MultiEmuRust").set_description(&e).set_level(rfd::MessageLevel::Error).show();
         }
         std::process::exit(1);
     }

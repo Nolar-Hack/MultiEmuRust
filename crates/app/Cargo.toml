@@ -1,10 +1,10 @@
 [package]
-name = "multirust"
+name = "multiemurust"
 version.workspace = true
 edition.workspace = true
 
 [lib]
-name = "multirust_app"
+name = "multiemurust_app"
 
 [dependencies]
 emu-core.workspace = true

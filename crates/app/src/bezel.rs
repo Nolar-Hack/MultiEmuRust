@@ -179,7 +179,7 @@ mod tests {
 
     #[test]
     fn retroarch_overlay_leads_to_its_image() {
-        let dir = std::env::temp_dir().join(format!("multirust-overlay-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("multiemurust-overlay-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("img")).unwrap();
         let px: Vec<u8> = (0..64 * 48).flat_map(|i| [9, 9, 9, if (16..48).contains(&(i % 64)) && (8..40).contains(&(i / 64)) { 0 } else { 255 }]).collect();
         image::save_buffer(dir.join("img/tele.png"), &px, 64, 48, image::ColorType::Rgba8).unwrap();

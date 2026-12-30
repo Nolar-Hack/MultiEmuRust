@@ -191,7 +191,7 @@ mod tests {
 
     #[test]
     fn keeps_places_and_the_instant_before_a_lost_life() {
-        let dir = std::env::temp_dir().join(format!("multirust-moments-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("multiemurust-moments-{}", std::process::id()));
         let mut m = Moments::load(dir.clone());
         let frame = Frame { width: 2, height: 1, pixels: vec![[1; 4], [2; 4]], ..Default::default() };
         let run = |m: &mut Moments, from: u32, to: u32, place: u64, lives: u32, touch: bool| {

@@ -586,7 +586,7 @@ mod tests {
 
     #[test]
     fn rewind_returns_to_the_exact_past() {
-        let root = std::env::temp_dir().join(format!("multirust-rewind-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("multiemurust-rewind-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         // Boucle Z80 qui compte en mémoire : inc a / ld (C000),a / jr -6
         let mut rom = vec![0; 0x8000];
@@ -624,7 +624,7 @@ mod tests {
 
     /// Un jeu minuscule qui boucle sur place, ouvert depuis un dossier jetable.
     fn tiny(tag: &str) -> (Game, PathBuf) {
-        let root = std::env::temp_dir().join(format!("multirust-{tag}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("multiemurust-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let mut rom = vec![0u8; 0x8000];
         // Compte sans fin en C000.

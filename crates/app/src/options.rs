@@ -11,7 +11,7 @@ const fn bind(key: &'static str, group: &'static str, label: &'static str, defau
 }
 
 const fn dir(key: &'static str, label: &'static str) -> SettingDef {
-    SettingDef { restart: true, ..def(key, "Dossiers", label, "Le dossier où les ranger. Vide : celui de MultiRust.", Kind::Path(&["/"])) }
+    SettingDef { restart: true, ..def(key, "Dossiers", label, "Le dossier où les ranger. Vide : celui de MultiEmuRust.", Kind::Path(&["/"])) }
 }
 
 const fn pct(key: &'static str, group: &'static str, label: &'static str, help: &'static str, default: i64, min: i64, max: i64) -> SettingDef {
@@ -31,7 +31,7 @@ pub static OPTIONS: &[SettingDef] = &[
     def("video.rotate", "Position", "Rotation", "Tourne l'image, pour les jeux qui se jouaient l'écran debout.",
         Kind::Choice(&[("0", "Aucune"), ("90", "90° à droite"), ("180", "180°"), ("270", "90° à gauche")])),
     yes("video.vsync", "Pendant le jeu", "Image fluide, sans coupure", "Évite les cassures quand l'image défile. À laisser activé, sauf si les boutons semblent répondre en retard.", true),
-    yes("video.fullscreen", "Pendant le jeu", "Plein écran au lancement", "MultiRust s'ouvre sur tout l'écran.", false),
+    yes("video.fullscreen", "Pendant le jeu", "Plein écran au lancement", "MultiEmuRust s'ouvre sur tout l'écran.", false),
     pct("video.zoom", "Position", "Taille de l'image (%)", "Agrandit ou réduit l'image sans la déformer.", 100, 30, 200),
     pct("video.move_x", "Position", "Décaler sur le côté (%)", "Pousse l'image vers la gauche ou la droite.", 0, -50, 50),
     pct("video.move_y", "Position", "Décaler en hauteur (%)", "Pousse l'image vers le haut ou le bas.", 0, -50, 50),
@@ -88,13 +88,13 @@ pub static OPTIONS: &[SettingDef] = &[
     yes("emu.save_resume", "Reprise", "Revenir au jeu après une sauvegarde", "Le menu se ferme dès que la partie est gardée ou retrouvée.", true),
     yes("emu.slot_auto", "Emplacements", "Toujours un nouvel emplacement", "Chaque sauvegarde prend une place libre, puis la plus ancienne. Coupé, elle remplace toujours le même emplacement.", false),
     yes("emu.moments", "Moments", "Garder des moments tout seul", "Des points de retour avec leur image, sans rien faire. On les retrouve dans l'onglet Moments du compagnon.", true),
-    yes("emu.moments_place", "Moments", "À chaque nouveau lieu", "En arrivant quelque part, dans les jeux où MultiRust reconnaît les lieux.", true),
-    yes("emu.moments_life", "Moments", "Avant une vie perdue", "Pour repartir juste avant l'erreur, dans les jeux où MultiRust connaît vos vies.", true),
+    yes("emu.moments_place", "Moments", "À chaque nouveau lieu", "En arrivant quelque part, dans les jeux où MultiEmuRust reconnaît les lieux.", true),
+    yes("emu.moments_life", "Moments", "Avant une vie perdue", "Pour repartir juste avant l'erreur, dans les jeux où MultiEmuRust connaît vos vies.", true),
     pct("emu.moments_every", "Moments", "Au moins toutes les (minutes)", "Un moment régulier, même s'il ne se passe rien de spécial.", 2, 1, 15),
     pct("emu.moments_keep", "Moments", "Nombre à garder", "Pour chaque jeu. Ensuite, les plus anciens sont effacés.", 18, 6, 40),
     pct("emu.backup", "Secours", "Copie de secours (minutes)", "Une copie faite toute seule, au cas où. Celles de vos deux parties d'avant sont gardées aussi. À 0, jamais.", 5, 0, 30),
     yes("emu.pause_unfocused", "Pendant le jeu", "Pause quand la fenêtre n'est plus active", "Le jeu attend quand on passe à une autre fenêtre.", true),
-    SettingDef { restart: true, ..def("emu.bios_dir", "Dossiers", "Bios", "Le dossier où les ranger. Vide : celui de MultiRust.", Kind::Path(&["/"])) },
+    SettingDef { restart: true, ..def("emu.bios_dir", "Dossiers", "Bios", "Le dossier où les ranger. Vide : celui de MultiEmuRust.", Kind::Path(&["/"])) },
     dir("dir.saves", "Sauvegardes faites dans le jeu"),
     dir("dir.states", "Emplacements et moments"),
     dir("dir.screenshots", "Captures d'écran"),
@@ -125,11 +125,11 @@ pub static OPTIONS: &[SettingDef] = &[
         Kind::Choice(&[("2", "×2"), ("1", "×1"), ("3", "×3"), ("4", "×4"), ("fit", "Carte entière")])),
     def("map.style", "Carte", "Style de la carte", "Comment la carte est dessinée.",
         Kind::Choice(&[("glow", "Lumineux"), ("paper", "Parchemin"), ("plain", "Simple")])),
-    yes("map.people", "Carte", "Montrer ce qui bouge", "En jaune au début. Ceux qui vous blessent passent en rouge, ce qui se ramasse passe en vert, dans les jeux où MultiRust sait lire votre énergie et vos objets.", true),
+    yes("map.people", "Carte", "Montrer ce qui bouge", "En jaune au début. Ceux qui vous blessent passent en rouge, ce qui se ramasse passe en vert, dans les jeux où MultiEmuRust sait lire votre énergie et vos objets.", true),
     def("map.loot", "Carte", "À trouver sur la carte", "Objets, coffres et personnages à retrouver, posés sur la carte et dans la liste « À trouver ».",
         Kind::Choice(&[("all", "Tout, cachettes comprises"), ("seen", "Sans les cachettes"), ("none", "Rien")])),
     yes("map.facts", "Carte", "Argent, badges, cœurs…", "Les chiffres de la partie, posés sur la carte.", true),
-    SettingDef { restart: true, ..yes("map.guess", "Aides", "Deviner les vies, l'énergie…", "Pour les jeux que MultiRust connaît mal : il cherche lui-même ces chiffres. À couper s'ils sont faux.", true) },
+    SettingDef { restart: true, ..yes("map.guess", "Aides", "Deviner les vies, l'énergie…", "Pour les jeux que MultiEmuRust connaît mal : il cherche lui-même ces chiffres. À couper s'ils sont faux.", true) },
     yes("map.keep", "Carte", "Garder la carte entre deux parties", "Ce que vous avez exploré reste dessiné la prochaine fois.", true),
     def("home.start", "Accueil", "Au lancement, ouvrir", "Ce que l'on voit d'abord quand aucun jeu n'est lancé.",
         Kind::Choice(&[("home", "L'accueil"), ("games", "Mes jeux")])),
@@ -151,7 +151,7 @@ pub static OPTIONS: &[SettingDef] = &[
     pct("input.deadzone", "Manette", "Zone sans effet du stick (%)", "À monter si le personnage bouge tout seul quand vous ne touchez pas le stick.", 20, 0, 90),
     pct("input.turbo_rate", "Manette", "Vitesse des boutons turbo (par seconde)", "Nombre d'appuis d'un bouton turbo.", 12, 1, 30),
     yes("input.rumble", "Vibrations", "Jeux prévus pour vibrer", "Quelques cartouches vibraient d'elles-mêmes à l'époque.", true),
-    yes("input.rumble_hit", "Vibrations", "Vibrer quand on est touché", "Même si le jeu ne le prévoyait pas. Il faut que MultiRust connaisse vos vies ou votre énergie.", false),
+    yes("input.rumble_hit", "Vibrations", "Vibrer quand on est touché", "Même si le jeu ne le prévoyait pas. Il faut que MultiEmuRust connaisse vos vies ou votre énergie.", false),
     pct("input.rumble_force", "Vibrations", "Force (%)", "Force des vibrations de la manette.", 70, 10, 100),
     yes("input.hide_cursor", "Souris", "Cacher la souris pendant le jeu", "La flèche disparaît tant qu'on joue.", true),
     def("touch.controls", "Écran tactile", "Boutons à l'écran", "Une manette dessinée sur le jeu, pour jouer au doigt.",

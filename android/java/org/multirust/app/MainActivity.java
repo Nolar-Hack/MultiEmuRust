@@ -37,11 +37,11 @@ import java.io.InputStream;
 import java.io.OutputStream;
 
 /**
- * Fenêtre Android de MultiRust. L'émulateur est en Rust ; ici, seulement ce
+ * Fenêtre Android de MultiEmuRust. L'émulateur est en Rust ; ici, seulement ce
  * qu'Android ne donne qu'à Java : manettes, extras d'un frontend, fichiers.
  */
 public class MainActivity extends NativeActivity implements InputManager.InputDeviceListener {
-    static { System.loadLibrary("multirust"); }
+    static { System.loadLibrary("multiemurust"); }
 
     private static final char SEP = '\u001f';
     private static final int PICK = 1, TREE = 2;
@@ -331,13 +331,13 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
                 case "text": write(arg.split(String.valueOf(SEP), 3)); break;
                 case "second": wantBelow = arg.equals("1"); updateBelow(); break;
                 case "copy":
-                    getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("MultiRust", arg));
+                    getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("MultiEmuRust", arg));
                     break;
                 case "buzz": buzz(arg); break;
                 case "export": new Thread(() -> export(new File(arg))).start(); break;
                 case "quit": finishAndRemoveTask(); exit(); break;
                 case "fail":
-                    new AlertDialog.Builder(this).setTitle("MultiRust").setMessage(arg)
+                    new AlertDialog.Builder(this).setTitle("MultiEmuRust").setMessage(arg)
                         .setOnDismissListener(d -> { finishAndRemoveTask(); exit(); })
                         .setPositiveButton(android.R.string.ok, null).show();
                     break;
@@ -351,7 +351,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         if (!restarting) getWindow().getDecorView().postDelayed(() -> System.exit(0), 300);
     }
 
-    /** Copie les fichiers d'un dossier dans Téléchargements/MultiRust, où les autres applications les voient. */
+    /** Copie les fichiers d'un dossier dans Téléchargements/MultiEmuRust, où les autres applications les voient. */
     private void export(File dir) {
         File[] files = dir.listFiles();
         if (files == null) files = new File[0];
@@ -360,7 +360,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
             return;
         }
         Uri all = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI;
-        String place = "Download/MultiRust/";
+        String place = "Download/MultiEmuRust/";
         try {
             for (File f : files) {
                 // On ne voit que nos propres fichiers : seuls ceux d'un précédent export sont remplacés.
@@ -381,7 +381,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
                     for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
                 }
             }
-            send("note", files.length + " fichiers créés dans Téléchargements, dossier MultiRust");
+            send("note", files.length + " fichiers créés dans Téléchargements, dossier MultiEmuRust");
         } catch (Exception e) {
             send("error", "Fichiers non créés : " + e.getMessage());
         }
@@ -462,7 +462,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
             javax.net.ssl.HttpsURLConnection c = (javax.net.ssl.HttpsURLConnection) new java.net.URL(url).openConnection();
             c.setConnectTimeout(15000);
             c.setReadTimeout(30000);
-            c.setRequestProperty("User-Agent", "MultiRust");
+            c.setRequestProperty("User-Agent", "MultiEmuRust");
             try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(file)) {
                 byte[] b = new byte[1 << 16];
                 for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
@@ -472,7 +472,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
             return file.getPath();
         } catch (Exception e) {
             if (file != null) file.delete();
-            return "!" + (e instanceof java.io.FileNotFoundException ? "image absente du serveur" : e instanceof java.net.UnknownHostException ? "pas de réseau. Vérifiez le Wi-Fi, et l'accès au réseau de MultiRust dans les paramètres d'Android" : "pas de réponse du serveur (" + e.getMessage() + ")");
+            return "!" + (e instanceof java.io.FileNotFoundException ? "image absente du serveur" : e instanceof java.net.UnknownHostException ? "pas de réseau. Vérifiez le Wi-Fi, et l'accès au réseau de MultiEmuRust dans les paramètres d'Android" : "pas de réponse du serveur (" + e.getMessage() + ")");
         }
     }
 

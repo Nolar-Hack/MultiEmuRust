@@ -303,14 +303,14 @@ fn tell(row: &str, p: Page) -> &'static str {
         "Codes de triche" => "Des codes connus pour ce jeu, ou les vôtres.",
         "Redémarrer la console" => "Comme le bouton Reset : ce qui n'est pas sauvegardé est perdu.",
         "Retour à l'accueil" => "Ferme le jeu et montre les derniers joués.",
-        "Quitter" => "Ferme MultiRust.",
+        "Quitter" => "Ferme MultiEmuRust.",
         "Shader" => "Imite un vieil écran : télévision, Game Boy, borne d'arcade…",
         "Style tout prêt" => "Change toute l'allure de l'image d'un seul toucher.",
         "Chercher un réglage…" => "Écrivez un mot : volume, carte, vibration…",
         "Réglages modifiés" => "Tout ce que vous avez changé, au même endroit, pour le revoir ou le remettre d'origine.",
-        "Annuler la remise à zéro" => "Remet les réglages tels qu'ils étaient juste avant. Possible tant que MultiRust reste ouvert.",
+        "Annuler la remise à zéro" => "Remet les réglages tels qu'ils étaient juste avant. Possible tant que MultiEmuRust reste ouvert.",
         "Remettre à zéro…" => "Pour un jeu, un dossier, une console ou tout. Vous choisissez, et vous pouvez annuler.",
-        "Lancer depuis Cocoon" => "Crée les fichiers qui permettent à Cocoon ou Daijishō de lancer MultiRust avec vos options.",
+        "Lancer depuis Cocoon" => "Crée les fichiers qui permettent à Cocoon ou Daijishō de lancer MultiEmuRust avec vos options.",
         "Choisir une console…" => "Chaque console a ses propres réglages.",
         "Annuler le chargement" => "Revient à la partie telle qu'elle était juste avant.",
         "Annuler la dernière sauvegarde" => "Remet la sauvegarde d'avant, que vous venez de remplacer.",
@@ -2018,11 +2018,11 @@ impl Menu {
 
     /// Tout ce qu'il faut pour lancer un jeu depuis un autre programme.
     fn frontend(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
-        r.title("Ajouter MultiRust à Cocoon ou Daijishō");
+        r.title("Ajouter MultiEmuRust à Cocoon ou Daijishō");
         let n = v.cfg.profiles().len();
         r.note(&format!("Un fichier par console, avec plusieurs façons de jouer{}. Dans Cocoon : Settings, Library & data, Platforms, Custom players, puis Select.",
             match n { 0 => ". Chaque profil que vous enregistrez en ajoute une".into(), 1 => " et votre profil".into(), n => format!(" et vos {n} profils") }));
-        if r.button(icon::SAVE, "Créer les fichiers", if cfg!(target_os = "android") { "Dans Téléchargements, dossier MultiRust" } else { "À côté des réglages, dossier frontends" }, "", true).ok {
+        if r.button(icon::SAVE, "Créer les fichiers", if cfg!(target_os = "android") { "Dans Téléchargements, dossier MultiEmuRust" } else { "À côté des réglages, dossier frontends" }, "", true).ok {
             out.push(Action::Frontends);
         }
         r.title("Lancer avec les réglages de cette partie");

@@ -1,4 +1,4 @@
-# MultiRust
+# MultiEmuRust
 
 Émulateur multi-consoles en Rust, à base commune : mêmes réglages, sauvegardes,
 shaders et bordures pour toutes les consoles.
@@ -21,9 +21,12 @@ Tout se fait à la manette comme au doigt. Dans les listes de jeux, un appui lon
 et L2 / R2 sautent d'une lettre à l'autre. Dans les menus, l'écran ne se redessine que si quelque chose change,
 et Android peut le mettre en veille : la batterie dure plus longtemps.
 
+Chacun range les réglages à sa façon : R2, ou un appui long, garde un réglage dans la rubrique « Mes réglages » ;
+« Général » change l'ordre des rubriques et celui des blocs de l'accueil, ou en cache. Ces choix sont dans `a-ma-facon.txt`.
+
 ## Bordures
 
-Autour du jeu, MultiRust dessine la console d'origine en gros plan : coque, boutons, nom et voyant, avec un cadre qui
+Autour du jeu, MultiEmuRust dessine la console d'origine en gros plan : coque, boutons, nom et voyant, avec un cadre qui
 reflète l'image. Chaque console a la sienne. Ces dessins sont faits par le programme, sans image ni logo d'origine.
 La couleur de la coque se choisit, et les jeux japonais de NES et de Super Nintendo ont leur Famicom et leur Super Famicom.
 « Manette dessinée » enlève la croix et les boutons de ce dessin.
@@ -62,9 +65,9 @@ Sur PC, il s'affiche à côté du jeu ou dans une seconde fenêtre.
 
 ## Lancer
 
-    multirust jeu.gb
-    multirust --system gbc --fullscreen --shader.preset=crt/crt-royale.slangp jeu.zip
-    multirust --profile Salon --state auto jeu.sms
+    multiemurust jeu.gb
+    multiemurust --system gbc --fullscreen --shader.preset=crt/crt-royale.slangp jeu.zip
+    multiemurust --profile Salon --state auto jeu.sms
 
 Tout réglage du menu est aussi une option de lancement, sous la forme
 `--clé=valeur`. `--list-settings sms` les donne tous, avec les valeurs possibles.
@@ -104,7 +107,7 @@ Du moins au plus prioritaire : tous les jeux, console, dossier du jeu, jeu, prof
 
 ### Sur Android
 
-`dist/multirust.apk` s'installe comme toute application. Un frontend ouvre
+`dist/multiemurust.apk` s'installe comme toute application. Un frontend ouvre
 `org.multirust.app/.MainActivity`, avec le jeu en adresse de l'intent ou dans
 l'extra `rom`. Les options ci-dessus deviennent des extras, sans les tirets :
 `profile`, `state`, `set`, ou directement `gb.palette`.
@@ -113,12 +116,12 @@ Une option mal écrite ou un profil effacé n'empêche jamais le jeu de se lance
 le signale. Une espace dans une valeur s'écrit `%20`. La console peut porter le nom que lui
 donne le frontend (`genesis`, `megadrive`, `sfc`, `gamegear`…).
 
-La page « Cocoon » de l'accueil crée ces fichiers dans Téléchargements/MultiRust, avec une
+La page « Cocoon » de l'accueil crée ces fichiers dans Téléchargements/MultiEmuRust, avec une
 entrée de plus par profil enregistré, et copie les options de la partie en cours.
 Le dossier `frontends/` contient les mêmes, sans profil : un par console, au format de Daijishō
-(`multirust --make-frontends DOSSIER` les refait).
+(`multiemurust --make-frontends DOSSIER` les refait).
 Dans Cocoon : Settings → Library & data → Platforms → Custom players, puis Select
-pour importer. Chaque fichier ajoute « MultiRust » et ses variantes : « télévision » ou
+pour importer. Chaque fichier ajoute « MultiEmuRust » et ses variantes : « télévision » ou
 « console de poche », « pixels parfaits », « depuis le début », « écrans échangés » ; on choisit ensuite l'une d'elles dans « Default player » de la console.
 
 Pour une autre variante, ajouter une ligne `-e clé valeur` aux arguments de
@@ -134,7 +137,7 @@ Le bouton « retour » ouvre le menu. Les commandes à l'écran suivent
 ## Dossiers
 
 Avec un fichier `portable.txt` à côté de l'exécutable, tout reste dans ce dossier ;
-sinon les données vont dans le dossier de l'utilisateur. Sur Android :
+sinon les données vont dans le dossier de l'utilisateur (celui de l'ancien nom, « MultiRust », s'il existe déjà). Sur Android :
 `Android/data/org.multirust.app/files`, que la désinstallation efface.
 
 - `config.toml` : réglages pour tous les jeux ; ceux d'une console (`systems/`), d'un dossier de jeux (`folders/`) ou d'un jeu (`games/`) les remplacent
@@ -148,8 +151,8 @@ sinon les données vont dans le dossier de l'utilisateur. Sur Android :
 
 ## Compiler
 
-    cargo build --release --target x86_64-pc-windows-gnu -p multirust   # depuis Linux, avec MinGW
-    cargo test --workspace --exclude multirust --exclude multirust-android
+    cargo build --release --target x86_64-pc-windows-gnu -p multiemurust   # depuis Linux, avec MinGW
+    cargo test --workspace --exclude multiemurust --exclude multiemurust-android
     cargo run --release -p sys-gb --example suite -- DOSSIER_DE_TESTS dmg
     cargo run --release -p cpu-z80 --example zex -- zexall.cim
     cargo run --release -p gallery -- DOSSIER_DE_JEUX planche.png        # essaie tous les jeux d'un dossier

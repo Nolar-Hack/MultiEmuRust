@@ -34,18 +34,18 @@ pub fn files(profiles: &[String]) -> Vec<(String, String)> {
         let regex = text(&format!("^(.*)\\.(?:{ext})$"));
         // Suffixe de l'identifiant, nom, description, options.
         let mut ways: Vec<(String, String, String, String)> = vec![
-            ("".into(), "MultiRust".into(), "Garde les réglages choisis dans MultiRust, par console, dossier ou jeu".into(), "".into()),
-            if *tv { (".tele".into(), "MultiRust (télévision)".into(), "MultiRust : tube cathodique et meuble en bois".into(), "-e style tele\n".into()) }
-            else { (".lcd".into(), "MultiRust (console de poche)".into(), "MultiRust : grille d'écran et coque de la console".into(), "-e style poche\n".into()) },
-            (".pixels".into(), "MultiRust (pixels parfaits)".into(), "MultiRust : des pixels tous de la même taille".into(), "-e style pixels\n".into()),
-            (".neuf".into(), "MultiRust (depuis le début)".into(), "MultiRust : sans reprendre la partie en cours".into(), "-e state none\n".into()),
-            (".echange".into(), "MultiRust (écrans échangés)".into(), "MultiRust : le jeu en bas, le compagnon en haut".into(), "-e swap true\n".into()),
+            ("".into(), "MultiEmuRust".into(), "Garde les réglages choisis dans MultiEmuRust, par console, dossier ou jeu".into(), "".into()),
+            if *tv { (".tele".into(), "MultiEmuRust (télévision)".into(), "MultiEmuRust : tube cathodique et meuble en bois".into(), "-e style tele\n".into()) }
+            else { (".lcd".into(), "MultiEmuRust (console de poche)".into(), "MultiEmuRust : grille d'écran et coque de la console".into(), "-e style poche\n".into()) },
+            (".pixels".into(), "MultiEmuRust (pixels parfaits)".into(), "MultiEmuRust : des pixels tous de la même taille".into(), "-e style pixels\n".into()),
+            (".neuf".into(), "MultiEmuRust (depuis le début)".into(), "MultiEmuRust : sans reprendre la partie en cours".into(), "-e state none\n".into()),
+            (".echange".into(), "MultiEmuRust (écrans échangés)".into(), "MultiEmuRust : le jeu en bas, le compagnon en haut".into(), "-e swap true\n".into()),
         ];
-        ways.push((".regler".into(), "MultiRust (régler ce jeu)".into(), "Ouvre les réglages de ce jeu dans MultiRust, sans le lancer".into(), "-e configure game\n".into()));
+        ways.push((".regler".into(), "MultiEmuRust (régler ce jeu)".into(), "Ouvre les réglages de ce jeu dans MultiEmuRust, sans le lancer".into(), "-e configure game\n".into()));
         for p in profiles {
             // L'identifiant ne garde que des lettres simples ; un nombre évite les doublons.
             let key: u32 = p.bytes().fold(5381, |h: u32, b| h.wrapping_mul(33) ^ b as u32);
-            ways.push((format!(".profil{key:08x}"), format!("MultiRust ({p})"), format!("MultiRust : profil {p}"), format!("-e profile {}\n", p.replace(' ', "%20"))));
+            ways.push((format!(".profil{key:08x}"), format!("MultiEmuRust ({p})"), format!("MultiEmuRust : profil {p}"), format!("-e profile {}\n", p.replace(' ', "%20"))));
         }
         let players: Vec<String> = ways.iter().map(|(suffix, name, about, options)| {
             let start = format!("-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {{file.uri}}\n{options}--activity-clear-task\n--activity-clear-top");
@@ -73,7 +73,7 @@ mod tests {
         let f = super::files(&["Mon \"Salon\"".into()]);
         assert_eq!(f.len(), 9);
         for (_, t) in f {
-            assert!(t.contains(r#""name": "MultiRust (Mon \"Salon\")""#) && t.contains(r"-e profile Mon%20\"));
+            assert!(t.contains(r#""name": "MultiEmuRust (Mon \"Salon\")""#) && t.contains(r"-e profile Mon%20\"));
             assert_eq!(t.matches('{').count(), t.matches('}').count());
         }
     }

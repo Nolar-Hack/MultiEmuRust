@@ -19,9 +19,9 @@
   },
   "playerList": [
     {
-      "name": "MultiRust",
+      "name": "MultiEmuRust",
       "uniqueId": "gbc.org.multirust.app",
-      "description": "MultiRust, avec ses propres réglages",
+      "description": "MultiEmuRust, avec ses propres réglages",
       "acceptedFilenameRegex": "^(.*)\\.(?:gb|gbc|zip)$",
       "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n--activity-clear-task\n--activity-clear-top",
       "killPackageProcesses": false,
@@ -29,9 +29,9 @@
       "extra": ""
     },
     {
-      "name": "MultiRust (console de poche)",
+      "name": "MultiEmuRust (console de poche)",
       "uniqueId": "gbc.org.multirust.app.lcd",
-      "description": "MultiRust : grille d'écran et coque de la console",
+      "description": "MultiEmuRust : grille d'écran et coque de la console",
       "acceptedFilenameRegex": "^(.*)\\.(?:gb|gbc|zip)$",
       "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e style poche\n--activity-clear-task\n--activity-clear-top",
       "killPackageProcesses": false,
@@ -39,9 +39,9 @@
       "extra": ""
     },
     {
-      "name": "MultiRust (pixels parfaits)",
+      "name": "MultiEmuRust (pixels parfaits)",
       "uniqueId": "gbc.org.multirust.app.pixels",
-      "description": "MultiRust : des pixels tous de la même taille",
+      "description": "MultiEmuRust : des pixels tous de la même taille",
       "acceptedFilenameRegex": "^(.*)\\.(?:gb|gbc|zip)$",
       "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e style pixels\n--activity-clear-task\n--activity-clear-top",
       "killPackageProcesses": false,
@@ -49,9 +49,9 @@
       "extra": ""
     },
     {
-      "name": "MultiRust (depuis le début)",
+      "name": "MultiEmuRust (depuis le début)",
       "uniqueId": "gbc.org.multirust.app.neuf",
-      "description": "MultiRust : sans reprendre la partie en cours",
+      "description": "MultiEmuRust : sans reprendre la partie en cours",
       "acceptedFilenameRegex": "^(.*)\\.(?:gb|gbc|zip)$",
       "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e state none\n--activity-clear-task\n--activity-clear-top",
       "killPackageProcesses": false,
@@ -59,9 +59,9 @@
       "extra": ""
     },
     {
-      "name": "MultiRust (écrans échangés)",
+      "name": "MultiEmuRust (écrans échangés)",
       "uniqueId": "gbc.org.multirust.app.echange",
-      "description": "MultiRust : le jeu en bas, le compagnon en haut",
+      "description": "MultiEmuRust : le jeu en bas, le compagnon en haut",
       "acceptedFilenameRegex": "^(.*)\\.(?:gb|gbc|zip)$",
       "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e swap true\n--activity-clear-task\n--activity-clear-top",
       "killPackageProcesses": false,
