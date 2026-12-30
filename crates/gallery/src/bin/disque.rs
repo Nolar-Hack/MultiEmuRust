@@ -60,7 +60,7 @@ fn main() {
     let program = std::fs::File::open(path).is_ok_and(|mut f| { let mut b = [0; 8]; f.read_at(0, &mut b) && &b == b"PS-X EXE" });
     let mut media = Media { name: name.clone(), firmware, ..Default::default() };
     // Une cartouche, seule ou dans une archive.
-    let cartridge = |n: &str| system.info.extensions.iter().any(|e| n.to_lowercase().ends_with(&format!(".{e}"))) && !n.to_lowercase().ends_with(".chd") && !n.to_lowercase().ends_with(".cue");
+    let cartridge = |n: &str| system.info.extensions.iter().any(|e| n.to_lowercase().ends_with(&format!(".{e}"))) && ![".chd", ".cue", ".iso", ".cso"].iter().any(|e| n.to_lowercase().ends_with(e));
     if path.extension().is_some_and(|e| e == "zip") {
         let mut z = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
         for i in 0..z.len() {

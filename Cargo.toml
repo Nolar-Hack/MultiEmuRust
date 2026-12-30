@@ -19,6 +19,7 @@ cpu-65816 = { path = "crates/cpu-65816" }
 cpu-arm7tdmi = { path = "crates/cpu-arm7tdmi" }
 disc = { path = "crates/disc" }
 sys-ps1 = { path = "crates/sys-ps1" }
+sys-psp = { path = "crates/sys-psp" }
 sys-n64 = { path = "crates/sys-n64" }
 sys-gba = { path = "crates/sys-gba" }
 cpu-spc700 = { path = "crates/cpu-spc700" }

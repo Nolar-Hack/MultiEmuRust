@@ -1,0 +1,628 @@
+//! La carte graphique : lit les listes d'ordres, place les triangles, et les confie à une équipe qui
+//! colorie, chacun ses lignes.
+
+use crate::kernel::list;
+use crate::mem::Mem;
+use emu_core::{Persist, StateIo, crew::{Crew, hands}};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+#[derive(Default, Clone)]
+pub struct List { pub uid: u32, pub pc: u32, pub stall: u32, pub call: u32, pub back: Vec<u32>, pub base: u32, pub offset: u32, pub signal: u32 }
+impl Persist for List {
+    fn persist(&mut self, s: &mut StateIo) { for v in [&mut self.uid, &mut self.pc, &mut self.stall, &mut self.call, &mut self.base, &mut self.offset, &mut self.signal] { v.persist(s) } list(&mut self.back, s) }
+}
+
+/// Une couleur de 16 bits, étendue.
+pub fn full(v: u32, format: u32) -> u32 {
+    let up5 = |v: u32| { let v = v & 31; v << 3 | v >> 2 };
+    match format {
+        0 => { let g = v >> 5 & 63; up5(v) | (g << 2 | g >> 4) << 8 | up5(v >> 11) << 16 | 0xFF00_0000 }
+        1 => up5(v) | up5(v >> 5) << 8 | up5(v >> 10) << 16 | if v & 0x8000 != 0 { 0xFF00_0000 } else { 0 },
+        2 => (v & 15 | (v & 0xF0) << 4 | (v & 0xF00) << 8 | (v & 0xF000) << 12) * 17,
+        _ => v,
+    }
+}
+fn small(c: u32, format: u32) -> u32 {
+    match format {
+        0 => c >> 3 & 31 | (c >> 10 & 63) << 5 | (c >> 19 & 31) << 11,
+        1 => c >> 3 & 31 | (c >> 11 & 31) << 5 | (c >> 19 & 31) << 10 | (c >> 31) << 15,
+        2 => c >> 4 & 15 | (c >> 12 & 15) << 4 | (c >> 20 & 15) << 8 | (c >> 28) << 12,
+        _ => c,
+    }
+}
+
+pub struct Tex { w: u32, h: u32, px: Vec<u32> }
+struct Kept { tex: Arc<Tex>, sum: u64, age: u32 }
+
+#[derive(Clone, Copy, Default)]
+struct Vert { p: [f32; 4], uv: [f32; 3], c: [f32; 4], spec: [f32; 3], fog: f32, n: [f32; 3], world: [f32; 3] }
+
+/// Tout ce qui ne change pas pendant un tracé.
+struct Draw { r: [u32; 256], tex: Option<Arc<Tex>>, tris: Vec<[Vert; 3]>, rects: Vec<[Vert; 2]>, through: bool }
+
+pub struct Ge {
+    pub reg: [u32; 256], pub lists: Vec<List>, pub calls: Vec<[u32; 5]>,
+    /// Réponses à venir : instant, abonné, sorte, valeur, liste.
+    pub due: Vec<[u64; 5]>,
+    world: [f32; 12], view: [f32; 12], proj: [f32; 16], tgen: [f32; 12], bones: [f32; 96], at: [u32; 5],
+    clut: Vec<u32>, clut_sum: u64, vaddr: u32, iaddr: u32,
+    cache: HashMap<(u32, u32, u32, u32, u64), Kept>, epoch: u32, target: (u32, u32),
+    crew: Option<Crew<Draw>>, pub drawn: u32,
+}
+impl Persist for Ge {
+    fn persist(&mut self, s: &mut StateIo) {
+        self.reg.persist(s); self.world.persist(s); self.view.persist(s); self.proj.persist(s); self.tgen.persist(s); self.bones.persist(s); self.at.persist(s);
+        self.clut.persist(s); self.clut_sum.persist(s); self.vaddr.persist(s); self.iaddr.persist(s);
+        list(&mut self.lists, s); list(&mut self.calls, s); list(&mut self.due, s);
+    }
+}
+
+fn f24(v: u32) -> f32 { f32::from_bits(v << 8) }
+fn mul3(v: [f32; 3], m: &[f32], w: f32) -> [f32; 3] { std::array::from_fn(|i| v[0] * m[i] + v[1] * m[3 + i] + v[2] * m[6 + i] + w * m[9 + i]) }
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+fn unit(a: [f32; 3]) -> [f32; 3] { let l = dot(a, a).sqrt(); if l > 0.0 { a.map(|v| v / l) } else { [0.0, 0.0, 1.0] } }
+fn rgb(v: u32) -> [f32; 3] { [(v & 255) as f32, (v >> 8 & 255) as f32, (v >> 16 & 255) as f32] }
+
+impl Ge {
+    pub fn new() -> Self {
+        let mut reg = [0; 256];
+        (reg[0x9D], reg[0x9F], reg[0xD5], reg[0x16]) = (512, 512, 479 | 271 << 10, 479 | 271 << 10);
+        Self {
+            reg, lists: vec![], calls: vec![], due: vec![], world: [0.0; 12], view: [0.0; 12], proj: [0.0; 16], tgen: [0.0; 12], bones: [0.0; 96], at: [0; 5],
+            clut: vec![0; 512], clut_sum: 0, vaddr: 0, iaddr: 0, cache: HashMap::new(), epoch: 0, target: (0, 0), crew: None, drawn: 0,
+        }
+    }
+    pub fn finish(&mut self) { if let Some(c) = &mut self.crew { c.wait() } }
+    pub fn forget(&mut self) { self.cache.clear() }
+
+    /// Avance dans les listes prêtes ; rend le temps que cela prend.
+    pub fn run(&mut self, m: &Arc<Mem>, now: u64) -> u64 {
+        self.epoch += 1;
+        if self.epoch % 512 == 0 { let e = self.epoch; self.cache.retain(|_, k| e - k.age < 1024) }
+        let before = self.drawn;
+        while !self.lists.is_empty() {
+            let mut l = self.lists[0].clone();
+            let ended = self.follow(m, &mut l, now);
+            if ended { self.lists.remove(0); } else { self.lists[0] = l; break }
+        }
+        if let Some(c) = &mut self.crew { c.send() }
+        200 + (self.drawn - before) as u64 / 8
+    }
+    fn follow(&mut self, m: &Arc<Mem>, l: &mut List, now: u64) -> bool {
+        for _ in 0..4_000_000 {
+            if l.stall != 0 && l.pc == l.stall { return false }
+            let v = m.r32(l.pc);
+            l.pc += 4;
+            let (op, a) = ((v >> 24) as usize, v & 0xFF_FFFF);
+            let far = |a: u32| ((l.base << 8 & 0xFF00_0000 | a).wrapping_add(l.offset)) & 0x0FFF_FFFF;
+            match op {
+                0x01 => self.vaddr = far(a),
+                0x02 => self.iaddr = far(a),
+                0x04 => self.prim(m, a >> 16 & 7, a & 0xFFFF),
+                0x05 | 0x06 => self.patch(m, a, op == 6),
+                0x08 => l.pc = far(a & !3),
+                0x0A => { let to = far(a & !3); l.back.push(l.pc); l.back.push(l.offset); l.pc = to }
+                0x0B => { if let (Some(o), Some(pc)) = (l.back.pop(), l.back.pop()) { (l.offset, l.pc) = (o, pc) } }
+                0x0C => {
+                    let before = m.r32(l.pc.wrapping_sub(8));
+                    match before >> 24 {
+                        0x0F => { self.due.push([now + 2000, l.call as u64, 1, before as u64 & 0xFFFF, l.pc as u64]); return true }
+                        0x0E => {
+                            let (how, arg) = (before >> 16 & 255, before & 0xFFFF);
+                            let to = arg << 16 | a & 0xFFFF;
+                            match how {
+                                0x10 | 0x13 => l.pc = if how == 0x10 { to & 0x0FFF_FFFC } else { (l.pc - 8).wrapping_add(to) & 0x0FFF_FFFC },
+                                0x11 | 0x14 => { l.back.push(l.pc); l.back.push(l.offset); l.pc = if how == 0x11 { to & 0x0FFF_FFFC } else { (l.pc - 8).wrapping_add(to) & 0x0FFF_FFFC } }
+                                0x12 => if let (Some(o), Some(pc)) = (l.back.pop(), l.back.pop()) { (l.offset, l.pc) = (o, pc) },
+                                1..=3 => self.due.push([now + 1000, l.call as u64, 0, arg as u64, l.pc as u64]),
+                                _ => {}
+                            }
+                        }
+                        _ => return true,
+                    }
+                }
+                0x10 => l.base = a,
+                0x13 => l.offset = a << 8,
+                0x14 => l.offset = l.pc - 4,
+                0x2A | 0x3A | 0x3C | 0x3E | 0x40 => self.at[match op { 0x2A => 0, 0x3A => 1, 0x3C => 2, 0x3E => 3, _ => 4 }] = a & 0x7F,
+                0x2B | 0x3B | 0x3D | 0x3F | 0x41 => {
+                    let k = match op { 0x2B => 0, 0x3B => 1, 0x3D => 2, 0x3F => 3, _ => 4 };
+                    let to: &mut [f32] = match k { 0 => &mut self.bones, 1 => &mut self.world, 2 => &mut self.view, 3 => &mut self.proj, _ => &mut self.tgen };
+                    if let Some(c) = to.get_mut(self.at[k] as usize) { *c = f24(a) }
+                    self.at[k] += 1;
+                }
+                0xC4 => self.load_clut(m, a),
+                0xEA => { self.reg[op] = a; self.transfer(m, a) }
+                _ => self.reg[op] = a,
+            }
+        }
+        true
+    }
+
+    fn transfer(&mut self, m: &Mem, wide: u32) {
+        self.finish();
+        let r = &self.reg;
+        let (src, dst) = (r[0xB2] & 0xFF_FFF0 | r[0xB3] << 8 & 0xFF00_0000, r[0xB4] & 0xFF_FFF0 | r[0xB5] << 8 & 0xFF00_0000);
+        let (sw, dw, b) = (r[0xB3] & 0x7F8, r[0xB5] & 0x7F8, if wide & 1 != 0 { 4 } else { 2 });
+        let ((sx, sy), (dx, dy), (w, h)) = ((r[0xEB] & 1023, r[0xEB] >> 10 & 1023), (r[0xEC] & 1023, r[0xEC] >> 10 & 1023), ((r[0xEE] & 1023) + 1, (r[0xEE] >> 10 & 1023) + 1));
+        for y in 0..h { m.copy(dst + ((dy + y) * dw + dx) * b, src + ((sy + y) * sw + sx) * b, (w * b) as usize) }
+    }
+    fn load_clut(&mut self, m: &Mem, n: u32) {
+        let at = self.reg[0xB0] & 0xFF_FFF0 | self.reg[0xB1] << 8 & 0xFF00_0000;
+        if place_vram(at) { self.finish() }
+        let mut h = 0u64;
+        for i in 0..((n & 0x3F) * 8).min(512) { let v = m.r32(at + i * 4); self.clut[i as usize] = v; h = (h ^ v as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(23) }
+        self.clut_sum = h;
+    }
+
+    fn texture(&mut self, m: &Mem) -> Option<Arc<Tex>> {
+        let r = &self.reg;
+        let at = (r[0xA0] & 0xFF_FFF0 | r[0xA8] << 8 & 0x0F00_0000) & 0x0FFF_FFFF;
+        let (format, swizzled, pitch) = (r[0xC3] & 15, r[0xC2] & 1 != 0, (r[0xA8] & 0x7FF).max(1));
+        let (w, h) = (1u32 << (r[0xB8] & 15).min(9), 1u32 << (r[0xB8] >> 8 & 15).min(9));
+        if at == 0 { return None }
+        let vram = place_vram(at);
+        if vram { self.finish() }
+        let bits = match format { 0..=2 | 6 => 16, 3 | 7 => 32, 4 => 4, _ => 8 };
+        let paletted = (4..8).contains(&format);
+        let bytes = match format { 8 => pitch * h / 2, 9 | 10 => pitch * h, _ => pitch * h * bits / 8 };
+        let key = (at, format | (swizzled as u32) << 4 | pitch << 8, self.reg[0xB8], if paletted { self.reg[0xC5] } else { 0 }, if paletted { self.clut_sum } else { 0 });
+        let kept = self.cache.get(&key);
+        if !vram && let Some(k) = kept && k.age == self.epoch { return Some(k.tex.clone()) }
+        let mut sum = 0u64;
+        for i in 0..bytes / 8 { sum = (sum ^ m.r64(at + i * 8)).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29) }
+        if let Some(k) = self.cache.get_mut(&key) && k.sum == sum { k.age = self.epoch; return Some(k.tex.clone()) }
+        let raw = m.take(at, bytes as usize + 16);
+        let row = (pitch * bits / 8) as usize;
+        // Rangée par petits blocs de 16 octets sur 8 lignes.
+        let raw = if swizzled && format < 8 && row >= 16 {
+            let mut o = vec![0u8; raw.len().max(row * (h as usize + 7 & !7))];
+            let blocks = row / 16;
+            for (i, b) in raw.chunks_exact(16).enumerate() {
+                let (block, line) = (i / 8, i % 8);
+                let to = (block / blocks * 8 + line) * row + block % blocks * 16;
+                if let Some(d) = o.get_mut(to..to + 16) { d.copy_from_slice(b) }
+            }
+            o
+        } else { raw };
+        let half = |i: usize| raw.get(i * 2..i * 2 + 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]) as u32);
+        let word = |i: usize| raw.get(i * 4..i * 4 + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        let cf = self.reg[0xC5];
+        let color = |i: u32| {
+            let i = (i >> (cf >> 2 & 31) & (cf >> 8 & 255) | (cf >> 16 & 31) << 4) as usize;
+            if cf & 3 == 3 { self.clut[i & 511] } else { full(self.clut[i / 2 & 511] >> (i % 2 * 16) & 0xFFFF, cf & 3) }
+        };
+        let mut px = Vec::with_capacity((w * h) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * pitch + x) as usize;
+                px.push(match format {
+                    0..=2 => full(half(i), format),
+                    3 => word(i),
+                    4 => { let b = raw.get(i / 2).copied().unwrap_or(0) as u32; color(b >> (i % 2 * 4) & 15) }
+                    5 => color(raw.get(i).copied().unwrap_or(0) as u32),
+                    6 => color(half(i)),
+                    7 => color(word(i)),
+                    8..=10 => dxt(&raw, pitch, x, y, format),
+                    _ => 0,
+                });
+            }
+        }
+        let tex = Arc::new(Tex { w, h, px });
+        self.cache.insert(key, Kept { tex: tex.clone(), sum, age: self.epoch });
+        Some(tex)
+    }
+
+    /// Lit `n` sommets et les place.
+    fn vertices(&mut self, m: &Mem, n: u32) -> Vec<Vert> {
+        let t = self.reg[0x12];
+        let size = |k: u32| [0, 1, 2, 4][k as usize & 3];
+        let (tt, ct, nt, pt, wt, it) = (t & 3, t >> 2 & 7, t >> 5 & 3, t >> 7 & 3, t >> 9 & 3, t >> 11 & 3);
+        let (weights, morphs, through) = (if wt != 0 { (t >> 14 & 7) + 1 } else { 0 }, (t >> 18 & 7) + 1, t >> 23 & 1 != 0);
+        let mut at = 0u32;
+        let mut most = 1;
+        let mut lay = |s: u32, k: u32| { if s == 0 { return 0 } at = (at + s - 1) & !(s - 1); most = most.max(s); let a = at; at += s * k; a };
+        let cs = match ct { 0 => 0, 7 => 4, _ => 2 };
+        let (ow, ot, oc, on, op) = (lay(size(wt), weights), lay(size(tt), 2), lay(cs, 1), lay(size(nt), 3), lay(size(pt), 3));
+        let one = (at + most - 1) & !(most - 1);
+        let stride = one * morphs;
+        let signed = |a: u32, k: u32, i: u32| match k { 1 => m.r8(a + i) as i8 as f32 / 128.0, 2 => m.r16(a + i * 2) as i16 as f32 / 32768.0, _ => m.rf(a + i * 4) };
+        let lit = self.reg[0x17] & 1 != 0 && !through;
+        let flat = { let c = rgb(self.reg[0x55]); [c[0], c[1], c[2], (self.reg[0x58] & 255) as f32] };
+        let scale = [f24(self.reg[0x48]), f24(self.reg[0x49]), f24(self.reg[0x4A]), f24(self.reg[0x4B])];
+        let mut out = Vec::with_capacity(n as usize);
+        let base = self.vaddr;
+        for i in 0..n {
+            let k = match it { 0 => i, 1 => m.r8(self.iaddr + i) as u32, 2 => m.r16(self.iaddr + i * 2) as u32, _ => m.r32(self.iaddr + i * 4) };
+            let mut v = Vert { c: flat, ..Default::default() };
+            let (mut pos, mut nor, mut uv, mut col) = ([0f32; 3], [0f32; 3], [0f32; 2], [0f32; 4]);
+            for g in 0..morphs {
+                let a = base.wrapping_add(k * stride + g * one);
+                let f = if morphs == 1 { 1.0 } else { f24(self.reg[0x2C + g as usize]) };
+                for j in 0..3 {
+                    pos[j] += f * if through { match pt { 1 => m.r8(a + op + j as u32) as i8 as f32, 2 => { let h = m.r16(a + op + j as u32 * 2); if j == 2 { h as f32 } else { h as i16 as f32 } } _ => m.rf(a + op + j as u32 * 4) } } else { signed(a + op, pt, j as u32) };
+                    if nt != 0 { nor[j] += f * signed(a + on, nt, j as u32) }
+                }
+                for j in 0..2 {
+                    uv[j] += f * match tt { 0 => 0.0, 1 => m.r8(a + ot + j as u32) as f32 / if through { 1.0 } else { 128.0 }, 2 => m.r16(a + ot + j as u32 * 2) as f32 / if through { 1.0 } else { 32768.0 }, _ => m.rf(a + ot + j as u32 * 4) };
+                }
+                if ct != 0 { let c = if ct == 7 { m.r32(a + oc) } else { full(m.r16(a + oc) as u32, ct & 3) }; for j in 0..4 { col[j] += f * (c >> (j * 8) & 255) as f32 } }
+            }
+            if ct != 0 { v.c = col }
+            if through { v.p = [pos[0], pos[1], pos[2], 1.0]; v.uv = [uv[0], uv[1], 1.0]; v.fog = 1.0; out.push(v); continue }
+            if weights > 0 {
+                let a = base.wrapping_add(k * stride + ow);
+                let (mut p2, mut n2) = ([0f32; 3], [0f32; 3]);
+                for j in 0..weights {
+                    let w = match wt { 1 => m.r8(a + j) as f32 / 128.0, 2 => m.r16(a + j * 2) as f32 / 32768.0, _ => m.rf(a + j * 4) };
+                    if w == 0.0 { continue }
+                    let b = &self.bones[j as usize * 12..][..12];
+                    let (p, n) = (mul3(pos, b, 1.0), mul3(nor, b, 0.0));
+                    for x in 0..3 { p2[x] += p[x] * w; n2[x] += n[x] * w }
+                }
+                (pos, nor) = (p2, n2);
+            }
+            if self.reg[0x51] & 1 != 0 { nor = nor.map(|x| -x) }
+            let world = mul3(pos, &self.world, 1.0);
+            let normal = unit(mul3(nor, &self.world, 0.0));
+            if lit { self.light(&mut v, world, normal, ct != 0) }
+            let eye = mul3(world, &self.view, 1.0);
+            v.fog = if self.reg[0x1F] & 1 != 0 { ((eye[2] + f24(self.reg[0xCD])) * f24(self.reg[0xCE])).clamp(0.0, 1.0) } else { 1.0 };
+            v.p = std::array::from_fn(|j| eye[0] * self.proj[j] + eye[1] * self.proj[4 + j] + eye[2] * self.proj[8 + j] + self.proj[12 + j]);
+            v.uv = match self.reg[0xC0] & 3 {
+                1 => { let s = match self.reg[0xC0] >> 8 & 3 { 0 => pos, 1 => [uv[0], uv[1], 0.0], 2 => unit(nor), _ => nor }; mul3(s, &self.tgen, 1.0) }
+                2 => {
+                    let l = |k: u32| { let k = (k & 3) as usize * 3; unit(std::array::from_fn(|j| f24(self.reg[0x63 + k + j]))) };
+                    let s = self.reg[0xC1];
+                    [(1.0 + dot(l(s), normal)) / 2.0, (1.0 + dot(l(s >> 8), normal)) / 2.0, 1.0]
+                }
+                _ => [uv[0] * scale[0] + scale[2], uv[1] * scale[1] + scale[3], 1.0],
+            };
+            out.push(v);
+        }
+        if it != 0 { self.iaddr += n * [0, 1, 2, 4][it as usize] } else { self.vaddr += n * stride }
+        out
+    }
+    fn light(&self, v: &mut Vert, world: [f32; 3], n: [f32; 3], colored: bool) {
+        let (r, up) = (&self.reg, if colored { self.reg[0x53] } else { 0 });
+        let own = [v.c[0], v.c[1], v.c[2]];
+        let (amb, dif, spe) = (if up & 1 != 0 { own } else { rgb(r[0x55]) }, if up & 2 != 0 { own } else { rgb(r[0x56]) }, if up & 4 != 0 { own } else { rgb(r[0x57]) });
+        let alpha = if up & 1 != 0 { v.c[3] } else { (r[0x58] & 255) as f32 };
+        let (e, ga) = (rgb(r[0x54]), rgb(r[0x5C]));
+        let (mut c, mut s): ([f32; 3], [f32; 3]) = (std::array::from_fn(|i| e[i] + ga[i] * amb[i] / 255.0), [0.0; 3]);
+        for k in 0..4 {
+            if r[0x18 + k] & 1 == 0 { continue }
+            let (kind, how) = (r[0x5F + k] >> 8 & 3, r[0x5F + k] & 3);
+            let get = |b: usize| -> [f32; 3] { std::array::from_fn(|j| f24(r[b + k * 3 + j])) };
+            let mut l = get(0x63);
+            let mut f = 1.0;
+            if kind != 0 {
+                l = std::array::from_fn(|i| l[i] - world[i]);
+                let d = dot(l, l).sqrt();
+                let a = get(0x7B);
+                f = (1.0 / (a[0] + a[1] * d + a[2] * d * d)).clamp(0.0, 1.0);
+            }
+            let l = unit(l);
+            if kind == 2 {
+                let c = -dot(unit(get(0x6F)), l);
+                f *= if c >= f24(r[0x8B + k]) { c.max(0.0).powf(f24(r[0x87 + k])) } else { 0.0 };
+            }
+            let mut d = dot(l, n);
+            if how == 2 { d = d.max(0.0).powf(f24(r[0x5B])) }
+            let (la, ld, ls) = (rgb(r[0x8F + k * 3]), rgb(r[0x90 + k * 3]), rgb(r[0x91 + k * 3]));
+            for i in 0..3 { c[i] += f * (la[i] * amb[i] + ld[i] * dif[i] * d.max(0.0)) / 255.0 }
+            if how == 1 && d >= 0.0 {
+                let h = unit([l[0], l[1], l[2] + 1.0]);
+                let p = dot(h, n).max(0.0).powf(f24(r[0x5B]));
+                for i in 0..3 { s[i] += f * ls[i] * spe[i] * p / 255.0 }
+            }
+        }
+        let apart = r[0x5E] & 1 != 0;
+        for i in 0..3 { v.c[i] = if apart { c[i].min(255.0) } else { (c[i] + s[i]).min(255.0) }; if apart { v.spec[i] = s[i].min(255.0) } }
+        v.c[3] = (alpha * (r[0x5D] & 255) as f32 / 255.0).min(255.0);
+    }
+
+    fn prim(&mut self, m: &Arc<Mem>, kind: u32, n: u32) {
+        let v = self.vertices(m, n);
+        self.shapes(m, kind, v);
+    }
+    fn shapes(&mut self, m: &Arc<Mem>, kind: u32, v: Vec<Vert>) {
+        let through = self.reg[0x12] >> 23 & 1 != 0;
+        let (mut tris, mut rects) = (vec![], vec![]);
+        let flat = self.reg[0x50] & 1 == 0;
+        let mut add = |ge: &Self, a: Vert, b: Vert, c: Vert, turn: bool| {
+            let mut t = [a, b, c];
+            if flat { for i in 0..2 { (t[i].c, t[i].spec) = (c.c, c.spec) } }
+            ge.clip(t, through, turn, &mut tris);
+        };
+        match kind {
+            3 => for t in v.as_chunks::<3>().0 { add(self, t[0], t[1], t[2], false) },
+            4 => for (i, t) in v.windows(3).enumerate() { add(self, t[0], t[1], t[2], i % 2 == 1) },
+            5 => for t in v.get(1..).unwrap_or(&[]).windows(2) { add(self, v[0], t[0], t[1], false) },
+            6 => for t in v.as_chunks::<2>().0 {
+                let mut t = *t;
+                (t[0].c, t[0].spec) = (t[1].c, t[1].spec);
+                if !through { let ok = t.iter().all(|v| v.p[3] > 0.0); if !ok { continue } t = t.map(|v| self.screen(v)) }
+                rects.push(t);
+            },
+            0 | 1 | 2 => {
+                let line = |a: Vert, b: Vert, rects: &mut Vec<[Vert; 2]>, ge: &Self| {
+                    let (a, b) = if through { (a, b) } else if a.p[3] > 0.0 && b.p[3] > 0.0 { (ge.screen(a), ge.screen(b)) } else { return };
+                    let n = (a.p[0] - b.p[0]).abs().max((a.p[1] - b.p[1]).abs()).min(1000.0) as i32;
+                    for i in 0..=n { let v = mix(&a, &b, i as f32 / n.max(1) as f32); let mut e = v; (e.p[0], e.p[1]) = (v.p[0].floor() + 1.0, v.p[1].floor() + 1.0); let mut s = v; (s.p[0], s.p[1]) = (v.p[0].floor(), v.p[1].floor()); rects.push([s, e]) }
+                };
+                match kind { 0 => for a in &v { line(*a, *a, &mut rects, self) }, 1 => for t in v.as_chunks::<2>().0 { line(t[0], t[1], &mut rects, self) }, _ => for t in v.windows(2) { line(t[0], t[1], &mut rects, self) } }
+            }
+            _ => {}
+        }
+        if tris.is_empty() && rects.is_empty() { return }
+        for t in &tris { self.drawn += ((t[1].p[0] - t[0].p[0]) * (t[2].p[1] - t[0].p[1]) - (t[2].p[0] - t[0].p[0]) * (t[1].p[1] - t[0].p[1])).abs().min(260_000.0) as u32 / 2 }
+        for t in &rects { self.drawn += ((t[1].p[0] - t[0].p[0]) * (t[1].p[1] - t[0].p[1])).abs().min(130_000.0) as u32 }
+        let tex = if self.reg[0x1E] & 1 != 0 && self.reg[0xD3] & 1 == 0 { self.texture(m) } else { None };
+        let target = (self.reg[0x9C] | self.reg[0x9D] << 24, self.reg[0x9E] ^ self.reg[0x9D] >> 16 << 24 ^ self.reg[0xD2] << 28);
+        let apart = std::mem::replace(&mut self.target, target) != target;
+        let d = Draw { r: self.reg, tex, tris, rects, through };
+        let crew = self.crew.get_or_insert_with(|| { let m = m.clone(); Crew::new(hands(5), Arc::new(move |k, n, d: &Draw| paint(&m, d, k as i32, n as i32))) });
+        crew.push(d, apart);
+    }
+    fn screen(&self, mut v: Vert) -> Vert {
+        let r = &self.reg;
+        let w = 1.0 / v.p[3];
+        v.p = [
+            v.p[0] * w * f24(r[0x42]) + f24(r[0x45]) - (r[0x4C] & 0xFFFF) as f32 / 16.0,
+            v.p[1] * w * f24(r[0x43]) + f24(r[0x46]) - (r[0x4D] & 0xFFFF) as f32 / 16.0,
+            (v.p[2] * w * f24(r[0x44]) + f24(r[0x47])).clamp(0.0, 65535.0), w,
+        ];
+        v
+    }
+    fn clip(&self, t: [Vert; 3], through: bool, turn: bool, out: &mut Vec<[Vert; 3]>) {
+        let mut push = |t: [Vert; 3]| {
+            let a = (t[1].p[0] - t[0].p[0]) * (t[2].p[1] - t[0].p[1]) - (t[2].p[0] - t[0].p[0]) * (t[1].p[1] - t[0].p[1]);
+            if a == 0.0 || !a.is_finite() { return }
+            if !through && self.reg[0x1D] & 1 != 0 && self.reg[0xD3] & 1 == 0 && ((a > 0.0) != turn) == (self.reg[0x9B] & 1 != 0) { return }
+            out.push(if a > 0.0 { t } else { [t[0], t[2], t[1]] });
+        };
+        if through { return push(t) }
+        let side = |v: &Vert| v.p[3] + v.p[2] - v.p[3].abs() * 1e-6;
+        let ok = t.map(|v| side(&v) > 0.0 && v.p[3] > 1e-6);
+        if ok == [true; 3] { return push(t.map(|v| self.screen(v))) }
+        if ok == [false; 3] { return }
+        let mut poly = vec![];
+        for i in 0..3 {
+            let (a, b) = (&t[i], &t[(i + 1) % 3]);
+            if ok[i] { poly.push(*a) }
+            if ok[i] != ok[(i + 1) % 3] { let (x, y) = (side(a), side(b)); let v = mix(a, b, x / (x - y)); if v.p[3] > 1e-6 { poly.push(v) } }
+        }
+        let poly: Vec<Vert> = poly.into_iter().map(|v| self.screen(v)).collect();
+        for i in 2..poly.len() { push([poly[0], poly[i - 1], poly[i]]) }
+    }
+
+    /// Surfaces courbes, découpées en petits carrés.
+    fn patch(&mut self, m: &Arc<Mem>, a: u32, spline: bool) {
+        let (nu, nv) = ((a & 255) as usize, (a >> 8 & 255) as usize);
+        if nu < 4 || nv < 4 { return }
+        let v = self.vertices(m, (nu * nv) as u32);
+        let (du, dv) = ((self.reg[0x36] & 127).clamp(1, 16) as usize, (self.reg[0x36] >> 8 & 127).clamp(1, 16) as usize);
+        let basis = |t: f32| -> [f32; 4] { let s = 1.0 - t; if spline { [s * s * s / 6.0, (3.0 * t * t * t - 6.0 * t * t + 4.0) / 6.0, (-3.0 * t * t * t + 3.0 * t * t + 3.0 * t + 1.0) / 6.0, t * t * t / 6.0] } else { [s * s * s, 3.0 * t * s * s, 3.0 * t * t * s, t * t * t] } };
+        let step = if spline { 1 } else { 3 };
+        let mut out = vec![];
+        for pv in (0..=nv - 4).step_by(step) {
+            for pu in (0..=nu - 4).step_by(step) {
+                let grid: Vec<Vert> = (0..=dv).flat_map(|j| (0..=du).map(move |i| (i, j))).map(|(i, j)| {
+                    let (bu, bv) = (basis(i as f32 / du as f32), basis(j as f32 / dv as f32));
+                    let mut o = Vert::default();
+                    for y in 0..4 { for x in 0..4 {
+                        let (s, w) = (&v[(pv + y) * nu + pu + x], bu[x] * bv[y]);
+                        for k in 0..4 { o.p[k] += s.p[k] * w; o.c[k] += s.c[k] * w }
+                        for k in 0..3 { o.uv[k] += s.uv[k] * w; o.spec[k] += s.spec[k] * w }
+                        o.fog += s.fog * w;
+                    } }
+                    if self.reg[0x12] & 3 == 0 { o.uv = [(pu / step) as f32 + i as f32 / du as f32, (pv / step) as f32 + j as f32 / dv as f32, 1.0] }
+                    o
+                }).collect();
+                for j in 0..dv { for i in 0..du { let q = j * (du + 1) + i; out.extend([grid[q], grid[q + 1], grid[q + du + 1], grid[q + 1], grid[q + du + 2], grid[q + du + 1]]) } }
+            }
+        }
+        self.shapes(m, 3, out);
+    }
+}
+fn place_vram(a: u32) -> bool { (0x0400_0000..0x0480_0000).contains(&(a & 0x0FFF_FFFF)) }
+
+fn mix(a: &Vert, b: &Vert, t: f32) -> Vert {
+    let l = |x: f32, y: f32| x + (y - x) * t;
+    Vert { p: std::array::from_fn(|i| l(a.p[i], b.p[i])), uv: std::array::from_fn(|i| l(a.uv[i], b.uv[i])), c: std::array::from_fn(|i| l(a.c[i], b.c[i])), spec: std::array::from_fn(|i| l(a.spec[i], b.spec[i])), fog: l(a.fog, b.fog), ..*a }
+}
+
+fn dxt(d: &[u8], pitch: u32, x: u32, y: u32, format: u32) -> u32 {
+    let size = if format == 8 { 8 } else { 16 };
+    let b = ((y / 4) * (pitch / 4) + x / 4) as usize * size;
+    let Some(b) = d.get(b..b + size) else { return 0 };
+    let h = |i: usize| b[i] as u32 | (b[i + 1] as u32) << 8;
+    let (c0, c1, k) = (h(4), h(6), b[(y & 3) as usize] >> ((x & 3) * 2) & 3);
+    // Le rouge est en haut : l'ordre inverse des autres images de la console.
+    let up = |v: u32| { let f = full(v, 0); [f >> 16 & 255, f >> 8 & 255, f & 255] };
+    let (a, z) = (up(c0), up(c1));
+    let clear = format == 8 && c0 <= c1;
+    let c: [u32; 3] = std::array::from_fn(|i| match k { 0 => a[i], 1 => z[i], 2 => if clear { (a[i] + z[i]) / 2 } else { (a[i] * 2 + z[i]) / 3 }, _ => if clear { 0 } else { (a[i] + z[i] * 2) / 3 } });
+    let alpha = match format {
+        8 => if clear && k == 3 { 0 } else { 255 },
+        9 => (h(8 + (y & 3) as usize * 2) >> ((x & 3) * 4) & 15) * 17,
+        _ => {
+            let bits = (0..6).fold(0u64, |v, i| v | (b[8 + i] as u64) << (i * 8));
+            let (a0, a1, k) = (b[14] as u32, b[15] as u32, (bits >> (((y & 3) * 4 + (x & 3)) * 3) & 7) as u32);
+            match k { 0 => a0, 1 => a1, _ if a0 > a1 => (a0 * (8 - k) + a1 * (k - 1)) / 7, 6 => 0, 7 => 255, _ => (a0 * (6 - k) + a1 * (k - 1)) / 5 }
+        }
+    };
+    c[0] | c[1] << 8 | c[2] << 16 | alpha << 24
+}
+
+/// Ce qu'il faut savoir pour colorier, tiré des registres.
+struct Look<'a> {
+    m: &'a Mem, r: &'a [u32; 256], tex: Option<&'a Tex>, fb: u32, fw: u32, ff: u32, zb: u32, zw: u32, x: [i32; 2], y: [i32; 2],
+    clear: bool, ztest: u32, zwrite: bool, linear: bool, wrap: [bool; 2], func: u32, tex_alpha: bool, double: bool, env: [f32; 3],
+    atest: Option<[u32; 3]>, blend: Option<[u32; 3]>, fix: [[f32; 3]; 2], fog: Option<[f32; 3]>, stencil: Option<[u32; 3]>, ops: [u32; 3], keep: u32, ctest: Option<[u32; 3]>, dither: bool,
+}
+const ROWS: i32 = 8;
+
+fn paint(m: &Mem, d: &Draw, k: i32, n: i32) {
+    let r = &d.r;
+    let on = |i: usize| r[i] & 1 != 0;
+    let clear = on(0xD3);
+    let xy = |v: u32| [(v & 1023) as i32, (v >> 10 & 1023) as i32];
+    let (s0, s1, r0, r1) = (xy(r[0xD4]), xy(r[0xD5]), xy(r[0x15]), xy(r[0x16]));
+    let l = Look {
+        m, r, tex: d.tex.as_deref(), fb: 0x0400_0000 | r[0x9C] & 0x1F_FFF0, fw: (r[0x9D] & 0x7FC).max(4), ff: r[0xD2] & 3, zb: 0x0400_0000 | r[0x9E] & 0x1F_FFF0, zw: (r[0x9F] & 0x7FC).max(4),
+        x: [s0[0].max(r0[0]), s1[0].min(r1[0]) + 1], y: [s0[1].max(r0[1]), s1[1].min(r1[1]) + 1], clear,
+        ztest: if clear { 1 } else if on(0x23) { r[0xDE] & 7 } else { 1 }, zwrite: if clear { r[0xD3] >> 10 & 1 != 0 } else { on(0x23) && !on(0xE7) },
+        linear: r[0xC6] >> 8 & 1 != 0, wrap: [r[0xC7] & 1 == 0, r[0xC7] >> 8 & 1 == 0], func: r[0xC9] & 7, tex_alpha: r[0xC9] >> 8 & 1 != 0, double: r[0xC9] >> 16 & 1 != 0, env: rgb(r[0xCA]),
+        atest: (on(0x22) && !clear).then(|| [r[0xDB] & 7, r[0xDB] >> 8 & 255, r[0xDB] >> 16 & 255]),
+        blend: (on(0x21) && !clear).then(|| [r[0xDF] & 15, r[0xDF] >> 4 & 15, r[0xDF] >> 8 & 7]), fix: [rgb(r[0xE0]), rgb(r[0xE1])],
+        fog: (on(0x1F) && !clear && !d.through).then(|| rgb(r[0xCF])),
+        stencil: (on(0x24) && !clear).then(|| [r[0xDC] & 7, r[0xDC] >> 8 & 255, r[0xDC] >> 16 & 255]), ops: [r[0xDD] & 7, r[0xDD] >> 8 & 7, r[0xDD] >> 16 & 7],
+        keep: if clear { (if r[0xD3] >> 8 & 1 != 0 { 0 } else { 0xFF_FFFF }) | if r[0xD3] >> 9 & 1 != 0 { 0 } else { 0xFF00_0000 } } else { r[0xE8] & 0xFF_FFFF | r[0xE9] << 24 },
+        ctest: (on(0x27) && !clear).then(|| [r[0xD8] & 3, r[0xD9], r[0xDA]]), dither: on(0x20) && r[0xD2] & 3 != 3,
+    };
+    let mine = |y: i32| y / ROWS % n == k;
+    let size = l.tex.map_or([1.0; 2], |t| [t.w as f32, t.h as f32]);
+    for t in &d.tris {
+        let p = t.map(|v| v.p);
+        let (y0, y1) = ((p[0][1].min(p[1][1]).min(p[2][1]) - 0.5).ceil().max(l.y[0] as f32) as i32, (p[0][1].max(p[1][1]).max(p[2][1]) - 0.5).ceil().min(l.y[1] as f32) as i32);
+        let area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
+        let inv = 1.0 / area;
+        // Chaque grandeur est une surface plane : valeur en un point, pente en x et en y.
+        let w = if d.through { [1.0; 3] } else { [p[0][3], p[1][3], p[2][3]] };
+        let col = |v: &Vert, w: f32| -> [f32; 13] { [v.p[2], w, v.uv[0] * w, v.uv[1] * w, v.uv[2] * w, v.c[0] * w, v.c[1] * w, v.c[2] * w, v.c[3] * w, v.spec[0] * w, v.spec[1] * w, v.spec[2] * w, v.fog * w] };
+        let (a, b, c) = (col(&t[0], w[0]), col(&t[1], w[1]), col(&t[2], w[2]));
+        let (mut dx, mut dy) = ([0f32; 13], [0f32; 13]);
+        for i in 0..13 {
+            let (e, f) = (b[i] - a[i], c[i] - a[i]);
+            dx[i] = (e * (p[2][1] - p[0][1]) - f * (p[1][1] - p[0][1])) * inv;
+            dy[i] = (f * (p[1][0] - p[0][0]) - e * (p[2][0] - p[0][0])) * inv;
+        }
+        for y in y0..y1 {
+            if !mine(y) { continue }
+            let cy = y as f32 + 0.5;
+            let (mut lo, mut hi) = (f32::MIN, f32::MAX);
+            for i in 0..3 {
+                let (s, e) = (p[i], p[(i + 1) % 3]);
+                let h = e[1] - s[1];
+                if h == 0.0 { continue }
+                let x = s[0] + (cy - s[1]) * (e[0] - s[0]) / h;
+                if h < 0.0 { lo = lo.max(x) } else { hi = hi.min(x) }
+            }
+            let (x0, x1) = ((lo - 0.5).ceil().max(l.x[0] as f32) as i32, (hi - 0.5).ceil().min(l.x[1] as f32) as i32);
+            if x0 >= x1 { continue }
+            let (ox, oy) = (x0 as f32 + 0.5 - p[0][0], cy - p[0][1]);
+            let mut v: [f32; 13] = std::array::from_fn(|i| a[i] + dx[i] * ox + dy[i] * oy);
+            for x in x0..x1 {
+                let w = if d.through { 1.0 } else { 1.0 / v[1] };
+                let q = if d.through { [1.0, 1.0] } else { let q = 1.0 / v[4]; [size[0] * q, size[1] * q] };
+                l.dot(x, y, v[0], [v[2] * q[0], v[3] * q[1]], [v[5] * w, v[6] * w, v[7] * w, v[8] * w], [v[9] * w, v[10] * w, v[11] * w], v[12] * w);
+                for i in 0..13 { v[i] += dx[i] }
+            }
+        }
+    }
+    for [a, b] in &d.rects {
+        let (x0, x1, y0, y1) = (a.p[0].min(b.p[0]), a.p[0].max(b.p[0]), a.p[1].min(b.p[1]), a.p[1].max(b.p[1]));
+        let k = if d.through { [1.0; 4] } else { [size[0] / a.uv[2], size[1] / a.uv[2], size[0] / b.uv[2], size[1] / b.uv[2]] };
+        let (ua, va, ub, vb) = (a.uv[0] * k[0], a.uv[1] * k[1], b.uv[0] * k[2], b.uv[1] * k[3]);
+        // Retourné dans un seul sens et dans l'autre : la console fait pivoter l'image.
+        let turned = (b.p[0] - a.p[0]) * (b.p[1] - a.p[1]) < 0.0;
+        let (w, h) = (b.p[0] - a.p[0], b.p[1] - a.p[1]);
+        for y in ((y0 - 0.5).ceil().max(l.y[0] as f32) as i32)..((y1 - 0.5).ceil().min(l.y[1] as f32) as i32) {
+            if !mine(y) { continue }
+            let ty = (y as f32 + 0.5 - a.p[1]) / h;
+            for x in ((x0 - 0.5).ceil().max(l.x[0] as f32) as i32)..((x1 - 0.5).ceil().min(l.x[1] as f32) as i32) {
+                let tx = (x as f32 + 0.5 - a.p[0]) / w;
+                let (fu, fv) = if turned { (ty, tx) } else { (tx, ty) };
+                l.dot(x, y, b.p[2], [ua + (ub - ua) * fu, va + (vb - va) * fv], b.c, b.spec, b.fog);
+            }
+        }
+    }
+}
+
+fn passes(test: u32, a: u32, b: u32) -> bool { match test { 0 => false, 1 => true, 2 => a == b, 3 => a != b, 4 => a < b, 5 => a <= b, 6 => a > b, _ => a >= b } }
+
+impl Look<'_> {
+    #[inline(always)]
+    fn texel(&self, t: &Tex, x: i32, y: i32) -> u32 {
+        let (w, h) = (t.w as i32, t.h as i32);
+        let x = if self.wrap[0] { x & (w - 1) } else { x.clamp(0, w - 1) };
+        let y = if self.wrap[1] { y & (h - 1) } else { y.clamp(0, h - 1) };
+        t.px[(y * w + x) as usize]
+    }
+    #[inline(always)]
+    fn sample(&self, t: &Tex, uv: [f32; 2]) -> [f32; 4] {
+        if !self.linear { let c = self.texel(t, uv[0].floor() as i32, uv[1].floor() as i32); return std::array::from_fn(|i| (c >> (i * 8) & 255) as f32) }
+        let (u, v) = (uv[0] - 0.5, uv[1] - 0.5);
+        let (x, y) = (u.floor(), v.floor());
+        let (fx, fy, x, y) = (((u - x) * 256.0) as u32, ((v - y) * 256.0) as u32, x as i32, y as i32);
+        let (a, b, c, d) = (self.texel(t, x, y), self.texel(t, x + 1, y), self.texel(t, x, y + 1), self.texel(t, x + 1, y + 1));
+        std::array::from_fn(|i| {
+            let g = |v: u32| v >> (i * 8) & 255;
+            let (p, q) = (g(a) * (256 - fx) + g(b) * fx, g(c) * (256 - fx) + g(d) * fx);
+            ((p * (256 - fy) + q * fy) >> 16) as f32
+        })
+    }
+    #[inline(always)]
+    fn dot(&self, x: i32, y: i32, z: f32, uv: [f32; 2], mut c: [f32; 4], spec: [f32; 3], fog: f32) {
+        let (za, z) = (self.zb + (y as u32 * self.zw + x as u32) * 2, z as u32 & 0xFFFF);
+        let near = self.ztest == 1 || passes(self.ztest, z, self.m.r16(za) as u32);
+        if !near && self.stencil.is_none() { return }
+        if let Some(t) = self.tex {
+            let s = self.sample(t, uv);
+            let a = if self.tex_alpha { s[3] / 255.0 } else { 1.0 };
+            for i in 0..3 {
+                c[i] = match self.func {
+                    0 => c[i] * s[i] / 255.0,
+                    1 => c[i] * (1.0 - a) + s[i] * a,
+                    2 => c[i] * (1.0 - s[i] / 255.0) + self.env[i] * s[i] / 255.0,
+                    3 => s[i],
+                    _ => c[i] + s[i],
+                };
+            }
+            if self.tex_alpha { c[3] = match self.func { 1 => c[3], 3 => s[3], _ => c[3] * a } }
+        }
+        if self.double { for v in &mut c[..3] { *v *= 2.0 } }
+        for i in 0..3 { c[i] += spec[i] }
+        if let Some(f) = self.fog { for i in 0..3 { c[i] = f[i] + (c[i].min(255.0) - f[i]) * fog } }
+        let mut c = c.map(|v| (v + 0.25).clamp(0.0, 255.0));
+        if let Some([f, v, k]) = self.atest && !passes(f, c[3] as u32 & k, v & k) { return }
+        if let Some([f, v, k]) = self.ctest { let q = c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16; if !passes(f, q & k, v & k) { return } }
+        let at = self.fb + (y as u32 * self.fw + x as u32) * if self.ff == 3 { 4 } else { 2 };
+        let old = if self.ff == 3 { self.m.r32(at) } else { full(self.m.r16(at) as u32, self.ff) };
+        let mut st = old >> 24;
+        if let Some([f, v, k]) = self.stencil {
+            let hit = passes(f, v & k, st & k);
+            let op = if !hit { self.ops[0] } else if !near { self.ops[1] } else { self.ops[2] };
+            st = match op { 1 => 0, 2 => v, 3 => !st & 255, 4 => (st + 1).min(255), 5 => st.saturating_sub(1), _ => st };
+            if !hit || !near { return self.write(at, old & 0xFF_FFFF | st << 24, old) }
+        }
+        if self.zwrite { self.m.w16(za, z as u16) }
+        if let Some([src, dst, eq]) = self.blend {
+            let o = rgb(old);
+            let da = (old >> 24) as f32;
+            let f = |k: u32, i: usize, other: &[f32; 3], fix: &[f32; 3]| -> f32 {
+                match k {
+                    0 => other[i] / 255.0, 1 => 1.0 - other[i] / 255.0, 2 => c[3] / 255.0, 3 => 1.0 - c[3] / 255.0, 4 => da / 255.0, 5 => 1.0 - da / 255.0,
+                    6 => c[3] / 127.5, 7 => 1.0 - (c[3] / 127.5).min(1.0), 8 => da / 127.5, 9 => 1.0 - (da / 127.5).min(1.0), _ => fix[i] / 255.0,
+                }
+            };
+            let s = [c[0], c[1], c[2]];
+            let v: [f32; 3] = std::array::from_fn(|i| {
+                let (a, b) = (s[i] * f(src, i, &o, &self.fix[0]), o[i] * f(dst, i, &s, &self.fix[1]));
+                match eq { 0 => a + b, 1 => a - b, 2 => b - a, 3 => s[i].min(o[i]), 4 => s[i].max(o[i]), _ => (s[i] - o[i]).abs() }
+            });
+            for i in 0..3 { c[i] = (v[i] + 0.25).clamp(0.0, 255.0) }
+        }
+        if self.dither { let k = self.r[0xE2 + (y & 3) as usize] >> ((x & 3) * 4) & 15; let k = if k > 7 { k as f32 - 16.0 } else { k as f32 }; for v in &mut c[..3] { *v = (*v + k).clamp(0.0, 255.0) } }
+        let a = if self.clear { c[3] as u32 } else { st };
+        self.write(at, c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16 | a << 24, old);
+    }
+    #[inline(always)]
+    fn write(&self, at: u32, v: u32, old: u32) {
+        let v = v & !self.keep | old & self.keep;
+        if self.ff == 3 { self.m.w32(at, v) } else { self.m.w16(at, small(v, self.ff) as u16) }
+    }
+}

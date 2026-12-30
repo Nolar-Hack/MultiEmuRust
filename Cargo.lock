@@ -3743,6 +3743,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sys-psp"
+version = "0.1.0"
+dependencies = [
+ "emu-core",
+]
+
+[[package]]
 name = "sys-sms"
 version = "0.1.0"
 dependencies = [
@@ -3772,6 +3779,7 @@ dependencies = [
  "sys-n64",
  "sys-nes",
  "sys-ps1",
+ "sys-psp",
  "sys-sms",
  "sys-snes",
 ]
