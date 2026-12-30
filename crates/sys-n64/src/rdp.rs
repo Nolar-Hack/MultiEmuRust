@@ -455,9 +455,11 @@ impl Rdp {
         }
     }
     /// En 32 bits, rouge et vert vont dans la première moitié, bleu et opacité dans la seconde.
-    fn place_wide(&mut self, to: u32, from: u32, odd: bool) {
+    /// En vidéo, c'est la teinte dans la première et la lumière dans la seconde.
+    fn place_wide(&mut self, to: u32, from: u32, odd: bool, video: bool) {
         for k in 0..4 {
-            let v = self.ram.r32((from + k * 4) & 0x7F_FFFF).to_be_bytes();
+            let mut v = self.ram.r32((from + k * 4) & 0x7F_FFFF).to_be_bytes();
+            if video { v.swap(1, 2) }
             let a = ((to + k * 2) ^ (odd as u32 * 4)) & 0x7FE;
             let a = a as usize;
             self.tmem[a..a + 2].copy_from_slice(&v[..2]);
@@ -474,8 +476,9 @@ impl Rdp {
         self.settle(from, from + n * 8);
         let to = self.tiles[tile].tmem * 8;
         let mut t = 0;
-        if self.tiles[tile].size == 3 {
-            for i in 0..n / 2 { self.place_wide(to + i * 8, from + i * 16, t >> 11 & 1 != 0); t += dxt * 2 }
+        let video = self.tiles[tile].format == 1;
+        if self.tiles[tile].size == 3 || video {
+            for i in 0..n / 2 { self.place_wide(to + i * 8, from + i * 16, t >> 11 & 1 != 0, video); t += dxt * 2 }
         } else {
             for i in 0..n { self.place(to + i * 8, from + i * 8, t >> 11 & 1 != 0); t += dxt }
         }
@@ -492,10 +495,11 @@ impl Rdp {
         let bytes = ((sh + 1).saturating_sub(sl) << size) >> 1;
         let at = |t: u32| addr + (((tl + t) * pitch + sl) << size >> 1);
         self.settle(at(0), at(rows) + bytes);
-        let (to, line, wide) = (self.tiles[tile].tmem * 8, self.tiles[tile].line * 8, self.tiles[tile].size == 3);
+        let video = self.tiles[tile].format == 1;
+        let (to, line, wide) = (self.tiles[tile].tmem * 8, self.tiles[tile].line * 8, self.tiles[tile].size == 3 || video);
         for t in 0..rows {
             let (d, s) = (to + t * line, at(t));
-            if wide { for i in 0..bytes.div_ceil(16) { self.place_wide(d + i * 8, s + i * 16, t & 1 != 0) } }
+            if wide { for i in 0..bytes.div_ceil(16) { self.place_wide(d + i * 8, s + i * 16, t & 1 != 0, video) } }
             else if s & 3 == 0 { for i in 0..bytes.div_ceil(8) { self.place(d + i * 8, s + i * 8, t & 1 != 0) } }
             else { for i in 0..bytes { self.tmem[((d + i) ^ ((t & 1) * 4)) as usize & 0xFFF] = self.ram.r8(s + i) } }
         }
