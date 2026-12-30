@@ -20,18 +20,23 @@ struct Joypad {
     sticks: [u8; 4],
     map: [u8; 6],
     motors: [u8; 2],
+    /// Octets déjà échangés ; bit 6 : le jeu vient de demander le mode de réglage.
     step: u8,
     command: u8,
     reply: [u8; 6],
 }
 persist!(Joypad { plugged, dual, analog, locked, config, keys, sticks, map, motors, step, command, reply });
 
+/// La manette a tout dit.
+const OVER: u8 = 0x3F;
+
 impl Joypad {
     fn id(&self) -> u8 {
         if self.config { 0xF3 } else if self.analog { 0x73 } else { 0x41 }
     }
     fn byte(&mut self, v: u8) -> (u8, bool) {
-        let step = self.step;
+        let step = self.step & 0x3F;
+        if step == OVER { return (0xFF, false) }
         self.step += 1;
         match step {
             0 => (0xFF, true),
@@ -49,7 +54,7 @@ impl Joypad {
                     _ => [0; 6],
                 };
                 let ok = v == 0x42 || self.dual && (v == 0x43 || self.config && matches!(v, 0x44..=0x47 | 0x4C | 0x4D));
-                if ok { (self.id(), true) } else { self.step = 200; (0xFF, false) }
+                if ok { (self.id(), true) } else { self.step = OVER; (0xFF, false) }
             }
             2 => (0x5A, true),
             _ if step < 9 => {
@@ -58,7 +63,6 @@ impl Joypad {
                 let last = i + 1 == if self.id() == 0x41 { 2 } else { 6 };
                 match self.command {
                     0x42 => match self.map[i] { 0 if self.dual => self.motors[0] = v & 1, 1 if self.dual => self.motors[1] = v, _ => {} },
-                    0x43 if i == 0 => self.reply[5] |= 0,
                     0x44 if i == 0 => self.analog = v == 1,
                     0x44 if i == 1 => self.locked = v == 3,
                     0x46 if i == 0 => (self.reply[2], self.reply[3], self.reply[4], self.reply[5]) = match v { 0 => (1, 2, 0, 10), 1 => (1, 1, 1, 20), _ => (0, 0, 0, 0) },
@@ -67,8 +71,8 @@ impl Joypad {
                     _ => {}
                 }
                 // Entrer ou sortir du mode de réglage ne compte qu'à la fin.
-                if self.command == 0x43 && i == 0 { self.motors[1] |= 0; self.step |= (v & 1) << 6 }
-                if last || step & 0x3F == 8 { return (out, false) }
+                if self.command == 0x43 && i == 0 { self.step |= (v & 1) << 6 }
+                if last { self.step = self.step & 0x40 | OVER; return (out, false) }
                 (out, true)
             }
             _ => (0xFF, false),
@@ -235,7 +239,7 @@ impl Sio {
     fn hang_up(&mut self) {
         for p in &mut self.pads {
             if p.step & 0x40 != 0 && p.command == 0x43 && p.step & 0x3F > 3 { p.config = true }
-            else if p.command == 0x43 && p.step & 0x3F > 3 && p.step < 100 { p.config = false }
+            else if p.command == 0x43 && p.step & 0x3F > 3 { p.config = false }
             (p.step, p.command) = (0, 0);
         }
         (self.who, self.card.step) = (0, 0);
@@ -325,6 +329,18 @@ mod tests {
         }).collect();
         s.write(10, 0, now);
         out
+    }
+
+    #[test]
+    fn a_game_may_ask_for_the_settings_twice() {
+        let mut s = Sio::default();
+        s.plug(0, true, true);
+        assert_eq!(say(&mut s, &[1, 0x43, 0, 1, 0])[1], 0x41);
+        assert_eq!(say(&mut s, &[1, 0x44, 0, 1, 0, 0, 0, 0, 0])[1], 0xF3);
+        // Redemander alors qu'on y est déjà : la réponse reste entière.
+        assert_eq!(say(&mut s, &[1, 0x43, 0, 1, 0, 0, 0, 0, 0]), [0xFF, 0xF3, 0x5A, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(say(&mut s, &[1, 0x43, 0, 0, 0, 0, 0, 0, 0])[1], 0xF3);
+        assert_eq!(say(&mut s, &[1, 0x42, 0, 0, 0, 0, 0, 0, 0])[1], 0x73);
     }
 
     #[test]
