@@ -49,7 +49,7 @@ pub struct Library {
     pub waiting: usize,
 }
 
-const LATER: [&str; 7] = ["nintendo64dd", "playstation2", "playstation3", "playstation4", "playstation5", "playstationportable", "playstationvita"];
+const LATER: [&str; 6] = ["nintendo64dd", "playstation2", "playstation3", "playstation4", "playstation5", "playstationvita"];
 
 /// Console d'après le nom d'un dossier, quelle que soit la façon de l'écrire.
 pub fn system_of(folder: &str) -> Option<&'static str> {
@@ -59,12 +59,12 @@ pub fn system_of(folder: &str) -> Option<&'static str> {
         return None;
     }
     // Du plus précis au plus vague : « Super Famicom » n'est pas « Famicom ».
-    const WORDS: [(&str, &str); 24] = [
+    const WORDS: [(&str, &str); 26] = [
         ("supernintendo", "snes"), ("superfamicom", "snes"), ("supernes", "snes"), ("snes", "snes"), ("sfc", "snes"),
         ("famicomdisk", "fds"), ("familycomputerdisk", "fds"), ("nintendoentertainment", "nes"), ("famicom", "nes"),
         ("gameboyadvance", "gba"), ("gameboycolor", "gbc"), ("gameboycolour", "gbc"), ("gameboy", "gb"),
         ("megadrive", "md"), ("genesis", "md"), ("mastersystem", "sms"), ("markiii", "sms"), ("gamegear", "gg"), ("gba", "gba"), ("gbc", "gbc"),
-        ("playstation", "psx"), ("psx", "psx"), ("nintendo64", "n64"), ("n64", "n64"),
+        ("playstationportable", "psp"), ("psp", "psp"), ("playstation", "psx"), ("psx", "psx"), ("nintendo64", "n64"), ("n64", "n64"),
     ];
     if let Some(w) = WORDS.iter().find(|w| n.contains(w.0)) {
         return Some(w.1);
@@ -78,7 +78,7 @@ pub fn system_of(folder: &str) -> Option<&'static str> {
 /// Une console qu'on reconnaît, mais que MultiEmuRust n'émule pas.
 fn foreign(folder: &str) -> bool {
     let n: String = folder.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
-    ["nintendods", "nds", "3ds", "gamecube", "wii", "switch", "ps2", "ps3", "psp", "vita", "saturn", "dreamcast", "megacd", "segacd", "32x", "neogeo", "pcengine", "turbografx",
+    ["nintendods", "nds", "3ds", "gamecube", "wii", "switch", "ps2", "ps3", "vita", "saturn", "dreamcast", "megacd", "segacd", "32x", "neogeo", "pcengine", "turbografx",
         "atari", "amiga", "mame", "arcade", "fbneo", "wonderswan", "virtualboy", "lynx", "jaguar", "msx", "commodore", "scummvm", "3do", "xbox", "amstrad", "spectrum", "colecovision", "vectrex", "intellivision"].iter().chain(&LATER).any(|w| n.contains(w))
 }
 
@@ -490,7 +490,7 @@ mod tests {
             ("Nintendo - Famicom - Classics", Some("nes"), "Famicom · Classics"), ("Nintendo - Super Famicom", Some("snes"), "Super Famicom"),
             ("Nintendo - Famicom Disk System", Some("fds"), ""), ("Sega - Master System - Mark III", Some("sms"), "Master System"),
             ("Sega - Mega Drive - Genesis - Sports", Some("md"), "Mega Drive · Sports"), ("gb", Some("gb"), "Game Boy"), ("gbc", Some("gbc"), "Game Boy Color"),
-            ("Sony - PlayStation", Some("psx"), "PlayStation"), ("ps1", Some("psx"), "PlayStation"), ("Sony - PlayStation 2", None, ""), ("Sony - PlayStation Portable", None, ""),
+            ("Sony - PlayStation", Some("psx"), "PlayStation"), ("ps1", Some("psx"), "PlayStation"), ("Sony - PlayStation 2", None, ""), ("Sony - PlayStation Portable", Some("psp"), "PSP"), ("psp", Some("psp"), "PSP"), ("Sony - PlayStation Vita", None, ""),
             ("Nintendo - Nintendo 64", Some("n64"), "Nintendo 64"), ("N64", Some("n64"), "Nintendo 64"), ("Nintendo - Nintendo 64DD", None, ""), ("Sega - Mega-CD", None, ""), ("BIOS - Game Boy", None, ""), ("SNK - Neo Geo Pocket Color", None, ""), ("Nintendo - GameCube", None, ""),
         ] {
             assert_eq!(system_of(n), s, "{n}");

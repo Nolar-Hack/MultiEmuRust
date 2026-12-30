@@ -178,6 +178,7 @@ pub fn title(d: &SettingDef, a: Aim) -> String {
         ("md", Some(Button::Select)) => "Mode",
         ("n64", Some(b @ (Button::L2 | Button::R2 | Button::R3 | Button::X | Button::Y))) => crate::keys::label(b, "n64"),
         ("psx", Some(b @ (Button::A | Button::B | Button::X | Button::Y | Button::L | Button::R))) => crate::keys::label(b, "psx"),
+        ("psp", Some(b @ (Button::A | Button::B | Button::X | Button::Y))) => crate::keys::label(b, "psp"),
         _ => return name.into(),
     };
     if d.key.contains("turbo_") { format!("{own} turbo") } else { own.into() }

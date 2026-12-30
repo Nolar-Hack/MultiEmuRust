@@ -138,7 +138,7 @@ mod tests {
         for size in [50, 84, 98] {
             s.0.insert("bezel.size".into(), emu_core::Value::Int(size));
             s.0.insert("bezel.pad".into(), emu_core::Value::Bool(size != 50));
-            for id in ["gb", "gbc", "gba", "gg", "nes", "famicom", "fds", "snes", "sfc", "sms", "md", "psx", "n64"] {
+            for id in ["gb", "gbc", "gba", "gg", "nes", "famicom", "fds", "snes", "sfc", "sms", "md", "psx", "n64", "psp"] {
                 for (w, h) in [(320, 240), (240, 400), (700, 90), (16, 16), (1, 1)] {
                     for aspect in [4.0 / 3.0, 10.0 / 9.0, 3.0] {
                         assert_eq!(builtin(&Style::new(&s, id, ""), w, h, aspect).rgba.len(), (w * h * 4) as usize);
@@ -168,7 +168,7 @@ mod tests {
         let mut s = Settings::with_defaults(crate::options::OPTIONS);
         s.0.insert("bezel.shell".into(), emu_core::Value::Text(std::env::var("COQUE").unwrap_or("origin".into())));
         s.0.insert("bezel.pad".into(), emu_core::Value::Bool(std::env::var("SANS_MANETTE").is_err()));
-        for (id, aspect) in [("famicom", 4.0 / 3.0), ("sfc", 4.0 / 3.0), ("gb", 10.0 / 9.0), ("gbc", 10.0 / 9.0), ("gba", 1.5), ("gg", 4.0 / 3.0), ("nes", 4.0 / 3.0), ("fds", 4.0 / 3.0), ("snes", 4.0 / 3.0), ("sms", 4.0 / 3.0), ("md", 4.0 / 3.0), ("psx", 4.0 / 3.0), ("n64", 4.0 / 3.0)] {
+        for (id, aspect) in [("famicom", 4.0 / 3.0), ("sfc", 4.0 / 3.0), ("gb", 10.0 / 9.0), ("gbc", 10.0 / 9.0), ("gba", 1.5), ("gg", 4.0 / 3.0), ("nes", 4.0 / 3.0), ("fds", 4.0 / 3.0), ("snes", 4.0 / 3.0), ("sms", 4.0 / 3.0), ("md", 4.0 / 3.0), ("psx", 4.0 / 3.0), ("n64", 4.0 / 3.0), ("psp", 480.0 / 272.0)] {
             let since = std::time::Instant::now();
             let mut b = builtin(&Style::new(&s, id, ""), 1920, 1080, aspect);
             println!("{id} {:?}", since.elapsed());

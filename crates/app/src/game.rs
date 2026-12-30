@@ -89,7 +89,7 @@ fn held(_: i32) -> std::io::Result<std::fs::File> {
 }
 
 fn on_disc(ext: &str) -> bool {
-    matches!(ext, "chd" | "cue")
+    matches!(ext, "chd" | "cue" | "iso" | "cso")
 }
 
 /// Ouvre un disque et les fichiers qu'il cite, sans rien en lire d'avance.

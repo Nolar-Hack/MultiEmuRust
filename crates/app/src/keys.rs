@@ -35,10 +35,10 @@ pub fn name(pad: u32, system: &str) -> String {
 }
 /// Nom d'un bouton tel qu'on le montre.
 pub fn label(b: Button, system: &str) -> &'static str {
-    if system == "psx" {
+    if matches!(system, "psx" | "psp") {
         match b {
             Button::A => return "Rond", Button::B => return "Croix", Button::X => return "Triangle", Button::Y => return "Carré",
-            Button::L => return "L1", Button::R => return "R1", _ => {}
+            Button::L if system == "psx" => return "L1", Button::R if system == "psx" => return "R1", _ => {}
         }
     }
     if system == "n64" {

@@ -131,7 +131,7 @@ pub struct Dash {
 fn unmapped(system: &str) -> &'static str {
     if solid(system) { "Ce jeu est en 3D : il n'a pas de carte à dessiner. Vos moments gardés, vos touches et vos astuces sont à côté." } else { "La carte se dessine toute seule pendant que vous jouez." }
 }
-fn solid(system: &str) -> bool { matches!(system, "psx" | "n64") }
+fn solid(system: &str) -> bool { matches!(system, "psx" | "n64" | "psp") }
 /// Un jeu en 3D dont on ne connaît pas de carte : sa place va à ce qui sert.
 fn flat_less(v: &View) -> bool { solid(v.system) && v.status.is_none_or(|s| s.map.is_none() && s.world.is_none()) }
 

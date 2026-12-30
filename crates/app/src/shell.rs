@@ -266,7 +266,7 @@ struct Plan {
     led: bool, pad: bool,
 }
 
-const POCKET: [&str; 4] = ["gb", "gbc", "gba", "gg"];
+const POCKET: [&str; 5] = ["gb", "gbc", "gba", "gg", "psp"];
 
 pub struct Shell { pub rgba: Vec<u8>, pub hole: Rect, /** Largeur du bord qui reflète le jeu. */ pub band: f32 }
 
@@ -379,6 +379,21 @@ fn plain(p: &mut Paper, g: &Plan, ink: Rgb, wood: bool, band: f32) {
     if g.led { p.led(g.fw - 2.2, g.y + g.hh + g.down * 0.55 + band * 0.2, 0.45, RED, true); }
 }
 
+/// Les quatre boutons de Sony : triangle, rond, croix, carré.
+fn shapes(p: &mut Paper, l: f32, top: f32, d: f32, k: f32) {
+    for (n, (dx, dy, ink)) in [(0.0, -1.0, hex(0x3FA78C)), (1.0, 0.0, hex(0xD8574F)), (0.0, 1.0, hex(0x7C9BD2)), (-1.0, 0.0, hex(0xCF86B4))].into_iter().enumerate() {
+        let (x, y, s) = (l + dx * d, top + dy * d, 1.5 * k);
+        p.button(x, y, 3.5 * k, hex(0x3A3A3F), "", INK);
+        let mut line = |a: (f32, f32), b: (f32, f32)| p.line((x + a.0 * s, y + a.1 * s), (x + b.0 * s, y + b.1 * s), 0.24 * k, flat(ink));
+        match n {
+            0 => for (a, b) in [((0.0, -1.0), (0.95, 0.7)), ((0.95, 0.7), (-0.95, 0.7)), ((-0.95, 0.7), (0.0, -1.0))] { line(a, b) },
+            1 => { p.disc(x, y, s, flat(ink)); p.disc(x, y, s - 0.5 * k, flat(hex(0x3A3A3F))); }
+            2 => for (a, b) in [((-0.8, -0.8), (0.8, 0.8)), ((0.8, -0.8), (-0.8, 0.8))] { line(a, b) },
+            _ => for (a, b) in [((-0.8, -0.8), (0.8, -0.8)), ((0.8, -0.8), (0.8, 0.8)), ((0.8, 0.8), (-0.8, 0.8)), ((-0.8, 0.8), (-0.8, -0.8))] { line(a, b) },
+        }
+    }
+}
+
 fn console(p: &mut Paper, g: &Plan, id: &str, coat: Option<Rgb>, band: f32) {
     let coat = |own: u32| coat.unwrap_or(hex(own));
     // Sans place sur les côtés, il ne reste que la coque et le cadre.
@@ -474,6 +489,27 @@ fn console(p: &mut Paper, g: &Plan, id: &str, coat: Option<Rgb>, band: f32) {
             }
             }
             p.slots(r, 26.0, 15.0 * k, 5, 3.4 * k, 1.8 * k, shell);
+        }
+        "psp" => {
+            // Une barre noire et brillante, arrondie des deux côtés.
+            let shell = coat(0x17181C);
+            body(p, hex(0x060608));
+            p.shape((-g.half - 4.0, -52.0, g.half + 4.0, 52.0), Skin { fade: 0.22, ..raised(shell, 1.2) }, |a, b| block(a, b, 0.0, 0.0, g.half + 3.0, 50.5, 40.0));
+            let low = glass(p, g, hex(0x08080A), 2.0, band);
+            p.text("PSP", 0.0, low, 3.4, g.hw, hex(0xB9BBC4));
+            if !full { return }
+            if g.pad {
+                p.cross(l, -14.0, 8.4 * k, hex(0x2C2D33));
+                p.disc(l, 16.0, 6.0 * k, sunk(mix(shell, INK, 0.4), 0.6));
+                p.disc(l, 16.0, 4.6 * k, raised(hex(0x3A3B42), 1.0));
+                shapes(p, r, -14.0, 6.2 * k, k * 0.96);
+                for (y, t) in [(14.0, "SELECT"), (22.0, "START")] {
+                    p.slab(r, y, 8.0 * k, 3.0 * k, 1.5 * k, raised(hex(0x2C2D33), 0.5));
+                    p.text(t, r, y + 4.0 * k, 2.0 * k, 11.0 * k, hex(0x8E9098));
+                }
+            }
+            p.led(r, 34.0, 0.7, hex(0x5CF060), g.led);
+            p.slots(l, 34.0, room * 0.5, 4, 2.4 * k, 1.0 * k, shell);
         }
         "gg" => {
             let shell = coat(0x25262B);
@@ -730,17 +766,7 @@ fn console(p: &mut Paper, g: &Plan, id: &str, coat: Option<Rgb>, band: f32) {
                     p.cross(l, -20.0, 8.8 * k, hex(0x3A3A3F));
                     p.disc(l, 9.0, 12.4 * k, raised(mix(shell, INK, 0.10), 0.7));
                     let d = 6.4 * k;
-                    for (n, (dx, dy, ink)) in [(0.0, -1.0, hex(0x3FA78C)), (1.0, 0.0, hex(0xD8574F)), (0.0, 1.0, hex(0x7C9BD2)), (-1.0, 0.0, hex(0xCF86B4))].into_iter().enumerate() {
-                        let (x, y, s) = (l + dx * d, 9.0 + dy * d, 1.5 * k);
-                        p.button(x, y, 3.5 * k, hex(0x3A3A3F), "", INK);
-                        let mut line = |a: (f32, f32), b: (f32, f32)| p.line((x + a.0 * s, y + a.1 * s), (x + b.0 * s, y + b.1 * s), 0.24 * k, flat(ink));
-                        match n {
-                            0 => for (a, b) in [((0.0, -1.0), (0.95, 0.7)), ((0.95, 0.7), (-0.95, 0.7)), ((-0.95, 0.7), (0.0, -1.0))] { line(a, b) },
-                            1 => { p.disc(x, y, s, flat(ink)); p.disc(x, y, s - 0.5 * k, flat(hex(0x3A3A3F))); }
-                            2 => for (a, b) in [((-0.8, -0.8), (0.8, 0.8)), ((0.8, -0.8), (-0.8, 0.8))] { line(a, b) },
-                            _ => for (a, b) in [((-0.8, -0.8), (0.8, -0.8)), ((0.8, -0.8), (0.8, 0.8)), ((0.8, 0.8), (-0.8, 0.8)), ((-0.8, 0.8), (-0.8, -0.8))] { line(a, b) },
-                        }
-                    }
+                    shapes(p, l, 9.0, d, k);
                 } else {
                     p.slots(l, -14.0, room, 9, 2.7, 0.0, shell);
                 }

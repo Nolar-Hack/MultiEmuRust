@@ -18,6 +18,8 @@ pub struct Past {
 
 /// À partir de cette taille, le rangement se fait ailleurs.
 const HEAVY: usize = 1 << 20;
+/// La PSP : 34 Mo par état.
+pub const HUGE: usize = 16 << 20;
 
 impl Past {
     pub fn push(&mut self, state: Vec<u8>, room: usize) {
@@ -72,7 +74,7 @@ impl Past {
     }
     /// Les états des consoles en 3D pèsent des mégaoctets : on en garde moins souvent.
     pub fn every(&self, asked: i64) -> i64 {
-        asked.max(1) * if self.last.as_ref().is_some_and(|l| l.len() >= HEAVY) { 8 } else { 1 }
+        asked.max(1) * match self.last.as_ref().map_or(0, |l| l.len()) { HUGE.. => 40, HEAVY.. => 8, _ => 1 }
     }
 }
 

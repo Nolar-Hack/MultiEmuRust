@@ -233,7 +233,14 @@ pub fn table(v: &mut Vec<(&'static str, Call)>) {
         "sceIoLseek" => |p| { let v = seek(p, true); p.long(v) }, "sceIoLseek32" => |p| seek(p, false) as u32,
         "sceIoLseekAsync" => |p| { let v = seek(p, true); later(p, p.a(0), v) }, "sceIoLseek32Async" => |p| { let v = seek(p, false); later(p, p.a(0), v) },
         "sceIoWaitAsync" => |p| collect(p, false), "sceIoWaitAsyncCB" => |p| collect(p, true), "sceIoPollAsync" => |p| collect(p, false), "sceIoGetAsyncStat" => |p| { let at = p.a(2); p.cpu.r[5] = at; collect(p, false) },
-        "sceIoSetAsyncCallback" => |p| { let (fd, c) = (p.a(0), [p.a(1), p.a(2)]); p.io.files.iter_mut().find(|f| f.fd == fd).map_or(BAD, |f| { f.call = c; 0 }) },
+        "sceIoSetAsyncCallback" => |p| {
+            let (fd, c) = (p.a(0), [p.a(1), p.a(2)]);
+            let Some(f) = p.io.files.iter_mut().find(|f| f.fd == fd) else { return BAD };
+            f.call = c;
+            // Ici le disque répond tout de suite : le travail est souvent déjà fini.
+            if f.done { p.notify(c[0], c[1]) }
+            0
+        },
         "sceIoChangeAsyncPriority" => |_| 0, "sceIoCancel" => |_| 0, "sceIoSync" => |_| 0, "sceIoChstat" => |_| 0, "sceIoAssign" => |_| 0, "sceIoUnassign" => |_| 0, "sceIoMkdir" => |_| 0, "sceIoRmdir" => |_| 0,
         "sceIoChdir" => |p| { p.io.cwd = p.text(0).trim_end_matches('/').to_string(); 0 },
         "sceIoGetstat" => |p| { let n = p.text(0); match p.io.stat(&mut p.iso, &n) { Some(i) => { put_stat(p, p.a(1), &i); 0 } None => NOT_FOUND } },

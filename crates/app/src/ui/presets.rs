@@ -21,7 +21,7 @@ const GRID: Pick = ("handheld/lcd1x.slangp", "Grille discrète", "Un quadrillage
 /// Grandes familles : nom, description, icône.
 pub const GROUPS: &[(&str, &str, &str)] = &[
     ("Console de salon", "Télévisions, moniteurs, bornes d'arcade", icon::SCREEN),
-    ("Console portable", "Game Boy, Color, Advance, Game Gear", icon::TABLET),
+    ("Console portable", "Game Boy, Color, Advance, Game Gear, PSP", icon::TABLET),
     ("Sans imitation", "Juste des pixels nets, ou des contours lisses", icon::BRUSH),
 ];
 
@@ -72,6 +72,11 @@ pub const FAMILIES: &[Family] = &[
     Family { group: "Console portable", name: "Game Gear", icon: icon::TABLET, systems: &["gg"], list: &[
         ("handheld/lcd3x.slangp", "Écran à bandes", "De fines bandes rouges, vertes et bleues"),
         ("bezel/koko-aio/Presets_Handhelds-ng/GameGear-Overlay.slangp", "Game Gear entière", "Tout l'écran : coque, vitre et écran"),
+    ] },
+    Family { group: "Console portable", name: "PSP", icon: icon::TABLET, systems: &["psp"], list: &[
+        ("handheld/lcd-grid-v2.slangp", "Écran de PSP", "Un quadrillage fin"),
+        ("handheld/zfast-lcd.slangp", "Écran léger", "Pour les appareils peu puissants"),
+        GRID,
     ] },
     Family { group: "Console portable", name: "Toutes", icon: icon::LIST, systems: &[], list: &[
         ("handheld/lcd-grid-v2.slangp", "Écran de portable", "Un quadrillage fin"),

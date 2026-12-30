@@ -79,9 +79,9 @@ impl Moments {
     /// À appeler à chaque image montrée. `second` : images par seconde.
     pub fn watch(&mut self, tick: u32, second: u32, status: &Status, frame: &Frame, state: &mut dyn FnMut() -> Vec<u8>) {
         let shot = |f: &Frame| Picture { width: f.width, height: f.height, rgba: bytemuck::cast_slice(&f.pixels).to_vec() };
-        if self.past.back().is_none_or(|p| tick.wrapping_sub(p.0) >= second * 2) {
+        if self.past.back().is_none_or(|p| tick.wrapping_sub(p.0) >= second * if p.1.0.len() >= crate::past::HUGE { 15 } else { 2 }) {
             self.past.push_back((tick, (state(), shot(frame))));
-            if self.past.len() > 3 {
+            if self.past.len() > if self.past[0].1.0.len() >= crate::past::HUGE { 1 } else { 3 } {
                 self.past.pop_front();
             }
         }

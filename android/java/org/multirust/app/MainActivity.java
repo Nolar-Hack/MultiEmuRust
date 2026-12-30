@@ -168,7 +168,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         File out = new File(dir, name);
         if (rom) tidy(dir, out);
         String low = name.toLowerCase(java.util.Locale.ROOT);
-        if (rom && (low.endsWith(".chd") || low.endsWith(".cue"))) disc(uri, name, out);
+        if (rom && (low.endsWith(".chd") || low.endsWith(".cue") || low.endsWith(".iso") || low.endsWith(".cso"))) disc(uri, name, out);
         else try (InputStream in = getContentResolver().openInputStream(uri); OutputStream o = new FileOutputStream(out)) {
             if (in == null) throw new java.io.IOException("fichier vide");
             byte[] b = new byte[1 << 16];
