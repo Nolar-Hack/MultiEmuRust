@@ -110,6 +110,8 @@ pub enum Bag {
     Loose(u32, u32, u32, usize, u8),
     /// Un bit par objet, le plus fort d'abord : adresse, octets, premier nom.
     Bits(u32, u32, usize),
+    /// Rangé à la façon de ce jeu seul : ses objets et leurs quantités.
+    Found(fn(Read) -> Vec<(usize, u32)>),
 }
 
 /// Qui est dans l'équipe.
@@ -184,10 +186,12 @@ pub struct Team {
     wide: bool,
     /// Ce qu'il porte en plus, un objet et sa sorte par case, comme dans `Bag::Kinds` : écart, cases.
     extra: (u32, u32),
+    /// Ce qu'il porte, quand ce n'est pas écrit dans sa fiche : intitulé, objet, et le nom que le joueur lui a donné.
+    kit: Option<fn(Read, u32) -> Vec<(&'static str, usize, String)>>,
     /// Niveau, vie et vie maximale, quand le jeu les calcule au lieu de les garder.
     grown: Option<fn(Read, u32) -> (u8, u16, u16)>,
 }
-const TEAM: Team = Team { at: 0, step: 0, seats: 1, who: Who::Filled, called: Called::Inside(0, 0), level: 0, raise: 0, hp: (0, 0), now: None, low: false, tiny: false, arms: None, mp: None, worn: &[], from: &[], bare: 0, wide: false, extra: (0, 0), grown: None };
+const TEAM: Team = Team { at: 0, step: 0, seats: 1, who: Who::Filled, called: Called::Inside(0, 0), level: 0, raise: 0, hp: (0, 0), now: None, low: false, tiny: false, arms: None, mp: None, worn: &[], from: &[], bare: 0, wide: false, extra: (0, 0), kit: None, grown: None };
 
 pub struct Sheet {
     pub system: &'static str,
@@ -336,6 +340,47 @@ const SUIKODEN2: Sheet = Sheet {
     }),
     bags: &[Bag::Kinds(0x6A4AE, 30)],
     shelves: &[(0, "Objets", Flask), (21, "Pierres", Star), (28, "Outils et souvenirs", Key), (256, "Coiffes", Shield), (269, "Tenues", Shield), (294, "Boucliers", Shield), (301, "Accessoires", Ring), (341, "Tenues", Shield), (512, "", Flask)],
+};
+const VAGRANT: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SLUS_010.40")],
+    letters: ASCII, names: Names::Disc(shelf_disc::vagrant), tales: None, own: &[], money: None,
+    team: Some(Team {
+        at: 0x11FA58, called: Called::Fixed(None, &["Ashley"]), level: NO_LEVEL, hp: (0, 2), mp: Some((4, 6)), kit: Some(shelf_disc::vagrant_kit), ..TEAM
+    }),
+    bags: &[Bag::Found(shelf_disc::vagrant_bag)],
+    shelves: &[(0, "Lames", Ammo), (96, "Gardes d'arme", Ammo), (127, "Boucliers", Shield), (143, "Tenues", Shield), (223, "Accessoires", Ring), (254, "Matériaux", Leaf), (259, "Pierres", Star), (323, "Objets", Flask), (386, "Grimoires", Book), (458, "Clés", Key)],
+};
+const GRANDIA: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SCUS_944.57")],
+    letters: ASCII, names: Names::Disc(shelf_disc::grandia), tales: None, own: &[], money: Some((0x10164, 4)),
+    team: Some(Team {
+        at: 0x1026C, step: 0x80, seats: 8, who: Who::Listed(0x1016A, 4, 1),
+        called: Called::Fixed(None, &["Justin", "Feena", "Sue", "Gadwin", "Rapp", "Milda", "Guido", "Liete"]),
+        level: 3, hp: (0xC, 0xA), mp: Some((0x3C, 0x3D)), low: true, wide: true,
+        worn: &[("Arme", 0x4C), ("Bouclier", 0x4E), ("Corps", 0x50), ("Tête", 0x52), ("Pieds", 0x54), ("Bijou", 0x56)], ..TEAM
+    }),
+    bags: &[Bag::Found(shelf_disc::grandia_bag)],
+    shelves: &[(0, "Objets clés", Key), (36, "Objets", Flask), (65, "Armes", Ammo), (163, "Protections", Shield), (249, "Chaussures", Shield), (273, "Bijoux", Ring), (333, "Objets", Flask)],
+};
+const DESTINY: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SLUS_006.26")],
+    letters: ASCII, names: Names::Disc(shelf_disc::destiny), tales: None, own: &[], money: Some((0x1CE76C, 4)),
+    team: Some(Team {
+        at: 0x1CE0A0, step: 0xAC, seats: 10, who: Who::Listed(0x1CE758, 12, 1), called: Called::Until(0xC, 12, 0),
+        level: 2, hp: (0x30, 0x2E), mp: Some((0x36, 0x34)), wide: true,
+        worn: &[("Arme", 0x82), ("Corps", 0x84), ("Bouclier", 0x86), ("Tête", 0x88), ("Mains", 0x8A), ("Accessoire", 0x8C), ("Accessoire", 0x8E)], ..TEAM
+    }),
+    bags: &[Bag::Counts(0x1CE780, 374, 0)],
+    shelves: &[(1, "Épées parlantes", Star), (11, "Objets", Flask), (54, "Nourriture", Leaf), (68, "Armes", Ammo), (118, "Tenues", Shield), (138, "Boucliers", Shield), (150, "Coiffes", Shield), (165, "Mains", Shield), (175, "Accessoires", Ring), (225, "Disques", Star), (284, "Objets clés", Key), (309, "Nourriture", Leaf), (346, "Objets clés", Key)],
+};
+const PARASITE: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SLUS_006.62")],
+    letters: ASCII, names: Names::Live(shelf_disc::parasite), tales: None, own: &[], money: None,
+    team: Some(Team {
+        at: 0xB8A2C, called: Called::Fixed(None, &["Aya"]), level: 0x83DE, raise: 1, hp: (0, 0x10), kit: Some(shelf_disc::parasite_kit), ..TEAM
+    }),
+    bags: &[Bag::Found(shelf_disc::parasite_bag)],
+    shelves: &[(1, "Objets", Flask), (29, "Améliorations", Star), (56, "Clés", Key), (63, "Armes", Ammo), (149, "Tenues", Shield), (200, "Clés", Key), (221, "Cartes à échanger", Leaf), (236, "", Flask)],
 };
 const MANA: Sheet = Sheet {
     system: "snes", mark: &[(0xFFC0, b"Secret of MANA"), (0xA88F9, b"\0\x9C\x8F\x8E\x82\x8F\x8E\0")],
@@ -502,6 +547,12 @@ pub static SHEETS: &[Sheet] = &[
     BREATH3,
     CROSS,
     Sheet { mark: &[(0, b"SLUS_010.80")], ..CROSS },
+    VAGRANT,
+    GRANDIA,
+    Sheet { mark: &[(0, b"SCUS_944.65")], ..GRANDIA },
+    DESTINY,
+    PARASITE,
+    Sheet { mark: &[(0, b"SLUS_006.68")], ..PARASITE },
     TACTICS,
     SUIKODEN2,
     Sheet { mark: &[(0, b"SLUS_006.69")], ..XENOGEARS },
@@ -746,7 +797,7 @@ impl Rpg {
                     unit.push((kind, if left == 0 || self.name(id, read).is_empty() { self.name(id, read).to_string() } else { format!("{}  ·  {left}", self.name(id, read)) }));
                 }
             }
-            let worn = unit.into_iter().chain(t.worn.iter().enumerate().map(|(k, (what, o))| (*what, if t.wide { two(at + o) as usize } else { read(at + o) as usize }, t.from.get(k).copied().unwrap_or(0))).filter(|(_, i, _)| *i != t.bare as usize && !(t.wide && *i == 0)).map(|(what, i, from)| (what, self.name(i + from, read).to_string()))).chain(packed).chain((0..t.extra.1).filter_map(|k| kind(read, at + t.extra.0 + k * 2)).map(|(i, n)| ("Autre", if n > 1 { format!("{} x{n}", self.name(i, read)) } else { self.name(i, read).to_string() }))).filter(|(_, n)| !n.is_empty()).collect();
+            let worn = unit.into_iter().chain(t.worn.iter().enumerate().map(|(k, (what, o))| (*what, if t.wide { two(at + o) as usize } else { read(at + o) as usize }, t.from.get(k).copied().unwrap_or(0))).filter(|(_, i, _)| *i != t.bare as usize && !(t.wide && *i == 0)).map(|(what, i, from)| (what, self.name(i + from, read).to_string()))).chain(packed).chain(t.kit.map_or(vec![], |f| f(read, at)).into_iter().map(|(what, i, own)| (what, if own.is_empty() { self.name(i, read).to_string() } else { own }))).chain((0..t.extra.1).filter_map(|k| kind(read, at + t.extra.0 + k * 2)).map(|(i, n)| ("Autre", if n > 1 { format!("{} x{n}", self.name(i, read)) } else { self.name(i, read).to_string() }))).filter(|(_, n)| !n.is_empty()).collect();
             Some(Monster {
                 species: name.clone(), name, level, hp, hp_max, status: (hp == 0).then_some("K.-O."), types: vec![], moves: vec![], picture: None, weak: vec![], secret: None,
                 hero: Some(Hero { mp: t.mp.map(|(a, b)| if t.low { (read(at + a) as u16, read(at + b) as u16) } else { (two(at + a), two(at + b)) }).filter(|m| m.1 > 0), worn }),
@@ -781,6 +832,10 @@ impl Rpg {
                 Bag::Loose(at, n, step, first, none) => (0..n).map(|i| read(at + i * step)).filter(|v| *v != none).map(|v| first + v as usize).for_each(|v| match have.iter_mut().find(|h| h.0 == v) {
                     Some(h) => h.1 += 1,
                     None => have.push((v, 1)),
+                }),
+                Bag::Found(f) => f(read).into_iter().for_each(|(i, n)| match have.iter_mut().find(|h| h.0 == i) {
+                    Some(h) => h.1 += n,
+                    None => have.push((i, n)),
                 }),
                 Bag::Bits(at, n, first) => have.extend((0..n * 8).filter(|i| read(at + i / 8) & 0x80 >> (i % 8) != 0).map(|i| (first + i as usize, 1))),
             }

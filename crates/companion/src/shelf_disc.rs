@@ -272,6 +272,126 @@ pub fn suikoden2(look: Look) -> Option<Vec<String>> {
     (all[1] == "Medicine" && all[257] == "Bandana").then_some(all)
 }
 
+/// Vagrant Story : ses propres lettres ; 0xFA élargit l'espace de l'octet d'après, 0xE7 finit.
+fn riskbreaker(b: impl Iterator<Item = u8>) -> String {
+    let (mut t, mut b) = (String::new(), b);
+    while let Some(c) = b.next().filter(|c| *c != 0xE7) {
+        match c {
+            0..=9 => t.push((b'0' + c) as char),
+            0xA..=0x23 => t.push((b'A' + c - 0xA) as char),
+            0x24..=0x3D => t.push((b'a' + c - 0x24) as char),
+            0x8F => t.push(' '),
+            0x96 => t.push('\''),
+            0xFA => { b.next(); t.push(' ') }
+            _ => {}
+        }
+    }
+    t.trim().into()
+}
+
+/// Vagrant Story : lames, gardes, protections, pierres, objets et clés dans la même liste.
+pub fn vagrant(file: File) -> [Vec<String>; 2] {
+    let data = file("MENU/ITEMNAME.BIN").unwrap_or_default();
+    [data.chunks(24).map(|n| Some(riskbreaker(n.iter().copied())).filter(|n| n != "untitled").unwrap_or_default()).collect(), vec![]]
+}
+
+/// Ce qu'Ashley porte : chaque pièce du sac dit où elle est mise.
+pub fn vagrant_kit(look: Look, _: u32) -> Vec<(&'static str, usize, String)> {
+    let mut on = vec![];
+    // Une arme montée porte le nom que le joueur lui donne.
+    for at in (0..8).map(|i| 0x60168 + i * 0x20).filter(|at| look(*at) != 0 && look(at + 1) != 0 && look(at + 3) != 0) {
+        let blade = 0x603E8 + (look(at + 1) as u32 - 1) * 0x2C;
+        on.push(("Arme", look(blade) as usize, riskbreaker((at + 8..at + 32).map(look))));
+    }
+    on.extend((0..8).map(|i| 0x6026C + i * 0x30).filter(|at| look(*at) != 0 && look(at - 3) != 0).map(|at| ("Bouclier", look(at) as usize, String::new())));
+    let mut worn: Vec<_> = (0..16).map(|i| 0x607A8 + i * 0x28).filter(|at| look(*at) != 0).filter_map(|at| {
+        let place = look(at + 0x26) as usize;
+        Some((place, ["Bras droit", "Bras gauche", "Tête", "Corps", "Jambes", "Accessoire", "Accessoire"].get(place.checked_sub(1)?)?, look(at) as usize))
+    }).collect();
+    worn.sort_by_key(|w| w.0);
+    on.extend(worn.into_iter().map(|(_, what, i)| (*what, i, String::new())));
+    on
+}
+
+pub fn vagrant_bag(look: Look) -> Vec<(usize, u32)> {
+    let rows = |at: u32, n: u32, step: u32| (0..n).map(move |i| at + i * step);
+    rows(0x6026C, 8, 0x30).chain(rows(0x603E8, 16, 0x2C)).chain(rows(0x607A8, 16, 0x28)).map(|a| (look(a) as usize, 1))
+        .chain(rows(0x606A8, 16, 0x10).chain(rows(0x60A28, 48, 0x1C)).map(|a| (word(look, a) as usize, 1)))
+        .chain(rows(0x60F68, 64, 4).map(|a| (word(look, a) as usize, look(a + 2) as u32)))
+        .filter(|(i, _)| *i != 0).collect()
+}
+
+/// Grandia : les noms entiers, puis ce que le jeu en dit. Les objets que personne ne doit voir s'appellent « Prohibited ».
+pub fn grandia(file: File) -> [Vec<String>; 2] {
+    let data = file("FIELD/WINDT.BIN").unwrap_or_default();
+    let far = |a: usize| two(&data, a).zip(two(&data, a + 2)).map_or(0, |(l, h)| l | h << 16);
+    let list = |part: usize| data.get(far(part * 4)..far(part * 4 + 4)).unwrap_or(&[]).split(|c| *c == 0)
+        .map(|n| String::from_utf8_lossy(n.strip_prefix(&[3]).unwrap_or(n)).split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>();
+    let mut names = list(1);
+    names.iter_mut().filter(|n| *n == "Prohibited").for_each(String::clear);
+    [names, list(2)]
+}
+
+/// Chacun porte son propre sac : douze objets.
+pub fn grandia_bag(look: Look) -> Vec<(usize, u32)> {
+    (0..4).filter_map(|i| (look(0x1016A + i) as u32).checked_sub(1)).filter(|i| *i < 8)
+        .flat_map(|i| (0..12).map(move |k| 0x102C4 + i * 0x80 + k * 2)).map(|a| (word(look, a) as usize, 1)).filter(|(i, _)| *i != 0).collect()
+}
+
+/// Tales of Destiny : les fiches des objets sont dans le programme, avec l'adresse du nom et celle du texte.
+pub fn destiny(file: File) -> [Vec<String>; 2] {
+    let data = file("SLUS_006.26").unwrap_or_default();
+    let far = |a: usize| two(&data, a).zip(two(&data, a + 2)).map_or(0, |(l, h)| l | h << 16);
+    // Le programme commence après deux kilo-octets d'en-tête, qui disent où il se pose en mémoire.
+    let place = |a: usize| a.wrapping_sub(far(0x18)).wrapping_add(0x800);
+    let list = |part: usize| (0..374).map(|i| data.get(place(far(place(0x8019_4974 + i * 0x30 + part * 4)))..).map_or(String::new(), |t| {
+        String::from_utf8_lossy(&t[..t.iter().take(200).position(|c| *c == 0).unwrap_or(0)]).split_whitespace().collect::<Vec<_>>().join(" ")
+    })).collect::<Vec<_>>();
+    let mut names = list(0);
+    names[0].clear();
+    [names, list(1)]
+}
+
+/// Parasite Eve : les noms à la suite, chacun fini par 0xFF.
+pub fn parasite(look: Look) -> Option<Vec<String>> {
+    let (mut at, mut all) = (0xA8826 + 3, vec![String::new()]);
+    // Entre le premier nom et le deuxième, le jeu garde la table de leurs places.
+    let first = [0x10, 0x3C, 0x3C, 0x3E, 0x0F, 0x0A, 0x06, 0xFF];
+    at += (0..1024).find(|o| (0..8).all(|k| look(at + o + k) == first[k as usize]))?;
+    while all.len() < 256 {
+        let raw: Vec<_> = (at..at + 40).map(look).take_while(|c| *c != 0xFF).collect();
+        at += raw.len() as u32 + 1;
+        all.push(raw.iter().filter_map(|c| match c {
+            0..=9 => Some((b'0' + c) as char),
+            0x0A => Some('+'),
+            0x0B => Some('-'),
+            0x0F => Some(' '),
+            0x10..=0x29 => Some((b'A' + c - 0x10) as char),
+            0x2E => Some('\''),
+            0x30..=0x49 => Some((b'a' + c - 0x30) as char),
+            _ => None,
+        }).collect::<String>().trim().into());
+    }
+    (all[6] == "Medicine 1").then_some(all)
+}
+
+/// Une arme ou une tenue du sac : le nom est dans sa fiche.
+fn gear(look: Look, i: u32) -> usize { word(look, 0xC0EAE + i * 0x20) as usize }
+
+pub fn parasite_kit(look: Look, _: u32) -> Vec<(&'static str, usize, String)> {
+    [("Arme", 0xC0E20), ("Tenue", 0xC0E22)].into_iter().map(|(what, a)| (what, word(look, a))).filter(|(_, i)| *i < 50).map(|(what, i)| (what, gear(look, i), String::new())).collect()
+}
+
+pub fn parasite_bag(look: Look) -> Vec<(usize, u32)> {
+    (0..50).map(|i| word(look, 0xC0E48 + i * 2)).filter(|v| *v != 0).filter_map(|v| Some(match v >> 8 {
+        0 => (v as usize, 1),
+        1 => (gear(look, v & 0xFF), 1),
+        // Une caisse de munitions dit ce qui reste dedans.
+        2 => (word(look, 0xA1E66 + (v & 0xFF) * 0x20) as usize, word(look, 0xA1E6E + (v & 0xFF) * 0x20)),
+        _ => return None,
+    })).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,7 +399,28 @@ mod tests {
     #[test]
     fn names_wait_until_the_game_has_loaded_them() {
         let empty = |_: u32| 0u8;
-        assert!(ff8(&empty).is_none() && ff9(&empty).is_none() && breath4(&empty).is_none() && legaia(&empty).is_none() && breath3(&empty).is_none() && cross(&empty).is_none() && suikoden2(&empty).is_none());
+        assert!(ff8(&empty).is_none() && ff9(&empty).is_none() && breath4(&empty).is_none() && legaia(&empty).is_none() && breath3(&empty).is_none() && cross(&empty).is_none() && suikoden2(&empty).is_none() && parasite(&empty).is_none());
+    }
+
+    #[test]
+    fn vagrant_story_says_what_is_worn() {
+        // Une arme montée nommée « Fan », un bouclier au bras, un autre dans le sac, un bandage au bras gauche, dix racines.
+        let m = std::collections::HashMap::from([
+            (0x60168, 1u8), (0x60169, 1), (0x6016B, 1), (0x60170, 0x0F), (0x60171, 0x24), (0x60172, 0x31), (0x60173, 0xE7), (0x603E8, 14),
+            (0x60269, 1), (0x6026C, 0x7F), (0x6029C, 0x80), (0x607A8, 0xBF), (0x607CE, 2), (0x60F68, 0x43), (0x60F69, 1), (0x60F6A, 10),
+        ]);
+        let look = |a: u32| m.get(&a).copied().unwrap_or(0);
+        assert_eq!(vagrant_kit(&look, 0), [("Arme", 14, "Fan".to_string()), ("Bouclier", 0x7F, String::new()), ("Bras gauche", 0xBF, String::new())]);
+        assert_eq!(vagrant_bag(&look), [(0x7F, 1), (0x80, 1), (14, 1), (0xBF, 1), (0x143, 10)]);
+    }
+
+    #[test]
+    fn parasite_eve_finds_gear_behind_its_numbers() {
+        // Première case : l'arme numéro 0 ; puis une caisse de six balles, et un soin.
+        let m = std::collections::HashMap::from([(0xC0E49, 1u8), (0xC0E4B, 2), (0xC0E4C, 6), (0xC0E22, 200), (0xC0EAE, 0x44), (0xA1E66, 26), (0xA1E6E, 6)]);
+        let look = |a: u32| m.get(&a).copied().unwrap_or(0);
+        assert_eq!(parasite_bag(&look), [(0x44, 1), (26, 6), (6, 1)]);
+        assert_eq!(parasite_kit(&look, 0), [("Arme", 0x44, String::new())]);
     }
 
     #[test]
