@@ -333,3 +333,36 @@ snes|Whizz|Temps|7E03A4 b1
 snes|X-Kaliber 2097|Temps|7E0A21 b1
 snes|Donkey Kong Country|Énergie|-
 snes|Wario's Woods|Vies|-
+gbc|Looney Tunes|Temps|C52D b1
+gb|Alfred Chicken|Temps|FFEF b1
+gb|Blades of Steel|Temps|D965 b1
+gb|Ghostbusters II|Temps|D93B b1
+gb|Incredible Crash Dummies, The|Temps|C084 b1
+gb|Looney Tunes|Temps|C52D b1
+gb|Monster Truck Wars|Temps|D22A b1
+gb|Raging Fighter|Temps|CC00 b1
+gg|Cool Spot|Temps|D090 b1
+gg|G-LOC - Air Battle|Missiles|C2C7 b1
+gg|G-LOC - Air Battle|Temps|C0CE b1
+gg|Home Alone|Temps|C601 b1
+gg|Hook|Temps|DAAB b1
+nes|Nintendo World Cup|Temps|51A b2
+sms|Cool Spot|Temps|D090 b2
+sms|Global Gladiators|Temps|D4EA b1
+sms|Home Alone|Temps|C015 b1
+sms|Mercs|Temps|D091 b1
+sms|Pro Wrestling|Temps|C6E2 b1
+sms|Renegade|Temps|C3A1 b1
+snes|Aero the Acro-Bat|Temps|7E0CC0 b2
+snes|American Gladiators|Temps|7E00B2 b1
+snes|Barkley Shut Up and Jam!|Temps|7E0780 b1
+snes|Bubsy in - Claws Encounters of the Furred Kind|Temps|7E00DF b2
+snes|Hook|Temps|7E1F14 b1
+snes|International Superstar Soccer Deluxe|Temps|7E16D2 b1
+snes|King of the Monsters|Temps|7E29F2 b1
+snes|Knights of the Round|Temps|7E0C4A b1
+snes|On the Ball|Temps|7E0836 b1
+snes|Pink Goes to Hollywood|Temps|7E0203 b1
+snes|RoboCop 3|Temps|7E030C b2
+snes|Timecop|Temps|7E0638 b1
+snes|Zool - Ninja of the 'Nth' Dimension|Temps|7E1CEF b1
