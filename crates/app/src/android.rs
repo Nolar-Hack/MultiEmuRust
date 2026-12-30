@@ -22,7 +22,7 @@ pub enum Message {
     Axes { pad: usize, v: [f32; 8] },
     Unplugged(usize),
     /// Vrai s'il y a une manette, intégrée ou branchée.
-    Pads(bool),
+    Pads(Vec<usize>),
     /// Charge de 0 à 100, et si l'appareil est branché.
     Battery(u8, bool),
     /// `screen` : 0 pour l'écran principal, 1 pour le second.
@@ -76,7 +76,7 @@ fn parse(text: &str) -> Option<Message> {
             Message::Axes { pad, v }
         }
         "battery" => Message::Battery(next()?.parse().ok()?, next()? == "1"),
-        "pads" => Message::Pads(next()? == "1"),
+        "pads" => Message::Pads(next()?.split(',').filter_map(|n| n.parse().ok()).collect()),
         "unplugged" => Message::Unplugged(next()?.parse().ok()?),
         t @ ("touch" | "touch2") => Message::Touch {
             screen: (t == "touch2") as usize,

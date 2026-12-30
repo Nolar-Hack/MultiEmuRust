@@ -545,7 +545,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         if (!pad && e.isSystem() && code != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e);
         if (e.getAction() != KeyEvent.ACTION_MULTIPLE && e.getRepeatCount() == 0) {
             int down = e.getAction() == KeyEvent.ACTION_DOWN ? 1 : 0;
-            if (pad) send("button", e.getDeviceId() & 0xFFFF, code, down);
+            if (pad) send("button", padOf(e), code, down);
             else send("key", code, down);
         }
         return true;
@@ -553,7 +553,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
 
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
         if (!e.isFromSource(InputDevice.SOURCE_JOYSTICK)) return super.dispatchGenericMotionEvent(e);
-        StringBuilder b = new StringBuilder("axes").append(SEP).append(e.getDeviceId() & 0xFFFF);
+        StringBuilder b = new StringBuilder("axes").append(SEP).append(padOf(e));
         for (int a : AXES) b.append(SEP).append(e.getAxisValue(a));
         // Selon la manette, les gâchettes ont un nom ou l'autre.
         b.append(SEP).append(Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)));
@@ -589,14 +589,27 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
 
     /** Dit s'il y a de vrais boutons, intégrés ou branchés : ceux dessinés à l'écran sont alors inutiles. */
     private void pads() {
-        boolean found = false;
+        StringBuilder all = new StringBuilder();
+        real = -1;
         for (int id : InputDevice.getDeviceIds()) {
             InputDevice d = InputDevice.getDevice(id);
             if (d == null || d.isVirtual() || (d.getSources() & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD) continue;
             // Certains téléphones déclarent leur lecteur d'empreintes comme une manette.
             boolean[] keys = d.hasKeys(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B);
-            found |= keys[0] && keys[1];
+            if (!keys[0] || !keys[1]) continue;
+            if (real < 0) real = id & 0xFFFF;
+            if (all.length() > 0) all.append(',');
+            all.append(id & 0xFFFF);
         }
-        send("pads", found ? 1 : 0);
+        send("pads", all.length() == 0 ? "-" : all);
+    }
+
+    /** Première vraie manette, ou -1. */
+    private int real = -1;
+
+    /** Un appui envoyé par un logiciel vaut un appui sur la vraie manette : il ne doit pas lui prendre la place du joueur 1. */
+    private int padOf(android.view.InputEvent e) {
+        InputDevice d = e.getDevice();
+        return real >= 0 && (d == null || d.isVirtual()) ? real : e.getDeviceId() & 0xFFFF;
     }
 }

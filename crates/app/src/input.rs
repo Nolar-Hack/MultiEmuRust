@@ -162,6 +162,16 @@ impl Inputs {
         self.order.retain(|o| *o != pad);
     }
 
+    /// Manettes branchées en ce moment : les autres rendent leur place de joueur.
+    #[cfg(any(target_os = "android", test))]
+    pub fn present(&mut self, here: &[usize]) {
+        for pad in self.order.clone() {
+            if !here.contains(&pad) {
+                self.unplug(pad);
+            }
+        }
+    }
+
     /// Manette Android : stick gauche, stick droit, croix, gâchettes.
     #[cfg(any(target_os = "android", test))]
     pub fn axes(&mut self, pad: usize, v: [f32; 8]) {
@@ -353,6 +363,20 @@ mod tests {
         assert_eq!(at(0.15, 0.1), [0.0, 0.0]);
         assert!((at(1.0, 0.0)[0] - 1.0).abs() < 1e-5 && (at(0.6, 0.0)[0] - 0.5).abs() < 1e-5);
         assert!(at(-1.0, -1.0).iter().all(|v| (-1.0..-0.7).contains(v)));
+    }
+
+    #[test]
+    fn a_gone_pad_gives_its_place_back() {
+        let s = settings(&[]);
+        let mut i = inputs();
+        i.button(0xFFFF, "South", true);
+        i.button(0xFFFF, "South", false);
+        i.button(2, "DPadUp", true);
+        assert!(!i.state(&s, 0).pads[0].pressed(Button::Up));
+        i.present(&[2]);
+        assert!(i.state(&s, 0).pads[0].pressed(Button::Up));
+        i.present(&[]);
+        assert!(!i.state(&s, 0).pads[0].pressed(Button::Up));
     }
 
     #[test]
