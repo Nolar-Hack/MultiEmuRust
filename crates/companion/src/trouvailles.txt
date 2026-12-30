@@ -1,13 +1,21 @@
 # Valeurs trouvées et prouvées toutes seules par l'outil `chercheur` ; format de `valeurs.txt`.
+gb|B.C. Kid|Énergie|CD1C g1
+gb|Battletoads|Crédits|C63E n1
+gb|Bubble Bobble Part 2|Cœurs|CE07 n1
+gb|Captain America and the Avengers|Énergie|C320 g1
 gb|F-15 Strike Eagle II|Munitions|C91E n1
 gb|Garfield Labyrinth|Temps|C339 n1
+gb|Joe & Mac - Caveman Ninja|Énergie|DA1D g1
 gb|King of Fighters 98, The|Énergie|D94E g1
 gb|Kitchen Panic|Vies|DB27 n1
+gb|Kiteretsu Daihyakka - Bouken Ooedo Juraki|Énergie|C928 g1
 gb|Kung-Fu Master|Énergie|C717 g1
+gb|Mani 4 in 1|Énergie|CD32 g1
 gb|Mercenary Force|Énergie|C31F g1
 gb|Mickey Mouse IV|Temps|C339 n1
 gb|Mighty Morphin Power Rangers|Énergie|CC04 g1
 gb|Miracle Adventure of Esparks - Ushinawareta Seiseki Perivron|Énergie|C01F g1
+gb|Momotarou Dengeki|Énergie|C943 g1
 gb|Mortal Kombat|Énergie|D695 g1
 gb|Mortal Kombat & Mortal Kombat II|Temps|D67F n1
 gb|Nemesis II - The Return of the Hero|Vies|C980 n1
@@ -17,19 +25,29 @@ gb|Probotector 2|Vies|C1D8 n1
 gb|Punisher, The - The Ultimate Payback|Vies|FFD4 n1
 gb|Raging Fighter|Énergie|C172 g1
 gb|Retroid|Vies|C457 n1
-gb|SD Hiryuu no Ken Gaiden 2|Énergie|D4DB g1
+gb|SD Gundam - SD Sengokuden - Kunitori Monogatari|Énergie|C38F g1
+gb|SD Hiryuu no Ken Gaiden 2|Énergie|D4FB g1
 gb|SeaQuest DSV|Énergie|D26D g1
 gb|Shaq Fu|Énergie|D0A5 g1
+gb|Shippuu! Iron Leaguer|Énergie|FFC7 g1
 gb|Sonic 6|Temps|DF8C n1
 gb|Sonic 6|Vies|DFB8 n1
+gb|Spy vs Spy - Operation Boobytrap|Énergie|C41B g1
 gb|Star Hawk|Crédits|C532 n1
 gb|Super Chinese Land 1.2.3'|Vies|C908 n1
+gb|Super Off Road|Vies|D0CF n1
 gb|Taz-Mania|Temps|D37D n1
 gb|Teenage Mutant Hero Turtles II - Back from the Sewers|Énergie|C7B3 g1
+gb|Teenage Mutant Hero Turtles III - Radical Rescue|Énergie|C14C g1
 gb|Teenage Mutant Ninja Turtles II - Back from the Sewers|Énergie|C7B3 g1
+gb|Tiny Toon Adventures - Babs' Big Break|Munitions|C9F1 n1
+gb|Tiny Toon Adventures 2 - Montana's Movie Madness|Cœurs|DD54 n1
 gb|Tom & Jerry|Vies|D54E n1
+gb|Tom and Jerry - Frantic Antics!|Énergie|DE69 g1
+gb|True Lies|Pistolet|C3C0 n1
 gb|Uchuu no Kishi Tekkaman Blade|Énergie|C020 g1
 gb|Universal Soldier|Vies|C148 n1
+gb|Universal Soldier|Énergie|C148 g1
 gb|We're Back! - A Dinosaur's Story|Arme spéciale|D195 b1
 gb|Zen - Intergalactic Ninja|Vies|DEDA n1
 gba|Comix Zone|Énergie|2002918 g1
@@ -40,6 +58,7 @@ gba|Rayman - 10th Anniversary|Vies|203FFF6 n1
 gba|Sigma Star Saga|Énergie|30002E1 g1
 gba|Wilden Fussball-Kerle, Die - Entscheidung im Teufelstopf|Énergie|2006BD4 g1
 gbc|Beach'n Ball|Score|C0C7 n1
+gbc|Blaster Master - Enemy Below|Énergie|C124 g1
 gbc|Bomberman Max - Blue Champion|Bombes|C2F3 n1
 gbc|Bomberman Max - Blue Champion|Temps|C301 n1
 gbc|Bomberman Max - Blue Champion|Vies|C2F7 n1
@@ -47,11 +66,13 @@ gbc|Bomberman Max - Blue Champion|Énergie|C304 g1
 gbc|Densha de Go!|Énergie|D2A6 g1
 gbc|Game Boy Gallery 3|Score|C180 p2
 gbc|Game Boy Gallery 4|Score|C17E d4
+gbc|Grinch, The|Vies|C089 n1
 gbc|Kettou Transformers Beast Wars - Beast Senshi Saikyou Ketteisen|Énergie|D960 g1
 gbc|Kirikou|Énergie|C9BE g1
 gbc|Looney Tunes Collector - Martian Revenge!|Munitions|C860 n1
 gbc|Maus, Die - Verrueckte Olympiade|Vies|CA83 n1
 gbc|Muppets, The|Vies|DABC n1
+gbc|Nakayoshi Pet Series 2 - Kawaii Usagi|Énergie|C2EC g1
 gbc|Paperboy|Vies|C36E n1
 gbc|Pikabomber V1.10|Bombes|C1EE n1
 gbc|Pikabomber V1.10|Cœurs|C473 n1
@@ -63,12 +84,17 @@ gbc|Roi Lion, Le - Les Adventures de Simba|Énergie|CB38 g1
 gbc|SD Hiryuu no Ken EX|Énergie|D4FB g1
 gbc|Tintin in Tibet|Vies|C4E6 n1
 gbc|Tom & Jerry|Vies|D54E n1
+gbc|Woody Woodpecker|Énergie|C9EB g1
+gg|Captain America and the Avengers|Énergie|C320 g1
 gg|G-LOC - Air Battle|Missiles|C2C7 n1
 gg|GG Shinobi II, The ~ Shinobi II - The Silent Fury|Vies|C040 n1
+gg|Global Gladiators|Énergie|D0BA g1
 gg|Kishin Douji Zenki|Énergie|CEFE g1
 gg|Mighty Morphin Power Rangers|Vies|C198 n1
 gg|Phantom 2040|Munitions|CF8A n1
+gg|Psychic World|Énergie|DF10 g1
 gg|Super Space Invaders|Protection|C7EE n1
+gg|Woody Pop|Balles|C111 n1
 md|Alien 3 - Survivor Mod|Énergie|FF0881 g1
 nes|1942 Cold Winter|Vies|432 n1
 nes|1944|Énergie|411 g1
@@ -83,6 +109,7 @@ nes|Alter Ego|Vies|6BB n1
 nes|Apocalyptic Explosion|Vies|90 n1
 nes|Back to the Future Part II & III|Énergie|4C4 g1
 nes|Bass Dr. W|Score|72 n1
+nes|Best Play Pro Yakyuu|Énergie|FF g1
 nes|Booky Man|Temps|44 e3
 nes|Castlevania - Blood Moon|Temps|42 b2
 nes|Castlevania - Blood Moon|Énergie|45 g1
@@ -95,9 +122,11 @@ nes|Contra 1993|Arme spéciale|AA n1
 nes|Contra 1993|Vies|32 n1
 nes|D.J. Boy|Temps|82 b1
 nes|Defender of the Crown|Énergie|511 g1
+nes|Dirty Harry|Pistolet|6D2 n1
 nes|Donald Duck|Temps|448 n1
 nes|Double Dragon IV|Temps|EB n1
 nes|Double Dragon IV|Énergie|DA g2
+nes|Dynowarz - The Destruction of Spondylus|Protection|60A n1
 nes|Evil Dead|Clés|793 n1
 nes|Evil Dead|Magie|773 n1
 nes|Evil Dead|Niveau|748 n1
@@ -106,14 +135,18 @@ nes|Evil Dead|Vies|700 n1
 nes|Evil Dead|Énergie|774 g1
 nes|Front Line|Vies|21 n1
 nes|Funny Princess|Temps|7F8 d3
+nes|Garry Kitchen's Battletank|Arme spéciale|53E n1
+nes|Geimos|Vies|31A n1
 nes|Little Lancelot|Temps|287 d3
 nes|Little Lancelot|Vies|F7 n1
 nes|Little Lancelot|Énergie|FC g1
 nes|Megaman II - The Revenge of the Eight Robot Masters|Réserves|A7 n1
 nes|Megaman II - The Revenge of the Eight Robot Masters|Vies|A8 n1
 nes|Megaman II - The Revenge of the Eight Robot Masters|Énergie|6C0 g1
+nes|Mike Tyson's Punch-Out!!|Énergie|391 g1
 nes|Missile Tank with 6 Enemies|Vies|51 n1
 nes|Nakajima Satoru Kanshuu - F-1 Hero 2|Temps|565 n1
+nes|Pipe Dream|Vies|441 n1
 nes|Pokemon Blue|Gemmes|42F n1
 nes|Pokemon Blue|Temps|A4 n1
 nes|Pokemon Blue|Vies|45D n1
@@ -126,12 +159,14 @@ nes|Probotector|Vies|32 n1
 nes|Rampart|Énergie|5AE g1
 nes|Samurai Pizza Cats|Énergie|3F g1
 nes|Sansuu 3 Nen - Keisan Game|Vies|B7 n1
+nes|Sansuu 4 Nen - Keisan Game|Vies|5F n1
 nes|Saturn Smash|Énergie|64E g1
 nes|Super Mario 14|Clés|6ED n1
 nes|Super Mario 14|Vies|6A3 n1
 nes|Super Mario 14|Énergie|6EB g1
 nes|Tiger Jenny|Énergie|458 g1
 nes|Trolls in Crazyland, The|Vies|725 n1
+nes|Wacky Races|Cœurs|459 n1
 sms|Alocos|Temps|C0F4 n1
 sms|Alocos|Vies|C12C n1
 sms|California Games ~ Jogos de Verao|Vies|C0A0 n1
@@ -151,6 +186,7 @@ sms|Monica 3|Argent|C67D n2
 sms|Monica 3|Énergie|C58D g1
 sms|Monica no Castelo do Dragao|Objets|CF7C b2
 sms|Monica no Castelo do Dragao|Temps|C199 n1
+sms|Mortal Kombat 3|Énergie|D2CD g1
 sms|Natal do Mymo|Argent|C019 n1
 sms|Natal do Mymo|Soins|C01B n1
 sms|Natal do Mymo|Vies|C016 n1
@@ -161,6 +197,7 @@ sms|Pokemon Versao Amarela|Vies|C01B n1
 sms|Pokemon Versao Azul|Vies|C01B n1
 sms|Pokemon Versao Secreta|Vies|C01B n1
 sms|Pokemon Versao Vermelha|Vies|C01B n1
+sms|Psychic World|Énergie|DF10 g1
 sms|R.H.W. 2000|Argent|C019 n1
 sms|R.H.W. 2000|Soins|C01B n1
 sms|R.H.W. 2000|Vies|C1E2 n1
@@ -176,7 +213,10 @@ sms|Sonic-Boy in Monster Land|Argent|C0B9 b1
 sms|Sonic-Boy in Monster Land|Objets|CF7C b2
 sms|Sonic-Boy in Monster Land|Temps|C199 n1
 sms|Wonder Boy in Monster Land|Énergie|C0BC g1
+sms|Woody Pop - Shinjinrui no Block Kuzushi|Balles|C111 n1
 snes|Batman - Revenge of the Joker|Vies|7E0356 n1
+snes|Bishoujo Senshi Sailor Moon R|Vies|7E0758 n1
+snes|Bishoujo Senshi Sailor Moon R|Énergie|7E0740 g1
 snes|Brandish 2 - The Planet Buster|Argent|7E1C60 n3
 snes|Chrono Trigger - Crimson Echoes 2009-02-16|Argent|7E2C53 n3
 snes|Chrono Trigger - Prophets Guile|Argent|7E2C53 n3
@@ -185,19 +225,26 @@ snes|Donkey Kong Country - Competition Cartridge|Fruits|7E052C d2
 snes|Donkey Kong Country - Competition Cartridge|Énergie|7E0579 g1
 snes|Genocide 2|Énergie|7E8CDD g1
 snes|Goof Troop|Énergie|7E0100 g1
+snes|Harley's Humongous Adventure|Munitions|7EAB54 n1
+snes|Home Improvement - Power Tool Pursuit!|Vies|7E1A0D n1
 snes|Hyper Street Kart.|Crédits|7E0154 n1
 snes|Hyper Street Kart.|Pièces|7E0E00 n1
 snes|Jikkyou Oshaberi Parodius|Vies|7E00AC n1
+snes|Kid Klown in Crazy Chase|Énergie|7E0F34 g1
 snes|Mario Kart R1.1|Crédits|7E0154 n1
 snes|Mario Kart R1.1|Pièces|7E0E00 n1
 snes|Metroid Super Zero Mission|Énergie|7E09C2 n2
 snes|Mortal Kombat 3|Crédits|7E3808 n1
 snes|Mortal Kombat 3|Énergie|7E3634 g1
+snes|Raiden Trad|Vies|7E1C57 n1
 snes|SD The Great Battle - Aratanaru Chousen|Vies|7E009D n1
+snes|Sengoku Denshou|Vies|7E00BC n1
 snes|Shien's Revenge|Énergie|7E0660 g1
 snes|Sonic The Hedgehog|Vies|7E0935 n1
 snes|Spanky's Quest|Vies|7E00A8 n1
+snes|Spider-Man|Énergie|7E0E3D g1
 snes|Super Fire Pro Wrestling X|Points à répartir|7E16BE n1
+snes|Super Genjin 2|Cœurs|7E1109 n1
 snes|Super Mario Kart - Super Parigo Kart Edition|Crédits|7E0154 n1
 snes|Super Mario Kart - Super Parigo Kart Edition|Pièces|7E0E00 n1
 snes|Super Mario Kart 8|Crédits|7E0154 n1
@@ -206,7 +253,9 @@ snes|Super Mario Kart 8|Pièces|7E0E00 n1
 snes|Super Metroid - Phazon Hack V0.3|Énergie|7E09C2 n2
 snes|Super Probotector - Alien Rebels|Bombes|7E1F8C n1
 snes|Super Probotector - Alien Rebels|Vies|7E1F8A n1
+snes|Super Shadow of the Beast|Vies|7E0082 n1
 snes|Tiny Toon Adventures - Buster Busts Loose!|Énergie|7E009E g1
 snes|Virtual Bart|Crédits|7E0B01 n1
 snes|WWF WrestleMania - The Arcade Game|Énergie|7EB8BA g1
+snes|Whizz|Énergie|7E00AB g1
 snes|Wolfchild|Bombes|7E0298 n1
