@@ -249,6 +249,8 @@ impl Look {
         Self { accent, panel, card, raised, text, dim }
     }
 
+    pub fn light(&self) -> bool { self.panel.r() > 128 }
+
     /// Texte lisible posé sur cette couleur.
     pub fn over(&self, c: Color32) -> Color32 {
         let l = c.r() as f32 * 0.3 + c.g() as f32 * 0.59 + c.b() as f32 * 0.11;
@@ -699,12 +701,22 @@ pub fn backdrop(p: &egui::Painter, all: Rect, hole: Option<Rect>, look: &Look, b
         Some(h) => around(p, all, h, t, tint),
         None => { p.image(t, all, if t == egui::TextureId::default() { Rect::from_min_max(egui::epaint::WHITE_UV, egui::epaint::WHITE_UV) } else { Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)) }, tint); }
     };
-    lay(Default::default(), mix(look.panel, Color32::BLACK, 0.25));
+    tone(p.ctx(), look);
+    lay(Default::default(), mix(look.panel, Color32::BLACK, if look.light() { 0.05 } else { 0.25 }));
     if let Some(t) = blur {
         lay(t.id(), Color32::WHITE);
         // Sur un thème clair, il faut plus de voile pour lire les textes gris.
-        lay(Default::default(), look.panel.gamma_multiply(if look.panel.r() > 128 { 0.86 } else { 0.62 }));
+        lay(Default::default(), look.panel.gamma_multiply(if look.light() { 0.86 } else { 0.62 }));
     }
+}
+
+/// Retient si le thème est clair, pour ce qui se dessine sans le connaître.
+pub fn tone(ctx: &egui::Context, look: &Look) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("thème clair"), look.light()));
+}
+/// Force des ombres : sur un fond clair, du noir ferait sale.
+pub fn shade(ctx: &egui::Context) -> f32 {
+    if ctx.data(|d| d.get_temp(egui::Id::new("thème clair"))).unwrap_or(false) { 0.16 } else { 1.0 }
 }
 
 /// Arrondi des grandes images.

@@ -492,6 +492,8 @@ pub struct Rpg { sheet: &'static Sheet, names: Vec<String>, tales: Vec<String>, 
 type Read<'a> = &'a dyn Fn(u32) -> u8;
 
 impl Rpg {
+    /// Son sac se lit.
+    pub fn carries(&self) -> bool { !self.sheet.bags.is_empty() }
     pub fn money(&self) -> Option<(u32, u8)> { self.sheet.money }
     pub fn new(system: &str, rom: &[u8]) -> Option<Self> {
         let sheet = SHEETS.iter().find(|s| s.system == system && s.mark.iter().all(|(at, what)| rom.get(*at..).is_some_and(|r| r.starts_with(what))))?;

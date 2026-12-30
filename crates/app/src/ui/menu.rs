@@ -773,6 +773,11 @@ impl Menu {
             match self.start.show(ui, v, key, images, &mut out) {
                 Some(super::start::Go::Settings) => self.enter(),
                 Some(super::start::Go::Folders) => self.go(Page::Library),
+                Some(super::start::Go::Covers) => {
+                    self.go(Page::Library);
+                    // Droit sur la ligne des jaquettes, après celle de l'ordre des consoles s'il y en a une.
+                    self.cursor = 2 + v.library.arranged() as usize;
+                }
                 Some(super::start::Go::Ask(what)) => self.ask(what, &mut out),
                 None => {}
             }

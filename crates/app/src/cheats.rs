@@ -116,6 +116,12 @@ fn known(system: &str, name: &str) -> Vec<Known> {
     out
 }
 
+/// Ce que le compagnon devrait montrer d'un jeu qu'on n'a pas encore ouvert.
+pub fn foresee(system: &'static str, name: &str, guess: bool) -> Vec<(&'static str, companion::Icon)> {
+    let hints = if guess { Cheats { boosts: vec![], system, path: PathBuf::new(), list: vec![], extra: vec![], known: known(system, name) }.hints() } else { vec![] };
+    companion::foresee(system, name, &hints)
+}
+
 impl Cheats {
     pub fn load(path: PathBuf, system: &'static str, extra: Vec<String>, name: &str) -> Self {
         let list = std::fs::read(&path).map(|d| read(&String::from_utf8_lossy(&d))).unwrap_or_default();

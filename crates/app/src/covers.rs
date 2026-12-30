@@ -141,6 +141,9 @@ impl Covers {
         self.have.contains(&(system.to_string(), name.to_string())).then(|| self.dir.join(system).join(format!("{name}.jpg")))
     }
 
+    /// Pas une seule image : autant le proposer.
+    pub fn none(&self) -> bool { self.have.is_empty() }
+
     pub fn missing(&self, l: &crate::library::Library) -> Vec<(String, String)> {
         let mut out: Vec<_> = l.shelves.iter().flat_map(|s| s.games.iter().map(|g| (s.system.to_string(), g.name.clone()))).filter(|k| !self.have.contains(k)).collect();
         out.sort();

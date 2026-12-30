@@ -166,6 +166,8 @@ pub struct View<'a> {
     pub next: Option<&'a crate::recents::Recent>,
     /// Ses fichiers ont été lus : ce qu'on en dit est sûr.
     pub known: bool,
+    /// Ce que le compagnon en montrera, d'après son nom.
+    pub tells: &'a [(&'static str, Icon)],
     /// C'est celui montré en grand en haut : inutile de redire son nom.
     pub first: bool,
     /// Sans jeu : la console choisie sur l'accueil, et la dernière partie dessus.
@@ -258,6 +260,7 @@ impl Dash {
     pub fn show(&mut self, ui: &mut Ui, area: Rect, v: &View, images: &mut Images) -> Vec<Action> {
         let mut out = vec![];
         let look = v.look;
+        super::tone(ui.ctx(), &look);
         ui.painter().rect_filled(area, 0.0, look.panel);
         if v.now.bool("second.ambient") && let Some((f, tick, rate)) = v.frame {
             self.stage.follow(f, tick, rate);
@@ -2370,7 +2373,7 @@ fn more<R>(ui: &Ui, out: &egui::scroll_area::ScrollAreaOutput<R>) {
     let r = out.inner_rect;
     let above = out.state.offset().y;
     let below = out.content_size.y - r.height() - above;
-    let mut mesh = egui::Mesh::default();
+    let (mut mesh, dark) = (egui::Mesh::default(), 125.0 * super::shade(ui.ctx()));
     for (left, edge, way) in [(above, r.top(), 1.0), (below, r.bottom(), -1.0)] {
         // Elle vient peu à peu : rien ne saute quand on arrive au bout.
         let k = (left / SIZE).clamp(0.0, 1.0);
@@ -2379,7 +2382,7 @@ fn more<R>(ui: &Ui, out: &egui::scroll_area::ScrollAreaOutput<R>) {
         }
         let n = mesh.vertices.len() as u32;
         // Fondue aussi au-delà du bord, sinon elle se verrait comme une barre.
-        for (y, a) in [(edge - 12.0 * way, 0.0), (edge, 125.0 * k), (edge + SIZE * way, 0.0)] {
+        for (y, a) in [(edge - 12.0 * way, 0.0), (edge, dark * k), (edge + SIZE * way, 0.0)] {
             for x in [r.left(), r.right()] { mesh.colored_vertex(pos2(x, y), Color32::from_black_alpha(a as u8)); }
         }
         for n in [n, n + 2] {
@@ -2616,11 +2619,13 @@ fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Actio
         let g = ui.painter().layout_job(job);
         ui.painter().galley(pos2(x, q.top() + 24.0), g, look.text);
         }
-        super::detail::row(ui, look, &[
+        // D'un jeu jamais lancé, il n'y a rien à compter.
+        let fresh = v.known && game.age.is_none() && game.played < 60 && game.moments == 0;
+        if !fresh { super::detail::row(ui, look, &[
             ("Temps de jeu".into(), if !v.known { "…".into() } else if game.played < 60 { "—".into() } else { super::span(game.played) }, false),
             ("Dernière partie".into(), if v.known { game.age.map_or("Jamais".into(), super::ago) } else { "…".into() }, false),
             ("Moments gardés".into(), if v.known { game.moments.to_string() } else { "…".into() }, false),
-        ]);
+        ]) }
         let to = |k: &'static str, x: &str| Action::Play(game.path.to_string_lossy().into(), vec![(k, x.to_string())]);
         let mut tiles = vec![];
         if game.resumes { tiles.push((icon::RESET, "Depuis le début", to("state", "none"))) }
@@ -2637,16 +2642,40 @@ fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Actio
         }
         out.extend(asked.into_iter().filter_map(|a| if let Action::Moment(id) = a { Some(Action::Play(game.path.to_string_lossy().into(), vec![("moment", id.to_string())])) } else { None }));
         // Ce qui changera au lancement, d'ici ou d'un frontend.
+        if game.own.iter().any(|n| n.is_some_and(|n| n > 0)) {
         head(ui, look, "Ce que vous avez réglé");
         let own = |n: Option<usize>| match n { _ if !v.known => "…".into(), None => "—".into(), Some(0) => "Rien".into(), Some(n) => format!("{n} réglage{}", if n > 1 { "s" } else { "" }) };
         super::detail::row(ui, look, &[
             ("Pour ce jeu".into(), own(game.own[0]), game.own[0].is_some_and(|n| n > 0)),
             ("Pour sa console".into(), own(game.own[1]), game.own[1].is_some_and(|n| n > 0)),
         ]);
-        if v.known && game.moments == 0 {
-            note(ui, look, "Les moments gardés pendant la partie apparaîtront ici, pour repartir de l'un d'eux.");
+        }
+        if v.known {
+            head(ui, look, "Pendant le jeu, cet écran montrera");
+            let mut list = vec![(icon::MAP, "Carte")];
+            list.extend(v.tells.iter().map(|t| (fact_icon(t.1), t.0)));
+            list.push((icon::CLOCK, "Moments"));
+            marks(ui, look, &list);
+            note(ui, look, if v.tells.is_empty() { "Ce jeu-là n'est pas encore connu du compagnon : la carte se dessine à mesure que vous avancez, et l'on peut revenir à un moment gardé." }
+                else { "La carte se dessine à mesure que vous avancez. Toucher un moment gardé y ramène la partie." });
         }
     });
+}
+
+/// De petites étiquettes, autant que la largeur en tient.
+fn marks(ui: &mut Ui, look: &Look, list: &[(&str, &str)]) {
+    let cols = ((ui.available_width() + 8.0) / 170.0).max(2.0) as usize;
+    for part in list.chunks(cols) {
+        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+        let w = (q.width() + 8.0) / cols as f32 - 8.0;
+        for (i, (ico, text)) in part.iter().enumerate() {
+            let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 44.0));
+            let p = ui.painter();
+            p.rect_filled(b, 14.0, look.card);
+            p.text(pos2(b.left() + 24.0, b.center().y), Align2::CENTER_CENTER, ico, icons(20.0), look.accent);
+            label(p, pos2(b.left() + 44.0, b.center().y), Align2::LEFT_CENTER, text, bold(14.5), look.text, w - 52.0);
+        }
+    }
 }
 
 /// Une rangée de grands boutons de même largeur.

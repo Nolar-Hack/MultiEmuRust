@@ -81,12 +81,15 @@ enum DashAt { Whole, Side }
 
 /// Le jeu désigné sur l'accueil. Ses fichiers sont lus en fond, une fois le choix
 /// posé : sur une carte mémoire, les ouvrir à chaque pas ferait des à-coups.
+type Tells = Vec<(&'static str, companion::Icon)>;
 struct Picked {
     source: String,
     recent: Option<crate::recents::Recent>,
     past: Vec<crate::moments::Moment>,
     since: Instant,
-    job: Option<std::sync::mpsc::Receiver<(Option<crate::recents::Recent>, Vec<crate::moments::Moment>)>>,
+    /// Ce que le compagnon en montrera.
+    tells: Tells,
+    job: Option<std::sync::mpsc::Receiver<(Option<crate::recents::Recent>, Vec<crate::moments::Moment>, Tells)>>,
     known: bool,
 }
 
@@ -1546,7 +1549,7 @@ impl App {
             Some(c) => {
                 if self.picked.as_ref().is_none_or(|p| p.source != c.source) {
                     let recent = c.rank.is_none().then(|| crate::recents::bare(c.source, c.name, c.system));
-                    self.picked = Some(Picked { source: c.source.into(), recent, past: vec![], since: Instant::now(), job: None, known: false });
+                    self.picked = Some(Picked { source: c.source.into(), recent, past: vec![], tells: vec![], since: Instant::now(), job: None, known: false });
                 }
                 let p = self.picked.as_mut().expect("posé juste au-dessus");
                 if !p.known && p.job.is_none() && p.since.elapsed() > SETTLED {
@@ -1556,12 +1559,13 @@ impl App {
                     std::thread::spawn(move || {
                         let recent = moments.is_none().then(|| crate::recents::known(&source, &name, system, &dir, &dirs, &set));
                         let place = moments.or(recent.as_ref().map(|r| r.dir.clone())).unwrap_or_default();
-                        let _ = tx.send((recent, crate::moments::Moments::load(place).list));
+                        let tells = crate::cheats::foresee(system, &name, set.bool("map.guess"));
+                        let _ = tx.send((recent, crate::moments::Moments::load(place).list, tells));
                     });
                     p.job = Some(rx);
                 }
                 match p.job.as_ref().map(|j| j.try_recv()) {
-                    Some(Ok((r, past))) => (p.recent, p.past, p.job, p.known) = (r, past, None, true),
+                    Some(Ok((r, past, tells))) => (p.recent, p.past, p.tells, p.job, p.known) = (r, past, tells, None, true),
                     // La lecture a échoué net : on garde ce qu'on a plutôt que d'attendre sans fin.
                     Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => (p.job, p.known) = (None, true),
                     _ => {}
@@ -1591,7 +1595,7 @@ impl App {
                 actions.extend(dash.show(ui, area, &dash::View {
                     look, now: s, core: game.map(|g| g.core.as_ref()), buttons: game.map_or(&[], |g| g.system.info.buttons), keys: game.map_or(&[], |g| &g.keys.list), system: game.map_or("", |g| g.system.info.id), guide: game.map(|g| g.guide.as_ref()), pins: game.map_or(&[], |g| &g.pins.list), game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), backups: game.map(|g| &g.backups), behind: game.map_or(0.0, |g| g.behind(s)), fast: self.fast, paused: self.paused, muted,
-                    next, known, first: choice.as_ref().is_some_and(|c| c.rank == Some(0)), console: menu.home().console(&self.library, &self.lasts).filter(|_| game.is_none()), cover: art.clone(), shelf, letters: letters.clone(), moments: game.map_or(past, |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
+                    next, known, tells: picked.filter(|p| p.known).map_or(&[], |p| &p.tells), first: choice.as_ref().is_some_and(|c| c.rank == Some(0)), console: menu.home().console(&self.library, &self.lasts).filter(|_| game.is_none()), cover: art.clone(), shelf, letters: letters.clone(), moments: game.map_or(past, |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
                     played: game.map_or(0, |g| g.played as u64), cheats: game.map(|g| &g.cheats), journal: game.map(|g| &g.journal), resumed: game.is_some_and(|g| g.resumed), undo: game.is_some_and(|g| g.can_undo().0), favorites: &self.favorites, presets: &menu.presets,
                 }, &mut images));
                 let dark = 1.0 - s.int("second.light") as f32 / 100.0;

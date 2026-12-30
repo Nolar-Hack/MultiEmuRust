@@ -991,6 +991,70 @@ pub fn subject(code: &str) -> Option<(&'static str, bool)> {
     WORDS.iter().find(|w| w.0.contains(&t.as_str())).map(|w| (w.2, keeps))
 }
 
+/// Les jeux qui ont leur propre compagnon, par leur nom : consoles, titres réduits, ce qui sera montré.
+type Famous = (&'static [&'static str], &'static [&'static str], &'static [(&'static str, Icon)]);
+const PARTY: &[(&str, Icon)] = &[("Équipe", Heart), ("Sac", Icon::Bag)];
+const MONSTERS: &[(&str, Icon)] = &[("Équipe", Ball), ("Sac", Icon::Bag), ("Pokédex", Book), ("Combats", Star)];
+const LEGEND: &[(&str, Icon)] = &[("Cœurs", Heart), ("Objets", Icon::Bag), ("Coffres", Key)];
+const STARS: &[Famous] = &[
+    (&["snes"], &["chronotrigger", "finalfantasyiii", "finalfantasyii", "earthbound", "secretofmana", "secretofevermore", "lufiaii", "lufiaiiriseofsinistrals", "lufia", "supermariorpglegendofsevenstars", "finalfantasymysticquest", "mysticquestlegend", "soulblazer", "illusionoftime", "illusionofgaia", "breathoffireii"], PARTY),
+    (&["gba"], &["goldensun", "goldensunlostage", "goldensunlageperdu", "finalfantasyivadvance", "finalfantasyvadvance", "finalfantasyviadvance"], PARTY),
+    (&["gba"], &["fireemblem", "fireemblemsacredstones"], &[("Équipe", Heart)]),
+    (&["gb", "gbc", "gba"], &["pokemonversion", "pokemonred", "pokemonblue", "pokemonyellow", "pokemongold", "pokemonsilver", "pokemoncrystal", "pokemonruby", "pokemonsapphire", "pokemonemerald", "pokemonfirered", "pokemonleafgreen"], MONSTERS),
+    (&["gb", "gbc"], &["legendofzeldalinksawakening", "legendofzeldaoracleof"], LEGEND),
+];
+
+fn star(system: &str, name: &str) -> Option<&'static [(&'static str, Icon)]> {
+    // Une copie sans licence ou une compilation n'en garde souvent que le nom.
+    if name.contains("(Unl)") || name.contains("in-1") || name.contains(" + ") { return None }
+    let (title, away) = (key(name), |l: &[&str]| l.iter().any(|l| name.contains(l)));
+    // Un titre de Pokémon ou de Zelda continue par le nom de la version.
+    let s = STARS.iter().find(|s| s.0.contains(&system) && s.1.iter().any(|t| if s.2.len() > 2 { title.starts_with(t) } else { title == *t }))?;
+    // Les fiches sont celles des cartouches américaines et françaises.
+    let other = away(&["(Japan", "(Korea", "(China", "(Taiwan"]) || system != "gba" && away(&["(Germany", "(Spain", "(Italy"]);
+    (!other).then_some(s.2)
+}
+
+/// Ce que le compagnon devrait montrer de ce jeu, d'après son nom et ses codes connus : le jeu n'est pas ouvert.
+pub fn foresee(system: &str, name: &str, hints: &[Hint]) -> Vec<(&'static str, Icon)> {
+    offers(system, name, hints, &[], star(system, name))
+}
+
+/// Un des jeux que le compagnon connaît à fond : équipe, sac ou équipement complet.
+pub fn complete(system: &str, name: &str) -> bool {
+    let title = key(name);
+    star(system, name).is_some() || stock::GEARS.iter().any(|g| g.system.contains(&system) && g.title.contains(&title.as_str()))
+}
+
+/// La même chose, une fois le jeu ouvert : pour contrôler `foresee`.
+#[doc(hidden)]
+pub fn offered(core: &dyn Core, name: &str, hints: &[Hint]) -> Vec<(&'static str, Icon)> {
+    let (id, rom) = (core.info().id, core.memory(Region::Rom));
+    let own = if crate::pokemon::detect(core).is_some() || crate::pokemon3::detect(core).is_some() { Some(MONSTERS) }
+        else if crate::zelda::detect(core).is_some() { Some(LEGEND) }
+        else { Rpg::new(id, rom).map(|r| if r.carries() { PARTY } else { &PARTY[..1] }) };
+    offers(id, name, hints, rom, own)
+}
+
+fn offers(system: &str, name: &str, hints: &[Hint], rom: &[u8], own: Option<&[(&'static str, Icon)]>) -> Vec<(&'static str, Icon)> {
+    let (title, several) = (key(name), name.contains(" + "));
+    let mut out = own.filter(|_| !several).map_or(vec![], |o| o.to_vec());
+    // Ces deux familles disent tout elles-mêmes.
+    if out.len() > 2 { return out }
+    let sheet = SHEETS.iter().find(|s| s.system.contains(&system) && s.title.contains(&title.as_str()));
+    let mut list = match sheet { Some(s) => s.list.to_vec(), None if several => vec![], None => guess(system, hints, rom) };
+    correct(system, &names(system, name), &mut list);
+    if !out.is_empty() { list.retain(|w| matches!(w.icon, Money | Coin)) }
+    for w in &list {
+        if !out.iter().any(|o| o.0 == w.label) { out.push((w.label, w.icon)) }
+    }
+    let gear = stock::GEARS.iter().any(|g| g.system.contains(&system) && g.title.contains(&title.as_str()));
+    if own.is_none() && (gear || sheet.is_some_and(|s| !s.items.is_empty()) || sheet.is_none() && !several && !Bag::new(system, hints).is_empty()) {
+        out.push(("Objets", Icon::Bag));
+    }
+    out
+}
+
 /// Pour les outils de contrôle : ce qui serait lu, où, sur combien d'octets,
 /// et si c'est écrit à la main plutôt que déduit des codes.
 #[doc(hidden)]
@@ -1021,6 +1085,18 @@ mod tests {
             assert!(c.len() == 3 && !key(c[1]).is_empty() && !key(c[2]).is_empty() && key(c[1]) != key(c[2]), "{l}");
         }
         assert_eq!((heading("#Zelda (USA)"), heading("# of Lives\t7E0010")), (Some("Zelda (USA)"), None));
+    }
+
+    #[test]
+    fn a_game_is_announced_by_its_name() {
+        let says = |sys, name| foresee(sys, name, &[]).iter().map(|o| o.0).collect::<Vec<_>>();
+        assert!(says("gb", "Pokemon - Version Rouge (France)").contains(&"Équipe"));
+        assert_eq!(says("snes", "Chrono Trigger (USA)")[..2], ["Équipe", "Sac"]);
+        assert!(complete("gba", "Legend of Zelda, The - The Minish Cap (Europe)") && complete("gbc", "Legend of Zelda, The - Oracle of Ages (USA)"));
+        // Copies, compilations et langues dont on n'a pas la fiche.
+        for n in ["Pokemon Red-Blue 2-in-1 (Unl)", "Pokemon - Sapphire Version (USA) (Unl)", "Pocket Monsters - Aka (Japan)"] { assert!(!complete("gb", n), "{n}") }
+        assert!(!complete("snes", "Secret of Mana (Germany)") && !complete("snes", "Super Mario World (USA)"));
+        assert!(says("nes", "Jeu inconnu").is_empty());
     }
 
     #[test]

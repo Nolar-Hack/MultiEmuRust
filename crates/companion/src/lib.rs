@@ -20,9 +20,9 @@ pub mod loot;
 mod walk;
 mod zelda;
 
-pub use facts::{Hint, boosts, heading, key, names};
+pub use facts::{Hint, boosts, complete, foresee, heading, key, names};
 #[doc(hidden)]
-pub use facts::{peek, sources, subject};
+pub use facts::{offered, peek, sources, subject};
 
 use emu_core::{Button, Core, Frame, Pad};
 use std::sync::Arc;

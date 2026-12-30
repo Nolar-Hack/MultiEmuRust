@@ -383,6 +383,12 @@ impl Library {
         l.sort_by_cached_key(|a| sort_key(&self.shelves[a.0].games[a.1].name));
         l
     }
+    /// Les jeux dont le compagnon montre tout.
+    pub fn complete(&self) -> Vec<(usize, usize)> {
+        let mut l: Vec<_> = self.all().filter(|a| { let s = &self.shelves[a.0]; companion::complete(s.system, &s.games[a.1].name) }).collect();
+        l.sort_by_cached_key(|a| sort_key(&self.shelves[a.0].games[a.1].name));
+        l
+    }
     /// Tous les mots doivent y être, sans se soucier des accents ni de la ponctuation.
     pub fn search(&self, text: &str) -> Vec<(usize, usize)> {
         let words: Vec<String> = text.split_whitespace().map(plain).filter(|w| !w.is_empty()).collect();
