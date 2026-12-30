@@ -398,3 +398,6 @@ gg|Castle of Illusion Starring Mickey Mouse|Énergie|C0BD n1
 gg|Castle of Illusion Starring Mickey Mouse|Temps|DC00 b2
 sms|Castle of Illusion Starring Mickey Mouse|Énergie|C0BD n1
 sms|Castle of Illusion Starring Mickey Mouse|Temps|DC00 b2
+gbc|Spirou Robbedoes - The Robot Invasion|Vies|C8B5 n1
+gbc|Spirou Robbedoes - The Robot Invasion|Cœurs|C8B3 n1
+gbc|Spirou Robbedoes - The Robot Invasion|Objets|C8B8 n1
