@@ -10,6 +10,7 @@
 
 use crate::cpu::{Cpu, STATUS};
 use crate::ram::Ram;
+use crate::zone::Zone;
 use std::collections::HashMap as Map;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::mem::offset_of;
@@ -51,7 +52,7 @@ pub enum Stop {
 struct Block { words: Vec<u32>, entry: usize }
 
 pub struct Jit {
-    code: *mut u32,
+    code: Zone,
     used: usize,
     leave: usize,
     blocks: Vec<Block>,
@@ -66,19 +67,6 @@ pub struct Jit {
     /// Pages de la mémoire qui contiennent du code traduit.
     pages: Box<[bool; 2048]>,
 }
-// SAFETY : le code et les tables n'appartiennent qu'à lui.
-unsafe impl Send for Jit {}
-
-unsafe extern "C" {
-    fn mmap(a: *mut u8, n: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut u8;
-    fn munmap(a: *mut u8, n: usize) -> i32;
-}
-
-impl Drop for Jit {
-    // SAFETY : la zone réservée par `new`.
-    fn drop(&mut self) { unsafe { munmap(self.code.cast(), SIZE); } }
-}
-
 // Registres de l'appareil au rôle fixe.
 const CPU: u32 = 19;
 const RAM: u32 = 20;
@@ -110,11 +98,8 @@ const LE: u32 = 13;
 
 impl Jit {
     pub fn new() -> Option<Box<Self>> {
-        // SAFETY : demande une zone neuve ; -1 en cas de refus.
-        let p = unsafe { mmap(std::ptr::null_mut(), SIZE, 7, 0x22, -1, 0) };
-        if p as isize == -1 { return None }
         let mut j = Box::new(Self {
-            code: p.cast(), used: 0, leave: 0, blocks: vec![], known: HashMap::default(), waiting: HashMap::default(), jumps: Box::new([[!0, 0]; JUMPS]), epoch: 1, places: 1, pace: 0, pages: Box::new([false; 2048]),
+            code: Zone::new(SIZE)?, used: 0, leave: 0, blocks: vec![], known: HashMap::default(), waiting: HashMap::default(), jumps: Box::new([[!0, 0]; JUMPS]), epoch: 1, places: 1, pace: 0, pages: Box::new([false; 2048]),
         });
         j.clear();
         Some(j)
@@ -138,30 +123,9 @@ impl Jit {
         a.extend([0xF940_33E0, 0xF900_0000 | (offset_of!(Ctx, now) as u32 / 8) << 10 | NOW, 0x2A09_03E0]);
         for (k, (x, y)) in pairs.into_iter().enumerate() { a.push(0xA940_0000 | (k as u32 * 2) << 15 | y << 10 | 31 << 5 | x) }
         a.extend([0x9101_C3FF, 0xD65F_03C0]);
-        self.write(0, &a);
+        self.code.write(0, &a);
         self.used = a.len();
     }
-    fn write(&mut self, at: usize, code: &[u32]) {
-        assert!((at + code.len()) * 4 <= SIZE);
-        // SAFETY : dans la zone, vérifié juste au-dessus ; aucun autre fil ne l'exécute.
-        unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), self.code.add(at), code.len()) }
-        self.fresh(at, code.len());
-    }
-    /// Le processeur doit relire ce code.
-    #[cfg(target_arch = "aarch64")]
-    fn fresh(&self, at: usize, n: usize) {
-        // SAFETY : entretien des caches sur notre zone, sans effet sur le contenu. Aucune ligne ne fait moins de 16 octets.
-        unsafe {
-            let (a, b) = (self.code.add(at) as usize & !15, self.code.add(at + n) as usize);
-            for p in (a..b).step_by(16) { std::arch::asm!("dc cvau, {}", in(reg) p) }
-            std::arch::asm!("dsb ish");
-            for p in (a..b).step_by(16) { std::arch::asm!("ic ivau, {}", in(reg) p) }
-            std::arch::asm!("dsb ish", "isb");
-        }
-    }
-    #[cfg(not(target_arch = "aarch64"))]
-    fn fresh(&self, _: usize, _: usize) {}
-
     /// Le programme a peut-être changé en mémoire.
     pub fn doubt(&mut self) { self.epoch = self.epoch.wrapping_add(1) }
     /// Un morceau de la mémoire a été récrit : cela ne compte que s'il touche à du code connu.
@@ -192,7 +156,7 @@ impl Jit {
                 list.insert(0, n);
                 let entry = self.blocks[n as usize].entry;
                 // SAFETY : le mot juste avant l'entrée date le bloc.
-                unsafe { self.code.add(entry - 1).write_volatile(self.epoch) }
+                unsafe { self.code.code.add(entry - 1).write_volatile(self.epoch) }
                 return entry;
             }
             if list.len() > 8 { list.truncate(4) }
@@ -202,36 +166,34 @@ impl Jit {
         let mut links = vec![];
         let words = t.block(ram, pa, &mut links);
         let code = std::mem::take(&mut t.a);
-        self.write(entry - 1, &code);
+        self.code.write(entry - 1, &code);
         self.used += code.len();
         for (at, to) in links {
             let to_pa = if to >> 12 == pc >> 12 { pa & !0xFFF | to & 0xFFF } else { to & 0x1FFF_FFFF };
             let k = (key.0 & 3 | to & 0xFFFF_F000, to_pa);
-            match self.known.get(&k).map(|l| self.blocks[l[0] as usize].entry) { Some(e) => self.link(at, e), None => self.waiting.entry(k).or_default().push(at) }
+            match self.known.get(&k).map(|l| self.blocks[l[0] as usize].entry) { Some(e) => self.code.link(at, e), None => self.waiting.entry(k).or_default().push(at) }
         }
         let n = self.blocks.len() as u32;
         self.blocks.push(Block { words, entry });
         if let Some(p) = self.pages.get_mut((pa >> 12) as usize) { *p = true }
         self.known.entry(key).or_default().insert(0, n);
-        for at in self.waiting.remove(&key).unwrap_or_default() { self.link(at, entry) }
+        for at in self.waiting.remove(&key).unwrap_or_default() { self.code.link(at, entry) }
         entry
     }
-    fn link(&mut self, at: usize, to: usize) { self.write(at, &[0x1400_0000 | (to as i64 - at as i64) as u32 & 0x3FF_FFFF]) }
-
     /// Joue à partir de `cpu.pc`, qui se trouve en mémoire à `pa`.
     pub fn go(&mut self, cpu: &mut Cpu, ram: &Ram, pa: u32, now: &mut u64, end: u64, top: u32, guard: (u32, u32)) -> Stop {
         let known = self.jumps[(cpu.pc >> 2) as usize % JUMPS];
         let ready = known[0] == (self.places as u64) << 32 | cpu.pc as u64 && self.pace == cpu.pace;
         // SAFETY : une adresse gardée dans la table mène à un bloc, daté par le mot qui le précède.
-        let entry = if ready && unsafe { *(known[1] as *const u32).sub(1) } == self.epoch { (known[1] as usize - self.code as usize) / 4 } else { self.find(cpu, ram, cpu.pc, pa) };
+        let entry = if ready && unsafe { *(known[1] as *const u32).sub(1) } == self.epoch { (known[1] as usize - self.code.code as usize) / 4 } else { self.find(cpu, ram, cpu.pc, pa) };
         let slot = &mut self.jumps[(cpu.pc >> 2) as usize % JUMPS];
         // SAFETY : l'entrée est dans la zone.
-        *slot = [(self.places as u64) << 32 | cpu.pc as u64, unsafe { self.code.add(entry) } as u64];
+        *slot = [(self.places as u64) << 32 | cpu.pc as u64, unsafe { self.code.code.add(entry) } as u64];
         let mut c = Ctx { cpu, ram: ram.0.start(), now: *now, end, stamp: (self.places as u64) << 32 | self.epoch as u64, top, guard: guard.0, wide: guard.1, _pad: 0, jumps: self.jumps.as_ptr() };
         // SAFETY : code écrit par nous ; il ne touche qu'à `Cpu`, à la mémoire du jeu sous `top`, et à la table des sauts.
         let why = unsafe {
-            let f: extern "C" fn(*mut Ctx, *const u32) -> u32 = std::mem::transmute(self.code);
-            f(&mut c, self.code.add(entry))
+            let f: extern "C" fn(*mut Ctx, *const u32) -> u32 = std::mem::transmute(self.code.code);
+            f(&mut c, self.code.code.add(entry))
         };
         *now = c.now;
         match why { 0 => Stop::Seek, 1 => Stop::Step, _ => Stop::Late }

@@ -11,20 +11,22 @@ use std::sync::OnceLock;
 type V = [u16; 8];
 const NONE: V = [0; 8];
 
+// L'ordre des champs compte : le code traduit y lit par blocs de seize octets.
+#[repr(C)]
 pub struct Rsp {
     pub r: [u32; 32],
-    v: [V; 32],
-    ah: V, am: V, al: V,
+    pub v: [V; 32],
+    pub ah: V, pub am: V, pub al: V,
     /// Drapeaux, un par voie : 0 ou 0xFFFF.
-    co_h: V, co_l: V, cc_h: V, cc_l: V, ce: V,
+    pub co_h: V, pub co_l: V, pub cc_h: V, pub cc_l: V, pub ce: V,
     div_in: u16, div_out: u16, div_double: bool,
     pub pc: u32,
-    next: u32,
+    pub next: u32,
     pub dmem: Box<[u8; 0x1000]>,
     /// Le programme, un mot par instruction.
     pub imem: Box<[u32; 0x400]>,
     /// Pour chaque mot du programme, la case de `MOVES` qui sait le faire.
-    how: Box<[u8; 0x400]>,
+    pub how: Box<[u8; 0x400]>,
     pub halt: bool,
     pub broke: bool,
     single: bool,
@@ -36,6 +38,10 @@ pub struct Rsp {
     /// L'interruption demandée depuis le dernier relevé.
     pub irq: bool,
     pub lower: bool,
+    /// Le programme a changé : le code traduit est à vérifier.
+    renewed: bool,
+    #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+    jit: Option<Box<crate::jit_rsp::Jit>>,
 }
 persist!(Rsp { r, v, ah, am, al, co_h, co_l, cc_h, cc_l, ce, div_in, div_out, div_double, pc, next, dmem, imem, halt, broke, single, irq_break, signals, semaphore, dma, irq, lower });
 
@@ -111,9 +117,9 @@ fn put(v: &mut V, i: usize, b: u8) {
 /// Les seules cases qui peuvent arrêter le coprocesseur : registres de contrôle, et fin de programme.
 const CONTROL: u8 = 16;
 
-type Move = fn(&mut Rsp, u32, &Ram, &mut Rdp);
+pub type Move = extern "C" fn(&mut Rsp, u32, &Ram, &mut Rdp);
 /// Une fonction par sorte d'instruction : un seul aiguillage au lieu de deux à la suite.
-fn exact<const A: u32, const B: u32>(me: &mut Rsp, i: u32, ram: &Ram, rdp: &mut Rdp) {
+extern "C" fn exact<const A: u32, const B: u32>(me: &mut Rsp, i: u32, ram: &Ram, rdp: &mut Rdp) {
     let (kind, op) = (A >> 2, (A & 3) << 4 | B);
     match kind {
         0 => me.step(i & 0x3FF_FFFF | op << 26, ram, rdp),
@@ -126,7 +132,7 @@ fn exact<const A: u32, const B: u32>(me: &mut Rsp, i: u32, ram: &Ram, rdp: &mut 
     }
 }
 macro_rules! row { ($a:literal) => { [exact::<$a, 0>, exact::<$a, 1>, exact::<$a, 2>, exact::<$a, 3>, exact::<$a, 4>, exact::<$a, 5>, exact::<$a, 6>, exact::<$a, 7>, exact::<$a, 8>, exact::<$a, 9>, exact::<$a, 10>, exact::<$a, 11>, exact::<$a, 12>, exact::<$a, 13>, exact::<$a, 14>, exact::<$a, 15>] } }
-static MOVES: [Move; 256] = {
+pub static MOVES: [Move; 256] = {
     let rows: [[Move; 16]; 16] = [row!(0), row!(1), row!(2), row!(3), row!(4), row!(5), row!(6), row!(7), row!(8), row!(9), row!(10), row!(11), row!(12), row!(13), row!(14), row!(15)];
     let (mut all, mut k) = ([rows[0][0]; 256], 0);
     while k < 256 { all[k] = rows[k / 16][k % 16]; k += 1 }
@@ -138,7 +144,9 @@ impl Rsp {
         Self {
             r: [0; 32], v: [NONE; 32], ah: NONE, am: NONE, al: NONE, co_h: NONE, co_l: NONE, cc_h: NONE, cc_l: NONE, ce: NONE, div_in: 0, div_out: 0, div_double: false,
             pc: 0, next: 4, dmem: Box::new([0; 0x1000]), imem: Box::new([0; 0x400]), how: Box::new([64; 0x400]), halt: true, broke: false, single: false, irq_break: false, signals: 0, semaphore: false,
-            dma: [0; 3], irq: false, lower: false,
+            dma: [0; 3], irq: false, lower: false, renewed: true,
+            #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+            jit: crate::jit_rsp::Jit::new(),
         }
     }
     pub fn set_pc(&mut self, pc: u32) { self.pc = pc & 0xFFC; self.next = (self.pc + 4) & 0xFFC }
@@ -217,6 +225,7 @@ impl Rsp {
     /// Écrit un mot du programme.
     pub fn teach(&mut self, k: usize, v: u32) {
         self.imem[k] = v;
+        self.renewed = true;
         self.how[k] = match v >> 26 {
             0 if v & 63 == 13 => CONTROL as u32 | 1,
             0 => 64 | v & 63,
@@ -234,22 +243,33 @@ impl Rsp {
     pub fn run(&mut self, most: u32, ram: &Ram, rdp: &mut Rdp) -> u32 {
         let mut n = 0;
         if self.halt { return n }
-        while n < most {
-            n += 1;
-            let k = self.pc as usize >> 2 & 0x3FF;
-            let (i, how) = (self.imem[k], self.how[k]);
-            self.pc = self.next;
-            self.next = (self.next + 4) & 0xFFC;
-            MOVES[how as usize](self, i, ram, rdp);
-            self.r[0] = 0;
-            if how & !1 == CONTROL {
-                if self.halt { return n }
-                // Lire un registre de contrôle fait attendre plusieurs temps : le programme qui guette
-                // en boucle avance donc bien moins vite qu'une instruction par temps.
-                if how == CONTROL && i >> 21 & 31 == 0 { n += 7 }
+        #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+        if let Some(mut j) = self.jit.take() {
+            use crate::jit_rsp::Stop;
+            while n < most && !self.halt {
+                if std::mem::take(&mut self.renewed) { j.doubt() }
+                if self.next == (self.pc + 4) & 0xFFC {
+                    match j.go(self, ram, rdp, &mut n, most) { Stop::Seek => continue, Stop::Late => break, Stop::Step => if n >= most { break } }
+                }
+                self.one(&mut n, ram, rdp);
             }
+            self.jit = Some(j);
         }
+        while n < most && !self.halt { self.one(&mut n, ram, rdp) }
         n
+    }
+    #[inline(always)]
+    fn one(&mut self, n: &mut u32, ram: &Ram, rdp: &mut Rdp) {
+        *n += 1;
+        let k = self.pc as usize >> 2 & 0x3FF;
+        let (i, how) = (self.imem[k], self.how[k]);
+        self.pc = self.next;
+        self.next = (self.next + 4) & 0xFFC;
+        MOVES[how as usize](self, i, ram, rdp);
+        self.r[0] = 0;
+        // Lire un registre de contrôle fait attendre plusieurs temps : le programme qui guette
+        // en boucle avance donc bien moins vite qu'une instruction par temps.
+        if how == CONTROL && i >> 21 & 31 == 0 && !self.halt { *n += 7 }
     }
 
     #[inline(always)]

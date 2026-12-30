@@ -6,11 +6,15 @@ mod fpu;
 mod hw;
 #[cfg(all(target_arch = "aarch64", target_os = "android"))]
 mod jit;
+#[cfg(all(target_arch = "aarch64", target_os = "android"))]
+mod jit_rsp;
 mod pixel;
 mod ram;
 mod rdp;
 mod rsp;
 mod save;
+#[cfg(all(target_arch = "aarch64", target_os = "android"))]
+mod zone;
 
 use cpu::Cpu;
 use emu_core::{Button, Core, Frame, Input, Kind, Media, Region, SettingDef, Settings, StateIo, System, SystemInfo, cheat::Patch, pace::Pace, persist, trim::Trim};

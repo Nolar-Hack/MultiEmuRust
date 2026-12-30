@@ -79,7 +79,7 @@ impl Cpu {
             r, hi: 0, lo: 0, pc: 0xA400_0040, next: 0xA400_0044, slot: false, jumped: false, at: 0, c, tlb: [[0, 0x8000_0000, 0, 0]; 32], linked: false,
             f: [0; 32], fcr31: 0, page: !0, base: 0, pace: PACE, turned: vec![],
             #[cfg(all(target_arch = "aarch64", target_os = "android"))]
-            jit: if std::env::var_os("MER_LENT").is_some() { None } else { crate::jit::Jit::new() },
+            jit: crate::jit::Jit::new(),
         }
     }
 
