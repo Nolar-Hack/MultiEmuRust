@@ -676,6 +676,13 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
     if rpg.is_some() {
         list.retain(|w| matches!(w.icon, Money | Coin | Time) || sure.contains(&w.label) && !matches!(w.label, "Énergie" | "Magie" | "Niveau"));
     }
+    // L'adresse de l'argent dépend de l'édition, que la fiche reconnaît à la cartouche.
+    if let Some((at, n)) = rpg.as_ref().and_then(|r| r.money()) {
+        match list.iter_mut().find(|x| x.label == "Argent" || x.label == "Pièces") {
+            Some(x) => *x = w(x.icon, x.label, at, Num(n.into())),
+            None => list.push(w(Money, "Argent", at, Num(n.into()))),
+        }
+    }
     let gear = stock::GEARS.iter().find(|g| g.system.contains(&id) && g.title.contains(&title.as_str())).map_or(&[][..], |g| g.shelves);
     // Une fiche écrite à la main vaut mieux que ce qu'on déduit des codes.
     let mut bag = Bag::new(id, if rpg.is_none() && gear.is_empty() && items.is_empty() && !name.contains(" + ") { hints } else { &[] });

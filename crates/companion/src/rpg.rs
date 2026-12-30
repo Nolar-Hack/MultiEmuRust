@@ -51,7 +51,8 @@ pub struct Bank {
     accents: usize,
     /// Signes que l'alphabet ne dit pas.
     odd: &'static [(u32, char)],
-    /// Où le jeu note la langue choisie : anglais, allemand, français, italien, espagnol.
+    /// Combien de langues dans la cartouche, et où le jeu note la langue choisie : anglais, allemand, français, italien, espagnol.
+    speeches: usize,
     speech: u32,
 }
 
@@ -168,6 +169,8 @@ pub struct Sheet {
     tales: Option<Names>,
     /// Noms que la cartouche ne range pas avec les autres, à partir de `OWN`.
     own: &'static [&'static str],
+    /// L'argent, quand on en est sûr : adresse, octets.
+    money: Option<(u32, u8)>,
     team: Option<Team>,
     bags: &'static [Bag],
     /// Rayons, par premier objet.
@@ -190,12 +193,145 @@ const ASCII: Letters = Letters { runs: &[(0x20, ' ', 95)], odd: &[] };
 const PIXEL: Letters = Letters { runs: &[(0, 'A', 26), (0x1A, 'a', 26)], odd: &[(0x3F, "?")] };
 const FF4: Letters = Letters { runs: &[(0x42, 'A', 26), (0x5C, 'a', 26), (0x80, '0', 10)], odd: &[(0xC0, "'"), (0xC1, "."), (0xC2, "-"), (0xFF, " ")] };
 
+// Les jeux dont on connaît deux éditions : la fiche complète, reprise plus bas pour l'autre cartouche.
+const PAUL: Team = Team { at: 0x7E0AB0, called: Called::Fixed(None, &["Paul"]), level: NO_LEVEL, hp: (0x1E, 0x1A), ..TEAM };
+const FF4_SNES: Sheet = Sheet {
+    system: "snes", mark: &[(0x7FC0, b"FINAL FANTASY II ")],
+    letters: FF4, names: Names::Even(0x78001, 9, 8),
+    tales: None, own: &[], money: Some((0x7E16A0, 3)),
+    team: Some(Team {
+        at: 0x7E1000, step: 0x40, seats: 5, who: Who::Filled,
+        called: Called::Fixed(Some((0, 0x1F)), &["", "Cecil", "Kain", "Rydia", "Tellah", "Edward", "Rosa", "Yang", "Palom", "Porom", "Tellah", "Cecil", "Tellah", "Yang", "Cid", "Kain", "Rosa", "Rydia", "Edge", "FuSoYa", "Kain", "Golbez"]),
+        level: 2, hp: (7, 9), mp: Some((0xB, 0xD)), worn: &[("Main droite", 0x33), ("Main gauche", 0x35), ("Tête", 0x30), ("Corps", 0x31), ("Bras", 0x32)], ..TEAM
+    }),
+    bags: &[Bag::Pairs(0x7E1440, 48)],
+    shelves: &[(1, "Armes", Ammo), (0x61, "Boucliers", Shield), (0x6D, "Coiffes", Shield), (0x81, "Tenues", Shield), (0x9C, "Bras", Ring), (0xB0, "Objets", Flask), (0xFE, "", Flask)],
+};
+const MANA: Sheet = Sheet {
+    system: "snes", mark: &[(0xFFC0, b"Secret of MANA"), (0xA88F9, b"\0\x9C\x8F\x8E\x82\x8F\x8E\0")],
+    letters: Letters { runs: &[(0x81, 'a', 26), (0x9B, 'A', 26), (0xB5, '0', 10)], odd: &[(0x80, " "), (0xC2, "'"), (0xD8, "é"), (0xD9, "è")] },
+    names: Names::Row(0xA88FA, 0), tales: None, own: &[], money: None,
+    team: Some(Team {
+        at: 0x7EE000, step: 0x200, seats: 3, called: Called::Beside(0x7ECC00, 0xC, 6),
+        level: 0x181, raise: 1, hp: (0x182, 0x184), low: true, mp: Some((0x186, 0x187)), ..TEAM
+    }),
+    bags: &[Bag::Packed(0x7ECC48, 12, 31, 0xFF)],
+    shelves: &[(0, "Objets", Flask)],
+};
+const EVERMORE: Sheet = Sheet {
+    system: "snes", mark: &[(0xFFC0, b"SECRET OF EVERMORE"), (0x41770, b"P\xE5tales\0")],
+    letters: Letters { runs: &[(0x20, ' ', 95)], odd: &[(0xE4, "è"), (0xE5, "é"), (0xE6, "ê"), (0xEB, "ï"), (0xD5, "ç")] },
+    names: Names::Row(0x41770, 0),
+    tales: None, own: &["Cire", "Eau", "Vinaigre", "Racine", "Huile", "Champignon", "Poivron", "Météorite", "Calcaire", "Fer", "Poudre", "Graisse", "Plume", "Alcool", "Glace", "Cristal", "Argile", "Soufre", "Os", "Atlas", "Cendre", "Gland"], money: None,
+    team: Some(Team {
+        at: 0x7E0A35, step: 0x4A, seats: 2, called: Called::Fixed(None, &["Héros", "Chien"]),
+        level: 0x1B, hp: (0, 0), now: Some((0x7E4EB3, 0xAE)), ..TEAM
+    }),
+    bags: &[Bag::Counts(0x7E2315, 8, 0), Bag::Counts(0x7E22FF, 22, OWN)],
+    shelves: &[(0, "Objets", Flask), (OWN, "Ingrédients", Leaf)],
+};
+const LUFIA2: Sheet = Sheet {
+    system: "snes", mark: &[(0x7FC0, b"LUFIA II"), (0xF5DD3, b"No equip")],
+    letters: ASCII, names: Names::Even(0xF5DD3, 12, 12), tales: None, own: &[], money: None,
+    team: Some(Team {
+        who: Who::Pointed(0x7E0A80, 4), seats: 4, called: Called::Inside(0, 5),
+        level: 0xE, hp: (0x11, 0x25), mp: Some((0x13, 0x27)), wide: true, worn: &[("Arme", 0x66), ("Corps", 0x68), ("Bouclier", 0x6A), ("Tête", 0x6C), ("Bague", 0x6E), ("Pierre", 0x70)], ..TEAM
+    }),
+    bags: &[Bag::Words(0x7E0A8D, 96, 0x1FF)],
+    shelves: &[(1, "Objets", Flask), (54, "Armes", Ammo), (164, "Tenues", Shield), (227, "Boucliers", Shield), (272, "Coiffes", Shield), (323, "Bagues", Ring), (361, "Pierres", Star), (394, "Trésors", Key)],
+};
+const MYSTIC: Sheet = Sheet {
+    system: "snes", mark: &[(0x7FC0, b"MYSTIC QUEST LEGEND"), (0x63816, b"\x84\xAB")],
+    letters: Letters { runs: &[(0x80, 'A', 26), (0xA0, 'a', 26)], odd: &[(0xFF, " "), (0x9A, "-"), (0xC2, "â"), (0xC5, "è"), (0xC6, "é"), (0xBE, "û")] },
+    names: Names::Even(0x63816, 12, 12), tales: None, own: &[], money: None,
+    team: Some(Team {
+        at: 0x7E1000, step: 0x80, seats: 2, called: Called::Inside(0, 8),
+        level: 0x10, hp: (0x14, 0x16), ..TEAM
+    }),
+    bags: &[Bag::Pairs(0x7E0E9E, 4), Bag::Bits(0x7E0EA6, 2, 0), Bag::Bits(0x7E1032, 2, 0x20), Bag::Bits(0x7E1035, 3, 0x2F), Bag::Bits(0x7E1038, 2, 0x14)],
+    shelves: &[(0, "Trésors", Key), (0x10, "Objets", Flask), (0x14, "Magie", Star), (0x20, "Armes", Ammo), (0x2F, "Protections", Shield)],
+};
+const SOUL_BLAZER: Sheet = Sheet {
+    system: "snes", mark: &[(0x2D093, b"non %quip%/e\0")],
+    letters: Letters { runs: &[(0x20, ' ', 95)], odd: &[
+        (0x25, "é"), (0x7B, "è"), (0x5B, "ê"), (0x28, "â"), (0x2A, "ç"), (0x60, "'"), (0x5D, "î"),
+        (0x80, "Armure "), (0x85, "Emblème "), (0x88, "Epée "), (0x89, "Herbe "), (0x95, "Pierre "), (0xB0, "de "), (0xB2, "du "), (0xC2, "la "), (0xF7, "une "), (0xF8, "un "),
+    ] },
+    names: Names::Table(0x2D011, 0x20000, 0), tales: None, own: &[], money: None,
+    team: Some(Team {
+        at: 0x7E1B5E, called: Called::Inside(0x34, 8), level: 0xC, hp: (0x2A, 0x2C),
+        worn: &[("Arme", 0), ("Armure", 2), ("Magie", 4), ("Objet", 6)], ..TEAM
+    }),
+    bags: &[Bag::Each(0x7E1B1E, 0x40, 0)],
+    shelves: &[(1, "Armes", Ammo), (9, "Armures", Shield), (17, "Magie", Star), (25, "Objets", Flask), (65, "", Flask)],
+};
+const ILLUSION: Sheet = Sheet {
+    system: "snes", mark: &[(0xFFC0, b"ILLUSION OF TIME FRA"), (0x1DE0F, b"\x8F\xDE\x90\xDE")],
+    letters: Letters { runs: &[(0x20, ' ', 32), (0x41, 'A', 58)], odd: &[(0x40, " "), (0x0D, " "), (0x5C, "'"), (0x85, "â"), (0x87, "é"), (0x88, "è"), (0x8C, "ô"), (0x8E, "û")] },
+    names: Names::Words(0x1DE0F, 0x10000, 0x10, 0x1F673), tales: Some(Names::Words(0x1E0E8, 0x10000, 0x10, 0x1F673)), own: &[], money: None,
+    team: Some(PAUL),
+    bags: &[Bag::Each(0x7E0AB4, 16, 0)],
+    shelves: &[(1, "Objets", Flask)],
+};
+const GOLDEN_SUN: Sheet = Sheet {
+    system: "gba", mark: &[(0xA0, b"GOLDEN_SUN_AAGSF")],
+    letters: ASCII, names: Names::Trees(0x37634, 0x73914, 364), tales: Some(Names::Trees(0x37634, 0x73914, 95)), own: &[], money: Some((0x2000250, 4)),
+    team: Some(Team { seats: 8, ..CAMELOT }), bags: &[Bag::Pack(0xD8, 15)],
+    shelves: &[(1, "Armes", Ammo), (75, "Tenues", Shield), (118, "Boucliers", Shield), (127, "Gants", Shield), (145, "Coiffes", Shield), (180, "Objets", Flask), (250, "Chemises", Shield), (256, "Bottes", Shield), (262, "Anneaux", Ring)],
+};
+const LOST_AGE: Sheet = Sheet {
+    system: "gba", mark: &[(0xA0, b"GOLDEN_SUN_BAGFF")],
+    letters: ASCII, names: Names::Trees(0x60F08, 0xA8C58, 607), tales: Some(Names::Trees(0x60F08, 0xA8C58, 146)), own: &[], money: Some((0x2000250, 4)),
+    team: Some(Team { at: 0x2000520, seats: 8, ..CAMELOT }), bags: &[Bag::Pack(0xD8, 15)],
+    shelves: &[
+        (1, "Armes", Ammo), (75, "Tenues", Shield), (118, "Boucliers", Shield), (127, "Gants", Shield), (145, "Coiffes", Shield), (180, "Objets", Flask), (250, "Chemises", Shield), (256, "Bottes", Shield), (262, "Anneaux", Ring),
+        (272, "Armes", Ammo), (328, "Tenues", Shield), (353, "Boucliers", Shield), (361, "Gants", Shield), (374, "Coiffes", Shield), (398, "Chemises", Shield), (402, "Bottes", Shield), (409, "Anneaux", Ring), (417, "Objets", Flask),
+    ],
+};
+const KNIGHTS: Team = Team { at: 0x2006078, step: 0x48, seats: 12, who: Who::Listed(0x2006066, 5, 0), called: Called::Beside(0x20063D8, 8, 8), level: 0xB, hp: (0, 2), mp: Some((4, 6)), worn: &[("Main droite", 0x24), ("Main gauche", 0x28), ("Tête", 0x2C), ("Corps", 0x2E), ("Bras", 0x30)], wide: true, ..TEAM };
+const FF4_GBA: Sheet = Sheet {
+    system: "gba", mark: &[(0xA0, b"FF4ADVANCE\0\0BZ4P")],
+    letters: PIXEL, names: Names::Bank(Bank { at: 0x2EA45C, first: 1985, line: false, accents: 102, odd: &[(2, ' '), (0x1E, '\''), (0x32, '-'), (0x60, '+')], speeches: 5, speech: 0x2006072 }), tales: None, own: &[], money: None,
+    team: Some(KNIGHTS),
+    bags: &[Bag::Wide(0x2006564, 168)],
+    shelves: &[(1, "Armes", Ammo), (0x61, "Boucliers", Shield), (0x6D, "Coiffes", Shield), (0x81, "Tenues", Shield), (0x9C, "Bras", Ring), (0xB0, "Objets", Flask), (0xFE, "Armes", Ammo), (0x106, "Bras", Ring), (0x10D, "Objets", Flask), (0x116, "Tenues", Shield), (0x120, "Armes", Ammo)],
+};
+const WARRIORS: Team = Team { at: 0x200D870, step: 0x64, seats: 4, who: Who::Clear(0, 0x40), called: Called::Numbered(0, 7, 0x200DED8, 6, 6), level: 2, hp: (8, 0xA), mp: Some((0xC, 0xE)), worn: &[("Main droite", 0x1A), ("Main gauche", 0x1C), ("Bouclier", 0x16), ("Bouclier", 0x18), ("Tête", 0x10), ("Corps", 0x12), ("Accessoire", 0x14)], bare: 0x80, wide: true, ..TEAM };
+const FF5_GBA: Sheet = Sheet {
+    system: "gba", mark: &[(0xA0, b"FF5ADVANCE\0\0BZ5P")],
+    letters: PIXEL, names: Names::Bank(Bank { at: 0x385F74, first: 3366, line: false, accents: 105, odd: &[(5, ' '), (0x1E, '\''), (0x2D, '-'), (0x61, '+')], speeches: 5, speech: 0x200DEB4 }), tales: None, own: &[], money: Some((0x200DE88, 4)),
+    team: Some(WARRIORS),
+    bags: &[Bag::Apart(0x200DA00, 0x200DC20, 272)],
+    shelves: &[(1, "Armes", Ammo), (0x81, "Protections", Shield), (0xE0, "Objets", Flask)],
+};
+const FF6_GBA: Sheet = Sheet {
+    system: "gba", mark: &[(0xA0, b"FF6ADVANCE\0\0BZ6P")],
+    letters: Letters { runs: &[(0x20, 'A', 26), (0x3A, 'a', 26)], odd: &[(0x5F, "?")] },
+    names: Names::Bank(Bank { at: 0x800004, first: 395, line: true, accents: 95, odd: &[(1, ' '), (0x2C, '\''), (0x31, '-'), (0x40, '+')], speeches: 5, speech: 0x30027E0 }), tales: None, own: &[], money: Some((0x2001860, 3)),
+    team: Some(Team {
+        at: 0x2001600, step: 0x25, seats: 16, who: Who::Grouped(0x2001850, 7, 0x2001A6D), called: Called::Inside(2, 6),
+        level: 8, hp: (9, 0xB), mp: Some((0xD, 0xF)), worn: &[("Arme", 0x1F), ("Autre main", 0x20), ("Tête", 0x21), ("Corps", 0x22), ("Relique", 0x23), ("Relique", 0x24)], bare: 0xFF, ..TEAM
+    }),
+    bags: &[Bag::Split(0x2039010, 0x2039130, 288)],
+    shelves: FF6_SHELVES,
+};
+const EMBLEM7: Sheet = Sheet {
+    system: "gba", mark: &[(0xA0, b"FIREEMBLEMX\0AE7X")],
+    letters: ASCII, names: Names::Emblem(Emblem { tree: 0xC6C238, nodes: 4725, texts: 0xC70C10, each: 4810, speeches: 3, items: 0xCE1D1C, people: 0xCDC908, classes: 0xCDFC4C - 84, speech: 0x2028D74 }), tales: None, own: &[], money: None,
+    team: Some(Team { at: 0x202BD50, ..EMBLEM }), bags: &[], shelves: &[],
+};
+const EMBLEM8: Sheet = Sheet {
+    system: "gba", mark: &[(0xA0, b"FIREEMBLEM2PBE8P")],
+    letters: ASCII, names: Names::Emblem(Emblem { tree: 0x356004, nodes: 5673, texts: 0x35B8AC, each: 3381, speeches: 5, items: 0xF05DAC, people: 0xEFFFCC, classes: 0xF033AC, speech: 0x2028E74 }), tales: None, own: &[], money: None,
+    team: Some(Team { at: 0x202BE4C, ..EMBLEM }), bags: &[], shelves: &[],
+};
+
 pub static SHEETS: &[Sheet] = &[
     Sheet {
         system: "snes", mark: &[(0xFFC0, b"CHRONO TRIGGER")],
         letters: Letters { runs: &[(0xA0, 'A', 26), (0xBA, 'a', 26), (0xD4, '0', 10)], odd: &[(0xDE, "!"), (0xDF, "?"), (0xE3, "'"), (0xE4, "."), (0xEA, "-"), (0xFF, " ")] },
         names: Names::Even(0xC0B5E, 11, 11),
-        tales: None, own: &[],
+        tales: None, own: &[], money: None,
         team: Some(Team {
             at: 0x7E2600, step: 0x50, seats: 7, who: Who::Listed(0x7E2980, 9, 0), called: Called::Beside(0x7E2C23, 6, 5),
             level: 0x12, hp: (3, 5), mp: Some((7, 9)), worn: &[("Arme", 0x29), ("Tête", 0x27), ("Corps", 0x28), ("Accessoire", 0x2A)], ..TEAM
@@ -206,7 +342,7 @@ pub static SHEETS: &[Sheet] = &[
     Sheet {
         system: "snes", mark: &[(0xFFC0, b"FINAL FANTASY 3")],
         letters: FF6, names: Names::Even(0x12B300, 13, 13),
-        tales: None, own: &[],
+        tales: None, own: &[], money: Some((0x7E1860, 3)),
         team: Some(Team {
             at: 0x7E1600, step: 0x25, seats: 16, who: Who::Grouped(0x7E1850, 7, 0x7E1A6D), called: Called::Inside(2, 6),
             level: 8, hp: (9, 0xB), mp: Some((0xD, 0xF)), worn: &[("Arme", 0x1F), ("Autre main", 0x20), ("Tête", 0x21), ("Corps", 0x22), ("Relique", 0x23), ("Relique", 0x24)], bare: 0xFF, ..TEAM
@@ -214,23 +350,16 @@ pub static SHEETS: &[Sheet] = &[
         bags: &[Bag::Split(0x7E1869, 0x7E1969, 255)],
         shelves: FF6_SHELVES,
     },
+    FF4_SNES,
     Sheet {
-        system: "snes", mark: &[(0x7FC0, b"FINAL FANTASY II ")],
-        letters: FF4, names: Names::Even(0x78001, 9, 8),
-        tales: None, own: &[],
-        team: Some(Team {
-            at: 0x7E1000, step: 0x40, seats: 5, who: Who::Filled,
-            called: Called::Fixed(Some((0, 0x1F)), &["", "Cecil", "Kain", "Rydia", "Tellah", "Edward", "Rosa", "Yang", "Palom", "Porom", "Tellah", "Cecil", "Tellah", "Yang", "Cid", "Kain", "Rosa", "Rydia", "Edge", "FuSoYa", "Kain", "Golbez"]),
-            level: 2, hp: (7, 9), mp: Some((0xB, 0xD)), worn: &[("Main droite", 0x33), ("Main gauche", 0x35), ("Tête", 0x30), ("Corps", 0x31), ("Bras", 0x32)], ..TEAM
-        }),
-        bags: &[Bag::Pairs(0x7E1440, 48)],
-        shelves: &[(1, "Armes", Ammo), (0x61, "Boucliers", Shield), (0x6D, "Coiffes", Shield), (0x81, "Tenues", Shield), (0x9C, "Bras", Ring), (0xB0, "Objets", Flask), (0xFE, "", Flask)],
+        mark: &[(0x7FC0, b"FINAL FANTASY 2 ")],
+        ..FF4_SNES
     },
     Sheet {
         system: "snes", mark: &[(0xFFC0, b"EARTH BOUND")],
         letters: Letters { runs: &[(0x71, 'A', 26), (0x91, 'a', 26), (0x60, '0', 10)], odd: &[(0x50, " "), (0x51, "!"), (0x57, "'"), (0x5D, "-"), (0x5E, "."), (0x5F, "/"), (0x90, "'")] },
         names: Names::Even(0x155000, 39, 25),
-        tales: None, own: &[],
+        tales: None, own: &[], money: None,
         team: Some(Team {
             at: 0x7E99CE, step: 0x5F, seats: 4, who: Who::Listed(0x7E986F, 6, 1), called: Called::Inside(0, 5),
             level: 5, hp: (0x47, 0xA), mp: Some((0x4D, 0xC)), ..TEAM
@@ -238,43 +367,30 @@ pub static SHEETS: &[Sheet] = &[
         bags: &[Bag::Carried(0x23, 14, 0)],
         shelves: &[(1, "Objets", Icon::Bag)],
     },
+    MANA,
     Sheet {
-        system: "snes", mark: &[(0xFFC0, b"Secret of MANA"), (0xA88F9, b"\0\x9C\x8F\x8E\x82\x8F\x8E\0")],
-        letters: Letters { runs: &[(0x81, 'a', 26), (0x9B, 'A', 26), (0xB5, '0', 10)], odd: &[(0x80, " "), (0xC2, "'"), (0xD8, "é"), (0xD9, "è")] },
-        names: Names::Row(0xA88FA, 0), tales: None, own: &[],
-        team: Some(Team {
-            at: 0x7EE000, step: 0x200, seats: 3, called: Called::Beside(0x7ECC00, 0xC, 6),
-            level: 0x181, raise: 1, hp: (0x182, 0x184), low: true, mp: Some((0x186, 0x187)), ..TEAM
-        }),
-        bags: &[Bag::Packed(0x7ECC48, 12, 31, 0xFF)],
-        shelves: &[(0, "Objets", Flask)],
+        mark: &[(0xFFC0, b"Secret of MANA"), (0xAA0E9, b"\0\0\x9D\x81\x8E\x84\x99\0")],
+        letters: Letters { runs: &[(0x81, 'a', 26), (0x9B, 'A', 26), (0xB5, '0', 10)], odd: &[(0x80, " "), (0xC2, "'")] },
+        names: Names::Row(0xAA0EB, 0),
+        ..MANA
     },
+    EVERMORE,
     Sheet {
-        system: "snes", mark: &[(0xFFC0, b"SECRET OF EVERMORE"), (0x41770, b"P\xE5tales\0")],
-        letters: Letters { runs: &[(0x20, ' ', 95)], odd: &[(0xE4, "è"), (0xE5, "é"), (0xE6, "ê"), (0xEB, "ï"), (0xD5, "ç")] },
-        names: Names::Row(0x41770, 0),
-        tales: None, own: &["Cire", "Eau", "Vinaigre", "Racine", "Huile", "Champignon", "Poivron", "Météorite", "Calcaire", "Fer", "Poudre", "Graisse", "Plume", "Alcool", "Glace", "Cristal", "Argile", "Soufre", "Os", "Atlas", "Cendre", "Gland"],
-        team: Some(Team {
-            at: 0x7E0A35, step: 0x4A, seats: 2, called: Called::Fixed(None, &["Héros", "Chien"]),
-            level: 0x1B, hp: (0, 0), now: Some((0x7E4EB3, 0xAE)), ..TEAM
-        }),
-        bags: &[Bag::Counts(0x7E2315, 8, 0), Bag::Counts(0x7E22FF, 22, OWN)],
-        shelves: &[(0, "Objets", Flask), (OWN, "Ingrédients", Leaf)],
+        mark: &[(0xFFC0, b"SECRET OF EVERMORE"), (0x471FB, b"Petals\0")],
+        names: Names::Row(0x471FB, 0),
+        own: &["Wax", "Water", "Vinegar", "Root", "Oil", "Mushroom", "Mud Pepper", "Meteorite", "Limestone", "Iron", "Gunpowder", "Grease", "Feather", "Ethanol", "Dry Ice", "Crystal", "Clay", "Brimstone", "Bone", "Atlas Amulet", "Ash", "Acorn"], money: None,
+        ..EVERMORE
     },
+    LUFIA2,
     Sheet {
-        system: "snes", mark: &[(0x7FC0, b"LUFIA II"), (0xF5DD3, b"No equip")],
-        letters: ASCII, names: Names::Even(0xF5DD3, 12, 12), tales: None, own: &[],
-        team: Some(Team {
-            who: Who::Pointed(0x7E0A80, 4), seats: 4, called: Called::Inside(0, 5),
-            level: 0xE, hp: (0x11, 0x25), mp: Some((0x13, 0x27)), wide: true, worn: &[("Arme", 0x66), ("Corps", 0x68), ("Bouclier", 0x6A), ("Tête", 0x6C), ("Bague", 0x6E), ("Pierre", 0x70)], ..TEAM
-        }),
-        bags: &[Bag::Words(0x7E0A8D, 96, 0x1FF)],
-        shelves: &[(1, "Objets", Flask), (54, "Armes", Ammo), (164, "Tenues", Shield), (227, "Boucliers", Shield), (272, "Coiffes", Shield), (323, "Bagues", Ring), (361, "Pierres", Star), (394, "Trésors", Key)],
+        mark: &[(0x7FC0, b"Lufia II"), (0xF47E8, b"No equip")],
+        names: Names::Even(0xF47E8, 12, 12),
+        ..LUFIA2
     },
     Sheet {
         system: "snes", mark: &[(0x7FC0, b"SUPER MARIO RPG"), (0x3A46EF, b"\x7FWeapon")],
         letters: Letters { runs: ASCII.runs, odd: &[(0x7E, "'"), (0x7D, "-"), (0x81, ".")] },
-        names: Names::Even(0x3A46F0, 15, 14), tales: None, own: &[],
+        names: Names::Even(0x3A46F0, 15, 14), tales: None, own: &[], money: None,
         team: Some(Team {
             at: 0x7FF800, called: Called::Fixed(None, &["Mario"]),
             hp: (1, 3), worn: &[("Arme", 0xC), ("Tenue", 0xD), ("Accessoire", 0xE)], bare: 0xFF, ..TEAM
@@ -282,44 +398,30 @@ pub static SHEETS: &[Sheet] = &[
         bags: &[Bag::Each(0x7FF882, 29, 0xFF), Bag::Each(0x7FF864, 30, 0xFF), Bag::Each(0x7FF8A0, 15, 0xFF)],
         shelves: &[(5, "Armes", Ammo), (37, "Tenues", Shield), (74, "Accessoires", Ring), (96, "Objets", Flask)],
     },
+    MYSTIC,
     Sheet {
-        system: "snes", mark: &[(0x7FC0, b"MYSTIC QUEST LEGEND"), (0x63816, b"\x84\xAB")],
-        letters: Letters { runs: &[(0x80, 'A', 26), (0xA0, 'a', 26)], odd: &[(0xFF, " "), (0x9A, "-"), (0xC2, "â"), (0xC5, "è"), (0xC6, "é"), (0xBE, "û")] },
-        names: Names::Even(0x63816, 12, 12), tales: None, own: &[],
-        team: Some(Team {
-            at: 0x7E1000, step: 0x80, seats: 2, called: Called::Inside(0, 8),
-            level: 0x10, hp: (0x14, 0x16), ..TEAM
-        }),
-        bags: &[Bag::Pairs(0x7E0E9E, 4), Bag::Bits(0x7E0EA6, 2, 0), Bag::Bits(0x7E1032, 2, 0x20), Bag::Bits(0x7E1035, 3, 0x2F), Bag::Bits(0x7E1038, 2, 0x14)],
-        shelves: &[(0, "Trésors", Key), (0x10, "Objets", Flask), (0x14, "Magie", Star), (0x20, "Armes", Ammo), (0x2F, "Protections", Shield)],
+        mark: &[(0x7FC0, b"FF MYSTIC QUEST"), (0x64123, b"\x9E\xBF")],
+        letters: Letters { runs: &[(0x9A, 'A', 26), (0xB4, 'a', 26)], odd: &[(0xFF, " "), (0xDA, "-"), (0xD1, "'")] },
+        names: Names::Even(0x64120, 12, 12),
+        ..MYSTIC
     },
+    SOUL_BLAZER,
     Sheet {
-        system: "snes", mark: &[(0x2D093, b"non %quip%/e\0")],
-        letters: Letters { runs: &[(0x20, ' ', 95)], odd: &[
-            (0x25, "é"), (0x7B, "è"), (0x5B, "ê"), (0x28, "â"), (0x2A, "ç"), (0x60, "'"), (0x5D, "î"),
-            (0x80, "Armure "), (0x85, "Emblème "), (0x88, "Epée "), (0x89, "Herbe "), (0x95, "Pierre "), (0xB0, "de "), (0xB2, "du "), (0xC2, "la "), (0xF7, "une "), (0xF8, "un "),
-        ] },
-        names: Names::Table(0x2D011, 0x20000, 0), tales: None, own: &[],
-        team: Some(Team {
-            at: 0x7E1B5E, called: Called::Inside(0x34, 8), level: 0xC, hp: (0x2A, 0x2C),
-            worn: &[("Arme", 0), ("Armure", 2), ("Magie", 4), ("Objet", 6)], ..TEAM
-        }),
-        bags: &[Bag::Each(0x7E1B1E, 0x40, 0)],
-        shelves: &[(1, "Armes", Ammo), (9, "Armures", Shield), (17, "Magie", Star), (25, "Objets", Flask), (65, "", Flask)],
+        mark: &[(0x7FC0, b"SOULBLAZER - 1 USA")],
+        letters: Letters { runs: &[(0x20, ' ', 95)], odd: &[(0x60, "'"), (0x85, "Dream "), (0x87, "Green "), (0x91, "The "), (0x97, ""), (0xCB, "of "), (0xD7, "s "), (0xE1, "")] },
+        names: Names::Table(0x14F74, 0x8000, 0),
+        ..SOUL_BLAZER
     },
+    ILLUSION,
     Sheet {
-        system: "snes", mark: &[(0xFFC0, b"ILLUSION OF TIME FRA"), (0x1DE0F, b"\x8F\xDE\x90\xDE")],
-        letters: Letters { runs: &[(0x20, ' ', 32), (0x41, 'A', 58)], odd: &[(0x40, " "), (0x0D, " "), (0x5C, "'"), (0x85, "â"), (0x87, "é"), (0x88, "è"), (0x8C, "ô"), (0x8E, "û")] },
-        names: Names::Words(0x1DE0F, 0x10000, 0x10, 0x1F673), tales: Some(Names::Words(0x1E0E8, 0x10000, 0x10, 0x1F673)), own: &[],
-        team: Some(Team {
-            at: 0x7E0AB0, called: Called::Fixed(None, &["Paul"]), level: NO_LEVEL, hp: (0x1E, 0x1A), ..TEAM
-        }),
-        bags: &[Bag::Each(0x7E0AB4, 16, 0)],
-        shelves: &[(1, "Objets", Flask)],
+        mark: &[(0xFFC0, b"ILLUSION OF GAIA USA"), (0x1DE9F, b"Red@Jewel")],
+        names: Names::Words(0x1DE1E, 0x10000, 0x10, 0x1EB0F), tales: None,
+        team: Some(Team { called: Called::Fixed(None, &["Will"]), ..PAUL }),
+        ..ILLUSION
     },
     Sheet {
         system: "snes", mark: &[(0xFFC0, b"BREATH OF FIRE 2"), (0x70010, b"Herb\0")],
-        letters: ASCII, names: Names::Even(0x70000, 16, 8), tales: None, own: &[],
+        letters: ASCII, names: Names::Even(0x70000, 16, 8), tales: None, own: &[], money: None,
         team: Some(Team {
             at: 0x7E51E0, step: 0x40, seats: 9, who: Who::Listed(0x7E5050, 4, 9), called: Called::Inside(0, 4),
             level: 7, hp: (8, 0xA), mp: Some((0xC, 0xE)), worn: &[("Arme", 0x16), ("Bouclier", 0x18), ("Corps", 0x1A), ("Tête", 0x1C), ("Accessoire", 0x1E), ("Accessoire", 0x20)], ..TEAM
@@ -327,61 +429,59 @@ pub static SHEETS: &[Sheet] = &[
         bags: &[Bag::Pairs(0x7E5060, 64)],
         shelves: &[(1, "Objets", Flask), (0x3F, "Accessoires", Ring), (0x57, "Objets", Flask), (0x5C, "Armes", Ammo), (0xB3, "Protections", Shield)],
     },
+    GOLDEN_SUN,
     Sheet {
-        system: "gba", mark: &[(0xA0, b"GOLDEN_SUN_AAGSF")],
-        letters: ASCII, names: Names::Trees(0x37634, 0x73914, 364), tales: Some(Names::Trees(0x37634, 0x73914, 95)), own: &[],
-        team: Some(Team { seats: 8, ..CAMELOT }), bags: &[Bag::Pack(0xD8, 15)],
-        shelves: &[(1, "Armes", Ammo), (75, "Tenues", Shield), (118, "Boucliers", Shield), (127, "Gants", Shield), (145, "Coiffes", Shield), (180, "Objets", Flask), (250, "Chemises", Shield), (256, "Bottes", Shield), (262, "Anneaux", Ring)],
+        mark: &[(0xA0, b"Golden_Sun_AAGSE")],
+        names: Names::Trees(0x3842C, 0x736B8, 386), tales: Some(Names::Trees(0x3842C, 0x736B8, 117)),
+        ..GOLDEN_SUN
     },
+    LOST_AGE,
     Sheet {
-        system: "gba", mark: &[(0xA0, b"GOLDEN_SUN_BAGFF")],
-        letters: ASCII, names: Names::Trees(0x60F08, 0xA8C58, 607), tales: Some(Names::Trees(0x60F08, 0xA8C58, 146)), own: &[],
-        team: Some(Team { at: 0x2000520, seats: 8, ..CAMELOT }), bags: &[Bag::Pack(0xD8, 15)],
-        shelves: &[
-            (1, "Armes", Ammo), (75, "Tenues", Shield), (118, "Boucliers", Shield), (127, "Gants", Shield), (145, "Coiffes", Shield), (180, "Objets", Flask), (250, "Chemises", Shield), (256, "Bottes", Shield), (262, "Anneaux", Ring),
-            (272, "Armes", Ammo), (328, "Tenues", Shield), (353, "Boucliers", Shield), (361, "Gants", Shield), (374, "Coiffes", Shield), (398, "Chemises", Shield), (402, "Bottes", Shield), (409, "Anneaux", Ring), (417, "Objets", Flask),
-        ],
+        mark: &[(0xA0, b"GOLDEN_SUN_BAGFE")],
+        names: Names::Trees(0x60C30, 0xA9F54, 607), tales: Some(Names::Trees(0x60C30, 0xA9F54, 146)),
+        ..LOST_AGE
     },
+    FF4_GBA,
     Sheet {
-        system: "gba", mark: &[(0xA0, b"FF4ADVANCE\0\0BZ4P")],
-        letters: PIXEL, names: Names::Bank(Bank { at: 0x2EA45C, first: 1985, line: false, accents: 102, odd: &[(2, ' '), (0x1E, '\''), (0x32, '-'), (0x60, '+')], speech: 0x2006072 }), tales: None, own: &[],
-        team: Some(Team {
-            at: 0x2006078, step: 0x48, seats: 12, who: Who::Listed(0x2006066, 5, 0), called: Called::Beside(0x20063D8, 8, 8),
-            level: 0xB, hp: (0, 2), mp: Some((4, 6)), worn: &[("Main droite", 0x24), ("Main gauche", 0x28), ("Tête", 0x2C), ("Corps", 0x2E), ("Bras", 0x30)], wide: true, ..TEAM
-        }),
-        bags: &[Bag::Wide(0x2006564, 168)],
-        shelves: &[(1, "Armes", Ammo), (0x61, "Boucliers", Shield), (0x6D, "Coiffes", Shield), (0x81, "Tenues", Shield), (0x9C, "Bras", Ring), (0xB0, "Objets", Flask), (0xFE, "Armes", Ammo), (0x106, "Bras", Ring), (0x10D, "Objets", Flask), (0x116, "Tenues", Shield), (0x120, "Armes", Ammo)],
+        mark: &[(0xA0, b"FF4ADVANCE\0\0BZ4E")],
+        names: Names::Bank(Bank { at: 0x2E3674, first: 3997, line: false, accents: 9999, odd: &[
+            (0x0, ' '), (0x1, 'e'), (0x2, 'o'), (0x3, 't'), (0x4, 'a'), (0x5, 'r'), (0x6, 'n'), (0x7, 's'), (0x8, 'i'), (0x9, 'h'), (0xA, 'l'), (0xD, 'u'), (0xE, 'd'),
+            (0xF, 'm'), (0x10, 'y'), (0x11, 'g'), (0x12, 'c'), (0x13, 'w'), (0x15, 'f'), (0x17, 'p'), (0x18, 'b'), (0x19, 'v'), (0x1A, 'I'), (0x1B, 'k'), (0x1C, '\''), (0x1E, 'T'),
+            (0x1F, 'S'), (0x21, 'W'), (0x22, 'C'), (0x23, 'A'), (0x24, 'B'), (0x25, 'M'), (0x26, 'H'), (0x27, 'G'), (0x28, 'R'), (0x29, 'Y'), (0x2A, 'D'), (0x2B, 'E'), (0x2C, 'L'),
+            (0x2D, 'P'), (0x2E, 'O'), (0x2F, 'N'), (0x30, 'F'), (0x31, '-'), (0x32, 'z'), (0x34, 'K'), (0x37, 'U'), (0x38, 'j'), (0x39, 'x'), (0x40, 'Z'), (0x43, 'q'), (0x4A, 'V'),
+            (0x57, 'J'), (0x58, 'X'),
+        ], speeches: 1, speech: 0 }),
+        letters: Letters { runs: &[(0xA3, 'A', 26), (0xBD, 'a', 26)], odd: &[] },
+        team: Some(Team { at: 0x20069F8, who: Who::Listed(0x20069E6, 5, 0), called: Called::Beside(0x2006D58, 8, 8), ..KNIGHTS }),
+        bags: &[Bag::Wide(0x2006EE4, 168)],
+        ..FF4_GBA
     },
+    FF5_GBA,
     Sheet {
-        system: "gba", mark: &[(0xA0, b"FF5ADVANCE\0\0BZ5P")],
-        letters: PIXEL, names: Names::Bank(Bank { at: 0x385F74, first: 3366, line: false, accents: 105, odd: &[(5, ' '), (0x1E, '\''), (0x2D, '-'), (0x61, '+')], speech: 0x200DEB4 }), tales: None, own: &[],
-        team: Some(Team {
-            at: 0x200D870, step: 0x64, seats: 4, who: Who::Clear(0, 0x40), called: Called::Numbered(0, 7, 0x200DED8, 6, 6),
-            level: 2, hp: (8, 0xA), mp: Some((0xC, 0xE)), worn: &[("Main droite", 0x1A), ("Main gauche", 0x1C), ("Bouclier", 0x16), ("Bouclier", 0x18), ("Tête", 0x10), ("Corps", 0x12), ("Accessoire", 0x14)], bare: 0x80, wide: true, ..TEAM
-        }),
-        bags: &[Bag::Apart(0x200DA00, 0x200DC20, 272)],
-        shelves: &[(1, "Armes", Ammo), (0x81, "Protections", Shield), (0xE0, "Objets", Flask)],
+        mark: &[(0xA0, b"FF5ADVANCE\0\0BZ5E")],
+        names: Names::Bank(Bank { at: 0x36DD58, first: 3311, line: false, accents: 9999, odd: &[(0, ' '), (0x1A, '\''), (0x26, '-')], speeches: 1, speech: 0 }),
+        team: Some(Team { at: 0x200DABC, called: Called::Numbered(0, 7, 0x200E124, 6, 6), ..WARRIORS }),
+        bags: &[Bag::Apart(0x200DC4C, 0x200DE6C, 272)],
+        money: Some((0x200E0D4, 4)),
+        ..FF5_GBA
     },
+    FF6_GBA,
     Sheet {
-        system: "gba", mark: &[(0xA0, b"FF6ADVANCE\0\0BZ6P")],
-        letters: Letters { runs: &[(0x20, 'A', 26), (0x3A, 'a', 26)], odd: &[(0x5F, "?")] },
-        names: Names::Bank(Bank { at: 0x800004, first: 395, line: true, accents: 95, odd: &[(1, ' '), (0x2C, '\''), (0x31, '-'), (0x40, '+')], speech: 0x30027E0 }), tales: None, own: &[],
-        team: Some(Team {
-            at: 0x2001600, step: 0x25, seats: 16, who: Who::Grouped(0x2001850, 7, 0x2001A6D), called: Called::Inside(2, 6),
-            level: 8, hp: (9, 0xB), mp: Some((0xD, 0xF)), worn: &[("Arme", 0x1F), ("Autre main", 0x20), ("Tête", 0x21), ("Corps", 0x22), ("Relique", 0x23), ("Relique", 0x24)], bare: 0xFF, ..TEAM
-        }),
-        bags: &[Bag::Split(0x2039010, 0x2039130, 288)],
-        shelves: FF6_SHELVES,
+        mark: &[(0xA0, b"FF6ADVANCE\0\0BZ6E")],
+        names: Names::Bank(Bank { at: 0x1654FC, first: 378, line: true, accents: 9999, odd: &[(0, ' '), (0x33, '-')], speeches: 1, speech: 0 }),
+        ..FF6_GBA
     },
+    EMBLEM7,
     Sheet {
-        system: "gba", mark: &[(0xA0, b"FIREEMBLEMX\0AE7X")],
-        letters: ASCII, names: Names::Emblem(Emblem { tree: 0xC6C238, nodes: 4725, texts: 0xC70C10, each: 4810, speeches: 3, items: 0xCE1D1C, people: 0xCDC908, classes: 0xCDFC4C - 84, speech: 0x2028D74 }), tales: None, own: &[],
-        team: Some(Team { at: 0x202BD50, ..EMBLEM }), bags: &[], shelves: &[],
+        mark: &[(0xA0, b"FIREEMBLEME\0AE7E")],
+        names: Names::Emblem(Emblem { tree: 0xB7D71C, nodes: 3171, texts: 0xB808AC, each: 4926, speeches: 1, items: 0xBE222C, people: 0xBDCE18, classes: 0xBE015C, speech: 0 }),
+        ..EMBLEM7
     },
+    EMBLEM8,
     Sheet {
-        system: "gba", mark: &[(0xA0, b"FIREEMBLEM2PBE8P")],
-        letters: ASCII, names: Names::Emblem(Emblem { tree: 0x356004, nodes: 5673, texts: 0x35B8AC, each: 3381, speeches: 5, items: 0xF05DAC, people: 0xEFFFCC, classes: 0xF033AC, speech: 0x2028E74 }), tales: None, own: &[],
-        team: Some(Team { at: 0x202BE4C, ..EMBLEM }), bags: &[], shelves: &[],
+        mark: &[(0xA0, b"FIREEMBLEM2EBE8E")],
+        names: Names::Emblem(Emblem { tree: 0x15A72C, nodes: 2903, texts: 0x15D48C, each: 3404, speeches: 1, items: 0x809B10, people: 0x803D30, classes: 0x807110, speech: 0 }),
+        ..EMBLEM8
     },
 ];
 
@@ -391,6 +491,7 @@ pub struct Rpg { sheet: &'static Sheet, names: Vec<String>, tales: Vec<String>, 
 type Read<'a> = &'a dyn Fn(u32) -> u8;
 
 impl Rpg {
+    pub fn money(&self) -> Option<(u32, u8)> { self.sheet.money }
     pub fn new(system: &str, rom: &[u8]) -> Option<Self> {
         let sheet = SHEETS.iter().find(|s| s.system == system && s.mark.iter().all(|(at, what)| rom.get(*at..).is_some_and(|r| r.starts_with(what))))?;
         let (people, classes, kinds) = match sheet.names {
@@ -408,7 +509,7 @@ impl Rpg {
     /// Rang de la langue choisie, pour les jeux qui en ont plusieurs.
     fn speech(&self, read: Read) -> Option<usize> {
         match &self.sheet.names {
-            Names::Bank(b) => Some(read(b.speech).min(4) as usize),
+            Names::Bank(b) => Some((read(b.speech) as usize).min(b.speeches - 1)),
             Names::Emblem(e) => Some((read(e.speech) as usize).min(e.speeches - 1)),
             _ => None,
         }
@@ -455,6 +556,8 @@ impl Rpg {
                 Called::People => if let Names::Emblem(e) = &self.sheet.names { self.card(&self.people, e.people, 52, at, read) } else { String::new() },
                 Called::Fixed(by, list) => list.get(by.map_or(i as usize, |(o, bits)| (read(at + o) & bits) as usize))?.to_string(),
             };
+            // Sans nom, le jeu est encore en train de le demander.
+            if name.is_empty() { return None }
             // Le sac dit lui-même ce qui est porté : le rayon donne l'intitulé.
             let packed = self.sheet.bags.iter().filter_map(|b| match b { Bag::Pack(o, n) => Some(pack(read, at + o, *n)), _ => None }).flatten().filter(|p| p.2)
                 .filter_map(|(i, _, _)| Some((self.sheet.shelves.iter().rev().find(|s| s.0 <= i)?.1.trim_end_matches('s'), self.name(i, read).to_string())));
@@ -523,15 +626,15 @@ fn bank(rom: &[u8], b: Bank) -> Option<Vec<String>> {
     let far = |a: usize| Some(u32::from_le_bytes(rom.get(a..a + 4)?.try_into().ok()?) as usize);
     // Chaque lettre est un numéro d'ordre, écrit comme un caractère ordinaire.
     let line = |i: usize, speech: usize| {
-        let at = b.at + 12 + (i * 5 + speech) * 4;
+        let at = b.at + 12 + (i * b.speeches + speech) * 4;
         std::str::from_utf8(rom.get(b.at - 4 + far(at)?..b.at - 4 + far(at + 4)?)?).ok()
     };
     let order: Vec<char> = if b.line { line(0, 0)?.chars().collect() } else { (0..140).filter_map(|i| line(i, 0)?.chars().next()).collect() };
     let mut letters: std::collections::HashMap<char, char> = b.odd.iter().filter_map(|(k, c)| Some((char::from_u32(*k)?, *c))).collect();
     for (rank, c) in LETTERS.chars().enumerate().chain(ACCENTS.chars().enumerate().map(|(i, c)| (b.accents - 23 + i, c))) {
-        letters.entry(*order.get(rank)?).or_insert(c);
+        if let Some(k) = order.get(rank) { letters.entry(*k).or_insert(c); }
     }
-    Some((0..5).flat_map(|speech| (0..OWN).map(move |i| (speech, i))).map(|(speech, i)| {
+    Some((0..b.speeches).flat_map(|speech| (0..OWN).map(move |i| (speech, i))).map(|(speech, i)| {
         line(b.first + i, speech).map_or(String::new(), |t| t.chars().filter_map(|c| letters.get(&c)).collect::<String>().trim().to_string())
     }).collect())
 }
@@ -595,7 +698,7 @@ fn camelot(rom: &[u8], trees: usize, blocks: usize, n: usize) -> Option<String> 
         let v = two(tree.checked_sub(2 + leaf * 12 / 8)?)?;
         let c = if leaf % 2 == 1 { v & 0xFFF } else { v >> 4 };
         match c {
-            0 => return Some(if text.trim_matches('?').is_empty() { String::new() } else { text }),
+            0 => return Some(if text.trim_matches('?').is_empty() { String::new() } else { text.trim().to_string() }),
             3 => text.push(' '),
             0xBD => text.push('Œ'),
             0xBE => text.push('œ'),
@@ -768,6 +871,15 @@ mod tests {
         }
         let ram = HashMap::from([(0x7E0AB4, 1)]);
         assert_eq!(Rpg::new("snes", &rom).unwrap().shelves(&|a| *ram.get(&a).unwrap_or(&0))[0].things[0].name, "Herbe bleue");
+    }
+
+    #[test]
+    fn tells_two_editions_apart() {
+        for (i, a) in SHEETS.iter().enumerate() {
+            assert!(SHEETS[i + 1..].iter().all(|b| a.system != b.system || a.mark != b.mark), "{:?}", a.mark[0]);
+        }
+        // Le même jeu ne range pas son argent au même endroit en Europe et en Amérique.
+        assert_ne!(game("gba", "FF5ADVANCE\0\0BZ5P").money, game("gba", "FF5ADVANCE\0\0BZ5E").money);
     }
 
     #[test]
