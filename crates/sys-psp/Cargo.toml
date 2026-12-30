@@ -5,3 +5,4 @@ edition.workspace = true
 
 [dependencies]
 emu-core.workspace = true
+ab_glyph = "0.2.33"

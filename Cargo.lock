@@ -3746,6 +3746,7 @@ dependencies = [
 name = "sys-psp"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "emu-core",
 ]
 

@@ -2,6 +2,7 @@
 //! est entièrement refait : il ne faut aucun fichier en plus du jeu.
 
 mod cpu;
+mod font;
 mod ge;
 mod hle;
 mod inflate;

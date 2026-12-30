@@ -1,5 +1,6 @@
 //! Les fenêtres du système (sauvegardes, messages, clavier) et les films.
 
+use crate::font;
 use crate::hle::add;
 use crate::kernel::*;
 use emu_core::persist;
@@ -200,9 +201,10 @@ pub fn table(v: &mut Vec<(&'static str, Call)>) {
         "scePsmfPlayerCreate" => |p| { p.ui.player = 1; p.mem.w32(p.a(0), 1); 0 }, "scePsmfPlayerDelete" => |p| { p.ui.player = 0; 0 }, "scePsmfPlayerSetPsmf" => |p| { p.ui.player = 2; 0 }, "scePsmfPlayerSetPsmfCB" => |p| { p.ui.player = 2; 0 },
         "scePsmfPlayerReleasePsmf" => |p| { p.ui.player = 1; 0 }, "scePsmfPlayerStart" => |p| { p.ui.player = 0x200; 0 }, "scePsmfPlayerStop" => |p| { p.ui.player = 2; 0 }, "scePsmfPlayerUpdate" => |_| 0, "scePsmfPlayerBreak" => |_| 0, "scePsmfPlayerConfigPlayer" => |_| 0,
         "scePsmfPlayerGetCurrentStatus" => |p| p.ui.player, "scePsmfPlayerGetVideoData" => |_| 0x8061_600C, "scePsmfPlayerGetAudioData" => |p| { p.mem.fill(p.a(1), 0, 8192); 0x8061_600C }, "scePsmfPlayerGetAudioOutSize" => |_| 2048, "scePsmfPlayerGetPsmfInfo" => |_| 0,
-        "sceFontNewLib" => |p| { if p.a(1) != 0 { p.mem.w32(p.a(1), 0) } 0x1000 }, "sceFontDoneLib" => |_| 0, "sceFontClose" => |_| 0,
-        "sceFontOpen" => |p| { if p.a(3) != 0 { p.mem.w32(p.a(3), 0) } 0x2000 }, "sceFontOpenUserMemory" => |p| { if p.a(3) != 0 { p.mem.w32(p.a(3), 0) } 0x2000 },
-        "sceFontFindOptimumFont" => |p| { if p.a(2) != 0 { p.mem.w32(p.a(2), 0) } 0 }, "sceFontGetNumFontList" => |p| { if p.a(1) != 0 { p.mem.w32(p.a(1), 0) } 1 }, "sceFontGetFontList" => |p| { p.mem.fill(p.a(1), 0, 0xA8); 0 },
-        "sceFontGetFontInfo" => |p| { p.mem.fill(p.a(1), 0, 0x108); 0 }, "sceFontGetCharInfo" => |p| { p.mem.fill(p.a(2), 0, 0x3C); 0 }, "sceFontGetCharGlyphImage" => |_| 0, "sceFontGetCharGlyphImage_Clip" => |_| 0, "sceFontSetAltCharacterCode" => |_| 0,
+        "sceFontNewLib" => font::new_lib, "sceFontDoneLib" => |_| 0, "sceFontClose" => |_| 0, "sceFontSetResolution" => |_| 0, "sceFontSetAltCharacterCode" => |_| 0,
+        "sceFontOpen" => font::open, "sceFontOpenUserMemory" => font::open_own, "sceFontOpenUserFile" => font::open_own,
+        "sceFontFindOptimumFont" => font::best, "sceFontFindFont" => font::best, "sceFontGetNumFontList" => font::count, "sceFontGetFontList" => font::list,
+        "sceFontGetFontInfo" => font::info, "sceFontGetCharInfo" => font::char_info, "sceFontGetCharImageRect" => font::rect,
+        "sceFontGetCharGlyphImage" => font::image, "sceFontGetCharGlyphImage_Clip" => font::image_clip,
     );
 }
