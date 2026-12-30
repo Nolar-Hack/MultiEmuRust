@@ -64,16 +64,18 @@ pub fn real(d: PathBuf) -> PathBuf {
     if cfg!(unix) { std::fs::canonicalize(&d).unwrap_or(d) } else { d }
 }
 
-/// Fichier de réglages d'un dossier : son nom, puis une empreinte de son chemin complet.
-/// Nombre de réglages propres à un jeu, à son dossier, à sa console.
-pub fn own(root: &Path, system: &str, game: &str, folder: Option<&Path>) -> [Option<usize>; 3] {
-    let count = |p: PathBuf| Layer::load(p, &mut vec![]).map_or(0, |l| l.values.len());
+/// Nombre de réglages à part pour un jeu, et pour sa console ou le dossier de ses jeux.
+pub fn own(root: &Path, system: &str, game: &str, folder: Option<&Path>) -> [Option<usize>; 2] {
+    let keys = |p: PathBuf| Layer::load(p, &mut vec![]).map_or(vec![], |l| l.values.into_keys().collect());
     if system.is_empty() {
-        return [None; 3];
+        return [None; 2];
     }
-    [Some(count(root.join("games").join(system).join(format!("{game}.toml")))), folder.map(|d| count(root.join("folders").join(folder_file(d)))), Some(count(root.join("systems").join(format!("{system}.toml"))))]
+    let mut console: std::collections::BTreeSet<String> = keys(root.join("systems").join(format!("{system}.toml"))).into_iter().collect();
+    console.extend(folder.into_iter().flat_map(|d| keys(root.join("folders").join(folder_file(d)))));
+    [Some(keys(root.join("games").join(system).join(format!("{game}.toml"))).len()), Some(console.len())]
 }
 
+/// Fichier de réglages d'un dossier : son nom, puis une empreinte de son chemin complet.
 fn folder_file(d: &Path) -> String {
     let full = d.to_string_lossy();
     let full = if cfg!(windows) { full.to_lowercase().replace('/', "\\") } else { full.into_owned() };

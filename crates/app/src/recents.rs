@@ -25,7 +25,7 @@ pub struct Recent {
     /// La partie reprendra où elle en était.
     pub resumes: bool,
     /// Réglages propres au jeu, à son dossier, à sa console.
-    pub own: [Option<usize>; 3],
+    pub own: [Option<usize>; 2],
 }
 
 pub fn look(path: &Path, dirs: &Dirs, s: &Settings) -> Recent {
@@ -42,7 +42,7 @@ fn time(p: &Path) -> Option<SystemTime> {
 /// Ce qu'on sait d'un jeu avant d'avoir lu ses fichiers.
 pub fn bare(source: &str, name: &str, system: &str) -> Recent {
     let system = crate::game::systems().find(|x| x.info.id == system).map(|s| (s.info.id, s.info.name));
-    Recent { path: source.into(), name: name.into(), system, picture: None, played: 0, age: None, moments: 0, dir: PathBuf::new(), resumes: false, own: [None; 3] }
+    Recent { path: source.into(), name: name.into(), system, picture: None, played: 0, age: None, moments: 0, dir: PathBuf::new(), resumes: false, own: [None; 2] }
 }
 
 /// Le même, pour un jeu de la bibliothèque dont on connaît la console.

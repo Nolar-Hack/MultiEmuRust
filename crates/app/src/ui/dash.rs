@@ -2641,8 +2641,7 @@ fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Actio
         let own = |n: Option<usize>| match n { _ if !v.known => "…".into(), None => "—".into(), Some(0) => "Rien".into(), Some(n) => format!("{n} réglage{}", if n > 1 { "s" } else { "" }) };
         super::detail::row(ui, look, &[
             ("Pour ce jeu".into(), own(game.own[0]), game.own[0].is_some_and(|n| n > 0)),
-            ("Pour son dossier".into(), own(game.own[1]), game.own[1].is_some_and(|n| n > 0)),
-            ("Pour sa console".into(), own(game.own[2]), game.own[2].is_some_and(|n| n > 0)),
+            ("Pour sa console".into(), own(game.own[1]), game.own[1].is_some_and(|n| n > 0)),
         ]);
         if v.known && game.moments == 0 {
             note(ui, look, "Les moments gardés pendant la partie apparaîtront ici, pour repartir de l'un d'eux.");

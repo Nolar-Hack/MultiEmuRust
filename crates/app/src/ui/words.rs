@@ -146,7 +146,7 @@ pub fn choice(key: &str, id: &str) -> &'static str {
         ("shader.area", "screen") => "Pour les effets qui dessinent une télévision entière.",
         ("shader.area", "4:3") => "Dans un cadre de la forme d'une vieille télévision.",
         ("bezel.mode", "auto") => "Votre image si le dossier « bezels » en contient une pour ce jeu ou sa console, sinon une bordure dessinée.",
-        ("bezel.mode", "builtin") => "Une bordure dessinée par MultiEmuRust, à régler plus bas.",
+        ("bezel.mode", "builtin") => "Une bordure dessinée par MultiEmuRust. Ses détails se règlent dans Image, « Bordure ».",
         ("bezel.mode", "file") => "Une image que vous choisissez.",
         ("bezel.mode", "none") => "Rien autour du jeu.",
         ("bezel.style", "console") => "La console d'origine en gros plan : sa coque, ses boutons et son nom.",

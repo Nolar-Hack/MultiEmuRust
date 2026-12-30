@@ -781,7 +781,7 @@ impl App {
             }
             Action::Mine(d) => {
                 let r = self.mine.apply(d);
-                if let crate::mine::Do::Pin(k) = d { self.tell(if self.mine.pinned(k) { "Ajouté à « Mes réglages »" } else { "Enlevé de « Mes réglages »" }) }
+                if let crate::mine::Do::Pin(k) = d { self.tell(if self.mine.pinned(k) { "Ajouté à « L'essentiel »" } else { "Enlevé de « L'essentiel »" }) }
                 self.check(r);
             }
             Action::Unsort => {
