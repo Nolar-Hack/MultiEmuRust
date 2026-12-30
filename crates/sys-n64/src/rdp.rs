@@ -14,7 +14,7 @@ use std::sync::Arc;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Look { pub scale: u32, pub smooth: bool, pub blocky: bool }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Tile { format: u8, size: u8, line: u32, tmem: u32, palette: u32, mask: [i32; 2], shift: [i32; 2], mirror: [bool; 2], clamp: [bool; 2], low: [i32; 2], high: [i32; 2] }
 
 /// Un côté de triangle : position et pente, en 65536es de pixel.
@@ -130,6 +130,9 @@ pub struct Rdp {
     /// `u64::MAX` tant qu'on y dessine encore.
     pending: Vec<(u32, u32, u64)>,
     textures: HashMap<TexKey, Arc<Vec<u32>>>,
+    /// Change à chaque écriture dans la mémoire de textures ; et la dernière texture tirée de chaque case.
+    edits: u64,
+    lately: [Option<(u64, Tile, u64, bool, Tex)>; 8],
     ram: Arc<Ram>,
     look: Look,
     seed: u32,
@@ -154,6 +157,7 @@ impl Persist for Rdp {
         (self.modes.persist(s), self.combine.persist(s), self.work.persist(s), self.prim_lod.persist(s), self.min_level.persist(s));
         (self.key.persist(s), self.convert.persist(s), self.scissor.persist(s), self.source.persist(s), self.color.persist(s));
         (self.style, self.current) = (None, None);
+        self.edits += 1;
         (self.fresh.clear(), self.pending.clear());
     }
 }
@@ -168,7 +172,7 @@ impl Rdp {
             start: 0, end: 0, cur: 0, start_valid: false, xbus: false, freeze: false, part: vec![], tmem: Box::new([0; 0x1000]), tiles: [Tile::default(); 8],
             modes: 0, combine: 0, fill_color: 0, fog: 0, blend: 0, prim: 0, env: 0, prim_lod: 0, min_level: 0, prim_z: 0, key: [0; 6], convert: [0; 6],
             scissor: [0; 4], field: None, source: [0; 4], color: [0; 4], depth: 0, sync: false, work: 0, crew: Self::team(&ram), targets: vec![], current: None, style: None,
-            fresh: vec![], pending: vec![], textures: HashMap::new(), ram, look, seed: 1,
+            fresh: vec![], pending: vec![], textures: HashMap::new(), edits: 0, lately: Default::default(), ram, look, seed: 1,
         }
     }
     fn team(ram: &Arc<Ram>) -> Crew<Order> {
@@ -428,6 +432,7 @@ impl Rdp {
     /// Les textures peuvent venir d'une image tout juste dessinée : il faut alors l'attendre.
     fn settle(&mut self, a: u32, b: u32) {
         self.style = None;
+        self.edits += 1;
         self.wait_at(a, b);
     }
 
@@ -555,6 +560,13 @@ impl Rdp {
 
     fn texture(&mut self, k: usize, copy: bool) -> Tex {
         let t = self.tiles[k];
+        let modes = self.modes & (3 << 46 | 3 << 41);
+        if let Some((e, was, m, c, tex)) = &self.lately[k] && (*e, *m, *c) == (self.edits, modes, copy) && *was == t { return tex.clone() }
+        let tex = self.unpack(t, copy);
+        self.lately[k] = Some((self.edits, t, modes, copy, tex.clone()));
+        tex
+    }
+    fn unpack(&mut self, t: Tile, copy: bool) -> Tex {
         let lut = (self.modes >> 47 & 1 != 0).then_some(self.modes >> 46 & 1 != 0);
         let last: [i32; 2] = std::array::from_fn(|i| ((t.high[i] >> 2) - (t.low[i] >> 2)) & 0x3FF);
         let clamp: [bool; 2] = std::array::from_fn(|i| (t.clamp[i] && !copy) || t.mask[i] == 0);
@@ -566,7 +578,17 @@ impl Rdp {
         let key = {
             let per = (width << t.size).div_ceil(2);
             let mut h = 0xCBF2_9CE4_8422_2325u64;
-            let mut eat = |b: &[u8]| for c in b.chunks(8) { let mut w = [0; 8]; w[..c.len()].copy_from_slice(c); h = (h.rotate_left(5) ^ u64::from_le_bytes(w)).wrapping_mul(0x517C_C1B7_2722_0A95) };
+            let mut eat = |b: &[u8]| {
+                // Quatre sommes en parallèle.
+                let (all, rest) = b.as_chunks::<8>();
+                let (quads, few) = all.as_chunks::<4>();
+                let add = |h: u64, w: &[u8; 8]| (h.rotate_left(5) ^ u64::from_le_bytes(*w)).wrapping_mul(0x517C_C1B7_2722_0A95);
+                let mut four = [h, 1, 2, 3];
+                for q in quads { for i in 0..4 { four[i] = add(four[i], &q[i]) } }
+                h = four.iter().fold(0, |h, v| add(h, &v.to_le_bytes()));
+                for w in few { h = add(h, w) }
+                for v in rest { h = add(h, &[*v, 0, 0, 0, 0, 0, 0, 1]) }
+            };
             let bytes = if t.line == 0 { per } else { (height * t.line * 8).max(per) };
             let from = (t.tmem * 8) as usize;
             if t.size == 3 || t.format == 1 || from + bytes as usize > 0x1000 || (bytes as usize + from > 0x800 && lut.is_some()) { eat(&self.tmem[..]) } else { eat(&self.tmem[from..from + bytes as usize]) }
@@ -576,7 +598,18 @@ impl Rdp {
         let data = match self.textures.get(&key) { Some(d) => d.clone(), None => {
             if self.textures.len() > 3000 { self.textures.clear() }
             let mut v = Vec::with_capacity((width * height) as usize);
-            for y in 0..height { for x in 0..width { v.push(self.texel(&t, lut, x, y)) } }
+            if t.size == 2 && t.format == 0 && lut.is_none() {
+                // Le cas des images recopiées de l'écran : beaucoup de points, souvent refaites.
+                let (pairs, _) = self.tmem.as_chunks::<2>();
+                for y in 0..height {
+                    let (row, odd) = (t.tmem * 4 + y * t.line * 4, (y & 1) * 2);
+                    v.extend((0..width).map(|x| {
+                        let p = u16::from_be_bytes(pairs[(((row + x) ^ odd) & 0x7FF) as usize]) as u32;
+                        let (r, g, b) = (p >> 11, p >> 6 & 31, p >> 1 & 31);
+                        (r << 3 | r >> 2) | (g << 3 | g >> 2) << 8 | (b << 3 | b >> 2) << 16 | (p & 1) * 0xFF00_0000
+                    }));
+                }
+            } else { for y in 0..height { for x in 0..width { v.push(self.texel(&t, lut, x, y)) } } }
             let d = Arc::new(v);
             self.textures.insert(key, d.clone());
             d
