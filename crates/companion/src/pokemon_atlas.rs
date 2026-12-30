@@ -33,6 +33,15 @@ pub const YELLOW: Extra = Extra {
 };
 pub const CRYSTAL: Extra = Extra { flags: [0xDA72, 0xDC27, 0], classes: (0x0B, 0x41EF), trainers: (0x0E, 0x5999), fruits: (0x11, 0x4097), folk: [0xD71E, 0xD4D6], ..RED };
 pub const GOLD: Extra = Extra { flags: [0xD7B7, 0xD971, 0], classes: (0x6C, 0x4955), trainers: (0x0E, 0x593E), fruits: (0x11, 0x4091), folk: [0xD445, 0xD1FD], ..RED };
+pub const RED_FR: Extra = Extra {
+    loot: [((0x1D, 0x66CA), (0x1D, 0x66FA)), ((0x1D, 0x67DB), (0x1D, 0x6864))], flags: [0xD5AB, 0xD6F5, 0xD703], grass: 0xD53A,
+    trainers: (0x0E, 0x5D3E), ..RED
+};
+pub const YELLOW_FR: Extra = Extra {
+    hidden: (0x3C, 0x65CF), loot: [((0x1D, 0x5F69), (0x1D, 0x5F9F)), ((0x1D, 0x6083), (0x1D, 0x6113))], flags: [0xD5AA, 0xD6F4, 0xD702], grass: 0xD539,
+    trainers: (0x0E, 0x5DD4), ..YELLOW
+};
+pub const GOLD_FR: Extra = Extra { classes: (0x6C, 0x4995), ..GOLD };
 
 /// Famille du drapeau, dans l'octet de tête : un des trois tableaux, ou l'adresse d'un événement et son bit.
 const EVENT: u32 = 3 << 24;
@@ -80,7 +89,7 @@ impl Pokemon {
         let disc = |i: u8| {
             let m = gb.rom(g.discs.0, g.discs.1 + i as u16).max(1) - 1;
             let tag = if i >= 50 { format!("CS{:02}", i - 49) } else { format!("CT{:02}", i + 1) };
-            format!("{tag} {}", nice(&listed(gb, g.move_names, m)))
+            format!("{tag} {}", nice(&listed(g.french, gb, g.move_names, m)))
         };
         match (id, g.second) {
             (0, _) => String::new(),
@@ -88,13 +97,13 @@ impl Pokemon {
             (0xC9..=0xFA, false) => disc(id - 0xC9),
             // Deux trous dans la numérotation des capsules.
             (0xBF.., true) => disc(id - 0xBF - (id > 0xC3) as u8 - (id > 0xDC) as u8),
-            _ => nice(&listed(gb, g.item_names, id - 1)),
+            _ => nice(&listed(g.french, gb, g.item_names, id - 1)),
         }
     }
 
     fn team_of(&self, gb: Gb, class: u8, n: u8) -> (String, String) {
         let x = &self.game.extra;
-        let kind = nice(&listed(gb, x.classes, class.max(1) - 1));
+        let kind = nice(&listed(self.game.french, gb, x.classes, class.max(1) - 1));
         let (bank, table) = x.trainers;
         let mut p = gb.rom16(bank, table + (class.max(1) as u16 - 1) * 2);
         let b = |p: u16| gb.rom(bank, p);
@@ -114,7 +123,7 @@ impl Pokemon {
             }
             return (kind, team.join(", "));
         }
-        let name = nice(&text(|i| b(p.wrapping_add(i)), 12));
+        let name = nice(&text(self.game.french, |i| b(p.wrapping_add(i)), 12));
         while b(p) != 0x50 && p < 0x7FF0 { p += 1 }
         let step = [2, 6, 3, 7][b(p + 1) as usize & 3];
         p += 2;
@@ -349,7 +358,7 @@ impl Pokemon {
             p += match (gb.rom(bank, p), self.game.second) { (0, _) => break, (2, false) | (5, true) => 4, _ => 3 };
         }
         (0..24u16).map(|i| (gb.rom(bank, p + 1 + i * 2), gb.rom(bank, p + 2 + i * 2))).take_while(|l| l.0 != 0)
-            .map(|(l, m)| (l, nice(&listed(gb, self.game.move_names, m.max(1) - 1)))).collect()
+            .map(|(l, m)| (l, nice(&listed(self.game.french, gb, self.game.move_names, m.max(1) - 1)))).collect()
     }
 
     pub(super) fn about_move(&self, gb: Gb, id: u8) -> String {
@@ -358,7 +367,7 @@ impl Pokemon {
         }
         let (bank, list) = self.game.texts[1];
         let p = gb.rom16(bank, list + (id as u16 - 1) * 2);
-        text(|k| gb.rom(bank, p.wrapping_add(k)), 60).split_whitespace().collect::<Vec<_>>().join(" ")
+        text(self.game.french, |k| gb.rom(bank, p.wrapping_add(k)), 60).split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     pub(super) fn lines(&self, gb: Gb, id: u8) -> Vec<(&'static str, String)> {
@@ -448,9 +457,9 @@ impl Pokemon {
                     x.value = growth::early(x, level, k == 0);
                 }
                 let nick = 22 + 20 * size + 20 * 11 + i * 11;
-                let name = text(|k| data.get(nick + k as usize).copied().unwrap_or(0x50), 11);
+                let name = text(self.game.french, |k| data.get(nick + k as usize).copied().unwrap_or(0x50), 11);
                 let at = if second { 2 } else { 8 };
-                let moves = one[at..at + 4].iter().filter(|m| **m != 0).map(|m| nice(&listed(gb, g.move_names, m - 1))).collect();
+                let moves = one[at..at + 4].iter().filter(|m| **m != 0).map(|m| nice(&listed(g.french, gb, g.move_names, m - 1))).collect();
                 out.push(crate::Stored { place: format!("Boîte {}", n + 1), name: nice(&name), level, moves, secret: Arc::new(secret) });
             }
         }

@@ -2399,7 +2399,8 @@ fn carried(i: Icon) -> bool {
 
 /// Les vieux jeux écrivent tout en capitales : « PALLET TOWN » devient « Pallet Town ».
 fn nice(t: &str) -> String {
-    if t.chars().any(char::is_lowercase) {
+    // Le « é » de « POKé » n'a pas de majuscule dans les premiers jeux.
+    if t.chars().any(|c| c.is_lowercase() && c != 'é') {
         return t.into();
     }
     let mut first = true;

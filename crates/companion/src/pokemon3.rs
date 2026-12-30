@@ -161,7 +161,8 @@ impl Tables {
             }
         }
         // Noms des lieux : la première ville de chaque région, puis la table qui la désigne.
-        // Dans celle de Kanto, le nom suivant est rangé juste après.
+        // Dans celle de Kanto, le nom suivant est rangé juste après ; dans celle de Hoenn, chaque nom
+        // est suivi de sa place sur la carte, et non d'une autre adresse.
         let (names, back): (&[&str], u32) = if first { (&["LITTLEROOT TOWN", "BOURG-EN-VOL"], 4) } else { (&["PALLET TOWN", "BOURG PALETTE"], 0x58 * 4) };
         for n in names {
             let mut forms = vec![encode(n)];
@@ -175,7 +176,7 @@ impl Tables {
                 while let Some(a) = find(&rom[from..], &form).map(|a| a + from) {
                     from = a + 1;
                     let p = base + a as u32;
-                    if let Some(i) = (0..rom.len() - 8).step_by(4).find(|i| word(*i) == p && (first || word(i + 4) == p + form.len() as u32)) {
+                    if let Some(i) = (0..rom.len() - 8).step_by(4).find(|i| word(*i) == p && if first { word(i + 4) >> 24 == 1 } else { word(i + 4) == p + form.len() as u32 }) {
                         t.places = base + i as u32 - back;
                     }
                 }
@@ -285,17 +286,35 @@ const FIRE: Game = Game {
     pc: (0x298, 30), coins: 0x294, flags: 0xEE0,
 };
 
+impl Game {
+    /// Décale les adresses de la mémoire rapide. Dans Rubis et Saphir, l'état de la manette reste en place.
+    fn shift(&mut self, by: i32) {
+        let all = [&mut self.party, &mut self.map, &mut self.grid, &mut self.people, &mut self.boxes, &mut self.waits];
+        let [a, b] = &mut self.saves;
+        for at in all.into_iter().chain([a, b]).chain(self.pointers.then_some([&mut self.keys, &mut self.in_battle]).into_iter().flatten()) {
+            if *at >> 24 == 3 {
+                *at = at.wrapping_add_signed(by);
+            }
+        }
+    }
+}
+
 pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
     if core.info().id != "gba" {
         return None;
     }
     let m = Mem::new(core);
-    let game = match m.rom.get(0xAC..0xAF)? {
+    let mut game = match m.rom.get(0xAC..0xAF)? {
         b"BPE" => EMERALD,
         b"BPR" | b"BPG" => FIRE,
         b"AXV" | b"AXP" => RUBY,
         _ => return None,
     };
+    // Les versions d'Europe continentale rangent la mémoire rapide un peu ailleurs. Relevé sur les françaises.
+    if matches!(m.rom.get(0xAF)?, b'F' | b'D' | b'I' | b'S') {
+        let by = if game.hoenn && !game.pointers { 0x10 } else if !game.hoenn { -0xB0 } else { 0 };
+        game.shift(by);
+    }
     let tables = Tables::new(m.rom, game.hoenn)?;
     Some(Box::new(Pokemon {
         texts: relief::Texts::new(m.rom), atlas: None, groves: vec![], far: vec![], game, tables, status: Status::default(), auto: Automap::default(), tiles: HashMap::new(), pictures: HashMap::new(), key: 0, calm: 0, corner: (0, 0), waits: HashMap::new(), chooses: false, pilot: None, go: None, walk: None, flags: vec![], groups: None, wild_at: None, world: None, seen: None, icons: HashMap::new(), ticks: 0,

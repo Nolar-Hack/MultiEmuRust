@@ -1,5 +1,6 @@
-//! Pokémon Rouge, Bleu, Jaune, Or, Argent et Cristal, versions américaines.
-//! Les adresses sont celles documentées par les désassemblages de pret.
+//! Pokémon Rouge, Bleu, Jaune, Or, Argent et Cristal, versions américaines et françaises.
+//! Les adresses américaines sont celles documentées par les désassemblages de pret ; les françaises
+//! ont été retrouvées en suivant les mêmes instructions dans les deux cartouches.
 
 use crate::pokemon_gfx as gfx;
 use crate::walk::{Cell, Walk};
@@ -16,8 +17,14 @@ mod relief;
 /// Banque et adresse dans la cartouche.
 type Rom = (u8, u16);
 
+#[derive(Clone, Copy, PartialEq)]
+enum Edition { Red, Yellow, Crystal, Gold }
+
 struct Game {
+    edition: Edition,
     second: bool,
+    /// Lettres accentuées à la française.
+    french: bool,
     /// Preuve que c'est bien cette version : un texte à une adresse connue.
     proof: (Rom, &'static [u8]),
     species: Rom,
@@ -75,7 +82,7 @@ struct Game {
 }
 
 const RED: Game = Game {
-    second: false,
+    edition: Edition::Red, second: false, french: false,
     proof: ((0x07, 0x421E), &[0x91, 0x87, 0x98, 0x83, 0x8E, 0x8D]),
     species: (0x07, 0x421E), moves: (0x0E, 0x4000), move_names: (0x2C, 0x4000), item_names: (0x01, 0x472B),
     stats: (0x0E, 0x43DE), matchups: (0x0F, 0x6474), places: [(0x1C, 0x5313), (0x1C, 0x5382)],
@@ -87,6 +94,7 @@ const RED: Game = Game {
     world: [(0x1C, 0x5100), (0, 0), (0x04, 0x65A8), (0, 0), (0, 0)], extra: relief::RED, pc_box: 0xD5A0, pc_open: 0xDA80,
 };
 const YELLOW: Game = Game {
+    edition: Edition::Yellow,
     proof: ((0x3A, 0x4000), &[0x91, 0x87, 0x98, 0x83, 0x8E, 0x8D]),
     species: (0x3A, 0x4000), move_names: (0x2F, 0x4000), item_names: (0x01, 0x45B7), matchups: (0x0F, 0x65FA),
     places: [(0x1C, 0x539C), (0x1C, 0x540B)], art: [(0x10, 0x50B1), (0x1C, 0x6921), (0x1C, 0x69B9)],
@@ -98,7 +106,7 @@ const YELLOW: Game = Game {
     ..RED
 };
 const CRYSTAL: Game = Game {
-    second: true,
+    edition: Edition::Crystal, second: true, french: false,
     proof: ((0x14, 0x7384), &[0x81, 0x94, 0x8B, 0x81, 0x80, 0x92]),
     species: (0x14, 0x7384), moves: (0x10, 0x5AFB), move_names: (0x72, 0x5F29), item_names: (0x72, 0x4000),
     stats: (0x14, 0x5424), matchups: (0x0D, 0x4BB1), places: [(0x25, 0x4000), (0x72, 0x68C3)],
@@ -110,6 +118,7 @@ const CRYSTAL: Game = Game {
     world: [(0x24, 0x5FFF), (0x24, 0x6168), (0x3E, 0x4BA0), (0x24, 0x5F4B), (0x02, 0x7729)], extra: relief::CRYSTAL, pc_box: 0xDB72, pc_open: 0xAD10,
 };
 const GOLD: Game = Game {
+    edition: Edition::Gold,
     proof: ((0x6C, 0x4B74), &[0x81, 0x94, 0x8B, 0x81, 0x80, 0x92]),
     species: (0x6C, 0x4B74), moves: (0x10, 0x5AFE), move_names: (0x6C, 0x5574), item_names: (0x6C, 0x4000),
     stats: (0x14, 0x5B0B), matchups: (0x0D, 0x4D01), places: [(0x25, 0x40ED), (0x24, 0x6382)],
@@ -122,12 +131,55 @@ const GOLD: Game = Game {
     ..CRYSTAL
 };
 
+/// Première génération : toute la mémoire est cinq octets plus loin.
+const RED_FR: Game = Game {
+    french: true,
+    proof: ((0x07, 0x421E), &[0x91, 0x87, 0x88, 0x8D, 0x8E, 0x85]),
+    item_names: (0x01, 0x472D), matchups: (0x0F, 0x6489), places: [(0x1C, 0x5317), (0x1C, 0x5386)],
+    art: [(0x10, 0x4FAA), (0x1C, 0x6599), (0x1C, 0x6631)],
+    map: 0xD363, at: 0xD366, stride: 0xCFCA, size: 0xD36D, tileset: 0xD530, party: 0xD168, party_names: 0xD2BA, battle: 0xD05C,
+    mine: 0xD019, mine_name: 0xD00E, enemy: 0xCFEA, enemy_name: 0xCFDF, money: 0xD34C, badges: (0xD35B, 0),
+    caught: 0xD2FC, time: 0xDA46, bag: 0xD322, evolutions: (0x0E, 0x705F),
+    discs: (0x04, 0x7782), texts: [(0x03, 0x6789), (0, 0)], keep: [0, 0, 0xD53F, 0xD5A9, 0],
+    world: [(0x1C, 0x5103), (0, 0), (0x04, 0x65B8), (0, 0), (0, 0)], extra: relief::RED_FR, pc_box: 0xD5A5, pc_open: 0xDA85,
+    ..RED
+};
+const YELLOW_FR: Game = Game {
+    french: true,
+    proof: ((0x3A, 0x4000), &[0x91, 0x87, 0x88, 0x8D, 0x8E, 0x85]),
+    item_names: (0x01, 0x45B8), matchups: (0x0F, 0x6610), places: [(0x1C, 0x53A0), (0x1C, 0x540F)],
+    art: [(0x10, 0x5036), (0x1C, 0x68F2), (0x1C, 0x698A)],
+    map: 0xD362, at: 0xD365, stride: 0xCFC9, size: 0xD36C, tileset: 0xD52F, party: 0xD167, party_names: 0xD2B9, battle: 0xD05B,
+    mine: 0xD018, mine_name: 0xD00D, enemy: 0xCFE9, enemy_name: 0xCFDE, money: 0xD34B, badges: (0xD35A, 0),
+    caught: 0xD2FB, time: 0xDA45, bag: 0xD321, evolutions: (0x0E, 0x71E8),
+    discs: (0x04, 0x633C), texts: [(0x03, 0x66CD), (0, 0)], keep: [0, 0, 0xD53E, 0xD5A8, 0],
+    world: [(0x1C, 0x518D), (0, 0), (0x04, 0x5148), (0, 0), (0, 0)], extra: relief::YELLOW_FR, pc_box: 0xD5A4, pc_open: 0xDA84,
+    ..YELLOW
+};
+/// Seconde génération : même mémoire, seules les tables de la cartouche ont bougé.
+const CRYSTAL_FR: Game = Game {
+    french: true,
+    proof: ((0x14, 0x7377), &[0x81, 0x94, 0x8B, 0x81, 0x88, 0x99]),
+    species: (0x14, 0x7377), moves: (0x10, 0x5B06), move_names: (0x72, 0x5F96), stats: (0x14, 0x5417), places: [(0x25, 0x4000), (0x72, 0x697F)],
+    wild: (0x0A, 0x65F2), evolutions: (0x10, 0x65BC), discs: (0x04, 0x5679), texts: [(0x72, 0x49CC), (0x0B, 0x4B60)],
+    world: [(0x24, 0x6016), (0x24, 0x617F), (0x3E, 0x4BA0), (0x24, 0x5F62), (0x02, 0x7729)],
+    ..CRYSTAL
+};
+const GOLD_FR: Game = Game {
+    french: true,
+    proof: ((0x6C, 0x4BC5), &[0x81, 0x94, 0x8B, 0x81, 0x88, 0x99]),
+    species: (0x6C, 0x4BC5), moves: (0x10, 0x5B09), move_names: (0x6C, 0x55C5), stats: (0x14, 0x5B10), places: [(0x25, 0x40ED), (0x27, 0x402D)],
+    wild: (0x0A, 0x6BB2), evolutions: (0x10, 0x67C8), discs: (0x04, 0x5A65),
+    world: [(0x24, 0x5F79), (0x24, 0x60E2), (0x3E, 0x4C92), (0x24, 0x5ED3), (0x02, 0x7B6E)], extra: relief::GOLD_FR,
+    ..GOLD
+};
+
 pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
     let gb = Gb::new(core)?;
     if !gb.title().starts_with(b"POKEMON") && !gb.title().starts_with(b"PM_CRYSTAL") {
         return None;
     }
-    let game = [RED, YELLOW, CRYSTAL, GOLD].into_iter()
+    let game = [RED, YELLOW, CRYSTAL, GOLD, RED_FR, YELLOW_FR, CRYSTAL_FR, GOLD_FR].into_iter()
         .find(|g| g.proof.1.iter().enumerate().all(|(i, b)| gb.rom(g.proof.0.0, g.proof.0.1 + i as u16) == *b))?;
     Some(Box::new(Pokemon { game, status: Status::default(), corner: (0, 0), map_key: 0, map_base: 0, moved: (0, 0), settled: 0, calm: (0, 0), place: (0, 0), since: 0, pictures: HashMap::new(), pilot: None, go: None, walk: None, flags: vec![], wild_at: (0, 0), regions: [None, None], seen: None, ticks: 0, atlas: None, groves: vec![], marked: 0 }))
 }
@@ -203,11 +255,18 @@ pub(crate) fn kind(id: u8) -> Type {
     Type { name, color }
 }
 
-/// Texte des jeux américains, jusqu'à la marque de fin.
-fn text(read: impl Fn(u16) -> u8, max: u16) -> String {
+/// Lettres propres aux cartouches françaises, et mots abrégés d'une seule case.
+const FRENCH: [&str; 38] = [
+    "à", "è", "é", "ù", "ß", "ç", "Ä", "Ö", "Ü", "ä", "ö", "ü", "ë", "ï", "â", "ô", "û", "ê", "î",
+    "", "", "", "", "", "", "", "c'", "d'", "j'", "l'", "m'", "n'", "p'", "s'", "'s", "t'", "u'", "y'",
+];
+
+/// Texte du jeu, jusqu'à la marque de fin.
+fn text(french: bool, read: impl Fn(u16) -> u8, max: u16) -> String {
     let mut s = String::new();
     for c in (0..max).map(read) {
         match c {
+            0xBA..=0xDF if french => s.push_str(FRENCH[c as usize - 0xBA]),
             0x50 => break,
             0x80..=0x99 => s.push((b'A' + c - 0x80) as char),
             0xA0..=0xB9 => s.push((b'a' + c - 0xA0) as char),
@@ -219,7 +278,7 @@ fn text(read: impl Fn(u16) -> u8, max: u16) -> String {
             0xE8 => s.push('.'), 0xEF => s.push('♂'), 0xF5 => s.push('♀'), 0xF4 => s.push(','), 0xF3 => s.push('/'),
             0xBA | 0xEA => s.push('é'),
             0xBD | 0xD4 => s.push_str("'s"),
-            0xE1 => s.push_str("PK"), 0xE2 => s.push_str("MN"),
+            0xE9 => s.push('&'), 0xE1 => s.push_str("PK"), 0xE2 => s.push_str("MN"),
             _ => {}
         }
     }
@@ -227,7 +286,7 @@ fn text(read: impl Fn(u16) -> u8, max: u16) -> String {
 }
 
 /// Rang `n` d'une liste de textes mis bout à bout.
-fn listed(gb: Gb, list: Rom, n: u8) -> String {
+fn listed(french: bool, gb: Gb, list: Rom, n: u8) -> String {
     let mut at = list.1;
     for _ in 0..n {
         while gb.rom(list.0, at) != 0x50 && at < 0x7FFF {
@@ -235,19 +294,18 @@ fn listed(gb: Gb, list: Rom, n: u8) -> String {
         }
         at += 1;
     }
-    text(|i| gb.rom(list.0, at.wrapping_add(i)), 16)
+    text(french, |i| gb.rom(list.0, at.wrapping_add(i)), 16)
 }
 
 /// Pokémon en forme brute, commune aux deux générations.
 struct Raw { species: u8, level: u8, hp: u16, hp_max: u16, status: u8, types: [u8; 2], moves: [u8; 4], pp: [u8; 4] }
 
-const ORDER: [(u8, u8); 4] = [(9, 14), (15, 14), (9, 16), (15, 16)];
 const CURSOR: u8 = 0xED;
 
 impl Pokemon {
     fn species_name(&self, gb: Gb, id: u8) -> String {
         let (bank, at) = self.game.species;
-        text(|i| gb.rom(bank, at + (id as u16 - 1) * 10 + i), 10)
+        text(self.game.french, |i| gb.rom(bank, at + (id as u16 - 1) * 10 + i), 10)
     }
 
     /// Fiche d'espèce dans la cartouche.
@@ -258,7 +316,7 @@ impl Pokemon {
         }
         let dex = gb.rom(self.game.art[0].0, self.game.art[0].1 + id as u16 - 1);
         // Mew est rangé à part dans Rouge et Bleu.
-        if dex == 151 && self.game.map == RED.map { (0x01, 0x425B) } else { (bank, at + (dex.max(1) as u16 - 1) * 28) }
+        if dex == 151 && self.game.edition == Edition::Red { (0x01, 0x425B) } else { (bank, at + (dex.max(1) as u16 - 1) * 28) }
     }
 
     fn picture(&mut self, gb: Gb, id: u8) -> Option<Arc<Picture>> {
@@ -282,7 +340,7 @@ impl Pokemon {
             let p = art[1].1 + (id as u16 - 1) * 6;
             let b = gb.rom(art[1].0, p);
             let b = match b {
-                _ if self.game.map == CRYSTAL.map => b.wrapping_add(0x36),
+                _ if self.game.edition == Edition::Crystal => b.wrapping_add(0x36),
                 0x13 => 0x1F, 0x14 => 0x20, 0x1F => 0x2E,
                 b => b,
             };
@@ -295,7 +353,7 @@ impl Pokemon {
             return Some(gfx::paint(side, side, &gfx::tiles_by_column(&data, side, side), colors));
         }
         let front = gb.rom16(bank, at + 11);
-        let yellow = self.game.map == YELLOW.map;
+        let yellow = self.game.edition == Edition::Yellow;
         let pic = match id {
             0x15 if !yellow => 0x01,
             0..=0x1E => 0x09,
@@ -341,7 +399,7 @@ impl Pokemon {
             let at = at + (*m as u16 - 1) * size;
             let (power, t, acc, base) = (gb.rom(bank, at + 2), gb.rom(bank, at + 3), gb.rom(bank, at + 4), gb.rom(bank, at + 5));
             Move {
-                name: listed(gb, self.game.move_names, m - 1),
+                name: listed(self.game.french, gb, self.game.move_names, m - 1),
                 kind: kind(t), power,
                 accuracy: (acc as u32 * 100).div_ceil(256) as u8,
                 pp: pp & 63, pp_max: base + base / 5 * (pp >> 6),
@@ -411,7 +469,7 @@ impl Pokemon {
                 })
             }?;
             let n = self.game.party_names + i * 11;
-            let name = text(|k| gb.ram(n + k), 11);
+            let name = text(self.game.french, |k| gb.ram(n + k), 11);
             let mut m = self.monster(gb, &r, name, None);
             m.secret = Some(Arc::new(self.secret(gb, p, r.species, r.level)));
             Some(m)
@@ -434,8 +492,9 @@ impl Pokemon {
     }
     /// Curseur du menu de combat, ou rang de l'attaque pointée.
     fn menu(&self, gb: Gb) -> Option<usize> {
-        // Le coin du cadre distingue ce menu d'un texte.
-        (self.tile(gb, 8, 12) == 0x79).then(|| ORDER.iter().position(|&(x, y)| self.tile(gb, x, y) == CURSOR)).flatten()
+        // Le coin du cadre distingue ce menu d'un texte. En français, « ATTAQ » le fait commencer plus à gauche.
+        let left = [8, 6].into_iter().find(|x| self.tile(gb, *x, 12) == 0x79)? + 1;
+        [(left, 14), (left + 6, 14), (left, 16), (left + 6, 16)].iter().position(|&(x, y)| self.tile(gb, x, y) == CURSOR)
     }
     fn attack_menu(&self, gb: Gb) -> Option<usize> {
         (self.tile(gb, 4, 12) == 0x79 || self.tile(gb, 4, 12) == 0x7A).then(|| (0..4).position(|i| self.tile(gb, 5, 13 + i) == CURSOR)).flatten()
@@ -448,10 +507,10 @@ impl Pokemon {
         }
         let (enemy, mine) = (self.fighter(gb, self.game.enemy)?, self.fighter(gb, self.game.mine)?);
         let (en, mn) = (self.game.enemy_name, self.game.mine_name);
-        let mut foe = self.monster(gb, &enemy, text(|k| gb.ram(en + k), 11), None);
+        let mut foe = self.monster(gb, &enemy, text(self.game.french, |k| gb.ram(en + k), 11), None);
         // Le jeu ne dit pas ce que sait faire l'adversaire : nous non plus.
         foe.moves.clear();
-        let mine = self.monster(gb, &mine, text(|k| gb.ram(mn + k), 11), Some(enemy.types));
+        let mine = self.monster(gb, &mine, text(self.game.french, |k| gb.ram(mn + k), 11), Some(enemy.types));
         let ready = self.pilot.is_none() && (self.menu(gb).is_some() || self.attack_menu(gb).is_some());
         let choose = self.pilot.is_none() && self.party_menu(gb).is_some();
         let catch = (mode == 1).then(|| {
@@ -468,7 +527,7 @@ impl Pokemon {
     /// Première génération : numéro du lieu. Seconde : son groupe, et son rang dedans.
     fn place_name(&self, gb: Gb, map: u8, n: u8) -> String {
         let [a, b] = self.game.places;
-        let name = |bank: u8, p: u16| text(|i| gb.rom(bank, p.wrapping_add(i)), 24);
+        let name = |bank: u8, p: u16| text(self.game.french, |i| gb.rom(bank, p.wrapping_add(i)), 24);
         if self.game.second {
             let group = map;
             if group == 0 || n == 0 {
@@ -495,6 +554,11 @@ impl Pokemon {
             return None;
         }
         let (bw, bh) = (w + 6, h + 6);
+        // Tous les blocs pareils : la partie vient d'être reprise, le lieu n'est pas encore chargé.
+        let first = gb.ram(self.game.blocks);
+        if (0..(bw * bh) as u16).all(|i| gb.ram(self.game.blocks.wrapping_add(i)) == first) {
+            return None;
+        }
         let t = self.game.tileset;
         let second = self.game.second;
         // Seconde génération : les cases sont compressées dans la cartouche, mais déjà en mémoire vidéo.
@@ -634,19 +698,19 @@ impl Pokemon {
 
     fn update_stock(&mut self, gb: Gb) {
         let g = &self.game;
-        let about = |list: Rom, i: u8| if g.second { text(|k| gb.rom(list.0, gb.rom16(list.0, list.1 + i as u16 * 2).wrapping_add(k)), 60) } else { String::new() };
+        let about = |list: Rom, i: u8| if g.second { text(g.french, |k| gb.rom(list.0, gb.rom16(list.0, list.1 + i as u16 * 2).wrapping_add(k)), 60) } else { String::new() };
         // Capsule : son rang à partir de 0, les CS venant après cinquante CT.
         let disc = |i: u8, n: u8| {
             let (hidden, m) = (i >= 50, gb.rom(g.discs.0, g.discs.1 + i as u16));
             Thing {
-                name: listed(gb, g.move_names, m.max(1) - 1), have: true, count: if hidden { 1 } else { n as u32 }, about: about(g.texts[1], m.max(1) - 1),
+                name: listed(g.french, gb, g.move_names, m.max(1) - 1), have: true, count: if hidden { 1 } else { n as u32 }, about: about(g.texts[1], m.max(1) - 1),
                 note: if hidden { format!("CS{:02}", i - 49) } else { format!("CT{:02}", i + 1) }, picture: None,
             }
         };
         let thing = |id: u8, n: u8| match id {
             0xC4..=0xC8 if !g.second => disc(id - 0xC4 + 50, n),
             0xC9..=0xFA if !g.second => disc(id - 0xC9, n),
-            _ => Thing { name: listed(gb, g.item_names, id - 1), have: true, count: n as u32, about: about(g.texts[0], id - 1), ..Thing::default() },
+            _ => Thing { name: listed(g.french, gb, g.item_names, id - 1), have: true, count: n as u32, about: about(g.texts[0], id - 1), ..Thing::default() },
         };
         let pairs = |at: u16, max: u8| -> Vec<(u8, u8)> {
             let n = gb.ram(at);
@@ -714,7 +778,7 @@ impl Pokemon {
         let mut here = self.place(gb);
         if g.second {
             // Le Centre Pokémon et ses semblables renvoient au lieu d'où l'on vient.
-            let back = g.map - if g.map == CRYSTAL.map { 8 } else { 10 };
+            let back = g.map - if g.edition == Edition::Crystal { 8 } else { 10 };
             let mark = match self.landmark(gb, map, n) {
                 0 => {
                     here = self.place_name(gb, gb.ram(back), gb.ram(back + 1));
@@ -742,7 +806,7 @@ impl Pokemon {
             let mut spots: Vec<(String, [f32; 2])> = if g.second {
                 let (bank, at) = g.places[1];
                 (if which == 0 { 1..KANTO } else { KANTO..0x5E }).map(|i| at + i as u16 * 4)
-                    .map(|a| (text(|i| gb.rom(bank, gb.rom16(bank, a + 2).wrapping_add(i)), 24), region::second_at(gb.rom(bank, a), gb.rom(bank, a + 1)))).collect()
+                    .map(|a| (text(self.game.french, |i| gb.rom(bank, gb.rom16(bank, a + 2).wrapping_add(i)), 24), region::second_at(gb.rom(bank, a), gb.rom(bank, a + 1)))).collect()
             } else {
                 (0..0x25).filter(|i| *i != 0x0B).map(|i| self.town(gb, i)).map(|(c, name)| (name, region::first_at(c))).collect()
             };
@@ -878,7 +942,7 @@ impl Pokemon {
         let mut out = vec![];
         for _ in 0..8 {
             let b = |i: u16| gb.rom(bank, p.wrapping_add(i));
-            let item = |n: u8| format!("avec {}", nice(&listed(gb, self.game.item_names, n.max(1) - 1)));
+            let item = |n: u8| format!("avec {}", nice(&listed(self.game.french, gb, self.game.item_names, n.max(1) - 1)));
             let (size, to, how) = match (b(0), self.game.second) {
                 (1, _) => (3, b(2), format!("niveau {}", b(1))),
                 (2, false) => (4, b(3), item(b(1))),
@@ -926,7 +990,7 @@ impl Pokemon {
     fn people(&self, gb: Gb) -> Vec<Cell> {
         if !self.game.second {
             // Pikachu, toujours à la place 15 dans la version Jaune, laisse passer son dresseur.
-            let yellow = self.game.map == YELLOW.map;
+            let yellow = self.game.edition == Edition::Yellow;
             return Self::crowd(gb).filter(|(i, _)| !yellow || *i != 15).map(|(_, c)| c).collect();
         }
         let m = self.status.map.as_ref();
@@ -962,7 +1026,7 @@ impl Pokemon {
     /// Curseur plein le plus à droite, celui du dernier menu ouvert, et le texte qui le suit.
     fn pointed(&self, gb: Gb) -> Option<(u8, u8, String)> {
         let (x, y) = (0..20).rev().flat_map(|x| (0..18).map(move |y| (x, y))).find(|(x, y)| self.tile(gb, *x, *y) == CURSOR)?;
-        let line = text(|i| if x as u16 + 1 + i < 20 { self.tile(gb, x + 1 + i as u8, y) } else { 0x50 }, 20);
+        let line = text(self.game.french, |i| if x as u16 + 1 + i < 20 { self.tile(gb, x + 1 + i as u8, y) } else { 0x50 }, 20);
         Some((x, y, line.trim().to_string()))
     }
     /// Membre pointé dans la liste de l'équipe.
@@ -971,7 +1035,7 @@ impl Pokemon {
         let i = (y as usize).checked_sub(1)? / 2;
         let name = &self.status.team.get(i)?.name;
         // La première génération pointe la barre de vie, sous le nom.
-        let line = text(|k| self.tile(gb, 3 + k as u8, y - !self.game.second as u8), 11);
+        let line = text(self.game.french, |k| self.tile(gb, 3 + k as u8, y - !self.game.second as u8), 11);
         (x == 0 && y % 2 == 1 && !name.is_empty() && line.starts_with(name.trim())).then_some(i)
     }
 
@@ -1015,7 +1079,7 @@ impl Pokemon {
                     return Some(if at == n { (Button::A, true) } else { (toward(at, n), false) });
                 }
                 let (_, _, line) = self.pointed(gb)?;
-                if line.starts_with("USE") {
+                if line.starts_with("USE") || line.starts_with("UTIL") {
                     p.sent = true;
                     return Some((Button::A, false));
                 }
@@ -1030,7 +1094,7 @@ impl Pokemon {
                 // On descend, puis on remonte, puis on change de poche.
                 let h = &mut p.hunt;
                 h.steps += 1;
-                let end = line.starts_with("CANCEL") && !h.up || h.up && h.last == line || h.steps > 40;
+                let end = (line.starts_with("CANCEL") || line.starts_with("RETOUR")) && !h.up || h.up && h.last == line || h.steps > 40;
                 h.last = line;
                 if end {
                     (h.steps, h.last) = (0, String::new());
@@ -1077,9 +1141,9 @@ impl Pokemon {
             (0..n).map(move |i| (gb.ram(bag + 1 + i * 2), gb.ram(bag + 2 + i * 2))).take_while(|(id, _)| *id != 0xFF && *id != 0)
         }).map(|(id, q)| {
             let name = match id {
-                0xC4..=0xC8 if !g.second => format!("HM{:02}", id - 0xC3),
-                0xC9..=0xFA if !g.second => format!("TM{:02}", id - 0xC8),
-                _ => listed(gb, g.item_names, id - 1),
+                0xC4..=0xC8 if !g.second => format!("{}{:02}", if g.french { "CS" } else { "HM" }, id - 0xC3),
+                0xC9..=0xFA if !g.second => format!("{}{:02}", if g.french { "CT" } else { "TM" }, id - 0xC8),
+                _ => listed(g.french, gb, g.item_names, id - 1),
             };
             (name, q as u32)
         }).collect();

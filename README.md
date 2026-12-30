@@ -52,6 +52,7 @@ La carte garde les lieux visités et accepte des repères (trésor, porte fermé
 - **Carte de région** (Pokémon) : Kanto, Johto, Hoenn et les îles Sevii d'un doigt, sans ouvrir de menu ; toucher un lieu donne son nom.
 - **Pokémon** : Pokédex complet (capturés, vus, manquants, où les trouver, évolutions), espèces
   sauvages du lieu, attaques, changement de Pokémon et objets au doigt. Toucher la carte y fait marcher.
+  Versions américaines et françaises, de Rouge et Bleu à Émeraude.
   Rubis et Saphir : les boutons Objet et Changer ouvrent le menu du jeu sans y choisir.
 - **Super Metroid, Zelda (Super Nintendo) et Link's Awakening** : armes et objets se prennent en main d'un doigt.
 
