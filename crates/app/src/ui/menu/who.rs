@@ -43,7 +43,7 @@ impl Menu {
     pub(super) fn who(&self, v: &View) -> Who {
         match self.page {
             Page::Game | Page::States => Who::Play,
-            Page::Look | Page::Front | Page::Tools => Who::App,
+            Page::Help | Page::Look | Page::Front | Page::Tools => Who::App,
             _ => match self.scope {
                 Scope::Global => Who::All,
                 Scope::Game => Who::Game,
@@ -96,13 +96,13 @@ impl Menu {
                 let n = if on { v.cfg.count(v.cfg.console()) } else { self.told(v, i).0 };
                 list.push(Door { tint: Some(crate::ui::tint(s.system)), ..door(Who::Shelf(i), icon::CHIP, &s.name, apart(n),
                     format!("Vos {} jeux {}. Ce que vous ne touchez pas suit la règle générale.", s.games.len(), s.name)) });
-                if on {
+                if on && self.who(v) != Who::App {
                     if own { list.push(game(v)) }
                     list.push(Door { inner: true, ..door(Who::Pick, icon::SEARCH, if own { "Un autre jeu…" } else { "Un seul jeu…" }, String::new(), format!("Choisissez un jeu {} qui doit faire autrement que les autres.", s.name)) });
                 }
             }
         }
-        list.push(door(Who::App, icon::SLIDERS, "Application", "Couleurs, accueil, outils".into(), "MultiEmuRust lui-même : ses couleurs, son accueil, vos profils, la remise à zéro.".into()));
+        list.push(door(Who::App, icon::SLIDERS, "Aide et application", "Aide, couleurs, accueil".into(), "Des réponses simples, puis MultiEmuRust lui-même : ses couleurs, son accueil, vos profils, la remise à zéro.".into()));
         list
     }
 
@@ -110,11 +110,11 @@ impl Menu {
     pub(super) fn turn(&mut self, w: Who, v: &View, out: &mut Vec<Action>) {
         self.on_pick = w == Who::Pick;
         if w == self.who(v) || w == Who::Pick { return }
-        let set = |p: Page| !matches!(p, Page::Game | Page::States | Page::Look | Page::Front | Page::Tools | Page::Library);
+        let set = |p: Page| !matches!(p, Page::Game | Page::States | Page::Help | Page::Look | Page::Front | Page::Tools | Page::Library);
         let was = self.page;
         let page = match w {
             Who::Play => Page::Game,
-            Who::App => Page::Look,
+            Who::App => Page::Help,
             _ if set(was) => was,
             _ => self.tab,
         };

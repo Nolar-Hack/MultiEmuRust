@@ -22,10 +22,10 @@ et L2 / R2 sautent d'une lettre à l'autre. Dans les menus, l'écran ne se redes
 et Android peut le mettre en veille : la batterie dure plus longtemps.
 
 Dans les réglages, on choisit d'abord **pour qui**, à gauche : tous les jeux (la règle générale), une console, ou un
-seul jeu. Puis **quoi**, dans les onglets : L'essentiel, Image, Son, Boutons, Aides, Compagnon, Console. Ce qu'on ne
+seul jeu. Puis **quoi**, dans les onglets : L'essentiel, Image, Son, Boutons, Confort, Compagnon, Console. Ce qu'on ne
 touche pas suit la règle ; ce qui est à part porte une flèche, à toucher pour suivre de nouveau. Une console peut
 reprendre d'un coup les réglages d'une autre. L1 / R1 changent d'onglet, L2 / R2 changent « pour qui ».
-Y, ou un appui long, met un réglage dans « L'essentiel » ; « Application » change l'ordre des onglets et celui des
+Y, ou un appui long, met un réglage dans « L'essentiel » ; « Aide et application » répond aux questions simples, et change l'ordre des onglets et celui des
 blocs de l'accueil, ou en cache. Ces choix sont dans `a-ma-facon.txt`.
 
 ## Bordures

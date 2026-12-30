@@ -14,6 +14,7 @@ use emu_core::{Kind, SettingDef, Settings, Value, settings::parse_color};
 use std::path::Path;
 use std::rc::Rc;
 
+mod help;
 mod who;
 use who::{STRIP, WIDE, Who};
 
@@ -25,22 +26,23 @@ pub enum Key { Up, Down, Left, Right, Ok, Back, Prev, Next, Reset, Alt, /// Lett
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum Page { /// Réglages choisis par le joueur.
     Mine, Party, Game, States, Image, Sound, Core, Controls, Second, /// Ce qui ne dépend d'aucun jeu.
-    Look, Front, Tools, /// Dossiers de jeux : fait partie de « Mes jeux », pas des réglages.
+    Look, Front, Tools, Help, /// Dossiers de jeux : fait partie de « Mes jeux », pas des réglages.
     Library }
 
-pub const PAGES: [(Page, &str, &str); 12] = [
+pub const PAGES: [(Page, &str, &str); 13] = [
     (Page::Game, icon::PAD, "Partie"),
     (Page::States, icon::STATES, "Sauvegardes"),
     (Page::Mine, icon::STAR, "L'essentiel"),
     (Page::Image, icon::SCREEN, "Image"),
     (Page::Sound, icon::SOUND, "Son"),
     (Page::Controls, icon::KEYS, "Boutons"),
-    (Page::Party, icon::FAST, "Aides"),
+    (Page::Party, icon::FAST, "Confort"),
     (Page::Second, icon::TABLET, "Compagnon"),
     (Page::Core, icon::CHIP, "Console"),
     (Page::Look, icon::BRUSH, "Apparence"),
     (Page::Front, icon::HOME, "Accueil"),
     (Page::Tools, icon::SLIDERS, "Outils"),
+    (Page::Help, icon::INFO, "Aide"),
 ];
 
 /// Sous-page ouverte par-dessus une page.
@@ -65,6 +67,8 @@ enum Sub {
     Copy,
     /// Remettre à zéro un jeu, un dossier, une console ou tout.
     Wipe,
+    /// Réponse à une question de l'aide.
+    Answer(usize),
     /// Dire la console d'un dossier.
     Kind(String),
     /// Ce qui sert moins souvent pendant une partie.
@@ -378,6 +382,7 @@ fn about(p: Page) -> &'static str {
         Page::Second => "Ce que montre le second écran.",
         Page::Look => "Les couleurs et la taille du texte des menus.",
         Page::Front => "Ce que montre l'écran d'accueil.",
+        Page::Help => "Que cherchez-vous à faire ?",
         Page::Tools => "Chercher un réglage, garder un ensemble, tout remettre d'origine.",
         Page::Library => "Ajouter des jeux, compléter les jaquettes.",
     }
@@ -445,10 +450,17 @@ impl Rows<'_> {
     }
 
     fn note(&mut self, text: &str) {
+        self.write(text, 13.5, self.look.dim);
+    }
+    /// Un texte à lire, plus gros qu'une note.
+    fn say(&mut self, text: &str) {
+        self.write(text, 17.0, self.look.text);
+    }
+    fn write(&mut self, text: &str, size: f32, ink: Color32) {
         let w = self.cols.as_ref().map_or(self.ui.available_width(), |c| c.w) - 28.0;
-        let g = self.ui.painter().layout(text.into(), body(13.5), self.look.dim, w);
+        let g = self.ui.painter().layout(text.into(), body(size), ink, w);
         let (r, _) = self.place(g.size().y + 14.0, false, Sense::hover());
-        self.ui.painter().galley(r.min + vec2(14.0, 7.0), g, self.look.dim);
+        self.ui.painter().galley(r.min + vec2(14.0, 7.0), g, ink);
     }
 
     /// Libellé à gauche ; rend la place qui reste à droite.
@@ -591,8 +603,8 @@ impl Menu {
     fn scoped(&self) -> bool {
         match self.subs.last().map(|s| &s.0) {
             Some(Sub::Pick) => true,
-            Some(Sub::Cheats | Sub::Known(_) | Sub::Codes | Sub::More | Sub::Profiles | Sub::Arrange(_) | Sub::Frontend | Sub::Text(_) | Sub::Wipe | Sub::Kind(_)) => false,
-            _ => !matches!(self.page, Page::Game | Page::States | Page::Look | Page::Front | Page::Tools | Page::Library),
+            Some(Sub::Cheats | Sub::Known(_) | Sub::Codes | Sub::More | Sub::Profiles | Sub::Arrange(_) | Sub::Frontend | Sub::Text(_) | Sub::Wipe | Sub::Kind(_) | Sub::Answer(_)) => false,
+            _ => !matches!(self.page, Page::Game | Page::States | Page::Look | Page::Front | Page::Tools | Page::Help | Page::Library),
         }
     }
     fn layer(&self) -> bool {
@@ -705,7 +717,7 @@ impl Menu {
         let named = |p: Page| PAGES.into_iter().find(|x| x.0 == p);
         match self.who(v) {
             Who::Play => [Page::Game, Page::States].into_iter().filter_map(named).collect(),
-            Who::App => [Page::Look, Page::Front, Page::Tools].into_iter().filter_map(named).collect(),
+            Who::App => [Page::Help, Page::Look, Page::Front, Page::Tools].into_iter().filter_map(named).collect(),
             // Un onglet caché se montre quand même si l'on y est.
             w => v.mine.list(List::Tabs).iter().map(|i| (plan::tab(&i.id), i.on)).filter(|(p, on)| (*on || *p == self.page) && (*p != Page::Core || w != Who::All)).filter_map(|(p, _)| named(p)).collect(),
         }
@@ -743,7 +755,7 @@ impl Menu {
             self.follow = true;
         }
         self.lead = None;
-        let scoped = self.scoped();
+        let mut scoped = self.scoped();
         self.scope = match self.picked.filter(|s| v.cfg.has_scope(*s)) {
             _ if !scoped => Scope::Global,
             // Le bon décor change d'un jeu à l'autre.
@@ -817,8 +829,6 @@ impl Menu {
             }
             _ => {}
         }
-        let pages = self.pages(v);
-        let at = pages.iter().position(|p| p.0 == self.page).unwrap_or(0);
         // Première ligne : la barre de l'application, ou le jeu en pause.
         if v.live {
             let (g, sys, _) = v.game.unwrap_or_default();
@@ -853,9 +863,13 @@ impl Menu {
         }
         if let Some(w) = to {
             self.turn(w, v, &mut out);
-            // Le reste de l'image montre encore les réglages d'avant.
+            self.scope = self.picked.filter(|s| self.scoped() && v.cfg.has_scope(*s)).unwrap_or(Scope::Global);
+            (scoped, self.values) = (self.scoped(), None);
+            // Une autre console n'arrive qu'à l'image suivante.
             ui.ctx().request_repaint();
         }
+        let pages = self.pages(v);
+        let at = pages.iter().position(|p| p.0 == self.page).unwrap_or(0);
         let second = Rect::from_min_size(zone.min, vec2(zone.width(), if shelves { 46.0 } else { 52.0 }));
         if shelves {
             let tabs = self.start.tabs(v.library);
@@ -898,6 +912,7 @@ impl Menu {
                 Sub::Pick => format!("Quel jeu {} ?", v.game.map_or("", |g| g.1)),
                 Sub::Copy => "Faire comme quelle console ?".into(),
                 Sub::Wipe => "Remettre à zéro".into(),
+                Sub::Answer(i) => help::list(v.now)[*i].1.into(),
                 Sub::Kind(d) => format!("Quelle console ? {}", crate::library::tail(d)),
                 Sub::More => "Autres actions".into(),
                 Sub::Frontend => "Cocoon".into(),
@@ -1186,6 +1201,7 @@ impl Menu {
             Some(Sub::Profiles) => return self.profiles(r, v, out),
             Some(Sub::Arrange(l)) => return self.arrange(r, v, l, out),
             Some(Sub::Rest(p)) => return self.rest(r, v, p, out),
+            Some(Sub::Answer(i)) => return r.say(&help::list(v.now)[i].2),
             Some(Sub::Pick) => return self.pick_page(r, v, out),
             Some(Sub::Copy) => return self.copy_page(r, v, out),
             Some(Sub::Wipe) => return self.wipe(r, v, out),
@@ -1257,6 +1273,11 @@ impl Menu {
                 }
                 self.front(r, v, out);
             }
+            Page::Help => for (i, (ico, ask, answer)) in help::list(v.now).into_iter().enumerate() {
+                let h = r.button(ico, ask, "", "", true);
+                if h.focused { r.help = Some(answer) }
+                if h.ok { return self.open(Sub::Answer(i), 0) }
+            },
             Page::Tools => {
                 if r.button(icon::SEARCH, "Chercher un réglage…", "", "", true).ok {
                     return self.ask(TextFor::Setting, out);

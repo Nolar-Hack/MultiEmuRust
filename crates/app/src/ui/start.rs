@@ -590,7 +590,7 @@ impl Start {
         let busy = v.library.busy();
         p.text(c - vec2(0.0, 24.0), Align2::CENTER_CENTER, if busy { "Recherche des jeux…" } else { "Tous vos jeux, ici" }, title(30.0), look.text);
         let names: Vec<_> = crate::game::systems().map(|s| s.info.name).collect();
-        let g = p.layout(format!("Choisissez le dossier qui contient vos jeux : chaque sous-dossier deviendra une étagère, avec ses propres réglages.\n{}", names.join("  ·  ")), body(14.5), look.dim, r.width().min(640.0));
+        let g = p.layout(format!("Choisissez le dossier qui contient vos jeux : MultiEmuRust reconnaît chaque console tout seul.\n{}", names.join("  ·  ")), body(14.5), look.dim, r.width().min(640.0));
         let h = g.size().y;
         p.galley(pos2(c.x - g.size().x / 2.0, c.y + 6.0), g, look.dim);
         let b = Rect::from_center_size(pos2(c.x, c.y + h + 50.0), vec2(280.0, 54.0));

@@ -1060,7 +1060,7 @@ impl App {
                 let on = !self.settings.bool("shader.enabled");
                 self.cfg.forced.insert("shader.enabled".into(), Value::Bool(on));
                 self.apply();
-                self.tell(if on { "Shader activé" } else { "Shader désactivé" });
+                self.tell(if on { "Effet d'écran montré" } else { "Effet d'écran caché" });
             } else if is("hot.swap") || is("hot.swap_pad") {
                 let to = if self.settings.text("second.mode") == "swap" { "companion" } else { "swap" };
                 self.set(Scope::Global, "second.mode", Some(Value::Text(to.into())));
