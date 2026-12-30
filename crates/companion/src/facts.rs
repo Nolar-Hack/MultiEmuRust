@@ -281,6 +281,11 @@ static SHEETS: &[Sheet] = &[
         w(Energy, "Magie", MAJORA + 0x39, Num(1)).limit(96), w(Bomb, "Bombes", MAJORA + 0xA6, Num(1)).limit(50), w(Ammo, "Flèches", MAJORA + 0xA1, Num(1)).limit(50),
         w(Ammo, "Noix Mojo", MAJORA + 0xA9, Num(1)).limit(50), w(Ammo, "Bâtons Mojo", MAJORA + 0xA8, Num(1)).limit(50),
     ] },
+    Sheet { system: &["n64"], title: &["papermario"], items: &[], list: &[
+        w(Heart, "Vie", PAPER + 2, Num(1)).max(PAPER + 3).limit(99), w(Energy, "Fleurs", PAPER + 5, Num(1)).max(PAPER + 6).limit(99),
+        w(Coin, "Pièces", PAPER + 0xC, Num(2)).limit(999), w(Star, "Niveau", PAPER + 9, Num(1)).limit(27), w(Star, "Points étoile", PAPER + 0x10, Num(1)).limit(100),
+        w(Badge, "Points de badge", PAPER + 8, Num(1)).limit(30), w(Star, "Morceaux d'étoile", PAPER + 0xF, Num(1)).limit(160),
+    ] },
     Sheet { system: &["gba"], title: &["goldensun"], items: &[], list: &[w(Money, "Pièces", 0x2000250, Num(4)).limit(9_999_999)] },
 ];
 
@@ -354,8 +359,8 @@ fn byte(core: &dyn Core, a: u32) -> Option<u8> {
         "sms" | "gg" => (Region::Ram, a.checked_sub(0xC000)? & 0x1FFF),
         "md" => (Region::Ram, a & 0xFFFF),
         "psx" => (Region::Ram, a & 0x1F_FFFF),
-        // Dans la partie d'un Zelda, où qu'elle soit.
-        "n64" if a >> 24 != 0 => (Region::Ram, legend(core.memory(Region::Ram), a)? ^ 3),
+        // Dans la partie d'un Zelda ou de Paper Mario, où qu'elle soit.
+        "n64" if a >> 24 != 0 => (Region::Ram, if a >> 24 == 3 { paper(core, a)? } else { legend(core.memory(Region::Ram), a)? } ^ 3),
         // Rangée par mots de quatre octets, dans l'ordre de nos processeurs.
         "n64" => (Region::Ram, a & 0x7F_FFFF ^ 3),
         // Mémoire de la cartouche, où les jeux à puce SA-1 rangent tout.
@@ -371,6 +376,14 @@ fn byte(core: &dyn Core, a: u32) -> Option<u8> {
 /// Où commence la partie de ces deux jeux.
 pub(crate) const OCARINA: u32 = 0x100_0000;
 pub(crate) const MAJORA: u32 = 0x200_0000;
+
+pub(crate) const PAPER: u32 = 0x300_0000;
+
+/// Paper Mario : une place par pays ; rien tant que Mario n'a pas de vie.
+fn paper(core: &dyn Core, a: u32) -> Option<u32> {
+    let base = if core.memory(Region::Rom).get(0x3E)? == &b'E' { 0x10_F290 } else { 0x10_DD90 };
+    (core.memory(Region::Ram).get((base + 3 ^ 3) as usize)? != &0).then_some(base + (a & 0xFFFF))
+}
 
 /// Les Zelda de Nintendo 64 rangent leur partie ailleurs dans chaque édition, mais toujours pareil,
 /// avec un mot écrit dedans dès qu'elle est ouverte.
@@ -932,8 +945,8 @@ impl Guide for Known {
         }
         // Deux fois par seconde suffisent.
         if self.tick % 8 == 0 {
-            // Tant que la partie d'un Zelda n'est pas ouverte, il n'y a rien à lire.
-            let closed = core.info().id == "n64" && byte(core, OCARINA).or(byte(core, MAJORA)).is_none();
+            // Tant que la partie n'est pas ouverte, il n'y a rien à lire.
+            let closed = core.info().id == "n64" && [OCARINA, MAJORA, PAPER].iter().all(|a| byte(core, *a).is_none());
             let mut all = stock::fill(if closed { &[] } else { self.gear }, read);
             if let Some(r) = self.rpg.as_ref().filter(|_| !self.status.team.is_empty()) {
                 all.extend(r.shelves(&read));

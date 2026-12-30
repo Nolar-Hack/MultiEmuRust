@@ -1,6 +1,6 @@
 //! Équipement des jeux connus : ce qu'on possède, et ce qui reste à trouver.
 
-use crate::{Icon, Shelf, Thing, facts::{MAJORA, OCARINA}};
+use crate::{Icon, Shelf, Thing, facts::{MAJORA, OCARINA, PAPER}};
 
 /// Une chose qu'on peut avoir, et comment elle se lit.
 pub enum Own {
@@ -127,6 +127,14 @@ pub static GEARS: &[Gear] = &[
             Bit("Médaillon de l'esprit", OCARINA + 0xA7, 8), Bit("Médaillon de l'ombre", OCARINA + 0xA7, 0x10), Bit("Médaillon de la lumière", OCARINA + 0xA7, 0x20),
             Bit("Pierre de souffrance", OCARINA + 0xA5, 0x20), Bit("Carte Gerudo", OCARINA + 0xA5, 0x40), Count("Skulltulas d'or", OCARINA + 0xD1, 100),
         ]),
+    ] },
+    Gear { system: &["n64"], title: &["papermario"], shelves: &[
+        ("Équipement", Icon::Shield, &[Slot(&["Marteau", "Super marteau", "Ultra marteau"], PAPER + 1, 0), Slot(&["Bottes", "Super bottes", "Ultra bottes"], PAPER, 0)]),
+        ("Compagnons", Icon::Heart, &[
+            Bit("Goombario", PAPER + 0x1C, 0xFF), Bit("Kooper", PAPER + 0x24, 0xFF), Bit("Bombette", PAPER + 0x2C, 0xFF), Bit("Parakarry", PAPER + 0x34, 0xFF),
+            Bit("Bow", PAPER + 0x5C, 0xFF), Bit("Watt", PAPER + 0x44, 0xFF), Bit("Sushie", PAPER + 0x4C, 0xFF), Bit("Lakilester", PAPER + 0x54, 0xFF),
+        ]),
+        ("Quête", Icon::Star, &[Count("Esprits des étoiles", PAPER + 0x28E, 7)]),
     ] },
     Gear { system: &["n64"], title: &["legendofzeldamajorasmask"], shelves: &[
         ("Objets", Icon::Bag, &[Held("Ocarina du Temps", MAJORA + 0x70), Held("Arc", MAJORA + 0x71), Held("Flèches de feu", MAJORA + 0x72), Held("Flèches de glace", MAJORA + 0x73), Held("Flèches de lumière", MAJORA + 0x74), Held("Bombes", MAJORA + 0x76), Held("Missiles Teigneux", MAJORA + 0x77), Held("Bâtons Mojo", MAJORA + 0x78), Held("Noix Mojo", MAJORA + 0x79), Held("Haricots magiques", MAJORA + 0x7A), Held("Baril de poudre", MAJORA + 0x7C), Held("Boîte à images", MAJORA + 0x7D), Held("Monocle de Vérité", MAJORA + 0x7E), Held("Grappin", MAJORA + 0x7F), Held("Épée de la Grande Fée", MAJORA + 0x80)]),
