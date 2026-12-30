@@ -246,10 +246,20 @@ impl Psp {
     pub fn end_thread(&mut self, i: usize, code: u32, delete: bool) {
         let uid = self.threads[i].uid;
         for w in self.waiting(why::END, uid) { let v = self.threads[w].wait.b; self.wake(w, if v != 0 { v } else { code }) }
+        // Les verrous qu'elle tenait se libèrent avec elle.
+        let held: Vec<u32> = self.objs.iter_mut().filter(|o| o.kind == Kind::Mutex && o.a == uid && o.b > 0).map(|o| { o.b = 0; o.uid }).collect();
+        for m in held { self.pass_on(m) }
         if i == self.cur { self.cur = NONE }
         let t = &mut self.threads[i];
         (t.status, t.exit, t.until) = (DORMANT, code, FOREVER);
         if delete { self.remove_thread(i) }
+    }
+    /// Un verrou libre va à la première tâche qui l'attend.
+    pub fn pass_on(&mut self, uid: u32) {
+        let Some(w) = self.waiting(why::MUTEX, uid).first().copied() else { return };
+        let (n, t) = (self.threads[w].wait.a, self.threads[w].uid);
+        if let Some(o) = self.obj(uid, Kind::Mutex) { (o.a, o.b) = (t, n) }
+        self.wake(w, 0);
     }
     pub fn remove_thread(&mut self, i: usize) {
         let t = self.threads.remove(i);

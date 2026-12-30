@@ -209,12 +209,7 @@ fn unlock(p: &mut Psp) -> u32 {
     let Some(o) = p.obj(uid, Kind::Mutex) else { return 0x8002_01C3 };
     if o.b < n { return 0x8002_01C7 }
     o.b -= n;
-    if o.b == 0 && let Some(w) = p.waiting(why::MUTEX, uid).first().copied() {
-        let (n, t) = (p.threads[w].wait.a, p.threads[w].uid);
-        let o = p.obj(uid, Kind::Mutex).unwrap();
-        (o.a, o.b) = (t, n);
-        p.wake(w, 0);
-    }
+    if o.b == 0 { p.pass_on(uid) }
     0
 }
 /// Le verrou léger vit dans la mémoire du jeu : nombre, tâche, sorte, attentes, numéro.
