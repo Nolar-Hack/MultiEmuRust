@@ -19,6 +19,7 @@ mod keys;
 mod launch;
 mod library;
 mod past;
+mod mine;
 mod moments;
 mod options;
 mod patch;

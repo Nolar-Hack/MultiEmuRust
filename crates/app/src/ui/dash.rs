@@ -2349,6 +2349,9 @@ impl Scroll {
     pub fn id_salt(self, id: impl egui::AsIdSalt) -> Self {
         Self(self.0.id_salt(id))
     }
+    pub fn source(self, s: egui::scroll_area::ScrollSource) -> Self {
+        Self(self.0.scroll_source(s))
+    }
     pub fn show<R>(self, ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> egui::scroll_area::ScrollAreaOutput<R> {
         let out = self.0.show(ui, add);
         more(ui, &out);

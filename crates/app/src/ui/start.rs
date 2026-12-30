@@ -3,6 +3,7 @@
 use super::{Action, BrowseFor, Images, TextFor, WARN, ago, backdrop, blurred, bold, body, icon, icons, label, mix, picture_rounded, span, tile, title, Tile};
 use super::menu::{Key, View, cover};
 use crate::library::{Library, letter};
+use crate::mine::List;
 use egui::{Align2, Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use std::collections::HashMap;
 
@@ -20,6 +21,14 @@ pub struct Start {
     at: HashMap<Tab, usize>,
     /// Console choisie sur l'accueil ; après la dernière, le bouton d'ajout.
     row: Option<usize>,
+    /// Favori choisi sur l'accueil.
+    fav: Option<usize>,
+    /// Les favoris, et la version de la bibliothèque où on les a lus.
+    loves: (u64, Vec<(usize, usize)>),
+    /// Ce que montre l'accueil, du haut vers le bas, et la hauteur de chaque bloc.
+    plan: Vec<(Block, f32)>,
+    /// Sur une étagère, les favoris passent devant.
+    front: bool,
     /// Dernière étagère ouverte.
     seen: Option<Tab>,
     /// Bouton du haut, s'il a la main.
@@ -35,6 +44,28 @@ pub struct Start {
     list: Vec<(usize, usize)>,
     /// Pour quoi cette liste a été faite : étagère, version de la bibliothèque, mots cherchés.
     listed: Option<(Tab, u64, String)>,
+}
+
+/// Un bloc de l'accueil.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Block { Hero, Recent, Loved, Shelves }
+
+/// Titre au-dessus d'une rangée, et vide entre deux blocs.
+const HEAD: f32 = 26.0;
+const APART: f32 = 12.0;
+
+/// La grande carte ne descend pas plus bas ; au-delà, l'accueil défile.
+const LEAST: f32 = 140.0;
+
+/// Partage la hauteur entre les blocs voulus. La grande carte prend ce qui reste ;
+/// sans elle, ce sont les rangées de jeux.
+fn share(want: &[Block], high: f32, cards: f32) -> Vec<(Block, f32)> {
+    let has = |b: Block| want.contains(&b);
+    let rows = has(Block::Recent) as usize + has(Block::Loved) as usize;
+    let fixed = (want.len() as f32 - 1.0).max(0.0) * APART + (want.len() - has(Block::Hero) as usize) as f32 * HEAD + if has(Block::Shelves) { cards } else { 0.0 };
+    let each = if has(Block::Hero) { (high * 0.2).clamp(84.0, 120.0) } else { ((high - fixed) / rows.max(1) as f32).clamp(84.0, 170.0) };
+    let left = (high - fixed - each * rows as f32).max(LEAST);
+    want.iter().map(|b| (*b, match b { Block::Hero => left, Block::Shelves => cards, _ => each })).collect()
 }
 
 /// Une console qu'on est en train de déplacer.
@@ -119,6 +150,7 @@ impl Start {
     /// Le jeu qu'on vient de quitter est le premier de la liste.
     pub fn top(&mut self) {
         self.at.insert(Tab::Home, 0);
+        self.fav = None;
         self.follow = true;
     }
     pub fn card(&self) -> usize {
@@ -141,7 +173,7 @@ impl Start {
     }
     pub fn go_home(&mut self) {
         self.turn(Tab::Home);
-        self.row = None;
+        (self.row, self.fav) = (None, None);
     }
     /// Étagère voisine de celle ouverte.
     pub fn beside(&mut self, l: &Library, step: usize) {
@@ -205,9 +237,57 @@ impl Start {
         egui::scroll_area::ScrollSource { drag, ..Default::default() }
     }
 
+    /// Rang du premier jeu de la rangée « Joués récemment » : la grande carte a déjà le tout premier.
+    fn first(&self) -> usize {
+        self.plan.iter().any(|b| b.0 == Block::Hero) as usize
+    }
+    /// Le bloc de l'accueil qui a la main.
+    fn spot(&self) -> Block {
+        if self.row.is_some() { Block::Shelves } else if self.fav.is_some() { Block::Loved } else if self.card() < self.first() { Block::Hero } else { Block::Recent }
+    }
+    fn enter(&mut self, b: Block) {
+        (self.row, self.fav) = (None, None);
+        match b {
+            Block::Hero => { self.at.insert(Tab::Home, 0); }
+            Block::Recent => { self.at.insert(Tab::Home, self.first()); }
+            Block::Loved => self.fav = Some(0),
+            Block::Shelves => self.row = Some(0),
+        }
+        self.follow = true;
+    }
+    /// Ce que montre l'accueil en ce moment.
+    fn lay(&mut self, v: &View, high: f32) {
+        if self.loves.0 != v.library.version { self.loves = (v.library.version, v.library.favorites()) }
+        let on = |id: &str| v.mine.list(List::Home).iter().any(|i| i.on && i.id == id);
+        let mut want: Vec<Block> = v.mine.list(List::Home).iter().filter(|i| i.on).filter_map(|i| match i.id.as_str() {
+            "reprendre" => Some(Block::Hero),
+            "recents" => (v.recents.len() > on("reprendre") as usize).then_some(Block::Recent),
+            "favoris" => (!self.loves.1.is_empty()).then_some(Block::Loved),
+            _ => Some(Block::Shelves),
+        }).collect();
+        // Tout cacher ne laisserait aucun moyen de jouer.
+        if !want.iter().any(|b| *b != Block::Hero) { want.push(Block::Shelves) }
+        self.plan = share(&want, high, if v.now.text("home.cards") == "small" { 58.0 } else { 94.0 });
+        self.fav = self.fav.map(|f| f.min(self.loves.1.len().saturating_sub(1)));
+        let can = self.stops(v);
+        if !can.contains(&self.spot()) { self.enter(can[0]) }
+    }
+    /// Les blocs où la manette s'arrête.
+    fn stops(&self, v: &View) -> Vec<Block> {
+        self.plan.iter().map(|b| b.0).filter(|b| *b != Block::Hero || !v.recents.is_empty()).collect()
+    }
+    /// Place dans la bibliothèque du jeu choisi, s'il vient d'elle.
+    fn aimed(&self) -> Option<(usize, usize)> {
+        if self.tab == Tab::Home { self.loves.1.get(self.fav?).copied() } else { self.list.get(self.at.get(&self.tab).copied().unwrap_or(0)).copied() }
+    }
+
     fn games(&self, l: &Library) -> Vec<(usize, usize)> {
         match self.tab {
-            Tab::Shelf(i) => (0..l.shelves.get(i).map_or(0, |s| s.games.len())).map(|g| (i, g)).collect(),
+            Tab::Shelf(i) => {
+                let mut all: Vec<_> = (0..l.shelves.get(i).map_or(0, |s| s.games.len())).map(|g| (i, g)).collect();
+                if self.front { all.sort_by_cached_key(|a| !l.loves(*a)) }
+                all
+            }
             Tab::Loved => l.favorites(),
             Tab::Found => l.search(&self.find),
             _ => vec![],
@@ -215,11 +295,11 @@ impl Start {
     }
 
     pub fn choice<'a>(&self, l: &'a Library, recents: &'a [crate::recents::Recent]) -> Option<Choice<'a>> {
-        if self.tab == Tab::Home {
+        if self.tab == Tab::Home && self.fav.is_none() {
             let r = recents.get(self.card())?;
             return Some(Choice { dir: "", rank: Some(self.card()), source: r.path.to_str()?, name: &r.name, system: r.system.map_or("", |s| s.0), shelf: r.system.map_or("", |s| s.1) });
         }
-        let &(s, g) = self.list.get(self.at.get(&self.tab).copied().unwrap_or(0))?;
+        let (s, g) = self.aimed()?;
         let (shelf, game) = (l.shelves.get(s)?, l.shelves.get(s)?.games.get(g)?);
         Some(Choice { dir: &shelf.dir, rank: None, source: &game.source, name: &game.name, system: shelf.system, shelf: &shelf.name })
     }
@@ -234,7 +314,10 @@ impl Start {
         (if self.list.len() > 20 { all } else { vec![] }, now)
     }
     pub fn jump(&mut self, l: &Library, c: char) {
-        if let Some(i) = self.list.iter().position(|a| l.shelves.get(a.0).and_then(|s| s.games.get(a.1)).is_some_and(|g| letter(&g.name) == c)) {
+        let is = |a: &(usize, usize)| l.shelves.get(a.0).and_then(|s| s.games.get(a.1)).is_some_and(|g| letter(&g.name) == c);
+        // Les favoris mis devant ont leur propre ordre : on les saute.
+        let past = if self.front && matches!(self.tab, Tab::Shelf(_)) { self.list.iter().take_while(|a| l.loves(**a)).count() } else { 0 };
+        if let Some(i) = self.list.iter().skip(past).position(is).map(|i| i + past).or(self.list.iter().position(is)) {
             self.at.insert(self.tab, i);
             (self.follow, self.head, self.pop, self.last) = (true, None, None, false);
         }
@@ -266,6 +349,8 @@ impl Start {
         if self.tab == Tab::Add && !l.shelves.is_empty() {
             return Some(Go::Folders);
         }
+        let front = v.now.bool("home.loved");
+        if front != self.front { (self.front, self.listed) = (front, None) }
         // Chercher et trier à chaque image coûterait cher avec des milliers de jeux.
         if self.listed.as_ref().is_none_or(|(t, n, f)| (*t, *n) != (self.tab, l.version) || self.tab == Tab::Found && *f != self.find) {
             self.list = self.games(l);
@@ -274,9 +359,10 @@ impl Start {
         let count = if self.tab == Tab::Home { v.recents.len() } else { self.list.len() };
         let at = self.at.entry(self.tab).or_default();
         *at = (*at).min(count.saturating_sub(1));
-        let mut at = *at;
         self.row = self.row.map(|r| r.min(l.shelves.len()));
-        if self.tab == Tab::Home && count == 0 && self.row.is_none() { self.row = Some(0) }
+        let side = if all.width() < 500.0 { 16.0 } else { 30.0 };
+        if self.tab == Tab::Home { self.lay(v, all.height() - 44.0 - 52.0 - 14.0) }
+        let mut at = self.at.get(&self.tab).copied().unwrap_or(0);
         let last = match self.tab {
             Tab::Shelf(i) => v.lasts.get(i).and_then(|l| l.as_ref()).filter(|l| l.0 < count),
             _ => None,
@@ -299,11 +385,11 @@ impl Start {
         // La petite fenêtre passe avant tout le reste.
         let pop_key = if self.pop.is_some() { key.take() } else { None };
 
-        let pad = if all.width() < 500.0 { 16.0 } else { 30.0 };
-        let area = all.shrink2(vec2(pad, 22.0));
+        let area = all.shrink2(vec2(side, 22.0));
         // Sans aucune jaquette, de grandes boîtes vides cacheraient la liste.
         let boxes = self.list.iter().any(|&(s, g)| l.shelves.get(s).is_some_and(|s| s.games.get(g).is_some_and(|g| v.covers.file(s.system, &g.name).is_some())));
-        let size = if boxes { cell(self.tab, l) } else { SLIM };
+        let zoom = v.now.int("home.size") as f32 / 100.0;
+        let size = if boxes { cell(self.tab, l) * zoom } else { vec2(SLIM.x * zoom, SLIM.y) };
         let gap = 14.0;
         let cols = (((area.width() + gap) / (size.x + gap)) as usize).max(2);
         if let Some(k) = key {
@@ -322,10 +408,20 @@ impl Start {
                 (Key::Left, Some(i)) => self.head = Some(i.saturating_sub(1)),
                 (Key::Right, Some(i)) => self.head = Some((i + 1).min(BAR.len() - 1)),
                 (Key::Ok, Some(i)) => pushed = Some(i),
-                // Accueil : la dernière partie, puis les autres, puis les consoles.
-                (Key::Up, None) if home && self.row.is_some() && count > 0 => self.row = None,
-                (Key::Up, None) if home => if at > 0 { at = 0 } else { self.head = Some(HOME) },
-                (Key::Down, None) if home => if at == 0 && count > 1 && self.row.is_none() { at = 1 } else if self.row.is_none() { self.row = Some(0) },
+                // Accueil : d'un bloc à l'autre, dans l'ordre choisi par le joueur.
+                (Key::Up | Key::Down, None) if home => {
+                    let can = self.stops(v);
+                    let i = can.iter().position(|b| *b == self.spot()).unwrap_or(0);
+                    match if k == Key::Up { i.checked_sub(1) } else { Some(i + 1) } {
+                        None => self.head = Some(HOME),
+                        Some(i) => if let Some(b) = can.get(i) { self.enter(*b); at = self.card() }
+                    }
+                }
+                (Key::Left | Key::Right, None) if home && self.fav.is_some() => {
+                    let end = self.loves.1.len().saturating_sub(1);
+                    self.fav = self.fav.map(|f| if k == Key::Left { f.saturating_sub(1) } else { (f + 1).min(end) });
+                }
+                (Key::Right, None) if home && self.row.is_none() && !self.plan.iter().any(|b| b.0 == Block::Recent) => {}
                 (Key::Left, None) if home && self.row.is_some() => self.row = self.row.map(|r| r.saturating_sub(1)),
                 (Key::Right, None) if home && self.row.is_some() => self.row = self.row.map(|r| (r + 1).min(n)),
                 (Key::Ok, None) if home && self.row.is_some() => {
@@ -357,17 +453,19 @@ impl Start {
                         else if start(at) < at { start(at) } else { start(at.saturating_sub(1)) };
                     self.last = false;
                 }
-                (Key::Reset, None) if count > 0 => self.pop = Some(0),
+                (Key::Reset, None) if count > 0 || self.fav.is_some() => self.pop = Some(0),
                 _ => {}
             }
         }
         self.at.insert(self.tab, at);
 
         let p = ui.painter().clone();
-        let chosen = v.recents.get(at).filter(|_| self.tab == Tab::Home);
+        let home = self.tab == Tab::Home;
+        let chosen = v.recents.get(at).filter(|_| home && self.fav.is_none());
         let back = match chosen {
+            _ if home && !v.now.bool("home.glow") => None,
             Some(r) => r.picture.as_ref().map(|img| blurred(images, ui.ctx(), img)),
-            None => self.list.get(at).and_then(|&(s, g)| {
+            None => self.aimed().and_then(|(s, g)| {
                 let (s, g) = (&l.shelves[s], &l.shelves[s].games[g]);
                 let f = v.covers.file(s.system, &g.name)?;
                 images.haze(&format!("{}/{}", s.system, g.name), &f)
@@ -395,6 +493,7 @@ impl Start {
             (_, Tab::Add) => &[("A", "Choisir un dossier")],
             (_, Tab::Home) if self.row.is_some_and(|i| i < l.shelves.len()) => &[("A", "Ouvrir"), ("X", "Déplacer"), ("R1", "Mes jeux"), ("L1", "Réglages")],
             (_, Tab::Home) if self.row.is_some() => &[("A", "Ouvrir"), ("R1", "Mes jeux"), ("L1", "Réglages")],
+            (_, Tab::Home) if self.fav.is_some() => &[("A", "Jouer"), ("X", "Options et réglages"), ("Y", "Retirer des favoris"), ("R1", "Mes jeux"), ("L1", "Réglages")],
             (_, Tab::Home) => &[("A", "Jouer"), ("X", "Options"), ("R1", "Mes jeux"), ("L1", "Réglages")],
             _ if self.list.len() > 20 => &[("A", "Jouer"), ("X", "Options et réglages"), ("Y", "Favori"), ("L1 R1", "Consoles"), ("L2 R2", "Lettre")],
             _ => &[("A", "Jouer"), ("X", "Options et réglages"), ("Y", "Favori"), ("L1 R1", "Consoles")],
@@ -408,7 +507,7 @@ impl Start {
             Tab::Add => if self.welcome(ui, room, v) { out.push(Action::AddRoot) },
             Tab::Home if l.shelves.is_empty() && v.recents.is_empty() => if self.welcome(ui, room, v) { out.push(Action::AddRoot) },
             Tab::Home => play |= self.home(ui, room, v, at, images, out),
-            _ => play |= self.grid(ui, room, v, at, (cols, size, gap), last, images),
+            _ => play |= self.grid(ui, room, v, at, (cols, size, gap, !boxes), last, images),
         }
 
         let at = self.at.get(&self.tab).copied().unwrap_or(0);
@@ -416,8 +515,8 @@ impl Start {
         if play && let Some(s) = &source {
             out.push(Action::Play(s.clone(), vec![]));
         }
-        if love && let Some(a) = self.list.get(at) {
-            out.push(Action::Love(*a));
+        if love && let Some(a) = self.aimed() {
+            out.push(Action::Love(a));
         }
         if self.pop.is_some() && let Some(s) = source {
             self.menu(ui, all, v, &s, at, pop_key, out);
@@ -436,12 +535,6 @@ impl Start {
             ui.ctx().request_repaint();
         }
         go
-    }
-
-    fn art(&self, v: &View, r: &crate::recents::Recent, images: &mut Images) -> Option<egui::TextureHandle> {
-        let id = r.system?.0;
-        let f = v.covers.file(id, &r.name)?;
-        images.art(&format!("{id}/{}", r.name), &f)
     }
 
     /// Les étagères, qui défilent de côté.
@@ -504,41 +597,52 @@ impl Start {
         !busy && tile(ui, b, look, Tile { icon: icon::FOLDER, text: "Choisir un dossier", on: true, enabled: true, hold: false }).clicked()
     }
 
-    /// La dernière partie en grand, les précédentes, puis les consoles.
+    /// Les blocs choisis par le joueur, du haut vers le bas.
     fn home(&mut self, ui: &mut Ui, area: Rect, v: &View, at: usize, images: &mut Images, out: &mut Vec<Action>) -> bool {
-        let list = v.recents;
-        let head = |ui: &Ui, y: f32, t: &str| { label(ui.painter(), pos2(area.left() + 2.0, y), Align2::LEFT_TOP, t, bold(14.0), v.look.dim, area.width()); };
         let tall = area.height() > area.width();
-        let shelves = Rect::from_min_max(pos2(area.left(), area.bottom() - 58.0), area.max);
-        let mut end = shelves.top() - 24.0;
-        head(ui, end, "Mes consoles");
-        self.consoles(ui, shelves, v, out);
         let mut play = false;
-        if list.len() > 1 {
-            let high = (area.height() * 0.2).clamp(84.0, 120.0);
-            let row = Rect::from_min_max(pos2(area.left(), end - 12.0 - high), pos2(area.right(), end - 12.0));
-            end = row.top() - 24.0;
-            head(ui, end, "Joués récemment");
-            play |= self.before(ui, row, v, at, images);
-        }
-        let hero = Rect::from_min_max(area.min, pos2(area.right(), end - 12.0));
-        play | self.hero(ui, hero, v, at, tall, images, out)
+        let (spot, plan) = (self.spot(), self.plan.clone());
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area).id_salt("accueil"));
+        // Le contour du bloc choisi déborde un peu.
+        child.set_clip_rect(area.expand2(vec2(5.0, 4.0)));
+        super::dash::scroll().id_salt("accueil").source(self.sliding()).show(&mut child, |ui| {
+            let high = |b: &(Block, f32)| b.1 + if b.0 == Block::Hero { 0.0 } else { HEAD };
+            let (space, _) = ui.allocate_exact_size(vec2(area.width(), plan.iter().map(high).sum::<f32>() + (plan.len() - 1) as f32 * APART + 2.0), Sense::hover());
+            let mut y = space.top();
+            for b in &plan {
+                let all = Rect::from_min_size(pos2(space.left(), y), vec2(space.width(), high(b)));
+                y = all.bottom() + APART;
+                if self.follow && b.0 == spot && self.head.is_none() { ui.scroll_to_rect(all.expand2(vec2(0.0, 6.0)), None) }
+                let name = match b.0 { Block::Hero => "", Block::Recent => "Joués récemment", Block::Loved => "Mes favoris", Block::Shelves => "Mes consoles" };
+                label(ui.painter(), all.min + vec2(2.0, 2.0), Align2::LEFT_TOP, name, bold(14.0), v.look.dim, area.width());
+                let r = Rect::from_min_max(pos2(all.left(), all.bottom() - b.1), all.max);
+                play |= match b.0 {
+                    Block::Hero => self.hero(ui, r, v, tall, images, out),
+                    Block::Recent => self.before(ui, r, v, at, images),
+                    Block::Loved => self.loved(ui, r, v, images),
+                    Block::Shelves => { self.consoles(ui, r, v, images, out); false }
+                };
+            }
+        });
+        self.follow = false;
+        play
     }
 
     /// La dernière partie : une grande carte, avec de quoi la reprendre.
     #[allow(clippy::too_many_arguments)]
-    fn hero(&mut self, ui: &mut Ui, r: Rect, v: &View, at: usize, tall: bool, images: &mut Images, out: &mut Vec<Action>) -> bool {
+    fn hero(&mut self, ui: &mut Ui, r: Rect, v: &View, tall: bool, images: &mut Images, out: &mut Vec<Action>) -> bool {
         let (look, p) = (&v.look, ui.painter().clone());
         let resp = ui.interact(r, egui::Id::unique("dernière partie"), Sense::click());
-        p.rect_filled(r, 22.0, look.card);
+        let ink = v.recents.first().and_then(|g| g.system).map(|s| super::tint(s.0));
+        p.rect_filled(r, 22.0, ink.map_or(look.card, |i| mix(look.card, i, 0.12)));
         let Some(g) = v.recents.first() else {
             p.text(r.center() - vec2(0.0, 26.0), Align2::CENTER_CENTER, icon::PAD, icons(54.0), look.accent);
             p.text(r.center() + vec2(0.0, 22.0), Align2::CENTER_CENTER, "À quoi joue-t-on ?", title(26.0), look.text);
             p.text(r.center() + vec2(0.0, 50.0), Align2::CENTER_CENTER, "Choisissez une console plus bas. Votre dernière partie vous attendra ici.", body(14.5), look.dim);
             return false;
         };
-        let on = at == 0 && self.row.is_none() && self.head.is_none();
-        let art = self.art(v, g, images);
+        let on = self.spot() == Block::Hero && self.head.is_none();
+        let art = art(v, g, images);
         let seen = g.picture.as_ref().map(|img| images.picture(ui.ctx(), &format!("jeu {}", g.path.display()), img));
         // Le fond de la carte prend les couleurs du jeu.
         let glow = match (&g.picture, g.system) {
@@ -551,6 +655,9 @@ impl Start {
             p.rect_filled(r, 22.0, look.panel.gamma_multiply(0.55));
         }
         let inner = r.shrink(16.0);
+        // Carte peu haute : un titre d'une ligne et un bouton plus fin.
+        let low = !tall && inner.height() < 150.0;
+        let foot = if low { 42.0 } else { 54.0 };
         // L'image entière, à sa forme : rien n'est coupé.
         let room = if tall { vec2(inner.width(), inner.height() - 176.0) } else { vec2(inner.width() * 0.48, inner.height()) };
         let mut text = inner;
@@ -562,7 +669,7 @@ impl Start {
             picture_rounded(&p, t, b, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), 14);
             if tall { text.min.y = b.bottom() + 12.0 } else { text.max.x = b.left() - 22.0 }
         } else if !tall {
-            p.with_clip_rect(r.shrink(6.0)).text(pos2(r.right() - r.height() * 0.62, r.center().y + 14.0), Align2::CENTER_CENTER, icon::PAD, icons(r.height() * 0.95), mix(look.card, look.accent, 0.16));
+            p.with_clip_rect(r.shrink(6.0)).text(pos2(r.right() - r.height() * 0.62, r.center().y + 14.0), Align2::CENTER_CENTER, icon::PAD, icons(r.height() * 0.95), mix(look.card, ink.unwrap_or(look.accent), 0.28));
         }
         // La boîte du jeu à gauche, quand l'image montre déjà la partie.
         if let (false, Some(t), Some(_)) = (tall, &art, &seen) {
@@ -579,19 +686,19 @@ impl Start {
             label(&p, pos2(text.left(), y), Align2::LEFT_TOP, &line, bold(14.0), look.accent, text.width());
             y += 24.0;
         }
-        let mut job = egui::text::LayoutJob::simple(clean(&g.name), title(if text.width() < 360.0 { 24.0 } else { 30.0 }), look.text, text.width());
-        job.wrap.max_rows = 2;
+        let mut job = egui::text::LayoutJob::simple(clean(&g.name), title(if low { 22.0 } else if text.width() < 360.0 { 24.0 } else { 30.0 }), look.text, text.width());
+        job.wrap.max_rows = if low { 1 } else { 2 };
         let t = p.layout_job(job);
         let h = t.size().y;
         p.galley(pos2(text.left(), y), t, look.text);
-        if !v.helped {
+        if !v.helped && !low {
             let mut facts = vec![];
             if g.played >= 60 { facts.push(format!("{} de jeu", span(g.played))) }
             if g.moments > 0 { facts.push(format!("{} moment{} gardé{0}", g.moments, if g.moments > 1 { "s" } else { "" })) }
             label(&p, pos2(text.left(), y + h + 8.0), Align2::LEFT_TOP, &facts.join("  ·  "), body(14.5), look.dim, text.width());
         }
-        let place = pos2(inner.left().max(text.left()), inner.bottom() - 54.0);
-        let main = Rect::from_min_size(place, vec2(text.width().min(230.0), 54.0));
+        let place = pos2(inner.left().max(text.left()), inner.bottom() - foot);
+        let main = Rect::from_min_size(place, vec2(text.width().min(230.0), foot));
         let play = tile(ui, main, look, Tile { icon: icon::PLAY, text: if g.resumes { "Reprendre" } else { "Jouer" }, on: true, enabled: true, hold: false }).clicked();
         // Avec un second écran, c'est lui qui le propose.
         if g.resumes && !v.helped && text.width() > 420.0
@@ -602,66 +709,52 @@ impl Start {
         if on { p.rect_stroke(r, 22.0, Stroke::new(3.0, look.accent), StrokeKind::Inside); }
         if play || resp.clicked() {
             self.at.insert(Tab::Home, 0);
-            (self.head, self.row) = (None, None);
+            (self.head, self.row, self.fav) = (None, None, None);
         }
         if resp.long_touched() {
             self.at.insert(Tab::Home, 0);
-            (self.head, self.row, self.pop) = (None, None, Some(0));
+            (self.head, self.row, self.fav, self.pop) = (None, None, None, Some(0));
         }
         play
     }
 
     /// Les jeux d'avant, de gauche à droite. Vrai si l'on touche celui déjà choisi.
     fn before(&mut self, ui: &mut Ui, row: Rect, v: &View, at: usize, images: &mut Images) -> bool {
-        let (look, list, card) = (&v.look, v.recents, row.height());
-        let (cw, mut play) = (card * 1.45, false);
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(row.expand2(vec2(0.0, 5.0))).id_salt("derniers jeux"));
-        let follow = std::mem::take(&mut self.follow);
-        egui::ScrollArea::horizontal().id_salt("derniers jeux").auto_shrink([false; 2]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Always, ..Default::default() })
-            .show(&mut child, |ui| {
-                let (space, _) = ui.allocate_exact_size(vec2((list.len() - 1) as f32 * (cw + 12.0), card + 8.0), Sense::hover());
-                for (i, r) in list.iter().enumerate().skip(1) {
-                    let b = Rect::from_min_size(space.min + vec2(3.0 + (i - 1) as f32 * (cw + 12.0), 5.0), vec2(cw, card));
-                    let on = i == at && self.row.is_none() && self.head.is_none();
-                    if on && follow { ui.scroll_to_rect(b.expand2(vec2(cw * 0.6, 0.0)), None) }
-                    if !ui.is_rect_visible(b) { continue }
-                    let resp = ui.interact(b, egui::Id::unique(("jeu", i)), Sense::click());
-                    let grow = ui.ctx().animate_bool_with_time(resp.id.with("choisi"), on, 0.12);
-                    let p = ui.painter();
-                    p.rect_filled(b, 14.0, look.card);
-                    let seen = match &r.picture { Some(img) => Some(images.picture(ui.ctx(), &format!("jeu {}", r.path.display()), img)), None => self.art(v, r, images) };
-                    match seen {
-                        Some(t) => picture_rounded(p, &t, b, cover(t.resolution_vec2(), b.size()), 14),
-                        None => { p.text(b.center() - vec2(0.0, 10.0), Align2::CENTER_CENTER, icon::PAD, icons(30.0), look.dim); }
-                    }
-                    let foot = Rect::from_min_max(pos2(b.left(), b.bottom() - 24.0), b.max);
-                    p.rect_filled(foot, CornerRadius { sw: 14, se: 14, ..Default::default() }, look.panel.gamma_multiply(0.88));
-                    label(p, foot.center(), Align2::CENTER_CENTER, &clean(&r.name), bold(12.0), if on { look.text } else { look.dim }, cw - 14.0);
-                    if grow > 0.0 {
-                        let c = b.center() - vec2(0.0, 12.0);
-                        p.circle_filled(c, 19.0 * grow, look.accent);
-                        p.text(c, Align2::CENTER_CENTER, icon::PLAY, icons(18.0 * grow), look.over(look.accent));
-                        p.rect_stroke(b, 14.0, Stroke::new(3.0 * grow, look.accent), StrokeKind::Outside);
-                    }
-                    if resp.clicked() {
-                        play |= on;
-                        self.at.insert(Tab::Home, i);
-                        (self.head, self.row) = (None, None);
-                    }
-                    if resp.long_touched() {
-                        self.at.insert(Tab::Home, i);
-                        (self.head, self.row, self.pop) = (None, None, Some(0));
-                    }
-                }
-            });
-        play
+        let first = self.first();
+        let on = (self.spot() == Block::Recent && self.head.is_none()).then(|| at - first);
+        let (touched, long) = rail(ui, row, &v.look, "derniers jeux", (v.recents.len() - first, 1.45), (on, self.follow), &mut |ui, i| {
+            let r = &v.recents[i + first];
+            let seen = match &r.picture { Some(img) => Some(images.picture(ui.ctx(), &format!("jeu {}", r.path.display()), img)), None => art(v, r, images) };
+            (seen, clean(&r.name), r.system.map_or("", |s| s.0))
+        });
+        if let Some(i) = touched.or(long) {
+            self.at.insert(Tab::Home, i + first);
+            (self.head, self.row, self.fav) = (None, None, None);
+            if long.is_some() { self.pop = Some(0) }
+        }
+        touched.is_some() && touched == on
+    }
+
+    /// Les jeux marqués d'une étoile. Vrai si l'on touche celui déjà choisi.
+    fn loved(&mut self, ui: &mut Ui, row: Rect, v: &View, images: &mut Images) -> bool {
+        let on = self.fav.filter(|_| self.spot() == Block::Loved && self.head.is_none());
+        let list = &self.loves.1;
+        let (touched, long) = rail(ui, row, &v.look, "favoris", (list.len(), 1.0), (on, self.follow), &mut |_, i| {
+            let Some((s, g)) = v.library.shelves.get(list[i].0).and_then(|s| Some((s, s.games.get(list[i].1)?))) else { return (None, String::new(), "") };
+            (v.covers.file(s.system, &g.name).and_then(|f| images.art(&format!("{}/{}", s.system, g.name), &f)), clean(&g.name), s.system)
+        });
+        if let Some(i) = touched.or(long) {
+            (self.head, self.row, self.fav) = (None, None, Some(i));
+            if long.is_some() { self.pop = Some(0) }
+        }
+        touched.is_some() && touched == on
     }
 
     /// Une carte par console, et « Ajouter » toujours visible au bout.
-    fn consoles(&mut self, ui: &mut Ui, r: Rect, v: &View, out: &mut Vec<Action>) {
+    fn consoles(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Action>) {
         let (look, l) = (&v.look, v.library);
-        let add = Rect::from_min_size(pos2(r.right() - 150.0, r.top()), vec2(150.0, 52.0));
+        let (big, tall) = (r.height() > 70.0, r.height() - 6.0);
+        let add = Rect::from_min_size(pos2(r.right() - 130.0, r.top()), vec2(130.0, tall));
         if tile(ui, add, look, Tile { icon: icon::PLUS, text: "Ajouter", on: false, enabled: true, hold: false }).clicked() { out.push(Action::AddRoot) }
         if self.row == Some(l.shelves.len()) && self.head.is_none() { ui.painter().rect_stroke(add, 14.0, Stroke::new(3.0, look.accent), StrokeKind::Outside); }
         let list = Rect::from_min_max(r.min - vec2(0.0, 4.0), pos2(add.left() - 14.0, r.bottom()));
@@ -670,32 +763,59 @@ impl Start {
             label(ui.painter(), pos2(list.left() + 2.0, add.center().y), Align2::LEFT_CENTER, t, body(14.5), look.dim, list.width());
         }
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list).id_salt("consoles"));
-        let (source, carried, mut cards, mut open) = (self.sliding(), self.held, vec![], None);
+        let (source, carried, mut cards, mut open, mut grab) = (self.sliding(), self.held, vec![], None, None);
+        let row = self.row.filter(|_| self.head.is_none());
         egui::ScrollArea::horizontal().id_salt("consoles").auto_shrink([false; 2]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .scroll_source(source)
             .show(&mut child, |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.horizontal(|ui| for (i, s) in l.shelves.iter().enumerate() {
                     let g = ui.painter().layout_no_wrap(s.name.clone(), bold(14.5), look.text);
-                    let (b, resp) = ui.allocate_exact_size(vec2(g.size().x + 66.0, 58.0), Sense::click());
-                    let b = Rect::from_min_size(b.min + vec2(3.0, 4.0), vec2(b.width() - 3.0, 52.0));
-                    let on = self.row == Some(i) && self.head.is_none();
+                    // Une grande carte montre la boîte du dernier jeu lancé sur cette console.
+                    let last = v.lasts.get(i).and_then(|l| l.as_ref()).map(|l| &l.1).filter(|_| big);
+                    let art = last.and_then(|r| art(v, r, images));
+                    let wide = if big { (g.size().x + 40.0).max(if last.is_some() { 150.0 } else { 120.0 }) + if art.is_some() { tall } else { 34.0 } } else { g.size().x + 63.0 };
+                    let (b, resp) = ui.allocate_exact_size(vec2(wide + 3.0, r.height()), Sense::click());
+                    let b = Rect::from_min_size(b.min + vec2(3.0, 4.0), vec2(wide, tall));
+                    let on = row == Some(i);
                     if on && !carried.is_some_and(|h| h.finger) { ui.scroll_to_rect(b.expand2(vec2(90.0, 0.0)), None) }
                     let p = ui.painter();
-                    p.rect_filled(b, 14.0, if resp.hovered() || on { look.raised } else { look.card });
-                    p.text(pos2(b.left() + 24.0, b.center().y), Align2::CENTER_CENTER, icon::PAD, icons(20.0), look.accent);
-                    p.galley(pos2(b.left() + 44.0, b.center().y - 18.0), g, look.text);
-                    let n = s.games.len();
-                    p.text(pos2(b.left() + 44.0, b.center().y + 10.0), Align2::LEFT_CENTER, format!("{n} jeu{}", if n > 1 { "x" } else { "" }), body(12.0), look.dim);
+                    let ink = super::tint(s.system);
+                    let n = format!("{} jeu{}", s.games.len(), if s.games.len() > 1 { "x" } else { "" });
+                    if big {
+                        let fill = mix(look.card, ink, if resp.hovered() || on { 0.30 } else { 0.16 });
+                        p.rect_filled(b, 16.0, fill);
+                        if let Some(t) = &art {
+                            let q = Rect::from_min_size(pos2(b.right() - tall + 8.0, b.top() + 8.0), vec2(tall - 16.0, tall - 16.0));
+                            picture_rounded(p, t, q, cover(t.resolution_vec2(), q.size()), 11);
+                        } else {
+                            p.with_clip_rect(b.shrink(4.0).intersect(ui.clip_rect())).text(pos2(b.right() - 26.0, b.bottom() - 24.0), Align2::CENTER_CENTER, icon::PAD, icons(64.0), mix(fill, ink, 0.28));
+                        }
+                        let lines = if last.is_some() { 3.0 } else { 2.0 };
+                        let mut y = b.center().y - lines * 11.0 + 9.0;
+                        p.galley(pos2(b.left() + 16.0, y - g.size().y / 2.0), g, look.text);
+                        y += 22.0;
+                        p.text(pos2(b.left() + 16.0, y), Align2::LEFT_CENTER, n, bold(12.5), mix(ink, look.text, 0.25));
+                        if let Some(r) = last {
+                            label(p, pos2(b.left() + 16.0, y + 20.0), Align2::LEFT_CENTER, &clean(&r.name), body(12.0), look.dim, wide - 32.0 - if art.is_some() { tall - 10.0 } else { 0.0 });
+                        }
+                    } else {
+                        p.rect_filled(b, 14.0, if resp.hovered() || on { look.raised } else { look.card });
+                        p.text(pos2(b.left() + 24.0, b.center().y), Align2::CENTER_CENTER, icon::PAD, icons(20.0), ink);
+                        p.galley(pos2(b.left() + 44.0, b.center().y - 18.0), g, look.text);
+                        p.text(pos2(b.left() + 44.0, b.center().y + 10.0), Align2::LEFT_CENTER, n, body(12.0), look.dim);
+                    }
                     let held = carried.is_some_and(|h| h.at == i);
                     if on || held { p.rect_stroke(b, 14.0, Stroke::new(3.0, if held { look.text } else { look.accent }), StrokeKind::Inside); }
                     if resp.clicked() { open = Some(i) }
                     if resp.secondary_clicked() {
-                        self.held = Some(Held { at: i, finger: resp.long_touched(), moved: false });
-                        (self.row, self.head) = (Some(i), None);
+                        grab = Some(Held { at: i, finger: resp.long_touched(), moved: false });
                     }
                     cards.push(b);
                 });
+                if let Some(h) = grab {
+                    (self.held, self.row, self.head, self.fav) = (grab, Some(h.at), None, None);
+                }
                 if carried.is_some() {
                     self.carry(ui, &cards, open, out);
                     open = None;
@@ -706,16 +826,16 @@ impl Start {
 
     /// Les jeux d'une étagère. Vrai si l'on touche celui qui est déjà choisi.
     #[allow(clippy::too_many_arguments)]
-    fn grid(&mut self, ui: &mut Ui, r: Rect, v: &View, at: usize, (cols, size, gap): (usize, Vec2, f32), last: Option<&(usize, crate::recents::Recent)>, images: &mut Images) -> bool {
+    fn grid(&mut self, ui: &mut Ui, r: Rect, v: &View, at: usize, (cols, size, gap, slim): (usize, Vec2, f32, bool), last: Option<&(usize, crate::recents::Recent)>, images: &mut Images) -> bool {
         let (look, l) = (&v.look, v.library);
         if self.list.is_empty() {
             let t = if self.tab == Tab::Found { "Aucun jeu ne porte ce nom." } else { "Aucun jeu ici." };
             ui.painter().text(r.center(), Align2::CENTER_CENTER, t, body(16.0), look.dim);
             return false;
         }
-        let slim = size == SLIM;
         // Le nom s'écrit sous la boîte, s'il y en a une.
-        let (w, high) = ((r.width() + gap) / cols as f32 - gap, size.y + if slim { 0.0 } else { 30.0 });
+        let named = v.now.bool("home.names");
+        let (w, high) = ((r.width() + gap) / cols as f32 - gap, size.y + if slim { 0.0 } else if named { 30.0 } else { 6.0 });
         let img = vec2(w, size.y);
         let mut play = false;
         let follow = std::mem::take(&mut self.follow);
@@ -785,7 +905,7 @@ impl Start {
                     if grow > 0.0 {
                         p.rect_stroke(frame, if box_art.is_some() { 9.0 } else { 12.0 }, Stroke::new(3.0 * grow, look.accent), StrokeKind::Outside);
                     }
-                    if box_art.is_some() { label(p, pos2(b.center().x, b.bottom() - 13.0), Align2::CENTER_CENTER, &clean(&game.name), bold(12.5), if on { look.text } else { look.dim }, w - 4.0); }
+                    if named && box_art.is_some() { label(p, pos2(b.center().x, b.bottom() - 13.0), Align2::CENTER_CENTER, &clean(&game.name), bold(12.5), if on { look.text } else { look.dim }, w - 4.0); }
                     if resp.clicked() {
                         play |= on;
                         self.at.insert(self.tab, i);
@@ -810,7 +930,7 @@ impl Start {
         let shot = Rect::from_min_size(b.min + vec2(6.0, 6.0), vec2((b.height() - 12.0) * 1.4, b.height() - 12.0));
         let seen = match &game.picture {
             Some(img) => Some(images.picture(ui.ctx(), &format!("jeu {}", game.path.display()), img)),
-            None => self.art(v, game, images),
+            None => art(v, game, images),
         };
         match seen {
             Some(t) => picture_rounded(p, &t, shot, cover(t.resolution_vec2(), shot.size()), 11),
@@ -835,7 +955,8 @@ impl Start {
     fn menu(&mut self, ui: &mut Ui, all: Rect, v: &View, source: &str, at: usize, key: Option<Key>, out: &mut Vec<Action>) {
         let look = &v.look;
         let Some(c) = self.choice(v.library, v.recents) else { return self.pop = None };
-        let loved = self.list.get(at).is_some_and(|a| v.library.loves(*a));
+        let place = self.aimed();
+        let loved = place.is_some_and(|a| v.library.loves(a));
         let folder = format!("Régler tout le dossier « {} »", c.shelf);
         let mut rows: Vec<(&str, &str, u8)> = vec![(icon::PLAY, "Jouer", 0), (icon::RESET, "Jouer depuis le début", 1)];
         if c.rank.is_none() { rows.push((icon::STAR, if loved { "Retirer des favoris" } else { "Ajouter aux favoris" }, 2)) }
@@ -877,7 +998,7 @@ impl Start {
             out.push(match a {
                 0 => Action::Play(source.into(), vec![]),
                 1 => set("state", "none"),
-                2 => Action::Love(self.list[at]),
+                2 => match place { Some(a) => Action::Love(a), None => return self.pop = None },
                 3 => set("configure", "game"),
                 4 => set("configure", "folder"),
                 5 => set("configure", "system"),
@@ -887,6 +1008,61 @@ impl Start {
         }
         if close { self.pop = None }
     }
+}
+
+/// La boîte d'un jeu, si on l'a.
+fn art(v: &View, r: &crate::recents::Recent, images: &mut Images) -> Option<egui::TextureHandle> {
+    let id = r.system?.0;
+    let f = v.covers.file(id, &r.name)?;
+    images.art(&format!("{id}/{}", r.name), &f)
+}
+
+/// Une rangée de jeux qui défile de côté : `n` cases, plus ou moins larges. Rend celle
+/// qu'on touche, et celle où le doigt reste posé.
+#[allow(clippy::too_many_arguments)]
+fn rail(ui: &mut Ui, row: Rect, look: &super::Look, id: &str, (n, shape): (usize, f32), (chosen, follow): (Option<usize>, bool), game: &mut dyn FnMut(&Ui, usize) -> (Option<egui::TextureHandle>, String, &'static str)) -> (Option<usize>, Option<usize>) {
+    let (card, cw) = (row.height(), row.height() * shape);
+    let (mut touched, mut long) = (None, None);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(row.expand2(vec2(0.0, 5.0))).id_salt(id));
+    egui::ScrollArea::horizontal().id_salt(id).auto_shrink([false; 2]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Always, ..Default::default() })
+        .show(&mut child, |ui| {
+            let (space, _) = ui.allocate_exact_size(vec2(n as f32 * (cw + 12.0), card + 8.0), Sense::hover());
+            for i in 0..n {
+                let b = Rect::from_min_size(space.min + vec2(3.0 + i as f32 * (cw + 12.0), 5.0), vec2(cw, card));
+                let on = chosen == Some(i);
+                if on && follow { ui.scroll_to_rect(b.expand2(vec2(cw * 0.6, 0.0)), None) }
+                if !ui.is_rect_visible(b) { continue }
+                let resp = ui.interact(b, egui::Id::unique((id, i)), Sense::click());
+                let grow = ui.ctx().animate_bool_with_time(resp.id.with("choisi"), on, 0.12);
+                let (seen, name, system) = game(ui, i);
+                let p = ui.painter();
+                // Un titre long prend deux lignes.
+                let mut job = egui::text::LayoutJob::simple(name, bold(12.0), if on { look.text } else { mix(look.dim, look.text, 0.4) }, cw - 14.0);
+                (job.wrap.max_rows, job.halign) = (2, egui::Align::Center);
+                let t = p.layout_job(job);
+                let foot = Rect::from_min_max(pos2(b.left(), b.bottom() - t.size().y - 9.0), b.max);
+                let ink = super::tint(system);
+                match seen {
+                    Some(t) => picture_rounded(p, &t, b, cover(t.resolution_vec2(), b.size()), 14),
+                    None => {
+                        p.rect_filled(b, 14.0, mix(look.card, ink, 0.16));
+                        p.text(pos2(b.center().x, (b.top() + foot.top()) / 2.0), Align2::CENTER_CENTER, icon::PAD, icons(30.0), mix(look.card, ink, 0.6));
+                    }
+                }
+                p.rect_filled(foot, CornerRadius { sw: 14, se: 14, ..Default::default() }, look.panel.gamma_multiply(0.88));
+                p.galley(pos2(foot.center().x, foot.center().y - t.size().y / 2.0), t, look.text);
+                if grow > 0.0 {
+                    let c = pos2(b.center().x, (b.top() + foot.top()) / 2.0);
+                    p.circle_filled(c, 19.0 * grow, look.accent);
+                    p.text(c, Align2::CENTER_CENTER, icon::PLAY, icons(18.0 * grow), look.over(look.accent));
+                    p.rect_stroke(b, 14.0, Stroke::new(3.0 * grow, look.accent), StrokeKind::Outside);
+                }
+                if resp.clicked() { touched = Some(i) }
+                if resp.long_touched() { long = Some(i) }
+            }
+        });
+    (touched, long)
 }
 
 /// Le nom sans les précisions de version : « Zelda (USA) (Rev 1) » devient « Zelda ».
@@ -900,3 +1076,24 @@ pub fn by_hand() -> Action {
     Action::Browse(&[], BrowseFor::Game)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn home_blocks_share_the_height() {
+        use Block::*;
+        let sum = |p: &[(Block, f32)]| p.iter().map(|b| b.1 + if b.0 == Hero { 0.0 } else { HEAD }).sum::<f32>() + (p.len() - 1) as f32 * APART;
+        // Tout l'écran sert, dans l'ordre du joueur.
+        let p = share(&[Shelves, Recent, Hero, Loved], 610.0, 94.0);
+        assert!((sum(&p) - 610.0).abs() < 0.01 && p[2] == (Hero, 610.0 - 36.0 - 78.0 - 94.0 - 240.0));
+        // Sur un petit écran, rien n'est écrasé : la page défile.
+        let p = share(&[Hero, Recent, Shelves, Loved], 430.0, 94.0);
+        assert!(p[0].1 == LEAST && sum(&p) > 430.0);
+        // La rangée suivante dépasse un peu : on voit qu'il y a une suite.
+        assert!(sum(&p[..3]) < 430.0 - HEAD);
+        let p = share(&[Loved, Shelves, Recent], 430.0, 94.0);
+        assert!(sum(&p) <= 430.0 && p[0].1 > 100.0);
+        assert_eq!(share(&[Shelves], 100.0, 94.0), [(Shelves, 94.0)]);
+    }
+}

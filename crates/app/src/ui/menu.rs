@@ -7,6 +7,7 @@ use super::{words, Action, BAD, BrowseFor, Images, Look, TextFor, WARN, ago, bod
 use crate::cheats::{self, Cheats};
 use crate::config::{Config, Owned, SHADER_PARAM, Scope};
 use crate::game::Slot;
+use crate::mine::{Do, List};
 use crate::video::Shader;
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use emu_core::{Kind, SettingDef, Settings, Value, settings::parse_color};
@@ -19,19 +20,21 @@ pub enum Key { Up, Down, Left, Right, Ok, Back, Prev, Next, Reset, Alt, /// Lett
     Fore, Aft }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
-pub enum Page { Speed, Game, States, Image, Sound, Core, Controls, Second, General, /// Dossiers de jeux : fait partie de « Mes jeux », pas des réglages.
+pub enum Page { /// Réglages choisis par le joueur.
+    Mine, Speed, Game, States, Image, Sound, Core, Controls, Second, General, /// Dossiers de jeux : fait partie de « Mes jeux », pas des réglages.
     Library }
 
-pub const PAGES: [(Page, &str, &str); 9] = [
+pub const PAGES: [(Page, &str, &str); 10] = [
     (Page::Game, icon::PAD, "Jeu"),
-    (Page::General, icon::SLIDERS, "Général"),
-    (Page::States, icon::STATES, "Sauvegardes"),
+    (Page::Mine, icon::STAR, "Mes réglages"),
     (Page::Image, icon::SCREEN, "Image"),
     (Page::Sound, icon::SOUND, "Son"),
-    (Page::Speed, icon::FAST, "Vitesse"),
     (Page::Controls, icon::KEYS, "Commandes"),
+    (Page::Speed, icon::FAST, "Vitesse"),
+    (Page::States, icon::STATES, "Sauvegardes"),
     (Page::Second, icon::TABLET, "Compagnon"),
     (Page::Core, icon::CHIP, "Console"),
+    (Page::General, icon::SLIDERS, "Général"),
 ];
 
 /// Sous-page ouverte par-dessus une page.
@@ -57,6 +60,8 @@ enum Sub {
     /// Ce qui sert moins souvent pendant une partie.
     More,
     Profiles,
+    /// Changer l'ordre d'une liste, ou ce qu'elle montre.
+    Arrange(List),
     Frontend,
     /// Réglages trouvés par la recherche.
     Search,
@@ -157,6 +162,7 @@ pub struct View<'a> {
     pub frame: Option<(&'a emu_core::Frame, u32)>,
     pub library: &'a crate::library::Library,
     pub covers: &'a crate::covers::Covers,
+    pub mine: &'a crate::mine::Mine,
     /// Dernier jeu joué de chaque étagère : son rang et ce qu'on en sait.
     pub lasts: &'a [Option<(usize, crate::recents::Recent)>],
     /// Un jeu tourne ; sinon `game` est seulement celui qu'on règle.
@@ -223,7 +229,7 @@ impl Menu {
 /// Ce qui est arrivé à une ligne.
 #[derive(Default)]
 struct Hit { /// Point touché : seul ce qui s'y trouve agit.
-    tap: Option<egui::Pos2>, ok: bool, step: i64, reset: bool, alt: bool, /// Appui long.
+    tap: Option<egui::Pos2>, ok: bool, step: i64, reset: bool, alt: bool, pin: bool, /// Appui long.
     long: bool, focused: bool, rect: Option<Rect> }
 
 /// Suite de lignes parcourue au curseur.
@@ -265,7 +271,7 @@ fn cut(items: &[(f32, bool)]) -> usize {
     let mut above = 0.0;
     for k in 1..items.len() {
         above += items[k - 1].0;
-        let cost = above.max(total - above) + if items[k].1 { 0.0 } else { 40.0 } + if items[k - 1].1 { 1000.0 } else { 0.0 };
+        let cost = above.max(total - above) + if items[k].1 { 0.0 } else { 100.0 } + if items[k - 1].1 { 1000.0 } else { 0.0 };
         if cost < best.0 {
             best = (cost, k);
         }
@@ -318,6 +324,10 @@ fn tell(row: &str, p: Page) -> &'static str {
         "Rétablir toute cette page" | "Remettre tout ceci à zéro" => "Retrouve les réglages d'origine.",
         "Tout couper" => "Arrête tous les codes de triche.",
         "Chercher les nouveaux jeux" => "Relit vos dossiers.",
+        "Ranger mes réglages" => "Change leur ordre, ou enlève ceux qui ne servent plus.",
+        "Ordre des rubriques" => "Met devant celles qui vous servent, et cache les autres. La recherche trouve toujours tout.",
+        "Ordre de l'accueil" => "Choisit ce que montre l'accueil, et dans quel ordre.",
+        "Remettre l'ordre de départ" => "Retrouve la liste d'origine. Vos réglages ne changent pas.",
         "Profils" => "Enregistre tous vos réglages sous un nom, pour passer d'un ensemble à un autre.",
         _ if is("Ouvrir un jeu") => "Choisir un autre jeu dans les dossiers.",
         _ if is("Appliquer une traduction") => "Avec un fichier de traduction (IPS, UPS ou BPS). Votre jeu d'origine n'est pas modifié.",
@@ -334,6 +344,7 @@ fn margin(size: egui::Vec2) -> f32 {
 fn about(p: Page) -> &'static str {
     match p {
         Page::Game => "Reprendre, sauvegarder, tricher ou changer de jeu.",
+        Page::Mine => "Les réglages que vous voulez garder sous la main.",
         Page::States => "Des copies de la partie, à reprendre quand on veut.",
         Page::Image => "Taille, couleurs, shaders et bordures.",
         Page::Sound => "Le volume, et un son plus doux ou plus net.",
@@ -341,7 +352,7 @@ fn about(p: Page) -> &'static str {
         Page::Speed => "Vitesse du jeu, avance rapide et retour en arrière.",
         Page::Controls => "Manette, clavier, raccourcis et écran tactile.",
         Page::Second => "Ce que montre le second écran.",
-        Page::General => "L'apparence des menus, vos profils, et la remise à zéro.",
+        Page::General => "L'apparence, l'accueil, vos profils, et la remise à zéro.",
         Page::Library => "Ajouter des jeux, compléter les jaquettes.",
     }
 }
@@ -368,7 +379,7 @@ impl Rows<'_> {
             *self.cursor = i;
             h.tap = resp.interact_pointer_pos();
         }
-        if resp.long_touched() {
+        if resp.long_touched() || resp.secondary_clicked() {
             *self.cursor = i;
             h.long = true;
         }
@@ -384,6 +395,7 @@ impl Rows<'_> {
                 Some(Key::Right) => h.step = 1,
                 Some(Key::Reset) => h.reset = true,
                 Some(Key::Alt) => h.alt = true,
+                Some(Key::Aft) => h.pin = true,
                 _ => {}
             }
         }
@@ -552,7 +564,7 @@ impl Menu {
     /// Cette page règle-t-elle quelque chose qui peut dépendre du jeu ?
     fn scoped(&self) -> bool {
         match self.subs.last().map(|s| &s.0) {
-            Some(Sub::Cheats | Sub::Known(_) | Sub::Codes | Sub::More | Sub::Profiles | Sub::Frontend | Sub::Text(_) | Sub::Wipe | Sub::Kind(_)) => false,
+            Some(Sub::Cheats | Sub::Known(_) | Sub::Codes | Sub::More | Sub::Profiles | Sub::Arrange(_) | Sub::Frontend | Sub::Text(_) | Sub::Wipe | Sub::Kind(_)) => false,
             Some(Sub::Search | Sub::Changed | Sub::Whom(_)) => true,
             _ => !matches!(self.page, Page::Game | Page::General | Page::Library),
         }
@@ -673,8 +685,12 @@ impl Menu {
     }
 
     /// Les rubriques, toujours dans le même ordre ; « Jeu » n'existe que pendant une partie.
-    fn pages(live: bool) -> &'static [(Page, &'static str, &'static str)] {
-        if live { &PAGES } else { &PAGES[1..] }
+    /// Le joueur choisit l'ordre des autres ; « Général » ferme toujours la marche, pour retrouver ce qu'il a caché.
+    fn pages(v: &View, here: Page) -> Vec<(Page, &'static str, &'static str)> {
+        let named = |p: Page| PAGES.into_iter().find(|x| x.0 == p);
+        // Une rubrique cachée se montre quand même si l'on y est.
+        let mine = v.mine.list(List::Tabs).iter().map(|i| (plan::tab(&i.id), i.on)).filter(|(p, on)| *on || *p == here).filter_map(|(p, _)| named(p));
+        named(Page::Game).filter(|_| v.live).into_iter().chain(mine).chain(named(Page::General)).collect()
     }
 
     /// Place de la grande image à droite, en points ; `None` sur un écran étroit.
@@ -723,7 +739,7 @@ impl Menu {
             }
             self.shut();
             match self.start.show(ui, v, key, images, &mut out) {
-                Some(super::start::Go::Settings) => self.go(Page::General),
+                Some(super::start::Go::Settings) => self.go(Self::pages(v, Page::General)[0].0),
                 Some(super::start::Go::Folders) => self.go(Page::Library),
                 Some(super::start::Go::Ask(what)) => self.ask(what, &mut out),
                 None => {}
@@ -749,7 +765,7 @@ impl Menu {
         let area = full.shrink2(vec2(margin(full.size()), 22.0));
 
         let shelves = self.page == Page::Library;
-        let pages = Self::pages(v.live);
+        let pages = Self::pages(v, self.page);
         let at = pages.iter().position(|p| p.0 == self.page).unwrap_or(0);
         // Première ligne : la barre de l'application, ou le jeu en pause.
         if v.live {
@@ -767,7 +783,7 @@ impl Menu {
             match super::start::bar(ui, area, &look, here, None, v.battery) {
                 Some(super::start::HOME) => { self.start.go_home(); self.go(Page::Game) }
                 Some(super::start::GAMES) => { self.start.games_tab(v.library); self.go(Page::Game) }
-                Some(super::start::SETTINGS) => self.go(Page::General),
+                Some(super::start::SETTINGS) => self.go(Self::pages(v, Page::General)[0].0),
                 Some(super::start::SEARCH) => self.ask(TextFor::Game, &mut out),
                 Some(_) => out.push(Action::Quit),
                 None => {}
@@ -808,6 +824,9 @@ impl Menu {
                 Sub::Family(i) => presets::FAMILIES[*i].name.into(),
                 Sub::Styles => "Styles tout prêts".into(),
                 Sub::Profiles => "Profils".into(),
+                Sub::Arrange(List::Pins) => "Ranger mes réglages".into(),
+                Sub::Arrange(List::Tabs) => "Ordre des rubriques".into(),
+                Sub::Arrange(List::Home) => "Ordre de l'accueil".into(),
                 Sub::Whom(Scope::Folder) => "Régler quel dossier ?".into(),
                 Sub::Whom(_) => "Régler quelle console ?".into(),
                 Sub::Wipe => "Remettre à zéro".into(),
@@ -1162,6 +1181,7 @@ impl Menu {
             Some(Sub::Family(i)) => return self.family(r, v, i, out),
             Some(Sub::Shader) => return self.shader(r, v, out),
             Some(Sub::Profiles) => return self.profiles(r, v, out),
+            Some(Sub::Arrange(l)) => return self.arrange(r, v, l, out),
             Some(Sub::Whom(s)) => return self.whom_page(r, v, s, out),
             Some(Sub::Wipe) => return self.wipe(r, v, out),
             Some(Sub::Kind(d)) => return self.kind(r, &d, out),
@@ -1195,6 +1215,7 @@ impl Menu {
         match self.page {
             Page::Game => self.game(r, v, out),
             Page::Library => self.library_page(r, v, out),
+            Page::Mine => self.mine(r, v, out),
             Page::States => self.states(r, v, images, out),
             Page::Image => {
                 let h = r.button(icon::WAND, "Style tout prêt", "", presets::style_now(v.now).map_or("À ma façon", |s| s.1), true);
@@ -1227,26 +1248,34 @@ impl Menu {
             Page::Core if v.game.is_none() => self.consoles(r, v, out),
             Page::Core => self.console(r, v, out),
             Page::General => {
-                let h = r.button(icon::SEARCH, "Chercher un réglage…", "", "", true);
-                if h.ok {
+                r.title("Réglages de l'application");
+                self.cards(r, v);
+                if !self.subs.is_empty() { return }
+                if !cfg!(target_os = "android") && r.button(plan::FOLDERS.icon, plan::FOLDERS.name, "", "", true).ok {
+                    return self.open(Sub::Section(&plan::FOLDERS), 0);
+                }
+                r.title("À votre façon");
+                for (ico, name, l) in [(icon::LIST, "Ordre des rubriques", List::Tabs), (icon::HOME, "Ordre de l'accueil", List::Home)] {
+                    let hidden = v.mine.list(l).iter().filter(|i| !i.on).count();
+                    if r.button(ico, name, "", &match hidden { 0 => String::new(), 1 => "1 caché".into(), n => format!("{n} cachés") }, true).ok {
+                        return self.open(Sub::Arrange(l), 0);
+                    }
+                }
+                if r.button(icon::USER, "Profils", "", v.cfg.profile().unwrap_or("Aucun"), true).ok {
+                    return self.open(Sub::Profiles, 0);
+                }
+                r.title("Outils");
+                if r.button(icon::SEARCH, "Chercher un réglage…", "", "", true).ok {
                     return self.ask(TextFor::Setting, out);
+                }
+                if r.button(icon::GLOBE, "Lancer depuis Cocoon", "", "", true).ok {
+                    return self.open(Sub::Frontend, 0);
                 }
                 let n: usize = self.owned.get_or_insert_with(|| v.cfg.owned()).iter().map(|o| o.count).sum();
                 if r.button(icon::RESET, "Remettre à zéro…", "", &match n { 0 => "Rien de changé".into(), 1 => "1 réglage changé".into(), n => format!("{n} réglages changés") }, true).ok {
                     self.owned = None;
                     return self.open(Sub::Wipe, 0);
                 }
-                if r.button(icon::USER, "Profils", "", v.cfg.profile().unwrap_or("Aucun"), true).ok {
-                    return self.open(Sub::Profiles, 0);
-                }
-                if r.button(icon::GLOBE, "Lancer depuis Cocoon", "", "", true).ok {
-                    return self.open(Sub::Frontend, 0);
-                }
-                if !cfg!(target_os = "android") && r.button(plan::FOLDERS.icon, plan::FOLDERS.name, "", "", true).ok {
-                    return self.open(Sub::Section(&plan::FOLDERS), 0);
-                }
-                r.title("Apparence");
-                self.front(r, v, out);
             }
             Page::Second => {
                 self.front(r, v, out);
@@ -1270,6 +1299,84 @@ impl Menu {
                 }
             }
         }
+    }
+
+    /// Les réglages préférés du joueur, puis de quoi en changer.
+    fn mine(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        let s = self.values(v);
+        // Celui d'une console n'a de sens que sur elle.
+        let list: Vec<_> = v.mine.list(List::Pins).iter().filter_map(|i| plan::find(&i.id))
+            .filter(|(d, core)| !plan::absent(d) && plan::fits(d.key, v.aim) && (!core || v.core_defs.iter().any(|c| c.key == d.key)) && plan::useful(d.key, &s)).collect();
+        for (d, _) in &list {
+            self.setting(r, v, d, out);
+        }
+        if list.is_empty() {
+            r.note("Rien ici pour l'instant.");
+        }
+        r.title("À votre façon");
+        r.note(if v.by_touch { "Pour ajouter un réglage ici, ou l'enlever : gardez le doigt dessus, dans n'importe quelle rubrique." } else { "Pour ajouter un réglage ici, ou l'enlever : R2 sur sa ligne, dans n'importe quelle rubrique." });
+        if r.button(icon::SEARCH, "Chercher un réglage…", "", "", true).ok {
+            return self.ask(TextFor::Setting, out);
+        }
+        if r.button(icon::LIST, "Ranger mes réglages", "", "", !v.mine.list(List::Pins).is_empty()).ok {
+            return self.open(Sub::Arrange(List::Pins), 0);
+        }
+        let n = v.cfg.count(self.scope);
+        if r.button(icon::SLIDERS, "Réglages modifiés", "", &if n == 0 { "Aucun".into() } else { n.to_string() }, n > 0).ok {
+            self.open(Sub::Changed, 0);
+        }
+    }
+
+    /// Une ligne par élément : la direction le déplace, A le montre ou le cache.
+    fn arrange(&mut self, r: &mut Rows, v: &View, l: List, out: &mut Vec<Action>) {
+        r.note(if l == List::Pins { "Les flèches déplacent, la croix enlève." } else { "Les flèches déplacent, l'interrupteur montre ou cache." });
+        let list = v.mine.list(l);
+        let mut to = None;
+        for (i, item) in list.iter().enumerate() {
+            let (ico, name, help) = match l {
+                List::Pins => match plan::find(&item.id) {
+                    Some((d, core)) => ("", plan::title(d, v.aim), plan::place(d, core)),
+                    None => ("", item.id.clone(), String::new()),
+                },
+                List::Tabs => PAGES.iter().find(|p| p.0 == plan::tab(&item.id)).map_or(("", String::new(), String::new()), |p| (p.1, p.2.into(), about(p.0).into())),
+                List::Home => { let b = plan::block(&item.id); (b.0, b.1.into(), b.2.into()) }
+            };
+            let h = r.row(ROW);
+            if h.focused {
+                r.help = Some(help);
+                r.hints.extend([("◀ ▶", "Monter, descendre"), ("A", if l == List::Pins { "Enlever" } else if item.on { "Cacher" } else { "Montrer" })]);
+            }
+            let mut step = h.step;
+            if let Some(b) = h.rect {
+                r.name(b, ico, &name, "", 170.0, !item.on);
+                let p = r.ui.painter();
+                for (dx, up) in [(-150.0, true), (-106.0, false)] {
+                    let c = pos2(b.right() + dx, b.center().y);
+                    let can = if up { i > 0 } else { i + 1 < list.len() };
+                    p.circle_filled(c, 17.0, r.look.raised);
+                    let k = if up { -1.0 } else { 1.0 };
+                    let points = [vec2(-6.0, -3.0), vec2(0.0, 3.0), vec2(6.0, -3.0)].map(|q| c + vec2(q.x, q.y * k));
+                    p.line(points.to_vec(), Stroke::new(2.2, if can { r.look.text } else { r.look.dim.gamma_multiply(0.4) }));
+                    if h.tap.is_some_and(|t| (t.x - c.x).abs() < 21.0) { step = if up { -1 } else { 1 } }
+                }
+                if l == List::Pins {
+                    p.text(pos2(b.right() - 38.0, b.center().y), Align2::CENTER_CENTER, icon::CROSS, icons(20.0), r.look.dim);
+                } else {
+                    r.switch(b, item.on, egui::Id::unique(("ranger", &item.id)));
+                }
+                if h.ok || h.tap.is_some_and(|t| t.x > b.right() - 78.0) { out.push(Action::Mine(Do::Flip(l, i))) }
+            }
+            if step != 0 && let Some(k) = i.checked_add_signed(step as isize).filter(|k| *k < list.len()) {
+                out.push(Action::Mine(Do::Move(l, i, k)));
+                to = Some(k);
+            }
+        }
+        if v.mine.changed(l) {
+            r.title("");
+            if self.confirm(r, icon::RESET, "Remettre l'ordre de départ", true) { out.push(Action::Mine(Do::Reset(l))) }
+        }
+        // La ligne déplacée reste choisie.
+        if let Some(k) = to { *r.cursor = k }
     }
 
     /// Réglages montrés d'emblée dans la rubrique.
@@ -1476,6 +1583,11 @@ impl Menu {
                 r.hints.push(("X", "Rétablir"));
             }
         }
+        let loved = v.mine.pinned(d.key);
+        if h.focused { r.hints.push(("R2", if loved { "Enlever de mes réglages" } else { "Garder dans mes réglages" })) }
+        if h.pin || h.long {
+            return out.push(Action::Mine(Do::Pin(d.key)));
+        }
         let mut set = |x: Option<Value>| out.push(Action::Set(self.scope, d.key.into(), x));
         if h.reset && mine {
             return set(None);
@@ -1483,9 +1595,12 @@ impl Menu {
         let Some(b) = h.rect else {
             return;
         };
-        // Un point signale ce qui a été changé à ce niveau.
-        if mine {
-            r.ui.painter().circle_filled(pos2(b.left() + 10.0, b.center().y), 2.5, r.look.accent);
+        // Un point signale ce qui a été changé à ce niveau, une étoile un réglage préféré.
+        let left = pos2(b.left() + 9.0, b.center().y);
+        if loved && self.page != Page::Mine {
+            r.ui.painter().text(left - vec2(1.5, 0.0), Align2::CENTER_CENTER, icon::STAR, icons(9.0), if mine { r.look.accent } else { r.look.dim });
+        } else if mine {
+            r.ui.painter().circle_filled(left, 2.5, r.look.accent);
         }
         let half = b.width() * 0.5;
         match d.kind {

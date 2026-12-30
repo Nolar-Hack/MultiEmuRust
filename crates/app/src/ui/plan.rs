@@ -22,6 +22,28 @@ const fn s(icon: &'static str, name: &'static str, help: &'static str, groups: &
 pub static BEZEL: Section = s(icon::FRAME, "Bordure", "Le cadre autour du jeu : coque de la console, télévision, ou votre propre image.", &["Bordure", "Bordure dessinée", "Bordure en fichier", "Lumière de la bordure", "Autour de l'image"]);
 pub static FOLDERS: Section = s(icon::FOLDER, "Dossiers", "Où MultiRust range les sauvegardes, les captures et les bios.", &["Dossiers"]);
 
+/// Rubrique d'un nom gardé dans les rangements du joueur.
+pub fn tab(id: &str) -> Page {
+    match id {
+        "mes" => Page::Mine, "image" => Page::Image, "son" => Page::Sound, "commandes" => Page::Controls, "vitesse" => Page::Speed,
+        "sauvegardes" => Page::States, "compagnon" => Page::Second, _ => Page::Core,
+    }
+}
+/// Bloc de l'accueil : icône, nom, à quoi il sert.
+pub fn block(id: &str) -> (&'static str, &'static str, &'static str) {
+    match id {
+        "reprendre" => (icon::PLAY, "Dernière partie", "La grande carte, pour reprendre d'un appui."),
+        "recents" => (icon::CLOCK, "Joués récemment", "Les parties d'avant, de la plus récente à la plus ancienne."),
+        "favoris" => (icon::STAR, "Mes favoris", "Les jeux marqués d'une étoile. La rangée se cache tant qu'il n'y en a pas."),
+        _ => (icon::PAD, "Mes consoles", "Une carte par console. On les déplace depuis l'accueil, avec X ou un appui long."),
+    }
+}
+/// Un réglage retrouvé par son nom, où qu'il soit, et s'il appartient à une console.
+pub fn find(key: &str) -> Option<(&'static SettingDef, bool)> {
+    let own = || crate::game::systems().flat_map(|s| s.info.settings).find(|d| d.key == key).map(|d| (d, true));
+    crate::options::OPTIONS.iter().find(|d| d.key == key).map(|d| (d, false)).or_else(own)
+}
+
 /// Ce qu'une rubrique montre tout de suite, puis ce qu'elle range derrière une ligne.
 pub fn sections(p: Page) -> (&'static [&'static str], &'static [Section]) {
     static IMAGE: [Section; 2] = [
@@ -43,6 +65,11 @@ pub fn sections(p: Page) -> (&'static [&'static str], &'static [Section]) {
         s(icon::INFO, "Aides", "Proposer la bonne action, et trouver les vies ou l'énergie.", &["Aides"]),
         s(icon::BRUSH, "Présentation", "Taille du texte, luminosité, heure et couleurs du fond.", &["Allure"]),
     ];
+    static GENERAL: [Section; 3] = [
+        s(icon::BRUSH, "Apparence", "Couleur, thème et taille du texte de tous les menus.", &["Apparence"]),
+        s(icon::HOME, "Accueil et liste des jeux", "Ce qui s'ouvre au lancement, et comment vos jeux sont présentés.", &["Accueil", "Mes jeux"]),
+        s(icon::PLAY, "Pendant le jeu", "Messages, pause automatique, compteur d'images.", &["Pendant le jeu"]),
+    ];
     match p {
         Page::Image => (&["Image"], &IMAGE),
         Page::Sound => (&["Son", "Rendu du son"], &[]),
@@ -50,7 +77,7 @@ pub fn sections(p: Page) -> (&'static [&'static str], &'static [Section]) {
         Page::Second => (&["Écran"], &COMPANION),
         Page::Speed => (&["Vitesse", "Retour en arrière"], &[]),
         Page::States => (&["Reprise", "Emplacements", "Moments", "Secours"], &[]),
-        Page::General => (&["Apparence", "Pendant le jeu"], &[]),
+        Page::General => (&[], &GENERAL),
         _ => (&[], &[]),
     }
 }

@@ -56,6 +56,8 @@ pub enum Action {
     DropRoot(usize),
     /// Déplace une console : de cette place à cette autre.
     Shift(usize, usize),
+    /// Range les réglages ou l'accueil autrement.
+    Mine(crate::mine::Do),
     /// Rend aux consoles leur ordre de départ.
     Unsort,
     Rescan,
@@ -197,21 +199,30 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgba_premultiplied(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()), f(a.a(), b.a()))
 }
 
+/// La couleur de chaque console.
+fn own(system: &str) -> [u8; 3] {
+    match system {
+        "gb" => [0xA6, 0xCE, 0x4E],
+        "gbc" => [0xA8, 0x7C, 0xFF],
+        "sms" => [0xFF, 0x64, 0x5E],
+        "gg" => [0x35, 0xC9, 0xB8],
+        "md" => [0x4C, 0x9B, 0xFF],
+        "fds" => [0xFF, 0xB8, 0x4D],
+        "snes" => [0x9B, 0x86, 0xF5],
+        "gba" => [0x7C, 0x7B, 0xFF],
+        "nes" => [0xF2, 0x5C, 0x5C],
+        _ => [0x7E, 0x8C, 0xFF],
+    }
+}
+pub fn tint(system: &str) -> Color32 {
+    let [r, g, b] = own(system);
+    Color32::from_rgb(r, g, b)
+}
+
 impl Look {
     pub fn new(s: &emu_core::Settings, system: Option<&str>) -> Self {
         let accent = match s.text("ui.color") {
-            "auto" => match system {
-                Some("gb") => [0xA6, 0xCE, 0x4E],
-                Some("gbc") => [0xA8, 0x7C, 0xFF],
-                Some("sms") => [0xFF, 0x64, 0x5E],
-                Some("gg") => [0x35, 0xC9, 0xB8],
-                Some("md") => [0x4C, 0x9B, 0xFF],
-                Some("fds") => [0xFF, 0xB8, 0x4D],
-                Some("snes") => [0x9B, 0x86, 0xF5],
-                Some("gba") => [0x7C, 0x7B, 0xFF],
-                Some("nes") => [0xF2, 0x5C, 0x5C],
-                _ => [0x7E, 0x8C, 0xFF],
-            },
+            "auto" => own(system.unwrap_or("")),
             "blue" => [0x4C, 0x9B, 0xFF],
             "violet" => [0xA8, 0x7C, 0xFF],
             "pink" => [0xFF, 0x6F, 0xB5],

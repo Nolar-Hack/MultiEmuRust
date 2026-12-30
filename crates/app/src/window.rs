@@ -147,6 +147,7 @@ pub struct App {
     /// Moments du jeu mis en avant sur l'accueil.
     library: crate::library::Library,
     covers: crate::covers::Covers,
+    mine: crate::mine::Mine,
     /// Jeu qu'on règle sans le lancer : son titre et sa console.
     target: Option<(String, &'static emu_core::System)>,
     /// Jeu montré en bas.
@@ -220,12 +221,14 @@ impl App {
         let favorites = std::fs::read_to_string(dirs.sub("shaders-favoris.txt")).unwrap_or_default().lines().map(String::from).collect();
         let library = crate::library::Library::load(&dirs.root);
         let recents = std::fs::read_to_string(dirs.sub("derniers-jeux.txt")).unwrap_or_default().lines().map(std::path::PathBuf::from).filter(|p| library.source(p).is_some()).collect();
+        let mut menu = Menu::new();
+        if cfg.effective().text("home.start") == "games" && !library.shelves.is_empty() { menu.home().games_tab(&library) }
         Self {
-            lasts: vec![], library, covers: crate::covers::Covers::load(&dirs.root), target: None, picked: None, awake: now + AWAKE, drawn: now, battery: None, by_touch: false,
+            lasts: vec![], library, covers: crate::covers::Covers::load(&dirs.root), mine: crate::mine::Mine::load(dirs.root.join("a-ma-facon.txt")), target: None, picked: None, awake: now + AWAKE, drawn: now, battery: None, by_touch: false,
             #[cfg(target_os = "android")]
             lit: false,
             recents, shown: None, settings: cfg.effective(), args, dirs, cfg, game: None, screen: None, blocked: HashSet::new(), inputs: Inputs::new(),
-            touch: Touch::default(), pressed: (0, 0, now), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu: Menu::new(),
+            touch: Touch::default(), pressed: (0, 0, now), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu,
             menu_open: true, slide: 0.0, whole: (16, 9), repeat: None, dash: Dash::default(), favorites, images: Default::default(),
             rewinding: false, last_map: now, backup_at: 0, fingers: HashSet::new(), paused: false, focused: true, message: None, clock: now,
             owed: 0.0, last_flush: now, unsaved: None, screenshot: false, fast: false, step_one: false, pointer: None,
@@ -553,7 +556,10 @@ impl App {
                     self.inputs.axes(pad, v);
                 }
                 Message::Battery(level, plugged) => self.battery = Some((level, plugged)),
-                Message::Pads(some) => self.touch.padded = some,
+                Message::Pads(here) => {
+                    self.touch.padded = !here.is_empty();
+                    self.inputs.present(&here);
+                }
                 Message::Unplugged(pad) => self.inputs.unplug(pad),
                 Message::Key { code, down } => {
                     if let Some(k) = android::key_code(code) {
@@ -765,6 +771,11 @@ impl App {
                     self.lasts.insert(to, x);
                 }
                 self.menu.home().shifted(from, to);
+                self.check(r);
+            }
+            Action::Mine(d) => {
+                let r = self.mine.apply(d);
+                if let crate::mine::Do::Pin(k) = d { self.tell(if self.mine.pinned(k) { "Ajouté à « Mes réglages »" } else { "Enlevé de « Mes réglages »" }) }
                 self.check(r);
             }
             Action::Unsort => {
@@ -1577,7 +1588,7 @@ impl App {
             let g = game.map(|g| (g.name.as_str(), g.system.info.name, g.system.info.id)).or(target.map(|t| (t.0.as_str(), t.1.info.name, t.1.info.id)));
             let view = menu::View {
                 cfg: &self.cfg, now: s, look, game: g, core_defs: game.map(|g| g.system).or(target.map(|t| t.1)).map_or(&[], |s| s.info.settings), aim: ui::aim(game.map(|g| g.system).or(target.map(|t| t.1)).map(|s| s.info), game.map(|g| g.guide.status())),
-                library: &self.library, covers: &self.covers, lasts: &self.lasts, live: game.is_some(),
+                library: &self.library, covers: &self.covers, mine: &self.mine, lasts: &self.lasts, live: game.is_some(),
                 slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
                 shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: self.shown.as_deref().unwrap_or(&[]), undo: game.map_or((false, None), |g| g.can_undo()), backups: game.map(|g| &g.backups), launch: &self.launch, fast: self.fast,
                 frame: game.map(|g| (&g.frame, g.tick)), hole, battery: self.battery, by_touch: self.by_touch, helped: role.helped, sheet: role.detail && role.dash.is_some(),

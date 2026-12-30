@@ -166,6 +166,8 @@ pub fn choice(key: &str, id: &str) -> &'static str {
         ("map.loot", "seen") => "Seulement ce qu'on voit dans le jeu.",
         ("map.loot", "none") => "La carte sans aucun repère d'objet.",
         ("map.zoom", "fit") => "Toute la carte d'un coup.",
+        ("home.start", "home") => "Votre dernière partie, puis vos consoles.",
+        ("home.start", "games") => "La liste des jeux de votre première console.",
         ("ui.color", "auto") => "Chaque console a sa couleur.",
         ("ui.theme", "black") => "Économise la batterie sur un écran OLED.",
         ("touch.controls", "auto") => "Seulement si l'appareil n'a pas de boutons, ni de manette branchée.",
