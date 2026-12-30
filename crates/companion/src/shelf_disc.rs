@@ -447,6 +447,11 @@ pub fn origins2_grown(look: Look, at: u32) -> (u8, u16, u16) {
     (0, word(look, at + 0xA) as u16, word(look, at + 0xC) as u16)
 }
 
+/// Legend of Mana : une arme, puis jusqu'à sept pièces de tenue, chacune avec son nom.
+pub fn mana_kit(look: Look, at: u32) -> Vec<(&'static str, usize, String)> {
+    (0..8).map(|k| (if k == 0 { "Arme" } else { "Tenue" }, 0, (0..20).map(|i| look(at + 0x50 + k * 0x40 + i)).take_while(|c| *c != 0).map(char::from).filter(|c| c.is_ascii() && !c.is_ascii_control()).collect::<String>())).filter(|k| !k.2.is_empty()).collect()
+}
+
 /// Tactics Ogre : l'endroit de chaque mot, compté depuis le début de la liste. Le jeu nomme ses objets d'un seul mot.
 pub fn ogre(look: Look) -> Option<Vec<String>> {
     let letter = |c: u8| match c { 0x14 => b'+', 0x20 => b' ', 0x21..=0x3A => c + 0x20, 0x3B..=0x54 => c + 0x26, _ => b'?' } as char;

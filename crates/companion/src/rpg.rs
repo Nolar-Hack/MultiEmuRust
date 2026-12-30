@@ -429,6 +429,14 @@ const ORIGINS2: Sheet = Sheet {
     shelves: &[(1, "Objets clés", Key), (16, "Objets", Flask), (49, "Boucliers", Shield), (58, "Armes", Ammo), (112, "Coiffes", Shield), (122, "Tenues", Shield), (142, "Mains", Shield), (152, "Parchemins", Book)],
     ..ORIGINS
 };
+/// Legend of Mana écrit en toutes lettres ce que chacun porte ; le sac n'est pas encore connu.
+const LEGEND: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SLUS_010.13")],
+    letters: Letters { runs: &[(0xA1, 'A', 26), (0xBB, 'a', 26)], odd: &[] },
+    names: Names::Live(|_| None), tales: None, own: &[], money: Some((0x43004, 4)),
+    team: Some(Team { at: 0x435C8, step: 0x250, seats: 3, called: Called::Until(0, 12, 0), level: 0x20, hp: (0x24, 0x24), kit: Some(shelf_disc::mana_kit), ..TEAM }),
+    bags: &[], shelves: &[],
+};
 /// Tactics Ogre range la troupe en colonnes : tous les niveaux, puis toutes les vies… Une « fiche » est donc un rang.
 const OGRE: Sheet = Sheet {
     system: "psx", mark: &[(0, b"SLUS_005.60")],
@@ -635,6 +643,7 @@ pub static SHEETS: &[Sheet] = &[
     SYMPHONY,
     DUNGEON2,
     ORIGINS,
+    LEGEND,
     OGRE,
     PARASITE2,
     Sheet { mark: &[(0, b"SLUS_010.55")], ..PARASITE2 },
