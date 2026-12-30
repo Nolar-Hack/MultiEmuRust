@@ -4,6 +4,8 @@ mod cpu;
 mod duo;
 mod fpu;
 mod hw;
+#[cfg(all(target_arch = "aarch64", target_os = "android"))]
+mod jit;
 mod pixel;
 mod ram;
 mod rdp;

@@ -24,6 +24,9 @@ impl Block {
         if p.is_null() { handle_alloc_error(layout) }
         Self { p, layout }
     }
+    /// Début du bloc, pour le code traduit.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn start(&self) -> *const u8 { self.p }
     #[inline(always)]
     fn at(&self, a: usize) -> *mut u8 {
         // SAFETY : le masque garde l'adresse dans le bloc.

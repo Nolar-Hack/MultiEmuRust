@@ -93,13 +93,17 @@ pub struct Hw {
     pub guard: (u32, u32),
     /// Fin de la mémoire, avec ou sans l'extension.
     pub top: u32,
+    /// Le programme a peut-être changé en mémoire.
+    pub renewed: bool,
+    /// Morceaux de mémoire récrits par la cartouche depuis le dernier relevé.
+    pub written: Vec<(u32, u32)>,
 }
 
 impl emu_core::Persist for Hw {
     fn persist(&mut self, s: &mut emu_core::StateIo) {
         use emu_core::Persist as P;
         self.duo.get().rdp.persist(s);
-        (self.painting.clear(), self.guard = (0, 0));
+        (self.painting.clear(), self.guard = (0, 0), self.renewed = true);
         self.ram.0.persist(s);
         (P::persist(&mut self.now, s), P::persist(&mut self.next, s), self.due.persist(s), self.check.persist(s));
         (self.save.persist(s), self.flash.persist(s), self.duo.get().rsp.persist(s), self.pif.persist(s), self.snd.persist(s));
@@ -134,7 +138,7 @@ impl Hw {
         let mut h = Self {
             now: 0, next: 0, due: [NEVER; EVENTS], check: false, duo: Desk::new(Duo { rsp: Rsp::new(), rdp: Rdp::new(ram.clone(), look) }, ram.clone(), SLICE), ram, rom, save, flash: Flash::default(), pif: Pif::default(), snd: Sound::default(),
             mi_irq: 0, mi_mask: 0, mi_mode: 0, count_base: 0, compare: 0, vi: [0; 14], field: 0, field_start: 0, field_time, frame: false, pi: [0; 13], pi_busy: false, pi_latch: 0,
-            si_addr: 0, si_busy: false, ri: [0; 8], rsp_busy: false, late: false, painting: vec![], guard: (0, 0), top: 0x80_0000,
+            si_addr: 0, si_busy: false, ri: [0; 8], rsp_busy: false, late: false, painting: vec![], guard: (0, 0), top: 0x80_0000, renewed: false, written: vec![],
         };
         h.snd.rate = 44100;
         h.vi[3] = 0x3FF;
@@ -382,6 +386,7 @@ impl Hw {
     fn cart_read(&mut self, len: u32) {
         let (mut to, from) = (self.pi[0], self.pi[1]);
         self.settle(to, to + len);
+        if self.written.len() < 64 { self.written.push((to, len)) } else { self.renewed = true }
         let rom = from.wrapping_sub(0x1000_0000) as usize;
         // La puce copie par blocs de 128 octets ; une adresse mal alignée raccourcit le premier.
         let (mut left, mut at, mut first, mut most) = (len as i32, 0u32, true, 128i32);

@@ -575,6 +575,8 @@ impl Rdp {
         let width = extent(0);
         // Au-delà de la mémoire de textures, les lignes se répètent.
         let height = extent(1).min(if t.line == 0 { 2 } else { 1024 }).min((0x20000 / width).max(1));
+        // Une grande image recopiée de l'écran : on convertit la mémoire de textures une fois, telle qu'elle est rangée.
+        let raw = t.size == 2 && t.format == 0 && lut.is_none() && width * height > 0x1000;
         let key = {
             let per = (width << t.size).div_ceil(2);
             let mut h = 0xCBF2_9CE4_8422_2325u64;
@@ -591,31 +593,30 @@ impl Rdp {
             };
             let bytes = if t.line == 0 { per } else { (height * t.line * 8).max(per) };
             let from = (t.tmem * 8) as usize;
-            if t.size == 3 || t.format == 1 || from + bytes as usize > 0x1000 || (bytes as usize + from > 0x800 && lut.is_some()) { eat(&self.tmem[..]) } else { eat(&self.tmem[from..from + bytes as usize]) }
+            if raw || t.size == 3 || t.format == 1 || from + bytes as usize > 0x1000 || (bytes as usize + from > 0x800 && lut.is_some()) { eat(&self.tmem[..]) } else { eat(&self.tmem[from..from + bytes as usize]) }
             if lut.is_some() { if t.size == 0 { let a = 0x800 + t.palette as usize * 128; eat(&self.tmem[a..a + 128]) } else { eat(&self.tmem[0x800..]) } }
-            (h, [width << 16 | height, t.tmem << 16 | t.line, (t.format as u32) << 16 | (t.size as u32) << 8 | t.palette << 4 | lut.map_or(0, |l| 1 + l as u32)])
+            if raw { (h, [!0; 3]) } else { (h, [width << 16 | height, t.tmem << 16 | t.line, (t.format as u32) << 16 | (t.size as u32) << 8 | t.palette << 4 | lut.map_or(0, |l| 1 + l as u32)]) }
         };
         let data = match self.textures.get(&key) { Some(d) => d.clone(), None => {
             if self.textures.len() > 3000 { self.textures.clear() }
-            let mut v = Vec::with_capacity((width * height) as usize);
-            if t.size == 2 && t.format == 0 && lut.is_none() {
-                // Le cas des images recopiées de l'écran : beaucoup de points, souvent refaites.
-                let (pairs, _) = self.tmem.as_chunks::<2>();
-                for y in 0..height {
-                    let (row, odd) = (t.tmem * 4 + y * t.line * 4, (y & 1) * 2);
-                    v.extend((0..width).map(|x| {
-                        let p = u16::from_be_bytes(pairs[(((row + x) ^ odd) & 0x7FF) as usize]) as u32;
-                        let (r, g, b) = (p >> 11, p >> 6 & 31, p >> 1 & 31);
-                        (r << 3 | r >> 2) | (g << 3 | g >> 2) << 8 | (b << 3 | b >> 2) << 16 | (p & 1) * 0xFF00_0000
-                    }));
-                }
+            let mut v = Vec::with_capacity(if raw { 0x1000 } else { (width * height) as usize });
+            if raw {
+                let color = |p: &[u8; 2]| {
+                    let p = u16::from_be_bytes(*p) as u32;
+                    let (r, g, b) = (p >> 11, p >> 6 & 31, p >> 1 & 31);
+                    (r << 3 | r >> 2) | (g << 3 | g >> 2) << 8 | (b << 3 | b >> 2) << 16 | (p & 1) * 0xFF00_0000
+                };
+                v.extend(self.tmem.as_chunks::<2>().0.iter().map(color));
+                // Les lignes impaires sont rangées par paires échangées.
+                v.extend_from_within(..);
+                for f in v[0x800..].as_chunks_mut::<4>().0 { *f = [f[2], f[3], f[0], f[1]] }
             } else { for y in 0..height { for x in 0..width { v.push(self.texel(&t, lut, x, y)) } } }
             let d = Arc::new(v);
             self.textures.insert(key, d.clone());
             d
         } };
         Tex {
-            data, width: width as i32, shift: t.shift, mask, mirror: t.mirror, clamp, low: t.low.map(|v| v << 3), last,
+            data, width: if raw { t.line as i32 * 4 } else { width as i32 }, from: if raw { t.tmem as i32 * 4 } else { 0 }, wrap: if raw { 0x7FF } else { -1 }, odd: raw as i32, shift: t.shift, mask, mirror: t.mirror, clamp, low: t.low.map(|v| v << 3), last,
             yuv: t.format == 1 && self.modes >> 41 & 3 != 3,
         }
     }

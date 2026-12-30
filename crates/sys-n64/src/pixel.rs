@@ -88,6 +88,8 @@ pub fn pack_z(z: i32, dz: i32) -> u32 {
 pub struct Tex {
     pub data: Arc<Vec<u32>>,
     pub width: i32,
+    /// Premier point, étendue avant de revenir au début, et rang (0 ou 1) des lignes impaires, rangées 2048 points plus loin.
+    pub from: i32, pub wrap: i32, pub odd: i32,
     pub shift: [i32; 2],
     pub mask: [i32; 2],
     pub mirror: [bool; 2],
@@ -122,7 +124,7 @@ impl Tex {
 
     #[inline(always)]
     fn at(&self, s: i32, t: i32) -> u32 {
-        let i = (t * self.width + s) as usize;
+        let i = ((t * self.width + s + self.from & self.wrap) + ((t & self.odd) << 11)) as usize;
         self.data.get(i).copied().unwrap_or(0)
     }
 
@@ -147,8 +149,8 @@ impl Tex {
         let w = self.width;
         let swap = |a: &L, b: &L| lanes!(|n| a[n] ^ (a[n] ^ b[n]) & far[n]);
         let (sa, sb, ta, tb) = (swap(&s0, &s1), swap(&s1, &s0), swap(&t0, &t1), swap(&t1, &t0));
-        let (ra, rb) = (lanes!(|n| ta[n].wrapping_mul(w)), lanes!(|n| tb[n].wrapping_mul(w)));
-        let (ia, ib, ic) = (lanes!(|n| ra[n] + sa[n]), lanes!(|n| ra[n] + sb[n]), lanes!(|n| rb[n] + sa[n]));
+        let (ra, rb) = (lanes!(|n| ta[n].wrapping_mul(w) + self.from), lanes!(|n| tb[n].wrapping_mul(w) + self.from));
+        let (ia, ib, ic) = (lanes!(|n| (ra[n] + sa[n] & self.wrap) + ((ta[n] & self.odd) << 11)), lanes!(|n| (ra[n] + sb[n] & self.wrap) + ((ta[n] & self.odd) << 11)), lanes!(|n| (rb[n] + sa[n] & self.wrap) + ((tb[n] & self.odd) << 11)));
         let get = |i: &L| -> [[u8; 4]; N] { std::array::from_fn(|n| self.data.get(i[n] as usize).copied().unwrap_or(0).to_le_bytes()) };
         let (a, b, c) = (get(&ia), get(&ib), get(&ic));
         // Poids vers chaque voisin, comptés depuis le coin choisi. Tout tient sur seize bits.

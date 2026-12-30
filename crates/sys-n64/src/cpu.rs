@@ -32,7 +32,7 @@ pub struct Cpu {
     pub next: u32,
     /// L'instruction en cours suit un saut ; et la prochaine en suivra un.
     slot: bool,
-    jumped: bool,
+    pub jumped: bool,
     /// Adresse de l'instruction en cours.
     at: u32,
     pub c: [u64; 32],
@@ -46,6 +46,11 @@ pub struct Cpu {
     base: u32,
     /// Temps compté par instruction : moins il y en a, plus la console paraît puissante.
     pub pace: u64,
+    /// Le traducteur, si l'appareil le permet.
+    #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+    jit: Option<Box<crate::jit::Jit>>,
+    /// Adresses qui mènent peut-être ailleurs, depuis le dernier relevé : début et longueur.
+    pub turned: Vec<(u32, u32)>,
 }
 persist!(Cpu { r, hi, lo, pc, next, slot, jumped, at, c, tlb, linked, f, fcr31, page, base });
 
@@ -72,7 +77,9 @@ impl Cpu {
         r[31] = sx(if pal { 0xA400_1554 } else { 0xA400_1550 });
         Self {
             r, hi: 0, lo: 0, pc: 0xA400_0040, next: 0xA400_0044, slot: false, jumped: false, at: 0, c, tlb: [[0, 0x8000_0000, 0, 0]; 32], linked: false,
-            f: [0; 32], fcr31: 0, page: !0, base: 0, pace: PACE,
+            f: [0; 32], fcr31: 0, page: !0, base: 0, pace: PACE, turned: vec![],
+            #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+            jit: if std::env::var_os("MER_LENT").is_some() { None } else { crate::jit::Jit::new() },
         }
     }
 
@@ -201,9 +208,41 @@ impl Cpu {
     // --- Exécution ---
 
     pub fn run(&mut self, h: &mut Hw) {
+        #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+        if let Some(mut j) = self.jit.take() {
+            self.translated(h, &mut j);
+            self.jit = Some(j);
+            return;
+        }
         while h.now < h.next {
             if !self.jumped && self.pc >> 12 == self.page && self.next == self.pc.wrapping_add(4) {
                 self.dash(h);
+                if h.now >= h.next { return }
+            }
+            self.step(h);
+        }
+    }
+
+    /// Même chose avec le programme traduit : l'interprète ne fait que ce qui sort de l'ordinaire.
+    #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+    fn translated(&mut self, h: &mut Hw, j: &mut crate::jit::Jit) {
+        use crate::jit::Stop;
+        while h.now < h.next {
+            if h.renewed { (j.doubt(), j.moved(), h.renewed = false); }
+            if !h.written.is_empty() { for (a, n) in h.written.drain(..) { j.touched(a, n) } }
+            if !self.turned.is_empty() { for (a, n) in self.turned.drain(..) { j.turned(a, n) } }
+            if !self.jumped && self.pc & 3 == 0 && self.next == self.pc.wrapping_add(4) {
+                if self.pc >> 12 != self.page {
+                    // Une page absente : l'interprète lèvera l'exception.
+                    let pa = if self.pc >> 30 == 2 { Some(self.pc & 0x1FFF_FFFF) } else { self.look_up(self.pc).filter(|p| p.1).map(|p| p.0) };
+                    if let Some(pa) = pa && pa < h.top { (self.page, self.base) = (self.pc >> 12, pa & !0xFFF) } else { self.step(h); continue }
+                }
+                let pa = self.base | self.pc & 0xFFF;
+                match j.go(self, &h.ram, pa, &mut h.now, h.next, h.top, h.guard) {
+                    Stop::Seek => continue,
+                    Stop::Late => { while h.now < h.next { self.step(h) } return }
+                    Stop::Step => {}
+                }
                 if h.now >= h.next { return }
             }
             self.step(h);
@@ -383,6 +422,10 @@ impl Cpu {
     }
     /// À oublier dès que les pages changent.
     pub fn flush(&mut self) { self.page = !0 }
+    /// Des adresses mènent maintenant ailleurs ; sans code traduit, la liste ne sert à rien.
+    fn turn(&mut self, a: u32, n: u32) {
+        if self.turned.len() < 64 { self.turned.push((a, n)) } else { self.turned.clear(); self.turned.push((0, !0)) }
+    }
 
     #[inline(always)]
     fn set(&mut self, r: usize, v: u64) { self.r[r] = v; self.r[0] = 0 }
@@ -394,7 +437,7 @@ impl Cpu {
         self.jumped = true;
         self.next = to;
         // Le jeu attend, en tournant sur place : on passe directement à la suite des évènements.
-        if to == self.at && h.ram.r32(self.at.wrapping_add(4)) == 0 && self.at >> 30 == 2 && h.next > h.now { h.now = h.next }
+        if to == self.at && self.pc >> 12 == self.page && self.at >> 12 == self.page && h.ram.r32(self.base | self.pc & 0xFFF) == 0 && h.next > h.now { h.now = h.next }
     }
     #[inline(always)]
     pub fn branch(&mut self, h: &mut Hw, i: u32, yes: bool) {
@@ -479,7 +522,12 @@ impl Cpu {
             45 => if let Some(v) = self.r64(h, va & !7) { let k = (7 - (va & 7)) * 8; self.w64(h, va & !7, t << k | v & ((1u64 << k) - 1)) },
             46 => if let Some(v) = self.r32(h, va & !3) { let k = (3 - (va & 3)) * 8; self.w32(h, va & !3, (t as u32) << k | v & ((1u32 << k) - 1)) },
             // Les caches ne sont pas imités : la mémoire est toujours à jour.
-            47 => {}
+            // Seul le code traduit veut savoir que le programme change.
+            47 => if i >> 16 & 3 == 0 && h.written.len() < 64 {
+                // Par adresse, on sait quelle ligne ; par numéro de ligne, non.
+                let pa = if i >> 18 & 7 >= 4 { if va >> 30 == 2 { Some(va & 0x1FFF_FFFF) } else { self.look_up(va).map(|p| p.0) } } else { None };
+                match pa { Some(pa) => h.written.push((pa & !31, 32)), None => h.renewed = true }
+            },
             48 => if let Some(v) = self.r32(h, va) { self.set32(rt, v); self.linked = true; self.c[17] = (va as u64 & 0x1FFF_FFFF) >> 4 },
             52 => if let Some(v) = self.r64(h, va) { self.set(rt, v); self.linked = true; self.c[17] = (va as u64 & 0x1FFF_FFFF) >> 4 },
             56 => { if self.linked { self.w32(h, va, t as u32) } self.set(rt, self.linked as u64) }
@@ -610,6 +658,7 @@ impl Cpu {
     }
     fn tlb_write(&mut self, k: usize) {
         let mask = self.c[5] & 0x1FF_E000;
+        for e in [self.tlb[k], [mask, self.c[10] & !mask & !0x1F00, 0, 0]] { self.turn(e[1] as u32 & !0x1FFF, (e[0] as u32 & 0x1FF_E000) + 0x2000) }
         self.tlb[k] = [mask, self.c[10] & !mask & !0x1F00, self.c[2] & 0x3FF_FFFF, self.c[3] & 0x3FF_FFFF];
         self.flush();
     }
@@ -629,9 +678,10 @@ impl Cpu {
             5 => self.c[5] = v & 0x1FF_E000,
             6 => self.c[6] = v & 63,
             9 => h.set_count(v as u32),
-            10 => { self.c[10] = v & !0x1F00; self.flush() }
+            10 => { if (self.c[10] ^ v) & 0xFF != 0 { self.flush(); self.turn(0, !0) } self.c[10] = v & !0x1F00 }
             11 => { self.c[11] = v; self.c[CAUSE] &= !0x8000; h.set_compare(v as u32) }
-            STATUS => { self.c[STATUS] = v & 0xFFFF_FFFF; h.check = true; h.next = h.next.min(h.now) }
+            // Le mode des calculs à virgule change le code traduit.
+            STATUS => { if (self.c[STATUS] ^ v) & 0x2400_0000 != 0 { self.turn(0, !0) } self.c[STATUS] = v & 0xFFFF_FFFF; h.check = true; h.next = h.next.min(h.now) }
             CAUSE => { self.c[CAUSE] = self.c[CAUSE] & !0x300 | v & 0x300; h.check = true; h.next = h.next.min(h.now) }
             16 => self.c[16] = self.c[16] & !0x0F00_800F | v & 0x0F00_800F,
             20 => self.c[20] = v & !0x1_FFFF_FFFF | self.c[20] & 0x1_FFFF_FFFF,
