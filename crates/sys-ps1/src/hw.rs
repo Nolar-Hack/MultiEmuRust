@@ -234,6 +234,8 @@ impl Hw {
         let (out, step) = (c.control & 1 != 0, if c.control & 2 != 0 { 0u32.wrapping_sub(4) } else { 4 });
         let mut a = c.addr & 0xFF_FFFC;
         let mut time = total as u64;
+        // Mots que la puce graphique avale d'une traite : la mémoire est prise, le processeur attend.
+        let mut held = 0;
         match ch {
             6 => {
                 for n in 0..total {
@@ -255,6 +257,7 @@ impl Hw {
                     a &= 0x1F_FFFC;
                 }
                 self.dma[2].addr = a;
+                held = time;
                 if self.gpu.take_irq() { self.raise(Irq::Gpu) }
                 time += self.gpu.take_cost();
             }
@@ -294,7 +297,7 @@ impl Hw {
                     }
                     a = a.wrapping_add(step) & 0xFF_FFFC;
                 }
-                if ch == 2 { time += self.gpu.take_cost(); if self.gpu.take_irq() { self.raise(Irq::Gpu) } }
+                if ch == 2 { held = time; time += self.gpu.take_cost(); if self.gpu.take_irq() { self.raise(Irq::Gpu) } }
                 if ch == 3 { time *= 24 }
                 if ch == 4 {
                     time *= 4;
@@ -307,7 +310,7 @@ impl Hw {
         self.dma[ch].control &= !(1 << 28);
         self.dma[ch].end = self.now + time.max(1);
         // Le processeur attend pendant les transferts d'un seul bloc.
-        if sync == 0 && c.control >> 8 & 1 == 0 { self.now += time }
+        self.now += if sync == 0 && c.control >> 8 & 1 == 0 { time } else { held };
         let at = self.dma.iter().filter(|d| d.end != 0).map(|d| d.end).min().unwrap_or(u64::MAX);
         self.plan(DMA, at);
         match ch { 0 => self.dma_go(1), 1 if self.dma[0].left > 0 => self.dma_go(0), _ => {} }
