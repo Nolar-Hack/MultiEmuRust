@@ -387,3 +387,14 @@ gba|Dragon Ball Z - Buu's Fury|Argent|300155C n4
 snes|Breath of Fire II|Énergie|7E51E8 n2/7E51EA
 snes|Breath of Fire II|Magie|7E51EC n2/7E51EE
 snes|Breath of Fire II|Niveau|7E51E7 n1
+gba|Lucky Luke - Wanted!|Énergie|300635A n1
+gbc|Lucky Luke - Desperado Train|Vies|CB86 n1
+gbc|Lucky Luke - Desperado Train|Cœurs|CB8A n1
+gbc|Lucky Luke - Desperado Train|Argent|CB89 n1
+gba|Street Fighter Alpha 3|Temps|2003EC9 n1
+gbc|Rayman 2 - The Great Escape|Vies|C659 n1
+gg|G-Sonic ~ Sonic Blast|Anneaux|D25E b1
+gg|Castle of Illusion Starring Mickey Mouse|Énergie|C0BD n1
+gg|Castle of Illusion Starring Mickey Mouse|Temps|DC00 b2
+sms|Castle of Illusion Starring Mickey Mouse|Énergie|C0BD n1
+sms|Castle of Illusion Starring Mickey Mouse|Temps|DC00 b2
