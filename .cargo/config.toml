@@ -1,4 +1,4 @@
-# Le compilateur de shaders (glslang) est en C++ : on lie sa bibliothèque
-# standard dans l'exécutable au lieu de livrer une DLL. Voir crates/app/build.rs.
+# Les parties en C++ (compilateur de shaders, films) demandent leur bibliothèque standard :
+# crates/app/build.rs fait en sorte qu'elle soit liée dans l'exécutable, sans DLL à livrer.
 [env]
-CXXSTDLIB_x86_64_pc_windows_gnu = "static:-bundle=stdc++"
+CXXSTDLIB_x86_64_pc_windows_gnu = "stdc++"
