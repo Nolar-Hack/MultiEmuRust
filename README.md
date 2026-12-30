@@ -162,7 +162,10 @@ puis `llvm-profdata merge --sparse -o android/usage.profdata DOSSIER/*.profraw`.
 
 Outils de contrôle du compagnon, dans `crates/gallery/src/bin` : `preuve` (une valeur est-elle
 affichée ?), `foule` (la carte montre-t-elle le bon joueur ?) et `chercheur`, qui trouve seul
-la vie, les vies et le temps d'un jeu, puis les prouve ; `trouvailles.txt` vient de lui.
+la vie, les vies et le temps d'un jeu, puis les prouve. `pistes` rejoue une partie avec et sans
+chaque code de triche pour voir ce qu'il protège, et `jumeaux` rapproche les jeux presque
+identiques. `trouvailles.txt` vient de ces trois-là. `empreinte` vérifie qu'un cœur modifié donne
+toujours la même image, le même son et la même mémoire.
 
 ## Organisation
 

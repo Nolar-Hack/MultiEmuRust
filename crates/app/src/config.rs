@@ -212,7 +212,10 @@ impl Config {
     }
 
     pub fn open_game(&mut self, system: &str, game: &str, folder: Option<&Path>, core: &'static [SettingDef]) -> Result<(), String> {
-        self.flush()?;
+        // Un disque plein n'empêche ni de jouer, ni de lire les bons réglages.
+        if let Err(e) = self.flush() {
+            self.warnings.push(format!("Réglages non enregistrés, {e}"));
+        }
         let w = &mut self.warnings;
         self.layers[1] = Layer::load(self.dirs_root.join("systems").join(format!("{system}.toml")), w)?;
         self.layers[2] = match folder {
@@ -358,6 +361,10 @@ impl Config {
 
     /// `None` retire le réglage de ce niveau : il reprend la valeur du niveau supérieur.
     pub fn set(&mut self, scope: Scope, key: &str, value: Option<Value>) -> Result<(), String> {
+        // Le jeu ou la console vient d'être quitté : ce niveau n'a plus de fichier.
+        if !self.has_scope(scope) {
+            return Ok(());
+        }
         let l = &mut self.layers[scope as usize];
         if key == "shader.preset" {
             l.values.retain(|k, _| !k.starts_with(SHADER_PARAM));
@@ -444,7 +451,8 @@ impl Config {
 
     /// Enregistre ce qui a changé. Pas à chaque `set` : un curseur en envoie des dizaines par seconde.
     pub fn flush(&mut self) -> Result<(), String> {
-        self.layers.iter_mut().filter(|l| l.changed).try_for_each(|l| l.save())
+        // Un fichier qui refuse ne doit pas empêcher les autres d'être enregistrés.
+        self.layers.iter_mut().filter(|l| l.changed).map(|l| l.save()).fold(Ok(()), |all, r| all.and(r))
     }
 
     /// `clé=valeur` venu de la ligne de commande.
@@ -492,6 +500,21 @@ mod tests {
         c.set(Scope::Global, "shader.preset", None).unwrap();
         assert_eq!(now(&c), "");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_setting_without_a_file_never_blocks_the_others() {
+        let root = std::env::temp_dir().join(format!("multirust-quitte-{}", std::process::id()));
+        let mut c = Config::load(&Dirs { root: root.clone() }).unwrap();
+        c.open_game("gba", "", None, &[]).unwrap();
+        c.leave().unwrap();
+        // L'écran du bas peut encore envoyer un réglage de la console quittée.
+        c.set(Scope::System, "emu.rewind", Some(Value::Bool(false))).unwrap();
+        c.set(Scope::Global, "emu.rewind", Some(Value::Bool(true))).unwrap();
+        c.flush().unwrap();
+        c.open_game("nes", "", None, &[]).unwrap();
+        assert!(c.has_scope(Scope::System) && c.count(Scope::System) == 0 && c.warnings.is_empty());
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[test]

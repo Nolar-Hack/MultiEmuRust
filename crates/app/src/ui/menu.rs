@@ -978,7 +978,8 @@ impl Menu {
 
     /// Revient à la liste des consoles.
     fn leave_console(&mut self, out: &mut Vec<Action>) {
-        (self.picked, self.owned, self.cursor, self.follow) = (None, None, 0, true);
+        (self.picked, self.owned, self.cursor, self.follow, self.scope) = (None, None, 0, true, Scope::Global);
+        self.shut();
         out.push(Action::Aim(None, None));
     }
 
