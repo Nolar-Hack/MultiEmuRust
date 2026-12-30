@@ -379,6 +379,49 @@ pub fn parasite(look: Look) -> Option<Vec<String>> {
     (all[6] == "Medicine 1").then_some(all)
 }
 
+/// Une adresse écrite dans la mémoire du jeu.
+fn far(look: Look, a: u32) -> u32 { word(look, a) | (word(look, a + 2) & 0x1F) << 16 }
+
+/// Symphony of the Night : ce qui se tient en main, puis ce qui se porte à partir de 169, puis les reliques à partir de 300.
+pub fn symphony(look: Look) -> Option<Vec<String>> {
+    // Les lettres sont décalées de 32 ; le nom des reliques, lui, est écrit normalement.
+    let text = |at: u32, shift: u8, end: u8| (at..at + 24).map(look).take_while(|c| *c != end).map(|c| (c.wrapping_add(shift) & 0x7F) as char).collect::<String>().trim().trim_matches('-').to_string();
+    let mut all: Vec<String> = (0..169).map(|i| text(far(look, 0xA4B04 + i * 0x34), 32, 0xFF)).chain((0..90).map(|i| text(far(look, 0xA7718 + i * 0x20), 32, 0xFF))).collect();
+    if all[19] != "Short sword" { return None }
+    all[0].clear();
+    all.resize(300, String::new());
+    all.extend((0..28).map(|i| text(far(look, 0xA8720 + i * 0x10), 0, 0)));
+    Some(all)
+}
+pub fn symphony_relics(look: Look) -> Vec<(usize, u32)> { (0..28).filter(|i| look(0x97964 + i) & 1 != 0).map(|i| (300 + i as usize, 1)).collect() }
+
+/// Chocobo's Dungeon 2 : les noms se suivent, un zéro entre deux.
+pub fn dungeon2(look: Look) -> Option<Vec<String>> {
+    let all: Vec<String> = (0x109E40..0x10A942).map(look).collect::<Vec<_>>().split(|c| *c == 0).map(|n| String::from_utf8_lossy(n).into_owned()).collect();
+    (all.get(10)? == "Potion" && all.get(220)? == "Memory Tag").then_some(all)
+}
+pub fn dungeon2_bag(look: Look) -> Vec<(usize, u32)> {
+    (0..u32::from(look(0x103FB1)).min(64)).map(|i| (look(0x1045A7 + i * 8) as usize, 1)).filter(|i| i.0 != 0).collect()
+}
+
+/// Le premier des deux jeux de Final Fantasy Origins : le nom de chaque objet, puis son texte.
+pub fn origins(look: Look) -> Option<Vec<String>> {
+    let text = |at: u32| (at..at + 24).map(look).take_while(|c| *c != 0xFF).filter_map(|c| match c {
+        0x91..=0x9A => Some(c - 0x91 + b'0'), 0xA1..=0xBA => Some(c - 0xA1 + b'A'), 0xBB..=0xD4 => Some(c - 0xBB + b'a'), 0xFB => Some(b' '), 0xE5 => Some(b'\''), _ => None,
+    }).map(char::from).collect::<String>().trim().to_string();
+    // Un dessin de deux octets précède souvent le nom.
+    let all: Vec<String> = (0..160).map(|i| far(look, 0x79824 + i * 8)).map(|at| text(if look(at) == 0xFC { at + 2 } else { at })).collect();
+    (all[1] == "Lute" && all[35] == "Potion").then_some(all)
+}
+pub fn origins_grown(look: Look, at: u32) -> (u8, u16, u16) {
+    // L'autre jeu du disque range autre chose à cet endroit.
+    if far(look, 0x7982C) != 0x78400 { return (0, 0, 0) }
+    (look(at + 0xA), word(look, at + 0x10) as u16, word(look, at + 0x12) as u16)
+}
+pub fn origins_bag(look: Look) -> Vec<(usize, u32)> {
+    (0..100).map(|i| 0xBDFA2 + i * 2).map(|a| (look(a) as usize, u32::from(look(a + 1)))).filter(|(i, n)| *i != 0 && (1..=99).contains(n)).collect()
+}
+
 /// Tactics Ogre : l'endroit de chaque mot, compté depuis le début de la liste. Le jeu nomme ses objets d'un seul mot.
 pub fn ogre(look: Look) -> Option<Vec<String>> {
     let letter = |c: u8| match c { 0x14 => b'+', 0x20 => b' ', 0x21..=0x3A => c + 0x20, 0x3B..=0x54 => c + 0x26, _ => b'?' } as char;
@@ -412,7 +455,7 @@ pub fn ogre_kit(look: Look, at: u32) -> Vec<(&'static str, usize, String)> {
 
 /// Parasite Eve II : l'adresse de chaque nom ; le texte continue après la première ligne.
 pub fn parasite2(look: Look) -> Option<Vec<String>> {
-    let all: Vec<_> = (0..256).map(|i| 0x10D83C + i * 8).map(|a| word(look, a) | (word(look, a + 2) & 0x1F) << 16)
+    let all: Vec<_> = (0..256).map(|i| far(look, 0x10D83C + i * 8))
         .map(|at| (at..at + 30).map(look).take_while(|c| (32..127).contains(c)).map(char::from).collect::<String>().trim().to_string()).collect();
     (all[1] == "Recovery1" && all[129] == "M93R").then_some(all)
 }
@@ -466,7 +509,7 @@ mod tests {
     #[test]
     fn names_wait_until_the_game_has_loaded_them() {
         let empty = |_: u32| 0u8;
-        assert!(ff8(&empty).is_none() && ff9(&empty).is_none() && breath4(&empty).is_none() && legaia(&empty).is_none() && breath3(&empty).is_none() && cross(&empty).is_none() && suikoden2(&empty).is_none() && parasite(&empty).is_none() && parasite2(&empty).is_none() && ogre(&empty).is_none());
+        assert!(ff8(&empty).is_none() && ff9(&empty).is_none() && breath4(&empty).is_none() && legaia(&empty).is_none() && breath3(&empty).is_none() && cross(&empty).is_none() && suikoden2(&empty).is_none() && parasite(&empty).is_none() && parasite2(&empty).is_none() && ogre(&empty).is_none() && symphony(&empty).is_none() && dungeon2(&empty).is_none() && origins(&empty).is_none());
     }
 
     #[test]

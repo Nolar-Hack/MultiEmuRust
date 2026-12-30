@@ -386,6 +386,37 @@ const DESTINY2: Sheet = Sheet {
     bags: &[Bag::Counts(0x134FE0, 364, 0)],
     shelves: &[(1, "Objets", Flask), (30, "Accessoires", Ring), (63, "Armes", Ammo), (123, "Boucliers", Shield), (140, "Armes", Ammo), (185, "Tenues", Shield), (247, "Nourriture", Leaf), (280, "Accessoires", Ring), (290, "Objets", Flask), (306, "Armes", Ammo), (308, "Objets", Flask), (318, "Objets clés", Key)],
 };
+const SYMPHONY: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SLUS_000.67")],
+    letters: ASCII, names: Names::Live(shelf_disc::symphony), tales: None, own: &[], money: Some((0x97BF0, 4)),
+    team: Some(Team {
+        at: 0x97BA0, called: Called::Fixed(None, &["Alucard"]), level: 0x48, hp: (0, 4), mp: Some((0x10, 0x14)),
+        worn: &[("Main gauche", 0x60), ("Main droite", 0x64), ("Tête", 0x68), ("Corps", 0x6C), ("Cape", 0x70), ("Accessoire", 0x74), ("Accessoire", 0x78)],
+        from: &[0, 0, 169, 169, 169, 169, 169], ..TEAM
+    }),
+    bags: &[Bag::Counts(0x9798A, 169, 0), Bag::Counts(0x97A33, 90, 169), Bag::Found(shelf_disc::symphony_relics)],
+    shelves: &[(1, "Objets", Flask), (4, "Armes", Ammo), (5, "Boucliers", Shield), (17, "Armes", Ammo), (29, "Nourriture", Leaf), (71, "À lancer", Ammo), (83, "Armes", Ammo), (138, "À lancer", Ammo), (139, "Armes", Ammo), (142, "Objets", Flask), (143, "Armes", Ammo), (144, "Objets", Flask), (163, "Armes", Ammo), (166, "Objets", Flask), (167, "Boucliers", Shield), (168, "Armes", Ammo), (169, "Tenues", Shield), (195, "Coiffes", Shield), (217, "Capes", Shield), (226, "Accessoires", Ring), (258, "Tenues", Shield), (300, "Reliques", Star)],
+};
+const DUNGEON2: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SLUS_008.14")],
+    // Chaque lettre est précédée d'un octet qui ne s'écrit pas.
+    letters: Letters { runs: &[(0xC1, 'A', 26), (0xE1, 'a', 26)], odd: &[] },
+    names: Names::Live(shelf_disc::dungeon2), tales: None, own: &[], money: Some((0x103FA8, 4)),
+    team: Some(Team { at: 0x1026B8, step: 0x18C, seats: 2, called: Called::Inside(4, 20), level: 3, raise: 1, hp: (0, 0x1C), ..TEAM }),
+    bags: &[Bag::Found(shelf_disc::dungeon2_bag)],
+    shelves: &[(1, "Livres", Book), (10, "Objets", Flask), (62, "Cartes", Star), (80, "Noix et graines", Leaf), (106, "Pierres d'invocation", Star), (117, "Griffes", Ammo), (155, "Selles", Shield), (184, "Colliers", Ring), (206, "Objets", Flask)],
+};
+const ORIGINS: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SLUS_015.41")],
+    letters: Letters { runs: &[(0xA1, 'A', 26), (0xBB, 'a', 26)], odd: &[(0xFB, " ")] },
+    names: Names::Live(shelf_disc::origins), tales: None, own: &[], money: None,
+    team: Some(Team {
+        at: 0xBDE54, step: 0x50, seats: 4, called: Called::Until(0, 6, 0xFF), level: 0xA, hp: (0x10, 0x12), grown: Some(shelf_disc::origins_grown),
+        worn: &[("Arme", 0x30), ("Bouclier", 0x31), ("Tête", 0x32), ("Corps", 0x33), ("Mains", 0x34)], ..TEAM
+    }),
+    bags: &[Bag::Found(shelf_disc::origins_bag)],
+    shelves: &[(1, "Objets clés", Key), (32, "Objets", Flask), (64, "Armes", Ammo), (112, "Tenues", Shield), (128, "Boucliers", Shield), (137, "Coiffes", Shield), (144, "Mains", Shield)],
+};
 /// Tactics Ogre range la troupe en colonnes : tous les niveaux, puis toutes les vies… Une « fiche » est donc un rang.
 const OGRE: Sheet = Sheet {
     system: "psx", mark: &[(0, b"SLUS_005.60")],
@@ -589,6 +620,9 @@ pub static SHEETS: &[Sheet] = &[
     DESTINY2,
     Sheet { mark: &[(0, b"SLUS_013.67")], ..DESTINY2 },
     Sheet { mark: &[(0, b"SLUS_013.68")], ..DESTINY2 },
+    SYMPHONY,
+    DUNGEON2,
+    ORIGINS,
     OGRE,
     PARASITE2,
     Sheet { mark: &[(0, b"SLUS_010.55")], ..PARASITE2 },
