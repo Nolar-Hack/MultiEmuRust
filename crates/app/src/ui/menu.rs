@@ -777,7 +777,7 @@ impl Menu {
         let second = Rect::from_min_size(pos2(area.left(), area.top() + 52.0), vec2(area.width(), if shelves { 46.0 } else { 52.0 }));
         if shelves {
             let tabs = self.start.tabs(v.library);
-            if let Some(t) = self.start.strip(ui, second, &tabs, v) && t != super::start::Tab::Add {
+            if let Some(t) = self.start.strip(ui, second, &tabs, v, &mut out) && t != super::start::Tab::Add {
                 self.start.turn(t);
                 self.go(Page::Game);
             }
@@ -1827,6 +1827,9 @@ impl Menu {
         let n = l.count();
         if r.button(icon::RESET, "Chercher les nouveaux jeux", "", &if l.busy() { "En cours…".into() } else { format!("{n} jeu{}", if n > 1 { "x" } else { "" }) }, !l.roots.is_empty() && !l.busy()).ok {
             out.push(Action::Rescan);
+        }
+        if l.arranged() && r.button(icon::LIST, "Remettre les consoles dans l'ordre de départ", "", "", true).ok {
+            out.push(Action::Unsort);
         }
         let working = v.covers.progress();
         let value = match working { Some((a, b)) => format!("{a} / {b}"), None => match v.covers.missing(l).len() { 0 if n > 0 => "Complet".into(), x => format!("{x} à trouver") } };

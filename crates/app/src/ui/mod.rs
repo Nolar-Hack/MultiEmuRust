@@ -54,6 +54,10 @@ pub enum Action {
     /// Choisit un dossier de jeux.
     AddRoot,
     DropRoot(usize),
+    /// Déplace une console : de cette place à cette autre.
+    Shift(usize, usize),
+    /// Rend aux consoles leur ordre de départ.
+    Unsort,
     Rescan,
     /// Télécharge les jaquettes, ou arrête.
     Covers,

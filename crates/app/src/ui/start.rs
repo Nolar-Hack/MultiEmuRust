@@ -30,10 +30,30 @@ pub struct Start {
     /// Le bandeau « Reprendre » de l'étagère a la main.
     last: bool,
     slid: bool,
+    held: Option<Held>,
     pub find: String,
     list: Vec<(usize, usize)>,
     /// Pour quoi cette liste a été faite : étagère, version de la bibliothèque, mots cherchés.
     listed: Option<(Tab, u64, String)>,
+}
+
+/// Une console qu'on est en train de déplacer.
+#[derive(Clone, Copy)]
+struct Held {
+    at: usize,
+    /// Le doigt ne l'a pas encore lâchée.
+    finger: bool,
+    moved: bool,
+}
+
+/// Où se retrouve la place `i` quand une console passe de `from` à `to`.
+fn after(i: usize, from: usize, to: usize) -> usize {
+    match i {
+        _ if i == from => to,
+        _ if from < i && i <= to => i - 1,
+        _ if to <= i && i < from => i + 1,
+        _ => i,
+    }
 }
 
 /// Jeu mis en avant, pour l'écran du bas.
@@ -135,6 +155,56 @@ impl Start {
         Some((l.shelves.get(i)?, lasts.get(i).and_then(|x| x.as_ref()).map(|x| &x.1)))
     }
 
+    /// Une console a changé de place : tout ce qui la désigne par son rang la suit.
+    pub fn shifted(&mut self, from: usize, to: usize) {
+        let tab = |t: Tab| if let Tab::Shelf(i) = t { Tab::Shelf(after(i, from, to)) } else { t };
+        self.at = self.at.drain().map(|(t, n)| (tab(t), n)).collect();
+        (self.tab, self.seen) = (tab(self.tab), self.seen.map(tab));
+        self.row = self.row.map(|r| after(r, from, to));
+        if let Some(h) = &mut self.held { (h.at, h.moved) = (after(h.at, from, to), true) }
+        self.follow = true;
+    }
+    /// Les rangs ne veulent plus rien dire.
+    pub fn forget(&mut self) {
+        self.at.retain(|t, _| !matches!(t, Tab::Shelf(_)));
+        (self.seen, self.row, self.held) = (None, None, None);
+        if matches!(self.tab, Tab::Shelf(_)) { self.tab = Tab::Home }
+    }
+
+    /// Déplace la console tenue. `cards` : les consoles à l'écran, dans l'ordre ; `touched` : celle qu'on vient de toucher.
+    fn carry(&mut self, ui: &Ui, cards: &[Rect], touched: Option<usize>, out: &mut Vec<Action>) {
+        let Some(h) = &mut self.held else { return };
+        let Some(me) = cards.get(h.at) else { return self.held = None };
+        if !h.finger {
+            // Reposée sans avoir bougé : toucher une place l'y envoie.
+            if let Some(to) = touched.filter(|t| *t != h.at) { out.push(Action::Shift(h.at, to)) }
+            if ui.input(|i| i.pointer.any_click()) { self.held = None }
+            return;
+        }
+        let (down, at, from) = ui.input(|i| (i.pointer.any_down(), i.pointer.latest_pos(), i.pointer.press_origin()));
+        let Some(at) = at.filter(|_| down) else {
+            h.finger = false;
+            if h.moved { self.held = None }
+            return;
+        };
+        // Près d'un bord, la rangée défile.
+        let clip = ui.clip_rect();
+        if h.moved || from.is_some_and(|f| f.distance(at) > 12.0) {
+            let push = if at.x > clip.right() - 50.0 { -10.0 } else if at.x < clip.left() + 50.0 { 10.0 } else { 0.0 };
+            if push != 0.0 { ui.scroll_with_delta(vec2(push, 0.0)) }
+        }
+        // Le milieu de la voisine franchi, elles échangent leurs places.
+        let next = cards.get(h.at + 1).filter(|c| at.x > c.center().x && at.x > me.right()).map(|_| h.at + 1);
+        let before = h.at.checked_sub(1).filter(|i| at.x < cards[*i].center().x);
+        if let Some(to) = next.or(before) { out.push(Action::Shift(h.at, to)) }
+        ui.ctx().request_repaint();
+    }
+    /// Pendant qu'on déplace, le doigt ne fait plus défiler la rangée.
+    fn sliding(&self) -> egui::scroll_area::ScrollSource {
+        let drag = if self.held.is_some_and(|h| h.finger) { egui::scroll_area::DragScroll::Never } else { egui::scroll_area::DragScroll::Always };
+        egui::scroll_area::ScrollSource { drag, ..Default::default() }
+    }
+
     fn games(&self, l: &Library) -> Vec<(usize, usize)> {
         match self.tab {
             Tab::Shelf(i) => (0..l.shelves.get(i).map_or(0, |s| s.games.len())).map(|g| (i, g)).collect(),
@@ -182,7 +252,7 @@ impl Start {
         // En arrivant sur une console, A reprend la dernière partie.
         self.last = true;
         (self.follow, self.slid, self.pop) = (true, true, None);
-        self.head = None;
+        (self.head, self.held) = (None, None);
         if tab != Tab::Home { self.seen = Some(tab) }
     }
 
@@ -217,6 +287,15 @@ impl Start {
         }
         let (mut play, mut love, mut pushed) = (false, false, None);
 
+        // Une console tenue : la manette ne sert qu'à la déplacer.
+        if let Some(h) = self.held && let Some(k) = key.take() {
+            match k {
+                Key::Left if h.at > 0 => out.push(Action::Shift(h.at, h.at - 1)),
+                Key::Right if h.at + 1 < l.shelves.len() => out.push(Action::Shift(h.at, h.at + 1)),
+                Key::Left | Key::Right => {}
+                _ => self.held = None,
+            }
+        }
         // La petite fenêtre passe avant tout le reste.
         let pop_key = if self.pop.is_some() { key.take() } else { None };
 
@@ -253,6 +332,7 @@ impl Start {
                     match self.row { Some(i) if i < n => self.turn(Tab::Shelf(i)), _ => out.push(Action::AddRoot) }
                     return None;
                 }
+                (Key::Reset, None) if home && self.row.is_some_and(|i| i < n) => self.held = self.row.map(|at| Held { at, finger: false, moved: false }),
                 (Key::Reset | Key::Alt, None) if home && self.row.is_some() => {}
                 (Key::Up, None) if self.last => self.head = Some(GAMES),
                 (Key::Down, None) if self.last => (self.last, at) = (false, 0),
@@ -299,17 +379,21 @@ impl Start {
         let mut turned = None;
         let mut top = area.top() + 52.0;
         if self.tab != Tab::Home {
-            turned = self.strip(ui, Rect::from_min_size(pos2(area.left(), top), vec2(area.width(), 46.0)), &tabs, v);
+            turned = self.strip(ui, Rect::from_min_size(pos2(area.left(), top), vec2(area.width(), 46.0)), &tabs, v, out);
             top += 60.0;
         }
         let room = Rect::from_min_max(pos2(area.left(), top), pos2(area.right(), area.bottom() - 14.0));
         let working = v.covers.progress();
         let hints: &[(&str, &str)] = match (self.head, self.tab) {
+            _ if self.held.is_some_and(|h| h.finger) => &[("Glisser", "Déplacer la console")],
+            _ if self.held.is_some() && v.by_touch => &[("Toucher", "La place où la mettre")],
+            _ if self.held.is_some() => &[("◀ ▶", "Déplacer la console"), ("A", "Poser ici")],
             (_, Tab::Add) if v.by_touch => &[],
-            (_, Tab::Home) if v.by_touch => &[("Toucher", "Choisir"), ("Encore", "Jouer"), ("Appui long", "Options")],
+            (_, Tab::Home) if v.by_touch => &[("Toucher", "Choisir"), ("Encore", "Jouer"), ("Appui long", "Options, ou déplacer une console")],
             _ if v.by_touch => &[("Toucher", "Choisir"), ("Encore", "Jouer"), ("Appui long", "Options, réglages et favori")],
             (Some(_), _) => &[("A", "Ouvrir"), ("B", "Revenir aux jeux")],
             (_, Tab::Add) => &[("A", "Choisir un dossier")],
+            (_, Tab::Home) if self.row.is_some_and(|i| i < l.shelves.len()) => &[("A", "Ouvrir"), ("X", "Déplacer"), ("R1", "Mes jeux"), ("L1", "Réglages")],
             (_, Tab::Home) if self.row.is_some() => &[("A", "Ouvrir"), ("R1", "Mes jeux"), ("L1", "Réglages")],
             (_, Tab::Home) => &[("A", "Jouer"), ("X", "Options"), ("R1", "Mes jeux"), ("L1", "Réglages")],
             _ if self.list.len() > 20 => &[("A", "Jouer"), ("X", "Options et réglages"), ("Y", "Favori"), ("L1 R1", "Consoles"), ("L2 R2", "Lettre")],
@@ -361,12 +445,13 @@ impl Start {
     }
 
     /// Les étagères, qui défilent de côté.
-    pub fn strip(&mut self, ui: &mut Ui, r: Rect, tabs: &[Tab], v: &View) -> Option<Tab> {
+    pub fn strip(&mut self, ui: &mut Ui, r: Rect, tabs: &[Tab], v: &View, out: &mut Vec<Action>) -> Option<Tab> {
         let look = &v.look;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).id_salt("étagères"));
         let (slid, mut to) = (std::mem::take(&mut self.slid), None);
+        let (source, carried, mut cards) = (self.sliding(), self.held, vec![]);
         egui::ScrollArea::horizontal().id_salt("étagères").auto_shrink([false; 2]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Always, ..Default::default() })
+            .scroll_source(source)
             .show(&mut child, |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui.horizontal(|ui| for t in tabs {
@@ -380,14 +465,26 @@ impl Start {
                     let g = ui.painter().layout_no_wrap(name.clone(), bold(14.0), look.text);
                     let (b, resp) = ui.allocate_exact_size(vec2(g.size().x + 54.0, r.height()), Sense::click());
                     let on = *t == self.tab;
+                    let held = matches!(t, Tab::Shelf(i) if carried.is_some_and(|h| h.at == *i));
                     if on && slid { ui.scroll_to_rect(b.expand2(vec2(120.0, 0.0)), None) }
                     let ink = if on { look.over(look.accent) } else { look.text };
                     let p = ui.painter();
                     p.rect_filled(b, 14.0, if on { look.accent } else if resp.hovered() { look.raised } else { look.card });
                     p.text(pos2(b.left() + 24.0, b.center().y), Align2::CENTER_CENTER, ico, icons(18.0), if on { ink } else { look.accent });
                     p.galley_with_override_text_color(pos2(b.left() + 42.0, b.center().y - g.size().y / 2.0), g, ink);
+                    if held { p.rect_stroke(b, 14.0, Stroke::new(3.0, look.text), StrokeKind::Inside); }
                     if resp.clicked() { to = Some(*t) }
+                    if let Tab::Shelf(i) = *t {
+                        cards.push(b);
+                        if resp.secondary_clicked() { self.held = Some(Held { at: i, finger: resp.long_touched(), moved: false }) }
+                    }
                 });
+                let place = to.and_then(|t| if let Tab::Shelf(i) = t { Some(i) } else { None });
+                if carried.is_some() {
+                    self.carry(ui, &cards, place, out);
+                    // Ce toucher posait la console, il n'ouvre rien.
+                    if place.is_some() { to = None }
+                }
             });
         to
     }
@@ -573,9 +670,9 @@ impl Start {
             label(ui.painter(), pos2(list.left() + 2.0, add.center().y), Align2::LEFT_CENTER, t, body(14.5), look.dim, list.width());
         }
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list).id_salt("consoles"));
-        let mut open = None;
+        let (source, carried, mut cards, mut open) = (self.sliding(), self.held, vec![], None);
         egui::ScrollArea::horizontal().id_salt("consoles").auto_shrink([false; 2]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Always, ..Default::default() })
+            .scroll_source(source)
             .show(&mut child, |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.horizontal(|ui| for (i, s) in l.shelves.iter().enumerate() {
@@ -583,16 +680,26 @@ impl Start {
                     let (b, resp) = ui.allocate_exact_size(vec2(g.size().x + 66.0, 58.0), Sense::click());
                     let b = Rect::from_min_size(b.min + vec2(3.0, 4.0), vec2(b.width() - 3.0, 52.0));
                     let on = self.row == Some(i) && self.head.is_none();
-                    if on { ui.scroll_to_rect(b.expand2(vec2(90.0, 0.0)), None) }
+                    if on && !carried.is_some_and(|h| h.finger) { ui.scroll_to_rect(b.expand2(vec2(90.0, 0.0)), None) }
                     let p = ui.painter();
                     p.rect_filled(b, 14.0, if resp.hovered() || on { look.raised } else { look.card });
                     p.text(pos2(b.left() + 24.0, b.center().y), Align2::CENTER_CENTER, icon::PAD, icons(20.0), look.accent);
                     p.galley(pos2(b.left() + 44.0, b.center().y - 18.0), g, look.text);
                     let n = s.games.len();
                     p.text(pos2(b.left() + 44.0, b.center().y + 10.0), Align2::LEFT_CENTER, format!("{n} jeu{}", if n > 1 { "x" } else { "" }), body(12.0), look.dim);
-                    if on { p.rect_stroke(b, 14.0, Stroke::new(3.0, look.accent), StrokeKind::Inside); }
+                    let held = carried.is_some_and(|h| h.at == i);
+                    if on || held { p.rect_stroke(b, 14.0, Stroke::new(3.0, if held { look.text } else { look.accent }), StrokeKind::Inside); }
                     if resp.clicked() { open = Some(i) }
+                    if resp.secondary_clicked() {
+                        self.held = Some(Held { at: i, finger: resp.long_touched(), moved: false });
+                        (self.row, self.head) = (Some(i), None);
+                    }
+                    cards.push(b);
                 });
+                if carried.is_some() {
+                    self.carry(ui, &cards, open, out);
+                    open = None;
+                }
             });
         if let Some(i) = open { self.turn(Tab::Shelf(i)) }
     }

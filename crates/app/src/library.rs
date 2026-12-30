@@ -19,6 +19,8 @@ pub struct Shelf {
     pub games: Vec<Entry>,
 }
 
+const ORDER: &str = "ordre-consoles.txt";
+
 /// Un fichier trouvé : dossier, nom, source.
 pub type Found = (String, String, String);
 
@@ -33,6 +35,8 @@ pub struct Library {
     told: BTreeMap<String, &'static str>,
     found: BTreeMap<String, Vec<Found>>,
     loved: BTreeSet<String>,
+    /// Dossiers dans l'ordre voulu par le joueur ; vide : celui des consoles.
+    order: Vec<String>,
     /// Change avec la liste ou les favoris : ce qu'on en a tiré est alors à refaire.
     pub version: u64,
     /// Un des jeux présents est un favori.
@@ -135,6 +139,7 @@ impl Library {
             }
         }
         l.loved = std::fs::read_to_string(root.join("jeux-favoris.txt")).unwrap_or_default().lines().map(String::from).collect();
+        l.order = std::fs::read_to_string(root.join(ORDER)).unwrap_or_default().lines().map(String::from).collect();
         l.build();
         l
     }
@@ -205,7 +210,41 @@ impl Library {
             self.shelves.push(Shelf { dir: dir.into(), name: if system_of(own).is_none() && system_of(above).is_none() { own.into() } else { name }, system: main, games });
         }
         let rank = |s: &str| crate::game::systems().position(|x| x.info.id == s);
-        self.shelves.sort_by_cached_key(|s| (rank(s.system), s.name.clone()));
+        // Une console ajoutée depuis se met au bout.
+        let place = |d: &str| self.order.iter().position(|o| o == d).unwrap_or(usize::MAX);
+        self.shelves.sort_by_cached_key(|s| (place(&s.dir), rank(s.system), s.name.clone()));
+    }
+
+    /// Le joueur a rangé ses consoles.
+    pub fn arranged(&self) -> bool {
+        !self.order.is_empty()
+    }
+
+    /// Déplace une étagère.
+    pub fn shift(&mut self, from: usize, to: usize) -> Result<(), String> {
+        if from == to || from.max(to) >= self.shelves.len() {
+            return Ok(());
+        }
+        let s = self.shelves.remove(from);
+        self.shelves.insert(to, s);
+        // Un dossier absent aujourd'hui garde sa place dans la liste, derrière les autres.
+        let here: Vec<String> = self.shelves.iter().map(|s| s.dir.clone()).collect();
+        let gone: Vec<String> = self.order.drain(..).filter(|d| !here.contains(d)).collect();
+        self.order = here.into_iter().chain(gone).collect();
+        self.changed();
+        self.keep_order()
+    }
+
+    /// Revient à l'ordre des consoles.
+    pub fn unsort(&mut self) -> Result<(), String> {
+        self.order.clear();
+        self.build();
+        self.keep_order()
+    }
+
+    fn keep_order(&self) -> Result<(), String> {
+        let t: String = self.order.iter().map(|d| format!("{d}\n")).collect();
+        crate::config::write_atomic(&self.place.join(ORDER), t.as_bytes()).map_err(|e| format!("ordre des consoles : {e}"))
     }
 
     /// Relit tous les dossiers, sans bloquer.
@@ -409,6 +448,31 @@ mod tests {
             assert_eq!(system_of(n), s, "{n}");
             if let Some(s) = s.filter(|_| !l.is_empty()) { assert_eq!(label(n, s), l) }
         }
+    }
+
+    #[test]
+    fn shelves_keep_the_order_the_player_gave() {
+        let dir = std::env::temp_dir().join(format!("multirust-ordre-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut l = Library { place: dir.clone(), roots: vec!["r".into()], ..Default::default() };
+        let game = |d: &str| (format!("/x/{d}"), "a.zip".to_string(), format!("/x/{d}/a.zip"));
+        let names = |l: &Library| l.shelves.iter().map(|s| s.system).collect::<Vec<_>>();
+        l.take("r".into(), ["Game Boy", "Game Boy Advance", "Super Nintendo"].map(game).into()).unwrap();
+        assert_eq!((names(&l), l.arranged()), (vec!["gb", "snes", "gba"], false));
+        l.shift(2, 0).unwrap();
+        l.shift(0, 9).unwrap();
+        assert_eq!((names(&l), names(&Library::load(&dir))), (vec!["gba", "gb", "snes"], vec!["gba", "gb", "snes"]));
+        // Une console de plus va au bout ; une console partie retrouve l'ordre en revenant.
+        l.take("r".into(), ["Game Boy", "Game Boy Advance", "Super Nintendo", "Game Boy Color"].map(game).into()).unwrap();
+        assert_eq!(names(&l), ["gba", "gb", "snes", "gbc"]);
+        l.take("r".into(), ["Game Boy", "Super Nintendo"].map(game).into()).unwrap();
+        l.shift(1, 0).unwrap();
+        assert_eq!(names(&l), ["snes", "gb"]);
+        l.take("r".into(), ["Game Boy", "Game Boy Advance", "Super Nintendo"].map(game).into()).unwrap();
+        assert_eq!(names(&l), ["snes", "gb", "gba"]);
+        l.unsort().unwrap();
+        assert_eq!((names(&l), Library::load(&dir).arranged()), (vec!["gb", "snes", "gba"], false));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

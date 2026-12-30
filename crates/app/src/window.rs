@@ -758,6 +758,21 @@ impl App {
                 (self.picked, self.shown) = (None, None);
                 self.check(r);
             }
+            Action::Shift(from, to) => {
+                let r = self.library.shift(from, to);
+                if from.max(to) < self.lasts.len() {
+                    let x = self.lasts.remove(from);
+                    self.lasts.insert(to, x);
+                }
+                self.menu.home().shifted(from, to);
+                self.check(r);
+            }
+            Action::Unsort => {
+                let r = self.library.unsort();
+                (self.picked, self.shown) = (None, None);
+                self.menu.home().forget();
+                self.check(r);
+            }
             Action::Rescan => self.library.scan(),
             Action::Covers => match self.covers.progress() {
                 Some(_) => self.covers.stop(),
@@ -1924,6 +1939,24 @@ impl Rehearsal {
                     self.screens[which].1.touch(1, phase, a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
                     self.draw(which, false)?;
                 }
+            }
+            // Appui long, puis glisse : grab=XxY>XxY
+            "grab" => {
+                let at = |v: &str| v.split_once('x').and_then(|(x, y)| Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?)));
+                let (a, b) = v.split_once('>').and_then(|(a, b)| Some((at(a)?, at(b)?))).ok_or("grab=XxY>XxY")?;
+                self.draw(0, false)?;
+                self.screens[0].1.touch(1, egui::TouchPhase::Start, a.0, a.1);
+                for _ in 0..12 {
+                    self.draw(0, false)?;
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                for n in 0..=40 {
+                    let t = n.min(40) as f64 / 40.0;
+                    if a != b { self.screens[0].1.touch(1, egui::TouchPhase::Move, a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t); }
+                    self.draw(0, false)?;
+                }
+                self.screens[0].1.touch(1, egui::TouchPhase::End, b.0, b.1);
+                self.draw(0, false)?;
             }
             "shot" | "shot2" => {
                 let which = (k == "shot2") as usize;
