@@ -5,7 +5,7 @@ use emu_core::persist;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Board { Linear, Mbc1, Mbc1m, Mbc2, Mbc3, Mbc30, Mbc5, Mbc7, Mmm01, HuC1, HuC3 }
+enum Board { Linear, Mbc1, Mbc1m, Mbc2, Mbc3, Mbc30, Mbc5, Mbc7, Mmm01, HuC1, HuC3, Sachen, Rocket }
 
 const DOTS_PER_SECOND: u32 = 4_194_304;
 
@@ -84,6 +84,11 @@ persist!(Cart { ram, mode, rom_bank, rom_base, ram_bank, ram_enable, rtc, eeprom
 const LEVEL: f32 = 33232.0;
 const GRAVITY: f32 = 112.0;
 
+/// Les cartouches de Sachen croisent quatre fils d'adresse dans la page 01xx, où se trouve l'en-tête.
+fn crossed(a: u16) -> u16 {
+    if a >> 8 == 1 { a & 0xFFAC | (a & 0x40) >> 6 | (a & 0x10) >> 3 | (a & 2) << 3 | (a & 1) << 6 } else { a }
+}
+
 impl Cart {
     pub fn new(mut rom: Vec<u8>) -> Result<Self, String> {
         if rom.len() < 0x4000 {
@@ -96,7 +101,11 @@ impl Cart {
             && rom[tail + 0x104..].starts_with(&logo)
             && (0x0B..=0x0D).contains(&rom[tail + 0x147]);
         let h = if mmm01 { tail } else { 0 };
-        let (kind, cgb_flag, size) = (rom[h + 0x147], rom[h + 0x143] & 0xC0, rom[h + 0x149]);
+        let (mut kind, mut cgb_flag, size) = (rom[h + 0x147], rom[h + 0x143] & 0xC0, rom[h + 0x149]);
+        let sachen = [0x104, 0x105, 0x106, 0x107].map(|a| rom[crossed(a) as usize]) == [0x7C, 0xE7, 0xC0, 0x00];
+        if sachen {
+            (kind, cgb_flag) = (0, rom[crossed(0x143) as usize] & 0xC0);
+        }
 
         use Board::*;
         // (puce, mémoire, pile, horloge, vibration)
@@ -115,6 +124,9 @@ impl Cart {
             0x1C..=0x1E => (Mbc5, kind > 0x1C, kind == 0x1E, false, true),
             0xFE => (HuC3, true, true, false, false),
             0xFF => (HuC1, true, true, false, false),
+            // Jeux non officiels : la première compte sur 5 bits, la seconde ajoute un choix de jeu.
+            0xEA => (Mbc5, false, false, false, false),
+            0x97 | 0x99 => (Rocket, false, false, false, false),
             0x20 => return Err("puce de cartouche MBC6 pas encore prise en charge".into()),
             0x22 => (Mbc7, true, true, false, true),
             0xFC => return Err("Game Boy Camera pas encore prise en charge".into()),
@@ -126,6 +138,9 @@ impl Cart {
         };
         if !has_ram {
             ram = 0;
+        }
+        if sachen {
+            board = Sachen;
         }
         if board == Mbc2 {
             ram = 512;
@@ -185,8 +200,11 @@ impl Cart {
 
     pub fn read(&self, a: u16) -> u8 {
         use Board::*;
+        let a = if self.board == Sachen { crossed(a) } else { a };
         match a {
             0..=0x3FFF => match self.board {
+                Sachen => self.rom_at(self.rom_base & self.ram_bank, a),
+                Rocket => self.rom_at(self.rom_base, a),
                 Mbc1 if self.mode => self.rom_at(self.ram_bank << 5, a),
                 Mbc1m if self.mode => self.rom_at(self.rom_bank & 0x30, a),
                 Mmm01 if !self.mode => self.rom_at(usize::MAX >> 15 & !1, a),
@@ -195,6 +213,8 @@ impl Cart {
             },
             0x4000..=0x7FFF => match self.board {
                 Linear => self.rom_at(1, a),
+                Sachen => self.rom_at(self.rom_base & self.ram_bank | self.rom_bank & !self.ram_bank, a),
+                Rocket => self.rom_at(self.rom_base + self.rom_bank, a),
                 Mbc1 => self.rom_at(self.ram_bank << 5 | self.rom_bank, a),
                 Mmm01 if !self.mode => self.rom_at(usize::MAX >> 15, a),
                 Mmm01 => self.rom_at(self.rom_base + self.rom_bank, a),
@@ -293,6 +313,16 @@ impl Cart {
         let region = a >> 13;
         match (self.board, region) {
             (Linear, _) => {}
+            // Le bloc et son masque (rangé dans `ram_bank`) ne s'ouvrent que depuis les banques hautes.
+            (Sachen, 1) => self.rom_bank = b.max(1),
+            (Sachen, 0) if self.rom_bank & 0x30 == 0x30 => self.rom_base = b,
+            (Sachen, 2) if self.rom_bank & 0x30 == 0x30 => self.ram_bank = b,
+            (Sachen, _) => {}
+            (Rocket, _) => match a {
+                0x3F00 => self.rom_bank = b.max(1),
+                0x3FC0 => self.rom_base = (b & 3) << 4,
+                _ => {}
+            },
             (Mbc2, 0 | 1) => {
                 if a & 0x100 == 0 {
                     self.ram_enable = v & 15 == 10;
@@ -398,6 +428,28 @@ mod tests {
         assert_eq!(r.now, [0, 0, 0, 0, 0x80]);
         r.advance(86400 + 3661);
         assert_eq!(r.now, [1, 1, 1, 1, 0x80]);
+    }
+
+    /// Banques de 16 Kio numérotées par leur premier octet.
+    #[test]
+    fn unofficial_boards_select_banks() {
+        let mut rom: Vec<u8> = (0..32).flat_map(|b| vec![b; 0x4000]).collect();
+        rom[0x147] = 0x99;
+        let mut c = Cart::new(rom.clone()).unwrap();
+        c.write(0x3F00, 5);
+        c.write(0x3FC0, 1);
+        assert_eq!((c.read(0), c.read(0x4000)), (16, 21));
+        // Sachen : le bloc ne se choisit que depuis une banque haute.
+        for (i, v) in [0x7C, 0xE7, 0xC0, 0x00].into_iter().enumerate() { rom[crossed(0x104 + i as u16) as usize] = v }
+        let mut c = Cart::new(rom).unwrap();
+        assert_eq!([0x104, 0x105, 0x106, 0x107].map(|a| c.read(a)), [0x7C, 0xE7, 0xC0, 0x00]);
+        c.write(0x0000, 8);
+        assert_eq!(c.read(0), 0);
+        c.write(0x2000, 0x33);
+        c.write(0x0000, 8);
+        c.write(0x4000, 0x18);
+        c.write(0x2000, 3);
+        assert_eq!((c.read(0), c.read(0x4000)), (8, 11));
     }
 
     /// Les échanges que fait un jeu à capteur : déverrouiller, mesurer, sauvegarder.

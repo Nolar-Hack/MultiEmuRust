@@ -243,7 +243,7 @@ impl App {
     fn still(&self) -> bool {
         let Some(sc) = &self.screen else { return false };
         let at_rest = |p: &Pane, r: &Renderer| p.failing.is_none() && p.canvas.resting() && !r.loading();
-        (self.game.is_none() || self.menu_open)
+        (self.game.is_none() || self.menu_open || self.paused && !self.step_one)
             && Instant::now() > self.awake && self.drawn.elapsed() < RESTING
             && self.slide == if self.menu_open { 1.0 } else { 0.0 }
             && self.repeat.is_none() && !self.screenshot

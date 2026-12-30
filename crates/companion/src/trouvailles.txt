@@ -1,1 +1,13 @@
 # Valeurs trouvées et prouvées toutes seules par l'outil `chercheur` ; format de `valeurs.txt`.
+gb|Teenage Mutant Hero Turtles II - Back from the Sewers|Énergie|C7B3 g1
+gb|Teenage Mutant Ninja Turtles II - Back from the Sewers|Énergie|C7B3 g1
+gba|Comix Zone|Énergie|2002918 g1
+gba|Dragon Ball Z - Supersonic Warriors|Énergie|300273E g1
+gbc|Roi Lion, Le - Les Adventures de Simba|Énergie|CB38 g1
+nes|Alter Ego|Vies|6BB n1
+nes|Cheril The Goddess - Alternate Jump|Vies|5B2 n1
+nes|Defender of the Crown|Énergie|511 g1
+nes|Saturn Smash|Énergie|64E g1
+nes|Tiger Jenny|Énergie|458 g1
+sms|California Games ~ Jogos de Verao|Vies|C0A0 n1
+snes|WWF WrestleMania - The Arcade Game|Énergie|7EB8BA g1
