@@ -190,8 +190,10 @@ pub struct Team {
     kit: Option<fn(Read, u32) -> Vec<(&'static str, usize, String)>>,
     /// Niveau, vie et vie maximale, quand le jeu les calcule au lieu de les garder.
     grown: Option<fn(Read, u32) -> (u8, u16, u16)>,
+    /// La magie et son maximum, quand ils ne sont pas dans sa fiche.
+    mana: Option<fn(Read, u32) -> (u16, u16)>,
 }
-const TEAM: Team = Team { at: 0, step: 0, seats: 1, who: Who::Filled, called: Called::Inside(0, 0), level: 0, raise: 0, hp: (0, 0), now: None, low: false, tiny: false, arms: None, mp: None, worn: &[], from: &[], bare: 0, wide: false, extra: (0, 0), kit: None, grown: None };
+const TEAM: Team = Team { at: 0, step: 0, seats: 1, who: Who::Filled, called: Called::Inside(0, 0), level: 0, raise: 0, hp: (0, 0), now: None, low: false, tiny: false, arms: None, mp: None, worn: &[], from: &[], bare: 0, wide: false, extra: (0, 0), kit: None, grown: None, mana: None };
 
 pub struct Sheet {
     pub system: &'static str,
@@ -373,6 +375,37 @@ const DESTINY: Sheet = Sheet {
     bags: &[Bag::Counts(0x1CE780, 374, 0)],
     shelves: &[(1, "Épées parlantes", Star), (11, "Objets", Flask), (54, "Nourriture", Leaf), (68, "Armes", Ammo), (118, "Tenues", Shield), (138, "Boucliers", Shield), (150, "Coiffes", Shield), (165, "Mains", Shield), (175, "Accessoires", Ring), (225, "Disques", Star), (284, "Objets clés", Key), (309, "Nourriture", Leaf), (346, "Objets clés", Key)],
 };
+const DESTINY2: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SLUS_013.55")],
+    letters: ASCII, names: Names::Disc(shelf_disc::destiny2), tales: None, own: &[], money: Some((0x134FD0, 4)),
+    team: Some(Team {
+        at: 0x1346A4, step: 0xD0, seats: 6, who: Who::Listed(0x134F94, 12, 1), called: Called::Until(0xC, 12, 0),
+        level: 2, hp: (0x38, 0x36), mp: Some((0x3E, 0x3C)), wide: true,
+        worn: &[("Arme", 0x6A), ("Corps", 0x6C), ("Bouclier", 0x6E), ("Tête", 0x70), ("Accessoire", 0x72), ("Accessoire", 0x74)], ..TEAM
+    }),
+    bags: &[Bag::Counts(0x134FE0, 364, 0)],
+    shelves: &[(1, "Objets", Flask), (30, "Accessoires", Ring), (63, "Armes", Ammo), (123, "Boucliers", Shield), (140, "Armes", Ammo), (185, "Tenues", Shield), (247, "Nourriture", Leaf), (280, "Accessoires", Ring), (290, "Objets", Flask), (306, "Armes", Ammo), (308, "Objets", Flask), (318, "Objets clés", Key)],
+};
+/// Tactics Ogre range la troupe en colonnes : tous les niveaux, puis toutes les vies… Une « fiche » est donc un rang.
+const OGRE: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SLUS_005.60")],
+    letters: Letters { runs: &[(0xC5, '0', 10), (0x21, 'A', 26), (0x3B, 'a', 26)], odd: &[(0x20, " ")] },
+    names: Names::Live(shelf_disc::ogre), tales: None, own: &[], money: None,
+    team: Some(Team {
+        at: 0x13F9F0, step: 1, seats: 20, called: Called::Numbered(0x244, 0xFF, 0x13D250, 17, 16),
+        level: 0, grown: Some(shelf_disc::ogre_grown), mana: Some(shelf_disc::ogre_mana), kit: Some(shelf_disc::ogre_kit), ..TEAM
+    }),
+    bags: &[], shelves: &[],
+};
+const PARASITE2: Sheet = Sheet {
+    system: "psx", mark: &[(0, b"SLUS_010.42")],
+    letters: ASCII, names: Names::Live(shelf_disc::parasite2), tales: None, own: &[], money: Some((0x73B94, 4)),
+    team: Some(Team {
+        at: 0x73BA0, called: Called::Fixed(None, &["Aya"]), level: NO_LEVEL, hp: (0, 2), mp: Some((4, 6)), kit: Some(shelf_disc::parasite2_kit), ..TEAM
+    }),
+    bags: &[Bag::Found(shelf_disc::parasite2_bag)],
+    shelves: &[(1, "Objets", Flask), (15, "", Star), (54, "Objets", Flask), (66, "Accessoires d'arme", Star), (96, "Tenues", Shield), (128, "Armes", Ammo), (160, "Munitions", Ammo), (193, "Clés", Key)],
+};
 const PARASITE: Sheet = Sheet {
     system: "psx", mark: &[(0, b"SLUS_006.62")],
     letters: ASCII, names: Names::Live(shelf_disc::parasite), tales: None, own: &[], money: None,
@@ -553,6 +586,12 @@ pub static SHEETS: &[Sheet] = &[
     DESTINY,
     PARASITE,
     Sheet { mark: &[(0, b"SLUS_006.68")], ..PARASITE },
+    DESTINY2,
+    Sheet { mark: &[(0, b"SLUS_013.67")], ..DESTINY2 },
+    Sheet { mark: &[(0, b"SLUS_013.68")], ..DESTINY2 },
+    OGRE,
+    PARASITE2,
+    Sheet { mark: &[(0, b"SLUS_010.55")], ..PARASITE2 },
     TACTICS,
     SUIKODEN2,
     Sheet { mark: &[(0, b"SLUS_006.69")], ..XENOGEARS },
@@ -797,10 +836,10 @@ impl Rpg {
                     unit.push((kind, if left == 0 || self.name(id, read).is_empty() { self.name(id, read).to_string() } else { format!("{}  ·  {left}", self.name(id, read)) }));
                 }
             }
-            let worn = unit.into_iter().chain(t.worn.iter().enumerate().map(|(k, (what, o))| (*what, if t.wide { two(at + o) as usize } else { read(at + o) as usize }, t.from.get(k).copied().unwrap_or(0))).filter(|(_, i, _)| *i != t.bare as usize && !(t.wide && *i == 0)).map(|(what, i, from)| (what, self.name(i + from, read).to_string()))).chain(packed).chain(t.kit.map_or(vec![], |f| f(read, at)).into_iter().map(|(what, i, own)| (what, if own.is_empty() { self.name(i, read).to_string() } else { own }))).chain((0..t.extra.1).filter_map(|k| kind(read, at + t.extra.0 + k * 2)).map(|(i, n)| ("Autre", if n > 1 { format!("{} x{n}", self.name(i, read)) } else { self.name(i, read).to_string() }))).filter(|(_, n)| !n.is_empty()).collect();
+            let worn = unit.into_iter().chain(t.worn.iter().enumerate().map(|(k, (what, o))| (*what, if t.wide { two(at + o) as usize } else { read(at + o) as usize }, t.from.get(k).copied().unwrap_or(0))).filter(|(_, i, _)| *i != t.bare as usize && !(t.wide && *i == 0)).map(|(what, i, from)| (what, self.name(i + from, read).to_string()))).chain(packed).chain(t.kit.map_or(vec![], |f| f(read, at)).into_iter().map(|(what, i, own)| (what, if own.is_empty() || own.starts_with(' ') { format!("{}{own}", self.name(i, read)) } else { own }))).chain((0..t.extra.1).filter_map(|k| kind(read, at + t.extra.0 + k * 2)).map(|(i, n)| ("Autre", if n > 1 { format!("{} x{n}", self.name(i, read)) } else { self.name(i, read).to_string() }))).filter(|(_, n)| !n.is_empty()).collect();
             Some(Monster {
                 species: name.clone(), name, level, hp, hp_max, status: (hp == 0).then_some("K.-O."), types: vec![], moves: vec![], picture: None, weak: vec![], secret: None,
-                hero: Some(Hero { mp: t.mp.map(|(a, b)| if t.low { (read(at + a) as u16, read(at + b) as u16) } else { (two(at + a), two(at + b)) }).filter(|m| m.1 > 0), worn }),
+                hero: Some(Hero { mp: t.mana.map(|f| f(read, at)).or(t.mp.map(|(a, b)| if t.low { (read(at + a) as u16, read(at + b) as u16) } else { (two(at + a), two(at + b)) })).filter(|m| m.1 > 0), worn }),
             })
         }).collect()
     }
@@ -840,7 +879,9 @@ impl Rpg {
                 Bag::Bits(at, n, first) => have.extend((0..n * 8).filter(|i| read(at + i / 8) & 0x80 >> (i % 8) != 0).map(|i| (first + i as usize, 1))),
             }
         }
-        have.retain(|(i, n)| (1..=250).contains(n) && !self.name(*i, read).is_empty());
+        // Ailleurs, un octet au-dessus de 250 veut dire « rien » ; un sac trouvé par le jeu dit de vrais nombres (320 balles).
+        let most = if self.sheet.bags.iter().any(|b| matches!(b, Bag::Found(_))) { 9999 } else { 250 };
+        have.retain(|(i, n)| (1..=most).contains(n) && !self.name(*i, read).is_empty());
         let s = self.sheet.shelves;
         s.iter().enumerate().filter_map(|(k, (first, title, icon))| {
             // Un rayon sans nom : ce que le jeu range là sans que ce soient des objets.

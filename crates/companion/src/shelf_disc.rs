@@ -339,17 +339,21 @@ pub fn grandia_bag(look: Look) -> Vec<(usize, u32)> {
 }
 
 /// Tales of Destiny : les fiches des objets sont dans le programme, avec l'adresse du nom et celle du texte.
-pub fn destiny(file: File) -> [Vec<String>; 2] {
-    let data = file("SLUS_006.26").unwrap_or_default();
+pub fn destiny(file: File) -> [Vec<String>; 2] { tales(file, "SLUS_006.26", 0x8019_4974, 374) }
+pub fn destiny2(file: File) -> [Vec<String>; 2] {
+    // Le même programme porte un autre numéro sur chaque disque.
+    let own = String::from_utf8(serial(file)).unwrap_or_default();
+    tales(file, &own, 0x800A_DB0C, 364)
+}
+fn tales(file: File, name: &str, table: usize, n: usize) -> [Vec<String>; 2] {
+    let data = file(name).unwrap_or_default();
     let far = |a: usize| two(&data, a).zip(two(&data, a + 2)).map_or(0, |(l, h)| l | h << 16);
     // Le programme commence après deux kilo-octets d'en-tête, qui disent où il se pose en mémoire.
     let place = |a: usize| a.wrapping_sub(far(0x18)).wrapping_add(0x800);
-    let list = |part: usize| (0..374).map(|i| data.get(place(far(place(0x8019_4974 + i * 0x30 + part * 4)))..).map_or(String::new(), |t| {
+    let list = |part: usize| (0..n).map(|i| data.get(place(far(place(table + i * 0x30 + part * 4)))..).filter(|_| i > 0).map_or(String::new(), |t| {
         String::from_utf8_lossy(&t[..t.iter().take(200).position(|c| *c == 0).unwrap_or(0)]).split_whitespace().collect::<Vec<_>>().join(" ")
     })).collect::<Vec<_>>();
-    let mut names = list(0);
-    names[0].clear();
-    [names, list(1)]
+    [list(0), list(1)]
 }
 
 /// Parasite Eve : les noms à la suite, chacun fini par 0xFF.
@@ -373,6 +377,69 @@ pub fn parasite(look: Look) -> Option<Vec<String>> {
         }).collect::<String>().trim().into());
     }
     (all[6] == "Medicine 1").then_some(all)
+}
+
+/// Tactics Ogre : l'endroit de chaque mot, compté depuis le début de la liste. Le jeu nomme ses objets d'un seul mot.
+pub fn ogre(look: Look) -> Option<Vec<String>> {
+    let letter = |c: u8| match c { 0x14 => b'+', 0x20 => b' ', 0x21..=0x3A => c + 0x20, 0x3B..=0x54 => c + 0x26, _ => b'?' } as char;
+    let all: Vec<String> = std::iter::once(String::new()).chain((0..216).map(|i| 0x165800 + word(look, 0x165800 + i * 2))
+        .map(|at| (at..at + 14).map(look).take_while(|c| *c != 0).filter(|c| *c != 1).map(letter).collect())).collect();
+    (all[2] == "Short" && all[113] == "Leather").then_some(all)
+}
+const OGRE: u32 = 0x13F9F0;
+/// En plein combat, la vie et la magie du moment sont ailleurs que dans la troupe : là où les vies maximales sont les mêmes.
+fn ogre_fights(look: Look) -> bool {
+    let (camp, field) = ((0..20).map(|i| word(look, 0x13FA40 + i * 2)), (0..20).map(|i| word(look, 0x145E60 + i * 2)));
+    let used: Vec<_> = camp.zip(field).filter(|p| p.0 != 0).collect();
+    !used.is_empty() && used.iter().filter(|p| p.0 == p.1).count() * 2 > used.len()
+}
+pub fn ogre_grown(look: Look, at: u32) -> (u8, u16, u16) {
+    let i = at - OGRE;
+    // Le camp : 0 la troupe, 1 un allié, 3 un adversaire.
+    if look(0x13FC20 + i) > 1 { return (0, 0, 0) }
+    let (now, most) = if ogre_fights(look) { (0x11F6C0, 0x145E60) } else { (0x13FA18, 0x13FA40) };
+    (look(at), word(look, now + i * 2) as u16, word(look, most + i * 2) as u16)
+}
+pub fn ogre_mana(look: Look, at: u32) -> (u16, u16) {
+    let i = (at - OGRE) * 2;
+    (word(look, if ogre_fights(look) { 0x1467D8 } else { 0x13FA68 } + i) as u16, word(look, 0x13FA90 + i) as u16)
+}
+pub fn ogre_kit(look: Look, at: u32) -> Vec<(&'static str, usize, String)> {
+    let mut on: Vec<_> = [0x13FC70, 0x13FC84, 0x13FC98, 0x13FCAC].map(|a| look(a + at - OGRE) as usize).into_iter().filter(|i| (1..216).contains(i)).collect();
+    on.sort_unstable();
+    on.into_iter().map(|i| (match i { 1..=98 => "Arme", 99..=111 => "Bouclier", 112..=134 => "Tenue", 135..=174 => "Accessoire", _ => "Objet" }, i, String::new())).collect()
+}
+
+/// Parasite Eve II : l'adresse de chaque nom ; le texte continue après la première ligne.
+pub fn parasite2(look: Look) -> Option<Vec<String>> {
+    let all: Vec<_> = (0..256).map(|i| 0x10D83C + i * 8).map(|a| word(look, a) | (word(look, a + 2) & 0x1F) << 16)
+        .map(|at| (at..at + 30).map(look).take_while(|c| (32..127).contains(c)).map(char::from).collect::<String>().trim().to_string()).collect();
+    (all[1] == "Recovery1" && all[129] == "M93R").then_some(all)
+}
+
+/// Le numéro d'un objet du sac, la poche de la tenue où il est mis (0 : au fond du sac) et son nombre.
+/// Le jeu dit lui-même quelle partie de sa grande réserve sert de sac : au stand de tir, ce n'est pas la même.
+fn pocket(look: Look) -> impl Iterator<Item = (usize, u8, u32)> {
+    let first = u32::from(look(0x72724));
+    (first..first + u32::from(look(0x72725)).min(20)).map(|i| 0x72314 + i * 4).map(move |a| (look(a) as usize, look(a + 1), word(look, a + 2)))
+        .filter(|(i, _, n)| *i != 0 && *n != 0)
+}
+pub fn parasite2_kit(look: Look, _: u32) -> Vec<(&'static str, usize, String)> {
+    let (arm, wear) = (look(0x73BA9) as usize, look(0x73BAB) as usize);
+    let mut on = Vec::new();
+    if (1..=32).contains(&arm) {
+        // Huit octets par arme : la sorte de munition, puis combien il en reste dans l'arme.
+        let shots = look(0x72730 + (arm as u32 - 1) * 8 + 1);
+        on.push(("Arme", arm + 0x7F, if shots > 0 { format!(" ({shots} coups)") } else { String::new() }));
+    }
+    if (1..=32).contains(&wear) { on.push(("Tenue", wear + 0x5F, String::new())); }
+    let mut held: Vec<_> = pocket(look).filter(|p| (1..=10).contains(&p.1)).collect();
+    held.sort_by_key(|p| p.1);
+    on.extend(held.into_iter().map(|(i, ..)| ("Poche", i, String::new())));
+    on
+}
+pub fn parasite2_bag(look: Look) -> Vec<(usize, u32)> {
+    pocket(look).map(|(i, _, n)| (i, n)).chain((1..48).filter(|i| look(0x72714 + i / 8) >> (i % 8) & 1 != 0).map(|i| (0xC0 + i as usize, 1))).collect()
 }
 
 /// Une arme ou une tenue du sac : le nom est dans sa fiche.
@@ -399,7 +466,7 @@ mod tests {
     #[test]
     fn names_wait_until_the_game_has_loaded_them() {
         let empty = |_: u32| 0u8;
-        assert!(ff8(&empty).is_none() && ff9(&empty).is_none() && breath4(&empty).is_none() && legaia(&empty).is_none() && breath3(&empty).is_none() && cross(&empty).is_none() && suikoden2(&empty).is_none() && parasite(&empty).is_none());
+        assert!(ff8(&empty).is_none() && ff9(&empty).is_none() && breath4(&empty).is_none() && legaia(&empty).is_none() && breath3(&empty).is_none() && cross(&empty).is_none() && suikoden2(&empty).is_none() && parasite(&empty).is_none() && parasite2(&empty).is_none() && ogre(&empty).is_none());
     }
 
     #[test]
