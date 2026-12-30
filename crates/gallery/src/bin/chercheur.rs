@@ -1,0 +1,452 @@
+//! Trouve tout seul où un jeu range la vie : `chercheur jeux.tsv SORTIE.tsv [filtre]`
+//!
+//! Un robot joue, avec des moments où il ne touche à rien, et note chaque octet qui baisse.
+//! Pour chaque suspect, on revient juste avant sa baisse, on lui donne la plus petite valeur
+//! possible et on rejoue les mêmes touches : si rien ne change avant le coup, mais que le coup
+//! est devenu mortel, c'était bien la vie. `CODES` : bases de codes, pour se corriger soi-même.
+
+use emu_core::cheat::Patch;
+use emu_core::{Button, Core, Frame, Input, Media, Region, Settings};
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+fn load(sys: &str, path: &str, bios: &str) -> Option<Box<dyn Core>> {
+    let system = systems::all().find(|s| s.info.id == sys)?;
+    let good = |n: &str| system.info.extensions.contains(&n.rsplit('.').next().unwrap_or("").to_lowercase().as_str());
+    let mut z = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
+    let (mut rom, mut name) = (vec![], String::new());
+    for i in 0..z.len() {
+        let mut f = z.by_index(i).ok()?;
+        let n = f.name().ok()?.to_string();
+        if good(&n) { f.read_to_end(&mut rom).ok()?; name = n; break }
+    }
+    let firmware = system.info.firmware.iter().filter_map(|w| {
+        std::fs::read_dir(bios).ok()?.flatten().find(|e| w.names.iter().any(|n| e.file_name().to_string_lossy().eq_ignore_ascii_case(n)))
+            .and_then(|e| std::fs::read(e.path()).ok()).map(|d| (w.id, d))
+    }).collect();
+    if rom.is_empty() { return None }
+    (system.load)(Media { rom, name, firmware }, &Settings::with_defaults(system.info.settings)).ok()
+}
+
+/// Début du jeu proprement dit, après les menus.
+const START: usize = 1500;
+/// Une période : on joue, puis on ne touche à rien.
+const CYCLE: usize = 700;
+const REST: usize = 160;
+
+fn resting(n: usize) -> bool {
+    n > START && n % CYCLE >= CYCLE - REST
+}
+
+/// Façon 0 : fonce à droite en sautant, sans se défendre. Façon 1 : va partout et attaque.
+/// `other` : fait autre chose que prévu, pour voir ce qui en dépend.
+fn play(n: usize, style: usize, other: usize) -> Input {
+    use Button::*;
+    let mut i = Input::default();
+    let mut set = |b, on: bool| if on { i.pads[0].set(b, true) };
+    match other {
+        1 => return i,
+        2 => { set(Left, true); set(A, n % 40 < 16); return i }
+        _ => {}
+    }
+    if resting(n) {
+        return i;
+    }
+    let t = n % 200;
+    if n < START || style == 1 && n < START + 900 {
+        set(Start, t < 5);
+        set(A, matches!(t, 40..46 | 80..86 | 120..126 | 160..166));
+        set(Down, style == 1 && t == 60);
+        return i;
+    }
+    // Un appui sur Start met en pause : il en faut un second.
+    set(Start, matches!(n % 2000, 0..5 | 50..55));
+    if style == 0 {
+        set(if n % 400 < 340 { Right } else { Left }, n % 400 < 330 || n % 400 > 350);
+        set(A, n % 90 < 20);
+    } else {
+        set([Right, Up, Right, Down, Right, Left, Up, Down][n / 70 % 8], n % 70 < 60);
+        set(A, matches!(t, 40..58 | 120..126));
+        set(B, matches!(t, 10..25 | 60..75 | 140..150));
+    }
+    i
+}
+
+/// La mémoire de travail, à la suite, et l'adresse que voit le processeur.
+struct Ram { sys: &'static str }
+impl Ram {
+    fn parts<'a>(&self, c: &'a dyn Core) -> [&'a [u8]; 2] {
+        [c.memory(Region::Ram), if matches!(self.sys, "gb" | "gbc" | "gba") { c.memory(Region::High) } else { &[] }]
+    }
+    fn address(&self, first: usize, i: usize) -> u32 {
+        let a = i as u32;
+        match self.sys {
+            "gb" | "gbc" if i >= first => 0xFF80 + (i - first) as u32,
+            "gb" | "gbc" => if a < 0x2000 { 0xC000 + a } else { a >> 12 << 16 | 0xD000 | a & 0xFFF },
+            "gba" if i >= first => 0x300_0000 + (i - first) as u32,
+            "gba" => 0x200_0000 + a,
+            "sms" | "gg" => 0xC000 + a,
+            "md" => 0xFF_0000 + a,
+            "snes" => 0x7E_0000 + a,
+            _ => a,
+        }
+    }
+}
+
+/// Une image réduite, pour comparer deux parties.
+fn small(f: &Frame) -> Vec<[u8; 4]> {
+    (1..f.height).step_by(3).flat_map(|y| (1..f.width).step_by(3).map(move |x| (x, y))).map(|(x, y)| f.pixels[y * f.width + x]).collect()
+}
+/// Part de l'image qui diffère.
+fn apart(a: &[[u8; 4]], b: &[[u8; 4]]) -> f32 {
+    if a.len() != b.len() || a.is_empty() { return 1.0 }
+    a.iter().zip(b).filter(|(a, b)| (0..3).any(|n| a[n].abs_diff(b[n]) > 24)).count() as f32 / a.len() as f32
+}
+
+/// Une baisse : quand, de combien à combien.
+#[derive(Clone, Copy)]
+struct Drop { at: u32, frame: u32, from: u8, to: u8 }
+
+/// Un suspect et tout ce qu'on a mesuré sur lui.
+struct Found {
+    at: usize, style: usize,
+    /// Changements, baisses franches, baisses pareilles, baisses sans toucher à rien, retours au plus haut.
+    count: u8, drops: usize, same: usize, rest: usize, back: u8,
+    first: u8, top: u8, step: u8,
+    /// Baisses qui arrivent au même moment quoi que fasse le joueur : un chronomètre.
+    clock: u8,
+    /// Une retenue de 10 a été vue : le nombre est écrit en décimal.
+    ten: bool,
+    /// Baisses suivies d'une coupure de l'image, et plus court délai entre deux baisses.
+    cut: usize, gap: u32,
+    /// Temps entre deux baisses, s'il est toujours le même : un compte à rebours.
+    tick: usize,
+    /// Pour chaque essai, ce que la valeur change à l'écran avant le coup : points, et cadre.
+    shown: Vec<[usize; 5]>,
+    /// Pour chaque baisse essayée : écart avant le coup, puis après, en ne laissant que juste
+    /// de quoi mourir ; et la même chose en partant de zéro.
+    tests: Vec<[f32; 4]>,
+    /// La partie normale passe-t-elle par un écran noir juste après ? C'est alors une vie entière.
+    dark: bool,
+    rank: usize,
+    /// De quoi provoquer la mort à nouveau : image du coup, valeur à donner.
+    kills: Vec<(usize, u8)>,
+}
+impl Found {
+    fn proofs(&self) -> usize {
+        self.tests.iter().filter(|t| fatal(t[0], t[1]) || fatal(t[2], t[3])).count()
+    }
+}
+/// Le calme avant le coup, puis tout change.
+fn fatal(before: f32, after: f32) -> bool {
+    before <= 2.0 * CALM && after > 0.12 + 3.0 * before
+}
+/// Les vies, pour chaque baisse essayée : écarts mesurés à zéro, à un, et avec trois de plus.
+struct Lives { cut: usize, at: usize, first: u8, drops: usize, count: u8, tests: Vec<[f32; 6]>, shown: [usize; 5] }
+
+const LENGTH: usize = 6000;
+const KEEP: usize = 45;
+const AFTER: usize = 420;
+/// Avant le coup, seul un compteur à l'écran peut changer.
+const CALM: f32 = 0.05;
+
+type Shot = Vec<[u8; 4]>;
+
+struct Hunt<'a> { core: &'a mut dyn Core, ram: Ram, first: usize, style: usize, states: Vec<Vec<u8>>, f: Frame, spent: usize }
+
+impl Hunt<'_> {
+    fn read(&self, i: usize) -> u8 {
+        let [a, b] = self.ram.parts(&*self.core);
+        if i < a.len() { a[i] } else { b[i - a.len()] }
+    }
+    /// Rejoue à partir d'un point gardé, avec une valeur changée au départ. `each` : à chaque image.
+    fn replay(&mut self, slot: usize, poke: Option<(usize, u8)>, to: usize, other: usize, each: &mut dyn FnMut(usize, &Self) -> bool) {
+        if self.core.load_state(&self.states[slot]).is_err() { return }
+        if let Some((i, v)) = poke {
+            self.core.set_cheats(&[Patch { addr: self.ram.address(self.first, i), value: v as u16, compare: None, wide: false }]);
+        }
+        for n in slot * KEEP..to {
+            let mut f = std::mem::take(&mut self.f);
+            self.core.run_frame(&play(n, self.style, other), &mut f);
+            self.f = f;
+            self.spent += 1;
+            if n == slot * KEEP { self.core.set_cheats(&[]) }
+            if each(n, self) { break }
+        }
+        self.core.set_cheats(&[]);
+    }
+    /// Écart avec la partie normale, avant puis après le coup.
+    fn effect(&mut self, slot: usize, poke: (usize, u8), event: usize, base: &BTreeMap<usize, Shot>, full: &Frame, seen: &mut [usize; 5], long: bool) -> [f32; 2] {
+        let (mut before, mut after) = (0.0f32, 0.0f32);
+        self.replay(slot, Some(poke), event + AFTER, 0, &mut |n, h| {
+            if n % 10 != 9 { return false }
+            if n + 1 == event / 10 * 10 && h.f.pixels.len() == full.pixels.len() {
+                let mut b = [0, usize::MAX, usize::MAX, 0, 0];
+                for (i, (p, q)) in h.f.pixels.iter().zip(&full.pixels).enumerate() {
+                    if p != q {
+                        let (x, y) = (i % full.width, i / full.width);
+                        b = [b[0] + 1, b[1].min(x), b[2].min(y), b[3].max(x), b[4].max(y)];
+                    }
+                }
+                if b[0] > 0 { *seen = b }
+            }
+            let Some(b) = base.get(&n) else { return false };
+            let d = apart(&small(&h.f), b);
+            if n < event { before = before.max(d) } else { after = after.max(d) }
+            // Rien n'a bougé longtemps après le coup : cette valeur ne sert à rien ici.
+            before > 0.3 || after > 0.6 || !long && n > event + 150 && after == 0.0
+        });
+        [before, after]
+    }
+}
+
+/// Deux baisses d'affilée en moins de deux secondes : ce n'est pas une vie.
+fn d_far(l: &[Drop]) -> bool {
+    l.windows(2).all(|w| w[1].frame > w[0].frame + 120)
+}
+
+/// L'image a-t-elle sauté juste après cette baisse, comme après une mort ?
+fn near_cut(cuts: &[usize], d: &Drop) -> bool {
+    cuts.iter().any(|c| (*c as i64 - d.frame as i64 + 60) as u64 <= 480)
+}
+
+fn hunt(core: &mut dyn Core, sys: &'static str, truth: &[u32], style: usize, until: std::time::Instant) -> (Vec<Found>, Vec<Lives>, usize) {
+    let ram = Ram { sys };
+    let first = ram.parts(core)[0].len();
+    let size = first + ram.parts(core)[1].len();
+    let (mut last, mut seen) = (vec![0u8; size], false);
+    let (mut count, mut top, mut back) = (vec![0u8; size], vec![0u8; size], vec![0u8; size]);
+    let mut log: Vec<Drop> = vec![];
+    let mut h = Hunt { core, ram, first, style, states: vec![], f: Frame::default(), spent: 0 };
+    let from = START - 200;
+    // Coupures : l'image change d'un coup, comme après une mort.
+    let (mut cuts, mut view): (Vec<usize>, Shot) = (vec![], vec![]);
+    for n in 0..LENGTH {
+        if n % KEEP == 0 { let s = h.core.save_state(); h.states.push(s) }
+        let i = play(n, style, 0);
+        h.core.run_frame(&i, &mut h.f);
+        // `VUES` : quelques images de la partie, pour voir où le robot en est.
+        if n % 1200 == 1199 && let Ok(d) = std::env::var("VUES") {
+            let raw: Vec<u8> = h.f.pixels.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+            _ = image::RgbImage::from_raw(h.f.width as u32, h.f.height as u32, raw).unwrap().save(format!("{d}-{style}-{n}.png"));
+        }
+        if n >= from && n % 10 == 9 {
+            let now = small(&h.f);
+            if apart(&now, &view) > 0.6 { cuts.push(n) }
+            view = now;
+        }
+        if n < from || n % 2 == 1 { continue }
+        let mut base = 0;
+        for p in h.ram.parts(&*h.core) {
+            for (c, (now, old)) in p.chunks(16).zip(last[base..base + p.len()].chunks_mut(16)).enumerate() {
+                if now == &old[..] { continue }
+                for k in 0..now.len() {
+                    if now[k] == old[k] { continue }
+                    let i = base + c * 16 + k;
+                    if seen {
+                        count[i] = count[i].saturating_add(1);
+                        if now[k] < old[k] && count[i] < 60 && log.len() < 1_500_000 {
+                            log.push(Drop { at: i as u32, frame: n as u32, from: old[k], to: now[k] });
+                        }
+                        if now[k] > old[k] && now[k] == top[i] { back[i] = back[i].saturating_add(1) }
+                    }
+                    top[i] = top[i].max(now[k]);
+                    old[k] = now[k];
+                }
+            }
+            base += p.len();
+        }
+        if !seen { top.copy_from_slice(&last) }
+        seen = true;
+    }
+    // Les suspects : peu de changements, et des baisses franches après un moment de calme.
+    let mut by: BTreeMap<u32, Vec<Drop>> = BTreeMap::new();
+    for d in &log {
+        if count[d.at as usize] < 60 { by.entry(d.at).or_default().push(*d) }
+    }
+    let mut list: Vec<(f32, Found, Vec<Drop>)> = vec![];
+    for (at, l) in &by {
+        let i = *at as usize;
+        let gaps: Vec<u32> = l.windows(2).map(|w| w[1].frame - w[0].frame).collect();
+        let mut sorted = gaps.clone();
+        sorted.sort();
+        let mid = sorted.get(sorted.len() / 2).copied().unwrap_or(0);
+        let tick = if gaps.len() >= 4 && gaps.iter().filter(|g| g.abs_diff(mid) <= 4.max(mid / 20)).count() * 4 >= gaps.len() * 3 { mid as usize } else { 0 };
+        // Une remise à zéro d'un coup n'est pas une blessure.
+        let calm: Vec<Drop> = l.iter().enumerate().filter(|(i, d)| (*i == 0 || d.frame > l[i - 1].frame + 20) && (d.to > 0 || d.from <= 4 || d.from - d.to <= 32)).map(|(_, d)| *d).collect();
+        let Some(one) = calm.first() else { continue };
+        let step = one.from - one.to;
+        let rest = calm.iter().filter(|d| resting(d.frame as usize) && d.frame as usize % CYCLE > CYCLE - REST + 20).count();
+        let ten = calm.iter().any(|d| d.from & 15 == 0 && d.from >= 16 && d.to == d.from - 7) && calm.iter().all(|d| d.from & 15 < 10 && d.to & 15 < 10);
+        let same = calm.iter().filter(|d| d.from - d.to == step).count();
+        // La vie baisse bien plus souvent qu'elle ne remonte ; un dessin animé fait autant des deux.
+        let falls = l.len() as f32 / count[i].max(1) as f32;
+        let score = calm.len().min(6) as f32 * (falls * 4.0 - 1.8) + same.min(4) as f32 + rest.min(2) as f32 - if one.from > 200 { 4.0 } else { 0.0 } - if step > 40 { 4.0 } else { 0.0 };
+        let use_: Vec<Drop> = calm.iter().filter(|d| (d.frame as usize) < LENGTH - 200 && d.frame as usize > from + 30).copied().collect();
+        if use_.is_empty() { continue }
+        list.push((score, Found { at: i, style, count: count[i], drops: calm.len(), same, rest, back: back[i], first: one.from, top: top[i], step, clock: 0, ten, cut: calm.iter().filter(|d| near_cut(&cuts, d)).count(), gap: sorted.first().copied().unwrap_or(9999), tick, shown: vec![], tests: vec![], dark: false, rank: 0, kills: vec![] }, use_));
+    }
+    list.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let trace = std::env::var_os("TRACE").is_some();
+    if trace {
+        for a in truth {
+            let Some(i) = (0..size).find(|i| h.ram.address(first, *i) == *a) else { println!("  façon {style} : vrai {a:X} hors mémoire"); continue };
+            let d = by.get(&(i as u32));
+            println!("  façon {style} : vrai {a:X} rang {:?} sur {} ; {} changements, plus haut {}, baisses {:?}", list.iter().position(|l| l.1.at == i), list.len(), count[i], top[i],
+                d.map(|d| d.iter().take(8).map(|d| (d.frame, d.from, d.to)).collect::<Vec<_>>()).unwrap_or_default());
+        }
+    }
+    let many: usize = std::env::var("ESSAIS").ok().and_then(|n| n.parse().ok()).unwrap_or(24);
+    let falls: Vec<(usize, Vec<Drop>)> = by.iter().filter(|(at, l)| {
+        l.len() <= 7 && count[**at as usize] as usize <= l.len() + 2 && l.iter().all(|d| d.from <= 9 && d.from == d.to + 1 && (d.frame as usize) > from + 30)
+            && d_far(l)
+    }).map(|(at, l)| (*at as usize, l.clone())).collect();
+    let mut bases: BTreeMap<(usize, usize), (Frame, BTreeMap<usize, Shot>)> = BTreeMap::new();
+    let mut out: Vec<Found> = vec![];
+    for (rank, (_, mut k, drops)) in list.into_iter().take(many).enumerate() {
+        if std::time::Instant::now() > until { break }
+        k.rank = rank;
+        // Trois baisses, prises sur toute la partie.
+        let picks: Vec<Drop> = if drops.len() <= 3 { drops } else { [0, drops.len() / 2, drops.len() - 1].map(|n| drops[n]).to_vec() };
+        for (n, d) in picks.iter().enumerate() {
+            let event = d.frame as usize;
+            let slot = (event - 16) / KEEP;
+            let (full, base) = bases.entry((slot, event / 10)).or_default();
+            if base.is_empty() {
+                h.replay(slot, None, event + AFTER, 0, &mut |n, h| {
+                    if n % 10 == 9 { base.insert(n, small(&h.f)); }
+                    if n + 1 == event / 10 * 10 { full.width = h.f.width; full.height = h.f.height; full.pixels.clone_from(&h.f.pixels) }
+                    false
+                });
+            }
+            let mut seen = [0; 5];
+            if n == 0 {
+                k.dark = base.range(event..).any(|(_, p)| p.iter().filter(|c| c[..3].iter().all(|v| *v < 24)).count() * 20 > p.len() * 19);
+            }
+            let need = d.from - d.to;
+            let a = if d.from == need { [0.0; 2] } else { h.effect(slot, (k.at, need), event, base, full, &mut seen, false) };
+            let b = if fatal(a[0], a[1]) { [0.0; 2] } else { h.effect(slot, (k.at, 0), event, base, full, &mut seen, false) };
+            k.shown.push(seen);
+            k.tests.push([a[0], a[1], b[0], b[1]]);
+            if !fatal(a[0], a[1]) && !fatal(b[0], b[1]) {
+                // Les mieux classés ont droit à un second essai ; un compte à rebours aussi.
+                if n == 0 && rank < 6 { continue }
+                break;
+            }
+            k.kills.push((event, if fatal(a[0], a[1]) { need } else { 0 }));
+            if k.kills.len() > 1 { continue }
+            // La même baisse, au même instant, quoi que fasse le joueur ?
+            let mut same = 0;
+            for other in 1..3 {
+                let (mut was, mut hit) = (None, false);
+                h.replay(slot, None, event + 3, other, &mut |n, h| {
+                    let v = h.read(k.at);
+                    hit |= was == Some(d.from) && v == d.to && n + 3 > event;
+                    was = Some(v);
+                    false
+                });
+                same += hit as u8;
+            }
+            k.clock += (same == 2) as u8;
+        }
+        if !k.tests.is_empty() { out.push(k) }
+    }
+    // Les vies : ce qui perd une unité juste avant une coupure, et finit la partie à zéro.
+    let mut lives = vec![];
+    let mut falls = falls;
+    let near = |l: &[Drop]| l.iter().all(|d| near_cut(&cuts, d));
+    falls.sort_by_key(|(at, l)| (!near(l), std::cmp::Reverse(l.len().min(3)), count[*at], *at));
+    if trace { println!("  coupures {cuts:?}, vies possibles {:X?}", falls.iter().map(|f| h.ram.address(first, f.0)).collect::<Vec<_>>()) }
+    for (at, l) in falls.into_iter().take(many.min(20)) {
+        if std::time::Instant::now() > until { break }
+        let mut k = Lives { cut: l.iter().filter(|d| near_cut(&cuts, d)).count(), at, first: l[0].from, drops: l.len(), count: count[at], tests: vec![], shown: [0; 5] };
+        for d in l.iter().filter(|d| (d.frame as usize) < LENGTH - 100).take(2) {
+            let event = d.frame as usize;
+            let slot = (event - 16) / KEEP;
+            let (full, base) = bases.entry((slot, event / 10)).or_default();
+            if base.is_empty() {
+                h.replay(slot, None, event + AFTER, 0, &mut |n, h| {
+                    if n % 10 == 9 { base.insert(n, small(&h.f)); }
+                    if n + 1 == event / 10 * 10 { full.width = h.f.width; full.height = h.f.height; full.pixels.clone_from(&h.f.pixels) }
+                    false
+                });
+            }
+            let mut seen = [0; 5];
+            let a = h.effect(slot, (at, 0), event, base, full, &mut seen, true);
+            let b = if fatal(a[0], a[1]) || d.from == 1 { [0.0; 2] } else { h.effect(slot, (at, 1), event, base, full, &mut seen, true) };
+            let good = fatal(a[0], a[1]) || fatal(b[0], b[1]);
+            let c = if good { h.effect(slot, (at, d.from + 3), event, base, full, &mut seen, true) } else { [1.0; 2] };
+            k.tests.push([a[0], a[1], b[0], b[1], c[0], c[1]]);
+            k.shown = seen;
+            if !good || c[1] > 0.12 { break }
+        }
+        if !k.tests.is_empty() { lives.push(k) }
+    }
+    (out, lives, h.spent)
+}
+
+fn hints(sys: &str, name: &str) -> Vec<companion::Hint> {
+    let (mut hints, mut keep) = (vec![], false);
+    let Ok(d) = std::env::var("CODES") else { return hints };
+    for s in match sys { "gb" => vec!["gb", "gbc"], "gbc" => vec!["gbc", "gb"], s => vec![s] } {
+        for l in std::fs::read_to_string(format!("{d}/{s}.txt")).unwrap_or_default().lines() {
+            if let Some(g) = l.strip_prefix('#') {
+                keep = companion::key(g) == companion::key(name);
+            } else if keep && let Some((n, c)) = l.split_once('\t') && let Ok(patches) = emu_core::cheat::parse(sys, c) {
+                hints.push(companion::Hint { name: n.into(), patches });
+            }
+        }
+    }
+    hints
+}
+
+fn game(line: &str, bios: &str) -> String {
+    let c: Vec<&str> = line.split('\t').collect();
+    let (sys, name) = (c[0], c[1]);
+    let Some(mut core) = load(sys, c[2], bios) else { return format!("{sys}\t{name}\tILLISIBLE\n") };
+    let sys = core.info().id;
+    let t = std::time::Instant::now();
+    let limit = std::time::Duration::from_secs(std::env::var("LIMITE").ok().and_then(|n| n.parse().ok()).unwrap_or(90));
+    let known: Vec<String> = companion::sources(&*core, name, &hints(sys, name)).1.iter()
+        .filter(|w| matches!(w.0, "Énergie" | "Vies" | "Cœurs")).map(|w| format!("{}={:X}:{}", w.0, w.1, w.2)).collect();
+    let truth: Vec<u32> = companion::sources(&*core, name, &hints(sys, name)).1.iter().filter(|w| matches!(w.0, "Énergie" | "Vies" | "Cœurs")).map(|w| w.1).collect();
+    if std::env::var_os("TRACE").is_some() { println!("{sys} {name} {known:?}") }
+    let fresh = core.save_state();
+    let first = core.memory(Region::Ram).len();
+    let (mut found, mut lives) = (vec![], vec![]);
+    let mut looked = 0;
+    for style in 0..2 {
+        if core.load_state(&fresh).is_err() || t.elapsed() > limit / 2 { break }
+        let (f, l, n) = hunt(&mut *core, sys, &truth, style, t + limit);
+        looked += n;
+        let good = |f: &Found| f.clock == 0 && f.drops >= 2 && f.proofs() >= 2;
+        let done = f.iter().any(good);
+        found.extend(f);
+        lives.extend(l);
+        if done { break }
+    }
+    let ram = Ram { sys };
+    let show: Vec<String> = found.iter().map(|f| format!("{:X},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}", ram.address(first, f.at), f.style, f.rank, f.count, f.drops, f.same, f.rest, f.back, f.first, f.top, f.step, f.clock, f.dark as u8,
+        f.tests.iter().map(|t| format!("{:.3}/{:.2}/{:.3}/{:.2}", t[0], t[1], t[2], t[3])).collect::<Vec<_>>().join(";"), f.tick, f.shown.iter().map(|s| s.map(|v| v.to_string()).join("/")).collect::<Vec<_>>().join(";"), f.ten as u8, f.cut, f.gap)).collect();
+    let counts: Vec<String> = lives.iter().map(|l| format!("{:X},{},{},{},{},{},{}", ram.address(first, l.at), l.first, l.drops, l.count,
+        l.tests.iter().map(|t| t.map(|v| format!("{v:.3}")).join("/")).collect::<Vec<_>>().join(";"), l.shown.map(|v| v.to_string()).join("/"), l.cut)).collect();
+    format!("{}\t{name}\tOK\t{:.0}\t{looked}\t{}\t{}\t{}\n", c[0], t.elapsed().as_secs_f32(), known.join(" "), show.join(" "), counts.join(" "))
+}
+
+/// Colonnes : console, jeu, état, secondes, images rejouées, ce que disent les codes, puis pour
+/// chaque suspect, dans l'ordre des champs de `Found`, ses mesures.
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let bios = std::env::var("BIOS").unwrap_or_default();
+    let text = std::fs::read_to_string(&a[0]).unwrap();
+    let lines: Vec<&str> = text.lines().filter(|l| a.get(2).is_none_or(|f| l.contains(f.as_str()))).collect();
+    let (next, out) = (AtomicUsize::new(0), Mutex::new(std::fs::File::options().create(true).append(true).open(&a[1]).unwrap()));
+    std::thread::scope(|s| for _ in 0..std::env::var("FILS").ok().and_then(|n| n.parse().ok()).unwrap_or(8) {
+        s.spawn(|| while let Some(l) = lines.get(next.fetch_add(1, Relaxed)) {
+            let r = std::panic::catch_unwind(|| game(l, &bios)).unwrap_or_else(|_| format!("{}\tPLANTAGE\n", l.rsplit_once('\t').unwrap().0));
+            out.lock().unwrap().write_all(r.as_bytes()).unwrap();
+        });
+    });
+}

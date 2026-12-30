@@ -4,6 +4,29 @@
 //! cartouche neutralise en général l'instruction qui retire une vie ou une
 //! balle : cette instruction, lue dans le jeu, donne la même adresse.
 
+/// Ce que donne au départ un code du genre « Start with 9 lives ».
+pub fn opening(name: &str) -> Option<String> {
+    let name = name.to_lowercase();
+    if ["player 2", "p2", "2p", "enemy", "after", "level", "stage", "instead"].iter().any(|t| name.contains(t)) || !name.contains("start") && !name.contains("begin") {
+        return None;
+    }
+    let plain: String = name.split('(').next()?.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+    let mut words = plain.split_whitespace().peekable();
+    if !matches!(words.next()?, "start" | "begin" | "starts" | "player") {
+        return None;
+    }
+    while words.next_if(|w| matches!(*w, "game" | "1" | "starts" | "start" | "with")).is_some() {}
+    // « 9 lives », « 1 life », « max energy ».
+    words.next_if(|w| w.bytes().all(|b| b.is_ascii_digit()) || matches!(*w, "max" | "full" | "no" | "more" | "only" | "extra" | "infinite" | "lots" | "half"));
+    while words.next_if(|w| matches!(*w, "of" | "extra")).is_some() {}
+    let rest: Vec<&str> = words.collect();
+    Some(match rest[..] {
+        [] => return None,
+        ["life"] => "lives".into(),
+        _ => rest.join(" "),
+    })
+}
+
 /// Intitulé d'un code, réduit à ce qu'il désigne. Rien si ce n'est pas le joueur.
 /// Le second membre dit si le code empêche une valeur de baisser.
 pub fn topic(name: &str) -> Option<(String, bool)> {
@@ -31,6 +54,8 @@ pub fn topic(name: &str) -> Option<(String, bool)> {
             "max" | "maximum" | "full" | "lots" | "always" => told = true,
             "have" | "of" | "p1" | "1p" | "the" | "player" | "1" | "one" | "p1's" => {}
             w if told && w.bytes().all(|b| b.is_ascii_digit()) => {}
+            // « 99 lives »
+            w if words.len() > 1 && w.bytes().all(|b| b == b'9') => told = true,
             _ => break,
         }
         words.remove(0);
@@ -67,6 +92,25 @@ pub type Found = (u32, u32, bool);
 
 /// Adresse que baisse l'instruction modifiée par ce code.
 pub fn trace(system: &str, rom: &[u8], addr: u32, value: u16, compare: Option<u16>) -> Option<Found> {
+    follow(system, rom, addr, compare, &|at| match system {
+        "nes" => mos(at, value as u8, false),
+        "snes" => mos(at, value as u8, true),
+        "md" => motorola(at).or_else(|| motorola(&At { rom, o: at.o.wrapping_sub(2) })),
+        _ => zilog(at, value as u8, system.starts_with("gb")),
+    })
+}
+
+/// Adresse où est rangé, au départ, le nombre que ce code remplace.
+pub fn source(system: &str, rom: &[u8], addr: u32, compare: Option<u16>) -> Option<Found> {
+    follow(system, rom, addr, compare, &|at| match system {
+        "nes" => first(at, false),
+        "snes" => first(at, true),
+        "md" => first_big(at),
+        _ => first_small(at, system.starts_with("gb")),
+    })
+}
+
+fn follow(system: &str, rom: &[u8], addr: u32, compare: Option<u16>, read: &dyn Fn(&At) -> Option<Found>) -> Option<Found> {
     let a = addr as usize;
     // Sans numéro de banque, l'octet attendu départage ; sinon toutes doivent s'accorder.
     let banks = |size: usize, low: usize| -> Vec<usize> { (0..rom.len() / size).map(|n| n * size + (a - low) % size).collect() };
@@ -87,19 +131,74 @@ pub fn trace(system: &str, rom: &[u8], addr: u32, value: u16, compare: Option<u1
         if o >= rom.len() || compare.is_some_and(|c| system != "md" && c != rom[o] as u16) {
             continue;
         }
-        let at = At { rom, o };
-        let Some(f) = (match system {
-            "nes" => mos(&at, value as u8, false),
-            "snes" => mos(&at, value as u8, true),
-            "md" => motorola(&at).or_else(|| motorola(&At { rom, o: o.wrapping_sub(2) })),
-            _ => zilog(&at, value as u8, system.starts_with("gb")),
-        }) else { continue };
+        let Some(f) = read(&At { rom, o }) else { continue };
         if found.is_some_and(|x| x != f) {
             return None;
         }
         found = Some(f);
     }
     found
+}
+
+/// Un nombre chargé tel quel, puis rangé : 6502 et 65816.
+fn first(r: &At, wide: bool) -> Option<Found> {
+    let kinds: &[u8] = match r.b(-1) { 0xA9 => &[0x8D, 0x85, 0x8F], 0xA2 => &[0x8E, 0x86], 0xA0 => &[0x8C, 0x84], _ => return None };
+    if r.b(0) > 0x99 { return None }
+    // Un nombre sur deux octets, quand le registre est large.
+    for start in if wide && r.b(1) == 0 { [2, 1] } else { [1, 1] } {
+        let op = r.b(start);
+        if !kinds.contains(&op) { continue }
+        let a = match op {
+            0x8F => if r.b(start + 3) == 0x7E { 0x7E_0000 | r.le(start + 1) } else { continue },
+            0x8D | 0x8E | 0x8C if wide => Some(r.le(start + 1)).filter(|a| *a < 0x2000).map(|a| 0x7E_0000 | a)?,
+            0x8D | 0x8E | 0x8C => Some(r.le(start + 1)).filter(|a| *a < 0x800 || (0x6000..0x8000).contains(a))?,
+            _ if wide => return None,
+            _ => r.b(start + 1) as u32,
+        };
+        return Some((a, 1, false));
+    }
+    None
+}
+
+/// Le même, pour le Z80 et la Game Boy.
+fn first_small(r: &At, gb: bool) -> Option<Found> {
+    let ram = |a: u32| (if gb { (0xC000..0xE000).contains(&a) || (0xFF80..0xFFFF).contains(&a) } else { (0xC000..0xE000).contains(&a) }).then_some((a, 1, false));
+    if r.b(0) > 0x99 { return None }
+    match r.b(-1) {
+        // LD A,n puis LD (nn),A
+        0x3E => match r.b(1) {
+            0xEA if gb => ram(r.le(2)),
+            0xE0 if gb => ram(0xFF00 | r.b(2) as u32),
+            0x32 if !gb => ram(r.le(2)),
+            _ => None,
+        },
+        // LD HL,nn puis LD (HL),n
+        0x36 if r.b(-4) == 0x21 => ram(r.le(-3)),
+        _ => None,
+    }
+}
+
+/// Le même, pour le 68000.
+fn first_big(r: &At) -> Option<Found> {
+    let place = |mode: u32, i: isize| match mode {
+        0b000_111 if r.be(i) >= 0x8000 => Some(0xFF_0000 | r.be(i)),
+        0b001_111 => Some((r.be(i) << 16 | r.be(i + 2)) & 0xFF_FFFF).filter(|a| *a >= 0xFF_0000),
+        _ => None,
+    };
+    // MOVE #n,adresse : le code vise le nombre, juste après l'instruction.
+    let op = r.be(-2);
+    if op & 0x3F == 0x3C && matches!(op >> 12, 1 | 3) && r.be(0) <= 0x99 && let Some(a) = place(op >> 6 & 0x3F, 2) {
+        return Some((a, if op >> 12 == 1 { 1 } else { 2 }, false));
+    }
+    // MOVEQ #n,Dx puis MOVE Dx,adresse.
+    let w = r.be(0);
+    if w & 0xF100 == 0x7000 && w & 0xFF <= 0x99 {
+        let m = r.be(2);
+        if m & 0x3F == w >> 9 & 7 && matches!(m >> 12, 1 | 3) && let Some(a) = place(m >> 6 & 0x3F, 4) {
+            return Some((a, if m >> 12 == 1 { 1 } else { 2 }, false));
+        }
+    }
+    None
 }
 
 /// 6502 et 65816.
@@ -229,6 +328,32 @@ mod tests {
         assert_eq!(t("Infinite Health P2"), None);
         assert_eq!(t("Start With 9 Lives"), None);
         assert_eq!(t("Infinite 99 Bombs"), Some(("bombs".into(), true)));
+    }
+
+    #[test]
+    fn follows_what_the_game_starts_with() {
+        let t = |s: &str| opening(s);
+        assert_eq!(t("Start with 9 lives"), Some("lives".into()));
+        assert_eq!(t("Start with 1 life"), Some("lives".into()));
+        assert_eq!(t("Start With Max Energy (P1)"), Some("energy".into()));
+        assert_eq!(t("Player 1 starts with 50 hearts"), Some("hearts".into()));
+        assert_eq!(t("Start on level 3"), None);
+        assert_eq!(t("Infinite Lives"), None);
+        assert_eq!(t("Player 1 Infinite Health"), None);
+        // LDA #3 / STA $57 ; LDX #2 / STX $0412
+        let mut nes = vec![0u8; 0x4000];
+        nes[0x100..0x104].copy_from_slice(&[0xA9, 0x03, 0x85, 0x57]);
+        nes[0x200..0x205].copy_from_slice(&[0xA2, 0x02, 0x8E, 0x12, 0x04]);
+        assert_eq!(source("nes", &nes, 0x8101, Some(3)), Some((0x57, 1, false)));
+        assert_eq!(source("nes", &nes, 0x8201, Some(2)), Some((0x412, 1, false)));
+        // LD A,3 / LD (C123),A ; LD HL,C200 / LD (HL),5
+        let gb = [0x3E, 0x03, 0xEA, 0x23, 0xC1, 0x21, 0x00, 0xC2, 0x36, 0x05];
+        assert_eq!(source("gb", &gb, 1, None), Some((0xC123, 1, false)));
+        assert_eq!(source("gb", &gb, 9, None), Some((0xC200, 1, false)));
+        // MOVE.B #3,$FFFE12.W ; MOVEQ #3,D0 / MOVE.W D0,$FF1234.L
+        let md = [0x11, 0xFC, 0x00, 0x03, 0xFE, 0x12, 0x70, 0x03, 0x33, 0xC0, 0x00, 0xFF, 0x12, 0x34];
+        assert_eq!(source("md", &md, 2, None), Some((0xFF_FE12, 1, false)));
+        assert_eq!(source("md", &md, 6, None), Some((0xFF_1234, 2, false)));
     }
 
     #[test]

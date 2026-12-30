@@ -15,6 +15,10 @@ export PATH=$JAVA_HOME/bin:$PATH
 U=${RUST//-/_}
 export CC_$U=$NDK/bin/$RUST$API-clang CXX_$U=$NDK/bin/$RUST$API-clang++ AR_$U=$NDK/bin/llvm-ar
 export CARGO_TARGET_${U^^}_LINKER=$NDK/bin/$RUST$API-clang
+# Tout le code est optimisé d'un bloc, en soignant ce qui sert le plus en jeu : `usage.profdata`
+# l'a mesuré (voir README). Sans ce fichier, ou s'il a vieilli, la construction marche quand même.
+export CARGO_PROFILE_RELEASE_LTO=${LTO:-fat} CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4
+[ -f android/usage.profdata ] && export CARGO_TARGET_${U^^}_RUSTFLAGS="-Cprofile-use=$PWD/android/usage.profdata"
 cargo build --release --target "$RUST" -p multirust-android
 
 rm -rf "$OUT"; mkdir -p "$OUT/lib/$ABI" "$OUT/assets" "$OUT/classes" "$OUT/gen"

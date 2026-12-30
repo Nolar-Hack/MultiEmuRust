@@ -102,6 +102,9 @@ impl Persist for Cart {
     }
 }
 
+/// Variante sans numéro officiel.
+const ODD: u8 = 99;
+
 fn pad(mut v: Vec<u8>, unit: usize) -> Vec<u8> {
     v.resize(v.len().max(1).next_multiple_of(unit), 0xFF);
     v
@@ -116,7 +119,15 @@ impl Cart {
         let v2 = h[7] & 0x0C == 8;
         // Vieux fichiers signés dans l'en-tête : le quartet haut n'y vaut rien.
         let clean = v2 || h[12..].iter().all(|b| *b == 0);
-        let mapper = (h[6] >> 4) as u16 | if clean { h[7] as u16 & 0xF0 } else { 0 } | if v2 { (h[8] as u16 & 15) << 8 } else { 0 };
+        let number = (h[6] >> 4) as u16 | if clean { h[7] as u16 & 0xF0 } else { 0 } | if v2 { (h[8] as u16 & 15) << 8 } else { 0 };
+        let mapper = match number {
+            // Mêmes circuits sous un autre numéro.
+            144 => 11,
+            155 => 1,
+            248 => 115,
+            225 => 255,
+            n => n,
+        };
         let mut sub = if v2 { h[8] >> 4 } else { 0 };
         let size = |low: u8, high: u8, unit: usize| {
             if v2 && high == 15 { (1usize << (low >> 2).min(28)) * ((low as usize & 3) * 2 + 1) } else { (low as usize | if v2 { (high as usize) << 8 } else { 0 }) * unit }
@@ -136,7 +147,7 @@ impl Cart {
         let ram_size = |b: u8| if b & 15 == 0 { 0 } else { 64usize << (b & 15) };
         let chr_ram = chr.is_empty();
         chr = if chr_ram {
-            vec![0; if v2 { ram_size(h[11]).max(ram_size(h[11] >> 4)).max(0x2000) } else { match mapper { 30 | 28 | 111 => 0x8000, 13 => 0x4000, _ => 0x2000 } }]
+            vec![0; if v2 { ram_size(h[11]).max(ram_size(h[11] >> 4)).max(0x2000) } else { match mapper { 30 | 28 | 29 | 111 => 0x8000, 13 => 0x4000, _ => 0x2000 } }]
         } else {
             pad(chr, 0x400)
         };
@@ -153,6 +164,8 @@ impl Cart {
             4 if sub == 1 => ram = 0x400,
             80 | 207 => ram = 0x80,
             78 if sub == 0 => sub = if h[6] & 8 != 0 || name.contains("Holy Diver") { 3 } else { 1 },
+            // Deux variantes : bit 0 du jeu toujours gagnant, sauvegarde toujours ouverte.
+            1 | 11 if number != mapper => sub = ODD,
             34 if sub == 0 => sub = if chr_ram || chr.len() <= 0x2000 { 2 } else { 1 },
             _ => {}
         }
@@ -241,18 +254,30 @@ impl Cart {
         let all = [0, 2, 4, 5, 6, 7, 0, 1];
         match self.mapper {
             0 | 2 | 3 | 71 | 87 | 93 | 94 | 185 | 73 | 75 | 180 | 89 | 78 | 152 | 70 | 184 | 65 | 67 | 68 | 9 | 10 | 16 | 157 | 159 | 18 | 32 | 33 | 48 | 80
-            | 207 | 82 | 24 | 26 | 85 | 21 | 22 | 23 | 25 | 69 | 19 | 210 | 97 | 72 | 92 | 232 | 77 | 13 | 20 => {}
+            | 207 | 82 | 24 | 26 | 85 | 21 | 22 | 23 | 25 | 69 | 19 | 210 | 97 | 72 | 92 | 232 | 77 | 13 | 20 | 29 | 112 | 143 | 149 => {}
             1 => {
                 (self.m[1], self.m[2], self.r[1]) = (1, 1, 1);
                 self.mmc1();
             }
-            4 | 12 | 37 | 47 | 64 | 74 | 76 | 88 | 95 | 115 | 118 | 119 | 154 | 158 | 189 | 206 => {
+            4 | 12 | 37 | 47 | 64 | 74 | 76 | 88 | 95 | 115 | 118 | 119 | 154 | 158 | 189 | 192 | 206 => {
                 self.r[..8].copy_from_slice(&all);
                 self.r[15] = !0;
                 self.m[4] = 0x80;
                 self.mmc3();
             }
-            5 | 7 | 11 | 34 | 66 | 79 | 99 | 113 | 140 | 146 | 148 | 111 => self.prg32(0),
+            5 | 7 | 11 | 34 | 66 | 79 | 99 | 113 | 140 | 146 | 148 | 111 | 15 | 36 | 38 | 41 | 46 | 107 | 133 | 177 | 216 | 228 | 234 | 240 | 241 | 242 | 255 => self.prg32(0),
+            40 => {
+                (0..4).for_each(|i| self.prg8(i, [4, 5, 0, 7][i]));
+                self.low = (ROM, 6 * 0x2000, false);
+            }
+            42 => {
+                self.prg32(-1);
+                self.low = (ROM, 0, false);
+            }
+            153 => self.jump2(),
+            190 => self.prg16(2, 0),
+            193 => (1..4).for_each(|i| self.prg8(i, i as i32 - 4)),
+            246 => self.prg8(3, -1),
             28 => {
                 self.r[3] = 0xFF;
                 self.action53();
@@ -307,6 +332,16 @@ impl Cart {
             (19, 0x4800..=0x4FFF) => return self.sound.n163.read(),
             (19, 0x5000..=0x57FF) => return self.irq.counter as u8,
             (19, 0x5800..=0x5FFF) => return (self.irq.counter >> 8) as u8 & 0x7F | (self.irq.enable as u8) << 7,
+            (36, 0x4100..=0x4FFF) if a & 0x100 != 0 => return (self.r[0] as u8) << 4 | open & 0xCF,
+            (143, 0x4100..=0x5FFF) if a & 0x100 != 0 => return !(a as u8) & 0x3F | open & 0xC0,
+            (216, 0x5000..=0x5FFF) => return 0,
+            (241, 0x5000..=0x5FFF) => return 0x50,
+            // Cette cartouche change de jeu quand on lit certaines adresses.
+            (234, 0xFF80..=0xFF9F | 0xFFE8..=0xFFF7) => {
+                let v = self.prg[self.prg_map[3] as usize + (a as usize & 0x1FFF)];
+                self.maxi15(a, v);
+                return v;
+            }
             (_, 0x8000..) => return self.prg[self.prg_map[(a >> 13) as usize & 3] as usize + (a as usize & 0x1FFF)],
             (_, ..0x6000) => return open,
             // Sauvegardes à part : 1 Kio de la puce MMC6, 128 octets de la X1-005, puces série.
@@ -344,6 +379,9 @@ impl Cart {
                 self.low_write(a, v);
             }
             _ => {}
+        }
+        if self.mapper == 11 && self.sub == ODD && a >= 0x8000 {
+            v = self.read(a, v) & (v | 1);
         }
         if self.conflicts && a >= 0x8000 {
             v &= self.read(a, v);
@@ -397,6 +435,136 @@ impl Cart {
                 self.mmc1();
             }
             2 if high => self.prg16(0, b),
+            // Cartouches à plusieurs jeux et petits circuits : l'adresse ou la donnée choisit tout.
+            15 if high => {
+                let bank = b & 63;
+                match a & 3 {
+                    0 => { self.prg16(0, bank); self.prg16(2, bank | 1) }
+                    1 => { self.prg16(0, bank); self.prg16(2, bank | 7) }
+                    2 => (0..4).for_each(|i| self.prg8(i, bank << 1 | b >> 7)),
+                    _ => { self.prg16(0, bank); self.prg16(2, bank) }
+                }
+                self.mirror(v >> 6 & 1);
+            }
+            29 if high => {
+                self.prg16(0, b >> 2 & 7);
+                self.chr8(w & 3);
+            }
+            36 => match a {
+                0x8000.. => self.prg32(self.r[0] as i32),
+                _ if a & 0xE200 == 0x4200 => self.chr8(w & 15),
+                _ if a & 0xE103 == 0x4100 => self.r[0] = if self.r[3] & 1 != 0 { self.r[0] + 1 & 3 } else { self.r[2] },
+                _ if a & 0xE103 == 0x4102 => self.r[2] = v as u16 >> 4 & 3,
+                _ if a & 0xE103 == 0x4103 => self.r[3] = v as u16 >> 4 & 1,
+                _ => {}
+            },
+            38 if a >> 12 == 7 => {
+                self.prg32(b & 3);
+                self.chr8(w >> 2 & 3);
+            }
+            40 if high => match a >> 13 & 3 {
+                0 => (self.irq.enable, self.irq.line, self.irq.counter) = (false, false, 0),
+                1 => self.irq.enable = true,
+                3 => self.prg8(2, b & 7),
+                _ => {}
+            },
+            41 if a & 0xF800 == 0x6000 => {
+                self.m[0] = a as u8;
+                self.prg32(a as i32 & 7);
+                self.mirror(a as u8 >> 5 & 1);
+                self.chr8((a as u32 >> 3 & 3) << 2 | self.m[1] as u32);
+            }
+            41 if high && self.m[0] & 4 != 0 => {
+                self.m[1] = v & 3;
+                self.chr8((self.m[0] as u32 >> 3 & 3) << 2 | w & 3);
+            }
+            42 if high => match a & 0xE003 {
+                0x8000 => self.chr8(w & 15),
+                0xE000 => self.low.1 = (w & 15) * 0x2000,
+                0xE001 => self.mirror(v >> 3 & 1),
+                0xE002 => {
+                    self.irq.enable = v & 2 != 0;
+                    if !self.irq.enable { (self.irq.counter, self.irq.line) = (0, false) }
+                }
+                _ => {}
+            },
+            46 if a >= 0x6000 => {
+                self.m[high as usize] = v;
+                let (o, i) = (self.m[0] as u32, self.m[1] as u32);
+                self.prg32(((o & 15) << 1 | i & 1) as i32);
+                self.chr8((o >> 4) << 3 | i >> 4 & 7);
+            }
+            107 if high => {
+                self.prg32(b >> 1);
+                self.chr8(w);
+            }
+            112 if high => {
+                match a & 0xE001 {
+                    0x8000 => self.m[0] = v & 7,
+                    0xA000 => self.r[self.m[0] as usize] = v as u16,
+                    0xC000 => self.m[1] = v,
+                    0xE000 => self.mirror(v & 1),
+                    _ => {}
+                }
+                let r = self.r;
+                (0..2).for_each(|i| self.prg8(i, r[i] as i32));
+                (0..2).for_each(|i| self.chr2(i * 2, r[2 + i] as u32 >> 1));
+                (0..4).for_each(|i| self.chr1(4 + i, r[4 + i] as u32 | (self.m[1] as u32 >> (4 + i) & 1) << 8));
+            }
+            133 if a & 0xE100 == 0x4100 => {
+                self.prg32(b >> 2 & 1);
+                self.chr8(w & 3);
+            }
+            149 if high => self.chr8(w >> 7),
+            177 if high => {
+                self.prg32(b & 31);
+                self.mirror(v >> 5 & 1);
+            }
+            190 => match a >> 13 {
+                4 => self.prg16(0, b & 7),
+                5 => self.chr2((a as usize & 3) * 2, w),
+                6 => self.prg16(0, b & 7 | 8),
+                _ => {}
+            },
+            193 if a >> 13 == 3 => match a & 3 {
+                0 => self.chr4(0, w >> 2),
+                1 => self.chr2(4, w >> 1),
+                2 => self.chr2(6, w >> 1),
+                _ => self.prg8(0, b),
+            },
+            216 if high => {
+                self.prg32(a as i32 & 1);
+                self.chr8(a as u32 >> 1 & 7);
+            }
+            228 if high => {
+                // La puce n° 2 n'a jamais été soudée.
+                let chip = match a >> 11 & 3 { 3 => 2, n => n as i32 };
+                let page = chip << 5 | a as i32 >> 6 & 31;
+                if a & 0x20 == 0 { self.prg32(page >> 1) } else { self.prg16(0, page); self.prg16(2, page) }
+                self.chr8((a as u32 & 15) << 2 | w & 3);
+                self.mirror((a >> 13) as u8 & 1);
+            }
+            234 if (0xFF80..=0xFF9F).contains(&a) || (0xFFE8..=0xFFF7).contains(&a) => self.maxi15(a, v),
+            240 if (0x4020..0x6000).contains(&a) => {
+                self.prg32(b >> 4);
+                self.chr8(w & 15);
+            }
+            241 if high => self.prg32(b),
+            242 if high => {
+                self.prg32(a as i32 >> 3 & 15);
+                self.mirror(a as u8 >> 1 & 1);
+            }
+            246 if a & 0xF800 == 0x6000 => {
+                let i = a as usize & 7;
+                if i < 4 { self.prg8(i, b) } else { self.chr2((i - 4) * 2, w) }
+            }
+            255 if high => {
+                let outer = a as u32 >> 14 & 1;
+                let page = (outer << 6 | a as u32 >> 6 & 63) as i32;
+                if a & 0x1000 == 0 { self.prg32(page >> 1) } else { self.prg16(0, page); self.prg16(2, page) }
+                self.chr8(outer << 6 | a as u32 & 63);
+                self.mirror((a >> 13) as u8 & 1);
+            }
             94 if high => self.prg16(0, b >> 2 & 7),
             180 if high => self.prg16(2, b & 7),
             93 if high => self.prg16(0, b >> 4 & 7),
@@ -525,7 +693,7 @@ impl Cart {
                 let t = (w >> 5 & 1) * 8 + 16;
                 (0..4).for_each(|i| self.table(i, CHR, t + i as u32));
             }
-            4 | 12 | 37 | 47 | 64 | 74 | 76 | 88 | 95 | 115 | 118 | 119 | 154 | 158 | 189 | 206 => self.mmc3_write(a, v),
+            4 | 12 | 37 | 47 | 64 | 74 | 76 | 88 | 95 | 115 | 118 | 119 | 154 | 158 | 189 | 192 | 206 => self.mmc3_write(a, v),
             9 | 10 => {
                 match a >> 12 {
                     0xA if self.mapper == 9 => self.prg8(0, b & 15),
@@ -536,6 +704,22 @@ impl Cart {
                 }
                 self.latched();
             }
+            // Même puce que la 16, avec une vraie sauvegarde et deux moitiés de jeu.
+            153 if high => match a & 15 {
+                n @ 0..=7 => {
+                    self.r[n as usize] = v as u16 & 1;
+                    self.jump2();
+                }
+                8 => {
+                    self.m[0] = v & 15;
+                    self.jump2();
+                }
+                9 => self.mirror(v & 3),
+                10 => (self.irq.enable, self.irq.line, self.irq.counter) = (v & 1 != 0, false, self.irq.latch),
+                11 => self.irq.latch = self.irq.latch & 0xFF00 | v as u16,
+                12 => self.irq.latch = self.irq.latch & 0xFF | (v as u16) << 8,
+                _ => {}
+            },
             16 | 157 | 159 => {
                 let low = self.mapper == 16 && self.sub != 5 && a >> 13 == 3;
                 if !low && !(high && self.sub != 4) {
@@ -774,6 +958,28 @@ impl Cart {
         }
     }
 
+    fn jump2(&mut self) {
+        let outer = if self.r[..4].contains(&1) { 16 } else { 0 };
+        self.prg16(0, outer | self.m[0] as i32);
+        self.prg16(2, outer | 15);
+    }
+    fn maxi15(&mut self, a: u16, v: u8) {
+        if a >= 0xFFE8 {
+            self.m[1] = v;
+        } else if self.m[0] & 0x3F == 0 {
+            self.m[0] = v;
+        }
+        let (outer, inner) = (self.m[0] as u32, self.m[1] as u32);
+        if outer & 0x40 == 0 {
+            self.prg32(outer as i32 & 15);
+            self.chr8((outer & 15) << 2 | inner >> 4 & 3);
+        } else {
+            self.prg32((outer & 14 | inner & 1) as i32);
+            self.chr8((outer & 14) << 2 | inner >> 4 & 7);
+        }
+        self.mirror(self.m[0] >> 7);
+    }
+
     fn mmc1(&mut self) {
         let (r0, r1, bank) = (self.r[0] as u32, self.r[1] as u32, self.r[2] as i32);
         let outer = if self.prg.len() > 0x4_0000 { r0 as i32 & 0x10 } else { 0 };
@@ -798,7 +1004,7 @@ impl Cart {
         self.mirror([2, 3, VERTICAL, HORIZONTAL][self.m[0] as usize]);
         let ram = self.ram.len();
         // Le bit 4 du registre de motifs coupe aussi la sauvegarde quand il ne sert à rien d'autre.
-        let off = self.r[2] & 0x10 != 0 || ram == 0 || ram == 0x2000 && self.chr_ram && self.prg.len() <= 0x4_0000 && r0 & 0x10 != 0;
+        let off = ram == 0 || self.sub != ODD && self.r[2] & 0x10 != 0 || ram == 0x2000 && self.chr_ram && self.prg.len() <= 0x4_0000 && r0 & 0x10 != 0;
         let page = match ram { 0x4000 => r0 >> 3 & 1, 0x8000 => r0 >> 2 & 3, _ => 0 };
         self.low = (if off { OPEN } else { RAM }, page * 0x2000, true);
     }
@@ -900,6 +1106,7 @@ impl Cart {
             match self.mapper {
                 119 if p & 0x40 != 0 => self.chr_page(slot, EXTRA, p & 7),
                 74 if matches!(p, 8 | 9) => self.chr_page(slot, EXTRA, p & 1),
+                192 if matches!(p, 8..=11) => self.chr_page(slot, EXTRA, p & 3),
                 _ => self.chr1(slot, p),
             }
             // Le miroir de ces variantes sort du registre de motifs.
@@ -1072,7 +1279,15 @@ impl Cart {
         }
         match self.mapper {
             5 => self.mmc5.clock(),
-            16 | 157 | 159 if i.enable => {
+            40 if i.enable => {
+                i.counter += 1;
+                (i.line, i.enable) = (i.counter == 4096, i.counter != 4096);
+            }
+            42 if i.enable => {
+                i.counter = i.counter + 1 & 0x7FFF;
+                i.line = i.counter >= 0x6000;
+            }
+            16 | 153 | 157 | 159 if i.enable => {
                 i.counter = i.counter.wrapping_sub(1);
                 if i.counter == 0xFFFF {
                     (i.line, i.enable) = (true, false);
@@ -1148,7 +1363,7 @@ impl Cart {
 
     /// La puce vidéo pose une adresse : certains circuits comptent les lignes ainsi.
     pub fn bus(&mut self, a: u16) {
-        let delay = match self.mapper { 4 | 12 | 37 | 47 | 74 | 115 | 118 | 119 | 189 => 0, 48 => 6, 64 | 158 => 3, _ => return };
+        let delay = match self.mapper { 4 | 12 | 37 | 47 | 74 | 115 | 118 | 119 | 189 | 192 => 0, 48 => 6, 64 | 158 => 3, _ => return };
         let i = &mut self.irq;
         let high = a & 0x1000 != 0;
         if high && !std::mem::replace(&mut i.a12, high) {
@@ -1237,6 +1452,31 @@ mod tests {
             c.clock();
         }
         assert_eq!([c.read(0x8000, 0), c.read(0xC000, 0)], [4, 14]);
+    }
+
+    #[test]
+    fn compilations_choose_their_game() {
+        // Banques vues par le processeur aux quatre fenêtres de 8 Kio.
+        let see = |c: &mut Cart| [0x8000, 0xA000, 0xC000, 0xE000].map(|a| c.read(a, 0));
+        let mut c = cart(15, 8, 0);
+        c.write(0x8001, 2);
+        assert_eq!(see(&mut c), [4, 5, 14, 15]);
+        c.write(0x8002, 0x83);
+        assert_eq!(see(&mut c), [7; 4]);
+        // Action 52 : tout est dans l'adresse.
+        let mut c = cart(228, 8, 8);
+        c.write(0x8000 | 3 << 6 | 0x20, 0);
+        assert_eq!(see(&mut c), [6, 7, 6, 7]);
+        c.write(0x8000 | 2 << 6, 0);
+        assert_eq!(see(&mut c), [4, 5, 6, 7]);
+        // Super Mario Bros. 2 japonais, copié sur cartouche.
+        let mut c = cart(40, 4, 1);
+        assert_eq!((c.read(0x6000, 0), see(&mut c)), (6, [4, 5, 0, 7]));
+        c.write(0xA000, 0);
+        (0..4095).for_each(|_| c.clock());
+        assert!(!c.irq());
+        c.clock();
+        assert!(c.irq());
     }
 
     #[test]

@@ -229,11 +229,16 @@ static SHEETS: &[Sheet] = &[
 
 /// Valeurs vérifiées en jeu ; le format est décrit dans le fichier.
 static CHECKED: &str = include_str!("valeurs.txt");
+/// Valeurs trouvées par `chercheur`, qui les prouve en rejouant la partie ; même format.
+static FOUND: &str = include_str!("trouvailles.txt");
 
 /// Corrige une liste devinée avec ce qui a été vérifié. Rend les intitulés dont on est sûr.
 fn correct(system: &str, title: &str, list: &mut Vec<Watch>) -> Vec<&'static str> {
-    let mut sure = vec![];
-    for l in CHECKED.lines().filter(|l| l.starts_with(system) && !l.starts_with('#')) {
+    let (mut sure, mut changed) = (vec![], false);
+    // Ce qui a été vérifié à la main passe en dernier : il a raison, et se montre tel quel.
+    // Le reste vaut pour une version du jeu, pas toujours pour les autres : on continue de le surveiller.
+    let lines = FOUND.lines().map(|l| (l, false)).chain(CHECKED.lines().map(|l| (l, true)));
+    for (l, trusted) in lines.filter(|(l, _)| l.starts_with(system) && !l.starts_with('#')) {
         let c: Vec<&'static str> = l.split('|').collect();
         let [sys, game, label, spec] = c[..] else { continue };
         if sys != system || key(game) != title {
@@ -247,15 +252,16 @@ fn correct(system: &str, title: &str, list: &mut Vec<Watch>) -> Vec<&'static str
         if let Some(add) = spec.strip_prefix('=') {
             if let (Some(i), Ok(n)) = (old, add.parse::<i32>()) { list[i].add = n as u32 }
         } else if let Some(mut w) = place(spec) {
-            let word = WORDS.iter().find(|x| x.2 == label);
+            let word = WORDS.iter().chain(TRAITS).find(|x| x.2 == label);
             (w.label, w.icon, w.limit) = (label, word.map_or(Badge, |x| x.1), word.map_or(99_999_999, |x| x.3));
             match old { Some(i) => list[i] = w, None => list.push(w) }
         }
-        sure.push(label);
+        changed = true;
+        if trusted { sure.push(label) }
     }
     // Les plus parlantes d'abord, comme pour les valeurs devinées.
-    if !sure.is_empty() {
-        list.sort_by_key(|w| WORDS.iter().position(|x| x.2 == w.label));
+    if changed {
+        list.sort_by_key(|w| WORDS.iter().chain(TRAITS).position(|x| x.2 == w.label));
     }
     sure
 }
@@ -362,6 +368,15 @@ const WORDS: &[(&[&str], Icon, &str, u32)] = &[
     (&["team 2 score", "away team score"], Badge, "Score 2", 9999),
     (&["score", "points"], Badge, "Score", 99_999_999),
 ];
+/// Caractéristiques du héros, dans un jeu de rôle seulement : ailleurs, « level » est un tableau.
+const TRAITS: &[(&[&str], Icon, &str, u32)] = &[
+    (&["level", "lv", "lvl", "character level", "level character 1"], Star, "Niveau", 200),
+    (&["strength", "str", "attack", "attack power", "atk", "offense", "power character 1"], Ammo, "Force", 9999),
+    (&["defense", "defence", "def", "defense power", "vit"], Shield, "Défense", 9999),
+    (&["intelligence", "int", "wisdom", "wis", "magic attack", "mind"], Energy, "Intelligence", 9999),
+    (&["agility", "agl", "agi", "dexterity", "dex", "quickness"], Badge, "Agilité", 9999),
+    (&["luck", "luk"], Star, "Chance", 9999),
+];
 /// Au-delà, la page serait illisible.
 const MANY: usize = 10;
 
@@ -381,9 +396,19 @@ pub(crate) fn is_ram(system: &str, a: u32) -> bool {
 fn guess(system: &str, hints: &[Hint], rom: &[u8]) -> Vec<Watch> {
     // Ce que chaque code désigne : intitulé, adresse, forme, plus grand octet écrit, lu en mémoire.
     let mut clues: Vec<(String, u32, As, bool)> = vec![];
+    // Ce que le jeu donne au départ : moins sûr, car il peut le recopier ailleurs.
+    let mut starts: Vec<(String, u32, As, bool)> = vec![];
     for h in hints {
+        if h.patches.len() <= 2 && let Some(topic) = learn::opening(&h.name) && WORDS.iter().any(|w| w.0.contains(&topic.as_str())) {
+            for p in &h.patches {
+                if let Some((at, n, _)) = learn::source(system, rom, p.addr, p.compare).filter(|f| is_ram(system, f.0)) {
+                    starts.push((topic.clone(), at, Num(n), false));
+                }
+            }
+            continue;
+        }
         let Some((topic, keeps)) = learn::topic(&h.name) else { continue };
-        if h.patches.is_empty() || h.patches.len() > 4 || !WORDS.iter().any(|w| w.0.contains(&topic.as_str())) {
+        if h.patches.is_empty() || h.patches.len() > 4 || !WORDS.iter().chain(TRAITS).any(|w| w.0.contains(&topic.as_str())) {
             continue;
         }
         let mut bytes: Vec<(u32, u8)> = vec![];
@@ -425,8 +450,18 @@ fn guess(system: &str, hints: &[Hint], rom: &[u8]) -> Vec<Watch> {
             }
         }
     }
+    // Le départ ne parle que si aucun autre code ne le fait.
+    for s in starts {
+        let same = WORDS.iter().find(|w| w.0.contains(&s.0.as_str())).map_or(&[][..], |w| w.0);
+        if !clues.iter().any(|c| same.contains(&c.0.as_str())) {
+            clues.push(s);
+        }
+    }
     let mut out: Vec<Watch> = vec![];
-    for (words, icon, label, limit) in WORDS {
+    for (rank, (words, icon, label, limit)) in WORDS.iter().chain(TRAITS).enumerate() {
+        if rank == WORDS.len() && !out.iter().any(|w| matches!(w.label, "Expérience" | "Magie")) {
+            break;
+        }
         // Adresse, forme, voix.
         let mut seen: Vec<(u32, As, u32)> = vec![];
         for (_, at, how, direct) in clues.iter().filter(|c| words.contains(&c.0.as_str())) {
@@ -538,6 +573,10 @@ pub struct Known {
     last: Vec<Option<u32>>,
     /// Dernières valeurs de tout ce qui se perd ou se gagne au contact.
     purse: Vec<Option<u32>>,
+    /// Compteurs d'invincibilité ; images depuis un coup vu par eux, puis depuis n'importe quel coup.
+    dazes: Vec<Daze>,
+    dazed: u8,
+    sore: u8,
     status: Status,
     arsenal: Option<&'static Arsenal>,
     /// Intitulés vérifiés en jeu : montrés tels quels.
@@ -565,10 +604,11 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
     let mut bag = Bag::new(id, if gear.is_empty() && items.is_empty() && !name.contains(" + ") { hints } else { &[] });
     // Ce qui a déjà sa jauge n'est pas répété.
     bag.forget(|at| list.iter().any(|w| w.at & !1 == at & !1));
-    if list.is_empty() && gear.is_empty() && bag.is_empty() {
+    let dazes = if name.contains(" + ") { vec![] } else { dazes(id, hints, core.memory(Region::Rom)) };
+    if list.is_empty() && gear.is_empty() && bag.is_empty() && dazes.is_empty() {
         return inner;
     }
-    Box::new(Known { bag, sure, clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], last: vec![None; list.len()], purse: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
+    Box::new(Known { dazes, dazed: 0, sore: 0, bag, sure, clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], last: vec![None; list.len()], purse: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
         arsenal: ARSENALS.iter().find(|a| a.system == id && a.title.contains(&title.as_str())) })
 }
 
@@ -611,9 +651,51 @@ impl Known {
     }
 }
 
+/// Compteur d'invincibilité : il part de haut quand le joueur est touché, puis redescend à zéro.
+#[derive(Clone, Copy, Default)]
+struct Daze { at: u32, was: Option<u8>, falling: bool, proven: bool }
+impl Daze {
+    /// Vrai si le joueur vient d'être touché.
+    fn sees(&mut self, now: Option<u8>) -> bool {
+        let was = std::mem::replace(&mut self.was, now);
+        let (Some(a), Some(b)) = (was, now) else { return false };
+        let struck = a == 0 && b >= 8;
+        if struck {
+            self.falling = true;
+        } else if b > a {
+            // Il remonte en route : ce n'est pas un simple compte à rebours.
+            (self.falling, self.proven) = (false, false);
+        } else if b == 0 && a > 0 {
+            // Une remise à zéro d'un coup ne prouve rien.
+            self.proven |= std::mem::take(&mut self.falling) && a <= 4;
+        }
+        struck && self.proven
+    }
+}
+
+/// Où les codes d'invincibilité rangent leur compteur.
+fn dazes(system: &str, hints: &[Hint], rom: &[u8]) -> Vec<Daze> {
+    const NOT: [&str; 12] = ["after", "longer", "blink", "star", "enem", "flash", "p2", "player 2", "cpu", "time", "debug", "level"];
+    let mut out: Vec<Daze> = vec![];
+    for h in hints {
+        let n = h.name.to_lowercase();
+        if !["invinc", "invuln", "no damage", "t take damage"].iter().any(|t| n.contains(t)) || NOT.iter().any(|t| n.contains(t)) || h.patches.len() > 2 {
+            continue;
+        }
+        for p in &h.patches {
+            let at = if is_ram(system, p.addr) { Some(p.addr) } else { learn::trace(system, rom, p.addr, p.value, p.compare).map(|f| f.0).filter(|a| is_ram(system, *a)) };
+            if let Some(at) = at && out.len() < 4 && !out.iter().any(|d| d.at == at) {
+                out.push(Daze { at, ..Default::default() });
+            }
+        }
+    }
+    out
+}
+
 impl Known {
     /// Ce que le joueur vient de perdre ou de gagner dit qui il a touché.
     fn feel(&mut self, core: &dyn Core) {
+        let mut hurt = false;
         for (i, x) in self.list.iter().enumerate() {
             // Un score monte aussi quand on bat un ennemi.
             if x.clock || matches!(x.icon, Icon::Time | Icon::Place) || x.label == "Score" {
@@ -626,9 +708,18 @@ impl Known {
                 continue;
             }
             match (was, v) {
-                (Some(a), Some(b)) if b < a && body => self.inner.felt(true),
+                // Le même coup ne compte qu'une fois.
+                (Some(a), Some(b)) if b < a && body => if std::mem::take(&mut self.dazed) == 0 { self.inner.felt(true); hurt = true },
                 (Some(a), Some(b)) if b > a => self.inner.felt(false),
                 _ => {}
+            }
+        }
+        self.dazed = if hurt { 0 } else { self.dazed.saturating_sub(1) };
+        self.sore = if hurt { 30 } else { self.sore.saturating_sub(1) };
+        for d in &mut self.dazes {
+            if d.sees(byte(core, d.at)) && self.sore == 0 {
+                self.inner.felt(true);
+                (self.dazed, self.sore) = (30, 30);
             }
         }
     }
@@ -637,6 +728,7 @@ impl Known {
 impl Guide for Known {
     fn jumped(&mut self) {
         self.purse.fill(None);
+        self.dazes.iter_mut().for_each(|d| d.was = None);
         self.inner.jumped();
     }
     fn update(&mut self, core: &dyn Core, screen: &Frame) {
@@ -787,11 +879,11 @@ mod tests {
 
     #[test]
     fn checked_values_are_well_formed() {
-        for l in CHECKED.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        for l in FOUND.lines().chain(CHECKED.lines()).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             let c: Vec<_> = l.split('|').collect();
             assert!(c.len() == 4 && !key(c[1]).is_empty(), "{l}");
             assert!(c[3] == "-" || c[3].strip_prefix('=').is_some_and(|n| n.parse::<i32>().is_ok()) || place(c[3]).is_some(), "{l}");
-            assert!(WORDS.iter().any(|w| w.2 == c[2]) || matches!(c[2], "Niveau" | "Lignes" | "Monde" | "Tours" | "Position" | "Vitesse"), "{l}");
+            assert!(WORDS.iter().chain(TRAITS).any(|w| w.2 == c[2]) || matches!(c[2], "Lignes" | "Monde" | "Tours" | "Position" | "Vitesse"), "{l}");
         }
         let mut l = vec![w(Life, "Vies", 1, Num(1)), w(Money, "Argent", 0xC0E1, Num(1))];
         assert_eq!(correct("gb", "atomicpunk", &mut l), ["Argent"]);
@@ -803,10 +895,31 @@ mod tests {
     }
 
     #[test]
+    fn invincibility_timers_tell_when_the_player_is_hit() {
+        let l = dazes("nes", &[hint("Invincibility", "nes", "0055:10"), hint("Invincibility After Getting Hit", "nes", "0066:10")], &[]);
+        assert_eq!(l.iter().map(|d| d.at).collect::<Vec<_>>(), [0x55]);
+        let mut d = l[0];
+        let mut hits = 0;
+        // Le premier compte à rebours prouve l'adresse, le second parle.
+        for _ in 0..2 {
+            hits += [0, 0, 60].iter().map(|v| Some(*v)).chain((0..60).rev().map(Some)).filter(|v| d.sees(*v)).count();
+        }
+        assert_eq!(hits, 1);
+        // Un compteur qui va dans les deux sens ne prouve rien.
+        let mut e = l[0];
+        assert!(!(0..400u32).any(|n| e.sees(Some((n * 7 % 50) as u8))));
+    }
+
+    #[test]
     fn learns_from_codes() {
         let l = guess("nes", &[hint("Infinite Lives", "nes", "0075:63"), hint("Infinite Lives", "nes", "0040:09"), hint("Infinite Lives P1", "nes", "0040:03"),
             hint("Infinite Lives", "nes", "SXIOPO"), hint("Start With 9 Lives", "nes", "0011:09"), hint("Infinite Gold", "nes", "0050:99+0051:99")], &[]);
         assert_eq!(l.iter().map(|w| (w.label, w.at, w.how)).collect::<Vec<_>>(), [("Vies", 0x40, Num(1)), ("Argent", 0x50, Bcd(2))]);
+        // « Level » n'est celui du héros que dans un jeu de rôle.
+        let [a, b] = [hint("Max Level", "nes", "0060:63"), hint("Max Experience", "nes", "0070:FF+0071:FF")];
+        let two = [Hint { name: a.name.clone(), patches: a.patches.clone() }, b];
+        assert!(guess("nes", &[a], &[]).is_empty());
+        assert_eq!(guess("nes", &two, &[]).iter().map(|w| w.label).collect::<Vec<_>>(), ["Expérience", "Niveau"]);
     }
 
     #[test]

@@ -1,0 +1,1 @@
+# Valeurs trouvées et prouvées toutes seules par l'outil `chercheur` ; format de `valeurs.txt`.

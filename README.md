@@ -155,6 +155,15 @@ sinon les données vont dans le dossier de l'utilisateur. Sur Android :
     EPREUVE=1 cargo run --release -p gallery -- DOSSIER_DE_JEUX planche.png   # les malmène : touches et états au hasard
     android/build.sh      # APK ; demande JAVA_HOME et ANDROID_HOME, avec le NDK
 
+`android/usage.profdata` dit au compilateur quelles parties du code servent le plus en jeu
+(un tiers plus rapide sur NES). Pour le refaire : construire `vitesse` et `foule` avec
+`RUSTFLAGS=-Cprofile-generate=DOSSIER`, les lancer sur quelques jeux de chaque console,
+puis `llvm-profdata merge --sparse -o android/usage.profdata DOSSIER/*.profraw`.
+
+Outils de contrôle du compagnon, dans `crates/gallery/src/bin` : `preuve` (une valeur est-elle
+affichée ?), `foule` (la carte montre-t-elle le bon joueur ?) et `chercheur`, qui trouve seul
+la vie, les vies et le temps d'un jeu, puis les prouve ; `trouvailles.txt` vient de lui.
+
 ## Organisation
 
 - `crates/emu-core` : ce que partagent les consoles (trait `Core`, réglages, états, son)
