@@ -121,7 +121,7 @@ fn savedata(p: &mut Psp, at: u32) -> u32 {
 
 fn big(p: &Psp, a: u32) -> u32 { p.mem.r32(a).swap_bytes() }
 const NO_DATA: u32 = 0x8061_8001;
-/// Films : on ne sait pas encore les montrer. Trois images noires, puis la fin.
+/// Films : on ne sait pas encore les montrer. Dix secondes de noir au plus, puis la fin : certains titres de jeu en dépendent.
 /// movie : 0 tampon, 1 image en cours, 2 total d'images, 3 son en cours, 4 paquets par image x 256, 5 reste.
 fn m_last(p: &Psp) -> bool { p.ui.movie[1] >= p.ui.movie[2] }
 fn unit(p: &mut Psp, sound: bool) -> u32 {
@@ -173,7 +173,7 @@ pub fn table(v: &mut Vec<(&'static str, Call)>) {
             let (b, out) = (p.a(1), p.a(2));
             if p.mem.r32(b) != 0x464D_5350 { p.mem.w32(out, 0); return 0x806A_11FE }
             let (size, end, start) = (big(p, b + 12), big(p, b + 0x5C), big(p, b + 0x56));
-            let frames = (end.saturating_sub(start) / 3003).clamp(1, 3);
+            let frames = (end.saturating_sub(start) / 3003).clamp(1, 300);
             p.ui.last = end as u64;
             let m = &mut p.ui.movie;
             (m[1], m[2], m[3], m[4], m[5]) = (0, frames, 0, ((size as u64 / 2048 * 256) / frames as u64) as u32, 0);

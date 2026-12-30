@@ -575,6 +575,11 @@ impl Look<'_> {
         if let Some(t) = self.tex {
             let s = self.sample(t, uv);
             let a = if self.tex_alpha { s[3] / 255.0 } else { 1.0 };
+            // Un point tout à fait transparent ne change rien à l'image : la plupart des dessins en sont pleins.
+            if a == 0.0 && self.func == 0 && self.blend == Some([2, 3, 0]) && self.stencil.is_none() && self.ctest.is_none() && !self.dither {
+                if self.zwrite && self.atest.is_none_or(|[f, v, k]| passes(f, 0, v & k)) { self.m.w16(za, z as u16) }
+                return;
+            }
             for i in 0..3 {
                 c[i] = match self.func {
                     0 => c[i] * s[i] / 255.0,
@@ -602,7 +607,9 @@ impl Look<'_> {
             if !hit || !near { return self.write(at, old & 0xFF_FFFF | st << 24, old) }
         }
         if self.zwrite { self.m.w16(za, z as u16) }
-        if let Some([src, dst, eq]) = self.blend {
+        if self.blend == Some([2, 3, 0]) && c[3] == 255.0 {
+            for v in &mut c[..3] { *v = (*v + 0.25).min(255.0) }
+        } else if let Some([src, dst, eq]) = self.blend {
             let o = rgb(old);
             let da = (old >> 24) as f32;
             let f = |k: u32, i: usize, other: &[f32; 3], fix: &[f32; 3]| -> f32 {

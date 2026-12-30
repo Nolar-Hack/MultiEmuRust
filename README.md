@@ -13,6 +13,7 @@ shaders et bordures pour toutes les consoles.
 | Master System, Game Gear | jouable, avec son FM, pistolet et molette |
 | Mega Drive | jouable, jusqu'à 4 joueurs (Team Player et 4 Way Play branchées selon le jeu) ; puce SVP de Virtua Racing comprise ; manquent la J-Cart et la cartouche de Pier Solar |
 | PlayStation | jouable, image 1 à 4 fois plus fine ; demande un bios (`scph5501.bin` par exemple) ; jeux en `.chd` ou `.cue`, changement de disque en jeu |
+| PSP | première version : jeux en `.iso` ou `.cso`, aucun bios demandé ; les musiques comprimées et les films manquent encore, et les jeux au programme protégé sont refusés |
 | Nintendo 64 | jouable, image 1 à 4 fois plus fine, sans bios ; quelques jeux très lourds ralentissent sur une console de poche |
 
 Les bios ne sont pas fournis. Ils se placent dans `bios/`, ou s'ouvrent comme un jeu.
