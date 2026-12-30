@@ -202,6 +202,12 @@ pub struct Config {
     pub warnings: Vec<String>,
 }
 
+/// Les réglages communs, ceux de la console, et la résolution des autres : elle se règle aussi depuis « Tous les jeux ».
+fn every(core: &'static [SettingDef]) -> Vec<&'static SettingDef> {
+    let fine = crate::ui::plan::fine().filter(|d| !core.iter().any(|c| c.key == d.key));
+    crate::options::OPTIONS.iter().chain(core).chain(fine).collect()
+}
+
 impl Config {
     pub fn load(dirs: &Dirs) -> Result<Self, String> {
         let mut warnings = vec![];
@@ -213,7 +219,7 @@ impl Config {
             usual: None,
             profile: None,
             forced: BTreeMap::new(),
-            defs: crate::options::OPTIONS.iter().collect(),
+            defs: every(&[]),
             buttons: &[],
             warnings,
             wiped: vec![],
@@ -234,7 +240,7 @@ impl Config {
         self.folder = folder.map(folder_name).unwrap_or_default();
         self.usual = crate::ui::presets::usual(system).filter(|p| self.dirs_root.join("shaders").join(p).exists());
         self.layers[3] = if game.is_empty() { Layer::default() } else { Layer::load(self.dirs_root.join("games").join(system).join(format!("{game}.toml")), w)? };
-        self.defs = crate::options::OPTIONS.iter().chain(core).collect();
+        self.defs = every(core);
         self.buttons = crate::game::systems().find(|s| s.info.id == system).map_or(&[], |s| s.info.buttons);
         Ok(())
     }
@@ -246,7 +252,7 @@ impl Config {
         self.folder.clear();
         self.usual = None;
         self.buttons = &[];
-        self.defs = crate::options::OPTIONS.iter().collect();
+        self.defs = every(&[]);
         r
     }
 

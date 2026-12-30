@@ -17,19 +17,19 @@ use rdp::Look;
 use save::Save;
 
 static SETTINGS: [SettingDef; 8] = [
-    SettingDef { key: "n64.scale", group: "Finesse", label: "Finesse de l'image", help: "Dessine les jeux avec beaucoup plus de points : les bords deviennent nets. « Automatique » choisit la plus belle image qui ne ralentit pas le jeu.",
-        kind: Kind::Choice(&[("auto", "Automatique"), ("1", "D'origine"), ("2", "2 fois plus fine"), ("3", "3 fois plus fine"), ("4", "4 fois plus fine")]), restart: false },
-    SettingDef { key: "n64.surface", group: "Finesse", label: "Surfaces", help: "Comment les dessins posés sur les objets sont agrandis quand on s'en approche.",
-        kind: Kind::Choice(&[("origin", "Comme la vraie console"), ("smooth", "Plus douces"), ("blocky", "En carrés nets")]), restart: false },
-    SettingDef { key: "n64.trim", group: "Finesse", label: "Enlever les bandes noires", help: "Beaucoup de jeux laissent du noir autour de l'image, que les vieux téléviseurs cachaient. Ceci le retire et agrandit l'image.", kind: Kind::Bool(true), restart: false },
-    SettingDef { key: "n64.power", group: "Console", label: "Puissance de la console", help: "« Plus puissante » réduit les ralentissements qu'avait la vraie console, mais demande plus à votre appareil. « Allégée » l'aide si un jeu n'arrive pas à garder sa vitesse. Si un jeu se comporte mal, revenez à « D'origine ».",
+    SettingDef { key: "n64.scale", group: "Finesse", label: "Résolution de l'image", help: "Si le jeu ralentit, baissez.",
+        kind: Kind::Choice(&[("auto", "Automatique"), ("1", "×1, comme la vraie console"), ("2", "×2"), ("3", "×3"), ("4", "×4")]), restart: false },
+    SettingDef { key: "n64.surface", group: "Finesse", label: "Textures vues de près", help: "",
+        kind: Kind::Choice(&[("origin", "D'origine"), ("smooth", "Lisses"), ("blocky", "Gros pixels nets")]), restart: false },
+    SettingDef { key: "n64.trim", group: "Finesse", label: "Enlever les bandes noires", help: "", kind: Kind::Bool(true), restart: false },
+    SettingDef { key: "n64.power", group: "Console", label: "Puissance de la console", help: "",
         kind: Kind::Choice(&[("origin", "D'origine"), ("strong", "Plus puissante"), ("light", "Allégée")]), restart: false },
-    SettingDef { key: "n64.memory", group: "Console", label: "Mémoire en plus", help: "La console acceptait une extension de mémoire. Quelques jeux en profitent pour une image plus détaillée, parfois plus lente ; Donkey Kong 64, Majora's Mask et Perfect Dark en ont besoin.", kind: Kind::Bool(true), restart: true },
-    SettingDef { key: "n64.plug", group: "Console", label: "Au dos de la manette", help: "La vraie manette n'accepte qu'un accessoire à la fois. « Automatique » choisit la carte mémoire si le jeu en a besoin pour sauvegarder, sinon les vibrations.",
+    SettingDef { key: "n64.memory", group: "Console", label: "Extension de mémoire", help: "Obligatoire pour Donkey Kong 64, Majora's Mask et Perfect Dark.", kind: Kind::Bool(true), restart: true },
+    SettingDef { key: "n64.plug", group: "Console", label: "Accessoire de la manette", help: "",
         kind: Kind::Choice(&[("auto", "Automatique"), ("shake", "Vibrations"), ("card", "Carte mémoire"), ("none", "Rien")]), restart: false },
-    SettingDef { key: "n64.cross", group: "Console", label: "Croix", help: "Presque tous les jeux se jouent au stick. « Automatique » : la croix le remplace tant qu'aucun stick n'a bougé.",
-        kind: Kind::Choice(&[("auto", "Automatique"), ("stick", "Remplace le stick"), ("cross", "Croix d'origine")]), restart: false },
-    SettingDef { key: "n64.stick", group: "Console", label: "Force du stick", help: "100 % : la course de la vraie manette. Baissez si le personnage part trop vite.", kind: Kind::Int { default: 100, min: 60, max: 120 }, restart: false },
+    SettingDef { key: "n64.cross", group: "Console", label: "Rôle de la croix", help: "",
+        kind: Kind::Choice(&[("auto", "Automatique"), ("stick", "Remplace le stick"), ("cross", "Croix")]), restart: false },
+    SettingDef { key: "n64.stick", group: "Console", label: "Sensibilité du stick (%)", help: "À baisser si le personnage part trop vite.", kind: Kind::Int { default: 100, min: 60, max: 120 }, restart: false },
 ];
 
 static INFO: SystemInfo = SystemInfo {

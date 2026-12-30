@@ -1,13 +1,15 @@
 //! Une équipe de fils d'exécution qui dessine pendant que le jeu continue.
 //!
-//! Chaque ordre est montré à tous ; chacun n'en fait que sa part (en général ses lignes de
-//! l'écran). Deux ordres qui touchent au même endroit se séparent par une attente générale.
+//! Chaque ordre se découpe en parts (en général des lignes de l'écran), plus nombreuses que les
+//! membres : celui qui a fini prend la part la plus en retard. Les processeurs rapides n'attendent
+//! donc pas les lents. Une part se fait toujours dans l'ordre, et deux ordres qui touchent au même
+//! endroit se séparent par une attente générale.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
-/// Reçoit son rang, le nombre de membres, et l'ordre.
+/// Reçoit le rang de la part, le nombre de parts, et l'ordre.
 pub type Work<T> = Arc<dyn Fn(usize, usize, &T) + Send + Sync>;
 
 struct Batch<T> {
@@ -21,7 +23,11 @@ struct Shared<T> {
     batches: Mutex<(std::collections::VecDeque<Arc<Batch<T>>>, u64)>,
     bell: Condvar,
     sent: AtomicU64,
+    /// Change dès qu'il peut y avoir du nouveau à prendre.
+    news: AtomicU64,
+    /// Par part : combien de lots sont faits, et si quelqu'un s'en occupe.
     done: Vec<AtomicU64>,
+    taken: Vec<AtomicBool>,
     asleep: AtomicUsize,
     quit: AtomicBool,
 }
@@ -39,7 +45,20 @@ impl<T> Shared<T> {
         while !ok() { g = self.bell.wait(g).unwrap() }
         self.asleep.fetch_sub(1, SeqCst);
     }
+    /// Prend la part la plus en retard parmi celles qu'on peut faire.
+    fn pick(&self) -> Option<(usize, u64, Arc<Batch<T>>)> {
+        let g = self.batches.lock().unwrap();
+        let sent = self.sent.load(Acquire);
+        let free = self.done.iter().enumerate().filter(|(p, _)| !self.taken[*p].load(Acquire)).map(|(p, d)| (d.load(Acquire), p)).filter(|(i, _)| *i < sent);
+        let (i, p) = free.min()?;
+        let b = &g.0[(i - g.1) as usize];
+        // La plus en retard doit attendre : les autres aussi.
+        if b.after_all && !self.all_done(i) { return None }
+        self.taken[p].store(true, Release);
+        Some((p, i, b.clone()))
+    }
     fn ring(&self) {
+        self.news.fetch_add(1, SeqCst);
         std::sync::atomic::fence(SeqCst);
         if self.asleep.load(SeqCst) > 0 {
             drop(self.batches.lock().unwrap());
@@ -61,21 +80,26 @@ const LOT: usize = 64;
 impl<T: Send + Sync + 'static> Crew<T> {
     /// Sans membre, tout se fait sur place.
     pub fn new(n: usize, work: Work<T>) -> Self {
+        let parts = if n > 1 { n * 2 } else { n };
         let shared = Arc::new(Shared {
-            batches: Mutex::default(), bell: Condvar::new(), sent: AtomicU64::new(0), done: (0..n).map(|_| AtomicU64::new(0)).collect(),
+            batches: Mutex::default(), bell: Condvar::new(), sent: AtomicU64::new(0), news: AtomicU64::new(0),
+            done: (0..parts).map(|_| AtomicU64::new(0)).collect(), taken: (0..parts).map(|_| AtomicBool::new(false)).collect(),
             asleep: AtomicUsize::new(0), quit: AtomicBool::new(false),
         });
         let members = (0..n).map(|k| {
             let (s, work) = (shared.clone(), work.clone());
             std::thread::Builder::new().name(format!("dessin {k}")).spawn(move || {
-                for i in 0.. {
-                    s.until(|| s.sent.load(SeqCst) > i || s.quit.load(SeqCst));
-                    if s.sent.load(Acquire) <= i { return }
-                    let b = { let g = s.batches.lock().unwrap(); g.0[(i - g.1) as usize].clone() };
-                    if b.after_all { s.until(|| s.all_done(i)) }
+                loop {
+                    let seen = s.news.load(SeqCst);
+                    let Some((p, i, b)) = s.pick() else {
+                        if s.quit.load(SeqCst) && s.all_done(s.sent.load(SeqCst)) { return }
+                        s.until(|| s.news.load(SeqCst) != seen);
+                        continue;
+                    };
                     // Un ordre impossible ne doit pas bloquer toute la console.
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| b.orders.iter().for_each(|o| work(k, n, o))));
-                    s.done[k].store(i + 1, SeqCst);
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| b.orders.iter().for_each(|o| work(p, parts, o))));
+                    s.done[p].store(i + 1, SeqCst);
+                    s.taken[p].store(false, SeqCst);
                     s.ring();
                 }
             }).expect("fil de dessin")
@@ -126,6 +150,7 @@ impl<T: Send + Sync + 'static> Crew<T> {
 impl<T: Send + Sync + 'static> Drop for Crew<T> {
     fn drop(&mut self) {
         self.shared.quit.store(true, SeqCst);
+        self.shared.news.fetch_add(1, SeqCst);
         drop(self.shared.batches.lock());
         self.shared.bell.notify_all();
         self.members.drain(..).for_each(|m| { let _ = m.join(); });

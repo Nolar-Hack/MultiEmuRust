@@ -2,6 +2,8 @@
 //! colorie, chacun ses lignes.
 
 use crate::kernel::list;
+use crate::four::F4;
+use crate::fine::{Fine, Sheet, home};
 use crate::mem::Mem;
 use emu_core::{Persist, StateIo, crew::{Crew, hands}};
 use std::collections::HashMap;
@@ -39,7 +41,8 @@ struct Kept { tex: Arc<Tex>, sum: u64, quick: u64, turn: u32, age: u32 }
 struct Vert { p: [f32; 4], uv: [f32; 3], c: [f32; 4], spec: [f32; 3], fog: f32, n: [f32; 3], world: [f32; 3] }
 
 /// Tout ce qui ne change pas pendant un tracé.
-struct Draw { r: [u32; 256], tex: Option<Arc<Tex>>, tris: Vec<[Vert; 3]>, rects: Vec<[Vert; 2]>, through: bool }
+/// `texs` : quand l'image posée vient de l'écran, une par exemplaire fin.
+struct Draw { r: [u32; 256], tex: Option<Arc<Tex>>, texs: Vec<Tex>, fine: Option<Arc<Fine>>, tris: Vec<[Vert; 3]>, rects: Vec<[Vert; 2]>, through: bool }
 
 pub struct Ge {
     pub reg: [u32; 256], pub lists: Vec<List>, pub calls: Vec<[u32; 5]>,
@@ -53,6 +56,7 @@ pub struct Ge {
     open: Option<Draw>, changed: bool, spare: Vec<Vert>, mem: Option<Arc<Mem>>, told: u32,
     /// Pour chaque image en mémoire, le dernier tracé qui la touche.
     marks: Vec<(u32, u64)>,
+    pub fine: Option<Arc<Fine>>,
 }
 impl Persist for Ge {
     fn persist(&mut self, s: &mut StateIo) {
@@ -74,7 +78,7 @@ impl Ge {
         (reg[0x9D], reg[0x9F], reg[0xD5], reg[0x16]) = (512, 512, 479 | 271 << 10, 479 | 271 << 10);
         Self {
             reg, lists: vec![], calls: vec![], due: vec![], world: [0.0; 12], view: [0.0; 12], proj: [0.0; 16], tgen: [0.0; 12], bones: [0.0; 96], at: [0; 5],
-            clut: vec![0; 512], clut_sum: 0, vaddr: 0, iaddr: 0, cache: HashMap::new(), epoch: 0, turn: 0, target: (0, 0), crew: None, drawn: 0, open: None, changed: true, spare: vec![], mem: None, told: 0, marks: vec![], loud: std::env::var("PSP_GE").is_ok(),
+            clut: vec![0; 512], clut_sum: 0, vaddr: 0, iaddr: 0, cache: HashMap::new(), epoch: 0, turn: 0, target: (0, 0), crew: None, drawn: 0, open: None, changed: true, spare: vec![], mem: None, told: 0, marks: vec![], fine: None, loud: std::env::var("PSP_GE").is_ok(),
         }
     }
     /// Attend que l'image montrée soit complète ; la suivante peut continuer pendant ce temps.
@@ -83,7 +87,18 @@ impl Ge {
         match (self.marks.iter().find(|k| k.0 == at & 0x1F_FFFF), &mut self.crew) { (Some(k), Some(c)) => c.wait_for(k.1), _ => self.finish() }
     }
     pub fn finish(&mut self) { self.close(); if let Some(c) = &mut self.crew { c.wait() } }
-    pub fn forget(&mut self) { self.cache.clear(); self.changed = true }
+    pub fn forget(&mut self, m: &Mem) {
+        self.cache.clear();
+        self.changed = true;
+        if let Some(f) = self.fine.take() { let n = f.scale; drop(f); self.refine(n, m) }
+    }
+    /// Dessine avec `n` fois plus de points dans chaque sens.
+    pub fn refine(&mut self, n: usize, m: &Mem) {
+        if self.fine.as_ref().map_or(1, |f| f.scale) == n { return }
+        self.finish();
+        self.changed = true;
+        self.fine = (n > 1).then(|| Arc::new(Fine::new(n, m)));
+    }
 
     /// Avance dans les listes prêtes ; rend le temps que cela prend.
     pub fn run(&mut self, m: &Arc<Mem>, now: u64) -> u64 {
@@ -164,7 +179,13 @@ impl Ge {
         let (src, dst) = (r[0xB2] & 0xFF_FFF0 | r[0xB3] << 8 & 0xFF00_0000, r[0xB4] & 0xFF_FFF0 | r[0xB5] << 8 & 0xFF00_0000);
         let (sw, dw, b) = (r[0xB3] & 0x7F8, r[0xB5] & 0x7F8, if wide & 1 != 0 { 4 } else { 2 });
         let ((sx, sy), (dx, dy), (w, h)) = ((r[0xEB] & 1023, r[0xEB] >> 10 & 1023), (r[0xEC] & 1023, r[0xEC] >> 10 & 1023), ((r[0xEE] & 1023) + 1, (r[0xEE] >> 10 & 1023) + 1));
-        for y in 0..h { m.copy(dst + ((dy + y) * dw + dx) * b, src + ((sy + y) * sw + sx) * b, (w * b) as usize) }
+        let both = self.fine.as_ref().filter(|_| place_vram(src) && place_vram(dst));
+        if let Some(f) = both { f.catch_up(m, (src & 0x1F_FFFF) as usize, ((sy + h) * sw * b) as usize) }
+        for y in 0..h {
+            let (to, from, n) = (dst + ((dy + y) * dw + dx) * b, src + ((sy + y) * sw + sx) * b, (w * b) as usize);
+            m.copy(to, from, n);
+            if let Some(f) = both { f.copy(m, (to & 0x1F_FFFF) as usize, (from & 0x1F_FFFF) as usize, n) }
+        }
     }
     fn load_clut(&mut self, m: &Mem, n: u32) {
         let at = self.reg[0xB0] & 0xFF_FFF0 | self.reg[0xB1] << 8 & 0xFF00_0000;
@@ -179,7 +200,7 @@ impl Ge {
         let r = &self.reg;
         let at = (r[0xA0] & 0xFF_FFF0 | r[0xA8] << 8 & 0x0F00_0000) & 0x0FFF_FFFF;
         let (format, swizzled, pitch) = (r[0xC3] & 15, r[0xC2] & 1 != 0, (r[0xA8] & 0x7FF).max(1));
-        let (w, h) = (1u32 << (r[0xB8] & 15).min(9), 1u32 << (r[0xB8] >> 8 & 15).min(9));
+        let h = 1u32 << (r[0xB8] >> 8 & 15).min(9);
         if at == 0 { return None }
         let vram = place_vram(at);
         if vram { self.finish() }
@@ -196,7 +217,30 @@ impl Ge {
         let sum = m.sum(at, bytes as usize);
         if let Some(k) = self.cache.get_mut(&key) && k.sum == sum { (k.age, k.turn) = (self.epoch, self.turn); return Some(k.tex.clone()) }
         let quick = quick();
-        let raw = m.take(at, bytes as usize + 16);
+        let tex = Arc::new(self.unpack(m.take(at, bytes as usize + 16)));
+        self.cache.insert(key, Kept { tex: tex.clone(), sum, quick, turn: self.turn, age: self.epoch });
+        Some(tex)
+    }
+
+    /// L'image posée, lue dans chaque exemplaire fin : pour un écran recopié tel quel, qui garde ainsi sa finesse.
+    fn textures(&self, m: &Mem) -> Vec<Tex> {
+        let r = &self.reg;
+        let at = (r[0xA0] & 0xFF_FFF0 | r[0xA8] << 8 & 0x0F00_0000) & 0x0FFF_FFFF;
+        let Some(f) = self.fine.as_ref().filter(|_| place_vram(at)) else { return vec![] };
+        let bits = match r[0xC3] & 15 { 0..=2 | 6 => 16, 3 | 7 => 32, 4 => 4, _ => 8 };
+        let bytes = ((r[0xA8] & 0x7FF).max(1) * (1 << (r[0xB8] >> 8 & 15).min(9)) * bits / 8) as usize + 16;
+        let at = (at & 0x1F_FFFF) as usize;
+        f.catch_up(m, at, bytes);
+        // Partout la même : celle du jeu suffit.
+        if f.same(at, bytes) { return vec![] }
+        (0..f.scale * f.scale).map(|k| self.unpack(f.take(m, k, at, bytes))).collect()
+    }
+    /// Déplie une image en couleurs.
+    fn unpack(&self, raw: Vec<u8>) -> Tex {
+        let r = &self.reg;
+        let (format, swizzled, pitch) = (r[0xC3] & 15, r[0xC2] & 1 != 0, (r[0xA8] & 0x7FF).max(1));
+        let (w, h) = (1u32 << (r[0xB8] & 15).min(9), 1u32 << (r[0xB8] >> 8 & 15).min(9));
+        let bits = match format { 0..=2 | 6 => 16, 3 | 7 => 32, 4 => 4, _ => 8 };
         let row = (pitch * bits / 8) as usize;
         // Rangée par petits blocs de 16 octets sur 8 lignes.
         let raw = if swizzled && format < 8 && row >= 16 {
@@ -232,9 +276,7 @@ impl Ge {
                 });
             }
         }
-        let tex = Arc::new(Tex { w, h, px });
-        self.cache.insert(key, Kept { tex: tex.clone(), sum, quick, turn: self.turn, age: self.epoch });
-        Some(tex)
+        Tex { w, h, px }
     }
 
     /// Lit `n` sommets et les place.
@@ -390,7 +432,10 @@ impl Ge {
         if tris.is_empty() && rects.is_empty() { return }
         self.close();
         let tex = if self.reg[0x1E] & 1 != 0 && self.reg[0xD3] & 1 == 0 { self.texture(m) } else { None };
-        let d = Draw { r: self.reg, tex, tris, rects, through };
+        // Un écran recopié point pour point garde sa finesse.
+        let plain = tex.as_ref().is_some_and(|t| match (tris.first(), rects.first()) { (Some(t3), _) => level(&slopes(t3, t, through)), (_, Some(q)) => { let [w, h] = [0, 1].map(|i| (q[1].p[i] - q[0].p[i]).abs()); let k = |v: &Vert, i: usize| if through { v.uv[i] } else { v.uv[i] / v.uv[2] * [t.w, t.h][i] as f32 }; near((k(&q[1], 0) - k(&q[0], 0)).abs() / w, 1.0) && near((k(&q[1], 1) - k(&q[0], 1)).abs() / h, 1.0) } _ => false });
+        let texs = if plain { self.textures(m) } else { vec![] };
+        let d = Draw { r: self.reg, tex, texs, fine: self.fine.clone(), tris, rects, through };
         if self.loud { eprintln!("regs {:X?}", [0x20usize, 0x21, 0x22, 0x23, 0x24, 0x27, 0xDB, 0xDE, 0xDC, 0xE0, 0xE1, 0xE8, 0xE9, 0xC9, 0xC5, 0xD8, 0xD4, 0xD5, 0x15, 0x16].map(|i| (i, d.r[i]))); eprintln!("trace {kind} {} tri {} rect, sommets {:06X}, image {:?} {:X} {}x{} pas {} sorte {} mode {:X}, vers {:X} f{} z{:X}, mélange {:X} clair {:X}, {:?}", d.tris.len(), d.rects.len(), d.r[0x12], d.r[0xA0], d.r[0xA8], 1 << (d.r[0xB8] & 15), 1 << (d.r[0xB8] >> 8 & 15), d.r[0xA8] & 0x7FF, d.r[0xC3], d.r[0xC2], d.r[0x9C], d.r[0xD2], d.r[0x9E], d.r[0xDF], d.r[0xD3], d.rects.first().map(|r| r.map(|v| (v.p, v.uv, v.c))).or(d.tris.first().map(|r| [r[0], r[1]].map(|v| (v.p, v.uv, v.c))))) }
         // Une image prise dans l'écran peut changer d'un tracé à l'autre : on la relit chaque fois.
         self.changed = d.tex.is_some() && place_vram((self.reg[0xA0] & 0xFF_FFF0 | self.reg[0xA8] << 8 & 0x0F00_0000) & 0x0FFF_FFFF);
@@ -402,7 +447,7 @@ impl Ge {
         let (Some(d), Some(m)) = (self.open.take(), &self.mem) else { return };
         let target = (d.r[0x9C] | d.r[0x9D] << 24, d.r[0x9E] ^ d.r[0x9D] >> 16 << 24 ^ d.r[0xD2] << 28);
         let apart = std::mem::replace(&mut self.target, target) != target;
-        let crew = self.crew.get_or_insert_with(|| { let m = m.clone(); Crew::new(hands(5), Arc::new(move |k, n, d: &Draw| paint(&m, d, k as i32, n as i32))) });
+        let crew = self.crew.get_or_insert_with(|| { let m = m.clone(); Crew::new(hands(6), Arc::new(move |k, n, d: &Draw| paint(&m, d, k as i32, n as i32))) });
         let to = d.r[0x9C] & 0x1F_FFFF;
         crew.push(d, apart);
         let mark = crew.mark();
@@ -500,8 +545,9 @@ fn dxt(d: &[u8], pitch: u32, x: u32, y: u32, format: u32) -> u32 {
 }
 
 /// Ce qu'il faut savoir pour colorier, tiré des registres.
+#[derive(Clone, Copy)]
 struct Look<'a> {
-    m: &'a Mem, r: &'a [u32; 256], tex: Option<&'a Tex>, fb: u32, fw: u32, ff: u32, zb: u32, zw: u32, x: [i32; 2], y: [i32; 2],
+    m: Sheet, r: &'a [u32; 256], tex: Option<&'a Tex>, fb: u32, fw: u32, ff: u32, zb: u32, zw: u32, x: [i32; 2], y: [i32; 2],
     clear: bool, ztest: u32, zwrite: bool, linear: bool, wrap: [bool; 2], func: u32, tex_alpha: bool, double: bool, env: [f32; 3],
     atest: Option<[u32; 3]>, blend: Option<[u32; 3]>, fix: [[f32; 3]; 2], fog: Option<[f32; 3]>, stencil: Option<[u32; 3]>, ops: [u32; 3], keep: u32, ctest: Option<[u32; 3]>, dither: bool,
 }
@@ -514,7 +560,7 @@ fn paint(m: &Mem, d: &Draw, k: i32, n: i32) {
     let xy = |v: u32| [(v & 1023) as i32, (v >> 10 & 1023) as i32];
     let (s0, s1, r0, r1) = (xy(r[0xD4]), xy(r[0xD5]), xy(r[0x15]), xy(r[0x16]));
     let l = Look {
-        m, r, tex: d.tex.as_deref(), fb: 0x0400_0000 | r[0x9C] & 0x1F_FFF0, fw: (r[0x9D] & 0x7FC).max(4), ff: r[0xD2] & 3, zb: 0x0400_0000 | r[0x9E] & 0x1F_FFF0, zw: (r[0x9F] & 0x7FC).max(4),
+        m: Sheet::own(m), r, tex: d.tex.as_deref(), fb: 0x0400_0000 | r[0x9C] & 0x1F_FFF0, fw: (r[0x9D] & 0x7FC).max(4), ff: r[0xD2] & 3, zb: 0x0400_0000 | r[0x9E] & 0x1F_FFF0, zw: (r[0x9F] & 0x7FC).max(4),
         x: [s0[0].max(r0[0]), s1[0].min(r1[0]) + 1], y: [s0[1].max(r0[1]), s1[1].min(r1[1]) + 1], clear,
         ztest: if clear { 1 } else if on(0x23) { r[0xDE] & 7 } else { 1 }, zwrite: if clear { r[0xD3] >> 10 & 1 != 0 } else { on(0x23) && !on(0xE7) },
         linear: r[0xC6] >> 8 & 1 != 0, wrap: [r[0xC7] & 1 == 0, r[0xC7] >> 8 & 1 == 0], func: r[0xC9] & 7, tex_alpha: r[0xC9] >> 8 & 1 != 0, double: r[0xC9] >> 16 & 1 != 0, env: rgb(r[0xCA]),
@@ -525,11 +571,66 @@ fn paint(m: &Mem, d: &Draw, k: i32, n: i32) {
         keep: if clear { (if r[0xD3] >> 8 & 1 != 0 { 0 } else { 0xFF_FFFF }) | if r[0xD3] >> 9 & 1 != 0 { 0 } else { 0xFF00_0000 } } else { r[0xE8] & 0xFF_FFFF | r[0xE9] << 24 },
         ctest: (on(0x27) && !clear).then(|| [r[0xD8] & 3, r[0xD9], r[0xDA]]), dither: on(0x20) && r[0xD2] & 3 != 3,
     };
-    let mine = |y: i32| y / ROWS % n == k;
+    // Les tracés les plus courants ont leur version, sans les questions dont la réponse est connue.
+    let bare = l.tex.is_none();
+    let plain = (if bare { !l.double } else { l.func == 0 && l.tex_alpha }) && (l.stencil.is_none() || l.ops[0] == 0 && (l.ops[1] == 0 || l.ztest == 1)) && l.ctest.is_none() && !l.dither && l.keep == 0 && !clear
+        && d.tris.iter().all(|t| t.iter().all(|v| v.spec == [0.0; 3] && (bare || v.uv[2] == 1.0))) && d.rects.iter().all(|t| t[1].spec == [0.0; 3]);
+    let kind = if plain { SOME | if bare { BARE } else if l.linear { SOFT } else { 0 } | if l.stencil.is_some() { MARK } else { 0 } | if l.blend.is_some() { MIX } else { 0 } | if l.fog.is_some() { FOG } else { 0 } | if l.ff == 3 { WIDE } else { 0 } | if l.double { TWICE } else { 0 } } else { 0 };
+    macro_rules! pick { ($($k:literal)*) => { match kind { $($k => fill::<$k>(m, d, l, k, n),)* _ => fill::<0>(m, d, l, k, n) } } }
+    pick!(1 3 5 7 9 11 13 15 17 19 21 23 25 27 29 31 33 35 37 39 41 43 45 47 49 51 53 55 57 59 61 63 65 69 73 77 81 85 89 93 129 131 133 135 137 139 141 143 145 147 149 151 153 155 157 159 161 163 165 167 169 171 173 175 177 179 181 183 185 187 189 191 193 197 201 205 209 213 217 221)
+}
+const SOME: u32 = 1;
+const SOFT: u32 = 2;
+const MIX: u32 = 4;
+const FOG: u32 = 8;
+const WIDE: u32 = 16;
+const TWICE: u32 = 32;
+/// Sans image posée dessus.
+const BARE: u32 = 64;
+/// Avec le pochoir de la console : des points protégés, d'autres marqués.
+const MARK: u32 = 128;
+
+fn fill<'a, const K: u32>(m: &Mem, d: &'a Draw, mut l: Look<'a>, k: i32, n: i32) {
+    let scale = d.fine.as_ref().map_or(1, |f| f.scale);
+    let sheets: Vec<Sheet> = d.fine.as_ref().map_or(vec![Sheet::own(m)], |f| (0..scale * scale).map(|i| f.sheet(i, m)).collect());
+    // Où chaque exemplaire regarde dans un point : au milieu pour l'image d'origine.
+    let look = |i: usize| [i % scale, i / scale].map(|v| (v as f32 + 0.5) / scale as f32);
+    // Les lignes de cette part.
+    let rows = |from: i32, to: i32| {
+        let b = from.max(0) / ROWS;
+        (b + (k - b % n + n) % n..(to.max(0) + ROWS - 1) / ROWS).step_by(n as usize).flat_map(move |b| (b * ROWS).max(from)..((b + 1) * ROWS).min(to))
+    };
+    let own = home(scale);
+    // Ce que ce tracé fait de la couleur et de la profondeur, pour savoir quand un seul exemplaire suffit.
+    let through = l.ztest == 1 && l.atest.is_none() && l.stencil.is_none();
+    let (skip_c, all_c) = (l.keep == !0, l.keep == 0 && through && (l.clear || K & SOME != 0 && K & MIX == 0));
+    let (skip_z, all_z) = (l.ztest == 1 && !l.zwrite, l.zwrite && through && (l.clear || K & SOME != 0 && K & MIX == 0));
+    let (fb, fw, zb, zw, wide) = (l.fb, l.fw, l.zb, l.zw, if l.ff == 3 { 4 } else { 2 });
+    // Prépare une ligne ; vrai si l'exemplaire d'origine suffit. `flat` : le tracé y est le même partout ; `whole` : il la remplit.
+    let once = |y: i32, x0: i32, x1: i32, flat: bool, whole: bool| -> bool {
+        let Some(f) = &d.fine else { return false };
+        if x0 >= x1 { return true }
+        let (x, w) = (x0 as u32, (x1 - x0) as usize);
+        let c = (((fb + (y as u32 * fw + x) * wide) & 0x1F_FFFF) as usize, w * wide as usize);
+        let z = (((zb + (y as u32 * zw + x) * 2) & 0x1F_FFFF) as usize, w * 2);
+        if flat {
+            let c = skip_c || whole && all_c && f.gather(c.0, c.1) || f.same(c.0, c.1);
+            let z = skip_z || whole && all_z && f.gather(z.0, z.1) || f.same(z.0, z.1);
+            if c && z { return true }
+        }
+        if !skip_c { f.spread(m, c.0, c.1) }
+        if !skip_z { f.spread(m, z.0, z.1) }
+        false
+    };
+    let round = |v: &Vert| v.p[0].fract() == 0.0 && v.p[1].fract() == 0.0;
+    let mut ones = [false; 1024];
     let size = l.tex.map_or([1.0; 2], |t| [t.w as f32, t.h as f32]);
     for t in &d.tris {
         let p = t.map(|v| v.p);
-        let (y0, y1) = ((p[0][1].min(p[1][1]).min(p[2][1]) - 0.5).ceil().max(l.y[0] as f32) as i32, (p[0][1].max(p[1][1]).max(p[2][1]) - 0.5).ceil().min(l.y[1] as f32) as i32);
+        let (top, low) = (p[0][1].min(p[1][1]).min(p[2][1]), p[0][1].max(p[1][1]).max(p[2][1]));
+        // La plupart sont petits, et entièrement dans les lignes d'un autre.
+        let (from, to) = (top.max(l.y[0] as f32) as i32, low.min(l.y[1] as f32).ceil() as i32);
+        if from >= to || (from / ROWS..=(to - 1) / ROWS).all(|b| b % n != k) { continue }
         let area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
         let inv = 1.0 / area;
         // Chaque grandeur est une surface plane : valeur en un point, pente en x et en y.
@@ -542,26 +643,44 @@ fn paint(m: &Mem, d: &Draw, k: i32, n: i32) {
             dx[i] = (e * (p[2][1] - p[0][1]) - f * (p[1][1] - p[0][1])) * inv;
             dy[i] = (f * (p[1][0] - p[0][0]) - e * (p[2][0] - p[0][0])) * inv;
         }
-        for y in y0..y1 {
-            if !mine(y) { continue }
-            let cy = y as f32 + 0.5;
-            let (mut lo, mut hi) = (f32::MIN, f32::MAX);
-            for i in 0..3 {
-                let (s, e) = (p[i], p[(i + 1) % 3]);
-                let h = e[1] - s[1];
-                if h == 0.0 { continue }
-                let x = s[0] + (cy - s[1]) * (e[0] - s[0]) / h;
-                if h < 0.0 { lo = lo.max(x) } else { hi = hi.min(x) }
-            }
-            let (x0, x1) = ((lo - 0.5).ceil().max(l.x[0] as f32) as i32, (hi - 0.5).ceil().min(l.x[1] as f32) as i32);
-            if x0 >= x1 { continue }
-            let (ox, oy) = (x0 as f32 + 0.5 - p[0][0], cy - p[0][1]);
-            let mut v: [f32; 13] = std::array::from_fn(|i| a[i] + dx[i] * ox + dy[i] * oy);
-            for x in x0..x1 {
-                let w = if d.through { 1.0 } else { 1.0 / v[1] };
-                let q = if d.through { [1.0, 1.0] } else { let q = 1.0 / v[4]; [size[0] * q, size[1] * q] };
-                l.dot(x, y, v[0], [v[2] * q[0], v[3] * q[1]], [v[5] * w, v[6] * w, v[7] * w, v[8] * w], [v[9] * w, v[10] * w, v[11] * w], v[12] * w);
-                for i in 0..13 { v[i] += dx[i] }
+        // Un dessin à plat posé point pour point reste tel quel : plus fin, il baverait sur ses voisins.
+        let still = scale > 1 && l.tex.is_some_and(|x| level(&slopes(t, x, d.through)));
+        if scale > 1 {
+            let flat = still && d.texs.is_empty() && t.iter().all(|v| round(v) && v.p[2..] == t[0].p[2..] && v.c == t[0].c && v.spec == t[0].spec && v.fog == t[0].fog);
+            let (left, right) = (p[0][0].min(p[1][0]).min(p[2][0]), p[0][0].max(p[1][0]).max(p[2][0]));
+            let (left, right) = (left.max(l.x[0] as f32) as i32, right.min(l.x[1] as f32).ceil() as i32);
+            for y in rows(from, to) { ones[y as usize & 1023] = once(y, left, right, flat, false) }
+        }
+        for (i, s) in sheets.iter().enumerate() {
+            let [cx, oy] = look(i);
+            (l.m, l.tex) = (*s, d.texs.get(i).or(d.tex.as_deref()));
+            let (y0, y1) = ((top - oy).ceil().max(l.y[0] as f32) as i32, (low - oy).ceil().min(l.y[1] as f32) as i32);
+            for y in rows(y0, y1) {
+                if i != own && ones[y as usize & 1023] { continue }
+                let cy = y as f32 + oy;
+                let (mut lo, mut hi) = (f32::MIN, f32::MAX);
+                for i in 0..3 {
+                    let (s, e) = (p[i], p[(i + 1) % 3]);
+                    let h = e[1] - s[1];
+                    if h == 0.0 { continue }
+                    let x = s[0] + (cy - s[1]) * (e[0] - s[0]) / h;
+                    if h < 0.0 { lo = lo.max(x) } else { hi = hi.min(x) }
+                }
+                let (x0, x1) = ((lo - cx).ceil().max(l.x[0] as f32) as i32, (hi - cx).ceil().min(l.x[1] as f32) as i32);
+                if x0 >= x1 { continue }
+                let (ox, oy) = (x0 as f32 + cx - p[0][0], cy - p[0][1]);
+                let mut v: [f32; 13] = std::array::from_fn(|i| a[i] + dx[i] * ox + dy[i] * oy);
+                if still { for i in 2..4 { v[i] = a[i] + dx[i] * (x0 as f32 + 0.5 - p[0][0]) + dy[i] * (y as f32 + 0.5 - p[0][1]) } }
+                if K & SOME != 0 { l.span::<K>(y, x0, x1, &v, &dx, d.through, size); continue }
+                let start = v;
+                for x in x0..x1 {
+                    // Le même calcul que `span` : deux dessins au même endroit ont exactement la même profondeur.
+                    let far = (x - x0) as f32;
+                    v = std::array::from_fn(|i| start[i] + dx[i] * far);
+                    let w = if d.through { 1.0 } else { 1.0 / v[1] };
+                    let q = if d.through { [1.0, 1.0] } else { let q = 1.0 / v[4]; [size[0] * q, size[1] * q] };
+                    l.dot(x, y, v[0], [v[2] * q[0], v[3] * q[1]], [v[5] * w, v[6] * w, v[7] * w, v[8] * w], [v[9] * w, v[10] * w, v[11] * w], v[12] * w);
+                }
             }
         }
     }
@@ -572,18 +691,58 @@ fn paint(m: &Mem, d: &Draw, k: i32, n: i32) {
         // Retourné dans un seul sens et dans l'autre : la console fait pivoter l'image.
         let turned = (b.p[0] - a.p[0]) * (b.p[1] - a.p[1]) < 0.0;
         let (w, h) = (b.p[0] - a.p[0], b.p[1] - a.p[1]);
-        for y in ((y0 - 0.5).ceil().max(l.y[0] as f32) as i32)..((y1 - 0.5).ceil().min(l.y[1] as f32) as i32) {
-            if !mine(y) { continue }
-            let ty = (y as f32 + 0.5 - a.p[1]) / h;
-            for x in ((x0 - 0.5).ceil().max(l.x[0] as f32) as i32)..((x1 - 0.5).ceil().min(l.x[1] as f32) as i32) {
-                let tx = (x as f32 + 0.5 - a.p[0]) / w;
-                let (fu, fv) = if turned { (ty, tx) } else { (tx, ty) };
-                l.dot(x, y, b.p[2], [ua + (ub - ua) * fu, va + (vb - va) * fv], b.c, b.spec, b.fog);
+        let (iw, ih) = (1.0 / w, 1.0 / h);
+        let still = near((ub - ua).abs(), w.abs()) && near((vb - va).abs(), h.abs());
+        if scale > 1 {
+            let flat = (still || l.tex.is_none()) && d.texs.is_empty() && round(a) && round(b);
+            let (left, right) = (x0.max(l.x[0] as f32) as i32, x1.min(l.x[1] as f32).ceil() as i32);
+            let (from, to) = (y0.max(l.y[0] as f32) as i32, y1.min(l.y[1] as f32).ceil() as i32);
+            for y in rows(from, to) { ones[y as usize & 1023] = once(y, left, right, flat, true) }
+        }
+        for (i, s) in sheets.iter().enumerate() {
+            let [cx, cy] = look(i);
+            (l.m, l.tex) = (*s, d.texs.get(i).or(d.tex.as_deref()));
+            let [tx0, ty0] = if still { [0.5; 2] } else { [cx, cy] };
+            let (x0, x1) = (((x0 - cx).ceil().max(l.x[0] as f32)) as i32, ((x1 - cx).ceil().min(l.x[1] as f32)) as i32);
+            if x0 >= x1 { continue }
+            for y in rows((y0 - cy).ceil().max(l.y[0] as f32) as i32, (y1 - cy).ceil().min(l.y[1] as f32) as i32) {
+                if i != own && ones[y as usize & 1023] { continue }
+                let ty = (y as f32 + ty0 - a.p[1]) * ih;
+                let at = |x: i32| { let tx = (x as f32 + tx0 - a.p[0]) * iw; let (fu, fv) = if turned { (ty, tx) } else { (tx, ty) }; [ua + (ub - ua) * fu, va + (vb - va) * fv] };
+                if K & SOME != 0 {
+                    let ([u, v], mut dx) = (at(x0), [0f32; 13]);
+                    if turned { dx[3] = (vb - va) * iw } else { dx[2] = (ub - ua) * iw }
+                    l.span::<K>(y, x0, x1, &[b.p[2], 1.0, u, v, 1.0, b.c[0], b.c[1], b.c[2], b.c[3], 0.0, 0.0, 0.0, b.fog], &dx, true, size);
+                    continue;
+                }
+                if l.clear && l.tex.is_none() { l.wipe(y, x0, x1, b); continue }
+                for x in x0..x1 { l.dot(x, y, b.p[2], at(x), b.c, b.spec, b.fog) }
             }
         }
     }
 }
 
+fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.01 * b.abs().max(1.0) }
+/// De combien l'image posée avance d'un point de l'écran au suivant, en x puis en y.
+fn slopes(t: &[Vert; 3], x: &Tex, through: bool) -> [f32; 4] {
+    if !through && !(near(t[0].p[3] / t[1].p[3], 1.0) && near(t[0].p[3] / t[2].p[3], 1.0)) { return [0.0; 4] }
+    let k = |v: &Vert| if through { [v.uv[0], v.uv[1]] } else { [v.uv[0] / v.uv[2] * x.w as f32, v.uv[1] / v.uv[2] * x.h as f32] };
+    let (o, [e, f], p) = (k(&t[0]), [k(&t[1]), k(&t[2])], t.map(|v| v.p));
+    let ([ax, ay], [bx, by]) = ([p[1][0] - p[0][0], p[1][1] - p[0][1]], [p[2][0] - p[0][0], p[2][1] - p[0][1]]);
+    let inv = 1.0 / (ax * by - bx * ay);
+    let g = |i: usize| { let (e, f) = (e[i] - o[i], f[i] - o[i]); [(e * by - f * ay) * inv, (f * ax - e * bx) * inv] };
+    let (u, v) = (g(0), g(1));
+    [u[0], u[1], v[0], v[1]]
+}
+/// Posée point pour point, sans agrandir ni tourner.
+fn level(s: &[f32; 4]) -> bool { near(s[0].abs(), 1.0) && near(s[3].abs(), 1.0) && s[1].abs() < 0.01 && s[2].abs() < 0.01 }
+
+/// L'entier juste en dessous.
+#[inline(always)]
+fn down(v: f32) -> i32 { let i = v as i32; i - (v < i as f32) as i32 }
+
+/// Ce que devient la marque du pochoir.
+fn mark(op: u32, v: u32, st: u32) -> u32 { match op { 1 => 0, 2 => v, 3 => !st & 255, 4 => (st + 1).min(255), 5 => st.saturating_sub(1), _ => st } }
 fn passes(test: u32, a: u32, b: u32) -> bool { match test { 0 => false, 1 => true, 2 => a == b, 3 => a != b, 4 => a < b, 5 => a <= b, 6 => a > b, _ => a >= b } }
 
 impl Look<'_> {
@@ -595,61 +754,237 @@ impl Look<'_> {
         t.px[(y * w + x) as usize]
     }
     #[inline(always)]
-    fn sample(&self, t: &Tex, uv: [f32; 2]) -> [f32; 4] {
-        if !self.linear { let c = self.texel(t, uv[0].floor() as i32, uv[1].floor() as i32); return std::array::from_fn(|i| (c >> (i * 8) & 255) as f32) }
+    fn sample(&self, t: &Tex, uv: [f32; 2], linear: bool) -> [f32; 4] {
+        if !linear { let c = self.texel(t, down(uv[0]), down(uv[1])); return std::array::from_fn(|i| (c >> (i * 8) & 255) as f32) }
         let (u, v) = (uv[0] - 0.5, uv[1] - 0.5);
-        let (x, y) = (u.floor(), v.floor());
-        let (fx, fy, x, y) = (((u - x) * 256.0) as u32, ((v - y) * 256.0) as u32, x as i32, y as i32);
+        let (x, y) = (down(u), down(v));
+        let (fx, fy) = (((u - x as f32) * 256.0) as i32 as u32, ((v - y as f32) * 256.0) as i32 as u32);
         let (a, b, c, d) = (self.texel(t, x, y), self.texel(t, x + 1, y), self.texel(t, x, y + 1), self.texel(t, x + 1, y + 1));
-        std::array::from_fn(|i| {
-            let g = |v: u32| v >> (i * 8) & 255;
-            let (p, q) = (g(a) * (256 - fx) + g(b) * fx, g(c) * (256 - fx) + g(d) * fx);
-            ((p * (256 - fy) + q * fy) >> 16) as f32
-        })
+        // Deux couleurs à la fois dans un même nombre.
+        let two = |s: u32| {
+            let g = |v: u32| (v >> s & 255) as u64 | ((v >> (s + 16) & 255) as u64) << 32;
+            let (p, q) = (g(a) * (256 - fx) as u64 + g(b) * fx as u64, g(c) * (256 - fx) as u64 + g(d) * fx as u64);
+            p * (256 - fy) as u64 + q * fy as u64
+        };
+        let (p, q) = (two(0), two(8));
+        [p >> 16 & 255, q >> 16 & 255, p >> 48, q >> 48].map(|v| v as u32 as i32 as f32)
+    }
+    /// Efface une ligne.
+    fn wipe(&self, y: i32, x0: i32, x1: i32, b: &Vert) {
+        let c: [u32; 4] = std::array::from_fn(|i| (b.c[i] + if i < 3 { b.spec[i] } else { 0.0 } + 0.25).clamp(0.0, 255.0) as u32);
+        let c = c[0] | c[1] << 8 | c[2] << 16 | c[3] << 24;
+        if self.zwrite { for x in x0..x1 { self.m.w16(self.zb + (y as u32 * self.zw + x as u32) * 2, b.p[2] as u32 as u16) } }
+        if self.keep == !0 { return }
+        for x in x0..x1 {
+            let at = self.fb + (y as u32 * self.fw + x as u32) * if self.ff == 3 { 4 } else { 2 };
+            let old = if self.keep == 0 { 0 } else if self.ff == 3 { self.m.r32(at) } else { full(self.m.r16(at) as u32, self.ff) };
+            self.write(self.ff, at, c, old);
+        }
+    }
+    /// Un tracé courant, quatre points à la fois. `v` : les grandeurs au premier point ; `dx` : leur pente.
+    #[allow(clippy::too_many_arguments)]
+    fn span<const K: u32>(&self, y: i32, x0: i32, x1: i32, v: &[f32; 13], dx: &[f32; 13], through: bool, size: [f32; 2]) {
+        const NONE: &[u32] = &[0];
+        let (px, tw, th) = if K & BARE != 0 { (NONE, 1, 1) } else { let Some(t) = self.tex else { return }; (&t.px[..], t.w as i32, t.h as i32) };
+        assert!(tw > 0 && th > 0 && px.len() >= (tw * th) as usize);
+        let (wx, wy) = (self.wrap[0], self.wrap[1]);
+        let col = |x: i32| if wx { x & (tw - 1) } else { x.clamp(0, tw - 1) };
+        let row = |y: i32| (if wy { y & (th - 1) } else { y.clamp(0, th - 1) }) * tw;
+        // Largeurs et hauteurs sont des puissances de deux : la place est toujours dans l'image.
+        let texel = |x: i32, y: i32| unsafe { *px.get_unchecked((y + x) as usize) };
+        let two = |a: i32, b: i32, y: i32| if b == a + 1 { unsafe { u64::from_le((px.as_ptr().add((y + a) as usize) as *const u64).read_unaligned()) } } else { texel(a, y) as u64 | (texel(b, y) as u64) << 32 };
+        let ff = if K & WIDE != 0 { 3 } else { self.ff };
+        let (za, at) = (self.zb + y as u32 * self.zw * 2, self.fb + y as u32 * self.fw * if ff == 3 { 4 } else { 2 });
+        let (c0, dc) = (F4::new([v[5], v[6], v[7], v[8]]), F4::new([dx[5], dx[6], dx[7], dx[8]]));
+        let tone = if K & TWICE != 0 { F4::new([2.0 / 255.0, 2.0 / 255.0, 2.0 / 255.0, 1.0 / 255.0]) } else { F4::all(1.0 / 255.0) };
+        let (low, one, top, bit) = (F4::all(0.0), F4::all(1.0), F4::all(255.0), F4::all(0.25));
+        let plain = K & (SOFT | TWICE | FOG | BARE) == 0 && self.atest.is_none() && v[5..9] == [255.0; 4] && dx[5..9] == [0.0; 4];
+        let mist = self.fog.map_or(low, |f| F4::new([f[0], f[1], f[2], 0.0]));
+        let usual = self.blend == Some([2, 3, 0]);
+        let hues = F4::new([1.0, 1.0, 1.0, 0.0]);
+        // Quelles comparaisons de profondeur passent : plus loin, pareil, plus près.
+        let deep = [0u32, 7, 2, 5, 1, 3, 4, 6][self.ztest as usize & 7];
+        // Posé point pour point : il n'y a qu'à recopier, sauf les points à demi transparents.
+        let flat = K & (SOFT | FOG | BARE | TWICE) == 0 && through && usual | (K & MIX == 0) && dx[2] == 1.0 && dx[3] == 0.0 && dx[0] == 0.0 && v[5..9] == [255.0; 4] && dx[5..9] == [0.0; 4];
+        if flat {
+            let (z, u, ty) = (v[0].max(0.0) as u32 & 0xFFFF, down(v[2]) - x0, row(down(v[3])));
+            for x in x0..x1 {
+                let s = texel(col(u + x), ty);
+                let a = s >> 24;
+                if K & MIX != 0 && K & MARK == 0 && a == 0 && !self.zwrite { continue }
+                let px = x as u32;
+                if let Some([f, v, k]) = self.atest && !passes(f, a & k, v & k) { continue }
+                if deep != 7 {
+                    let old = self.m.r16(za + px * 2) as u32;
+                    if deep >> (1 + (z > old) as u32 - (z < old) as u32) & 1 == 0 { continue }
+                }
+                let old = if ff == 3 { self.m.r32(at + px * 4) } else { full(self.m.r16(at + px * 2) as u32, ff) };
+                let mut st = old >> 24;
+                if K & MARK != 0 && let Some([f, v, k]) = self.stencil {
+                    if !passes(f, v & k, st & k) { continue }
+                    st = mark(self.ops[2], v, st);
+                }
+                if self.zwrite { self.m.w16(za + px * 2, z as u16) }
+                let c = if K & MIX == 0 || a == 255 { s } else {
+                    let n = F4::all(a as f32 * (1.0 / 255.0));
+                    ((F4::color(s) + bit) * n + F4::color(old) * (one - n) + bit).min(top).to_color()
+                };
+                let c = c & 0xFF_FFFF | st << 24;
+                if ff == 3 { self.m.w32(at + px * 4, c) } else { self.m.w16(at + px * 2, small(c, ff) as u16) }
+            }
+            return;
+        }
+        let mut x = x0;
+        while x < x1 {
+            let n = (x1 - x).min(4) as usize;
+            let far = (x - x0) as f32;
+            let step = F4::new([far, far + 1.0, far + 2.0, far + 3.0]);
+            let line = |i: usize| F4::all(v[i]) + F4::all(dx[i]) * step;
+            let z = line(0).max(low).ints();
+            let mut on = (1u32 << n) - 1;
+            if deep != 7 {
+                for (i, z) in z.iter().enumerate().take(n) {
+                    let (z, old) = (*z as u32 & 0xFFFF, self.m.r16(za + (x as u32 + i as u32) * 2) as u32);
+                    on &= !((!(deep >> (1 + (z > old) as u32 - (z < old) as u32)) & 1) << i);
+                }
+                if on == 0 { x += 4; continue }
+            }
+            let inv = if through { one } else { one / line(1) };
+            let (iu, iv, fu, fv) = if K & BARE != 0 { ([0; 4], [0; 4], [0; 4], [0; 4]) } else {
+                let place = |i: usize, size: f32| { let p = line(i) * inv; if through { p } else { p * F4::all(size) } };
+                let half = F4::all(if K & SOFT != 0 { 0.5 } else { 0.0 });
+                let (u, w) = (place(2, size[0]) - half, place(3, size[1]) - half);
+                let (tu, tv) = (u.floor(), w.floor());
+                (tu.ints(), tv.ints(), ((u - tu) * F4::all(256.0)).ints(), ((w - tv) * F4::all(256.0)).ints())
+            };
+            let k = inv.floats();
+            let fog = if K & FOG != 0 { (one - line(12) * inv).floats() } else { [0.0; 4] };
+            while on != 0 {
+                let i = on.trailing_zeros() as usize;
+                on &= on - 1;
+                let px = x as u32 + i as u32;
+                // Le pochoir d'abord : un point protégé ne coûte rien.
+                let mut st = 0;
+                if K & MARK != 0 && let Some([f, v, k]) = self.stencil {
+                    st = if ff == 3 { self.m.r32(at + px * 4) } else { full(self.m.r16(at + px * 2) as u32, ff) } >> 24;
+                    if !passes(f, v & k, st & k) { continue }
+                    st = mark(self.ops[2], v, st);
+                }
+                let put = |c: u32| if K & MARK == 0 { self.put(ff, at, px, c) } else {
+                    let c = c & 0xFF_FFFF | st << 24;
+                    if ff == 3 { self.m.w32(at + px * 4, c) } else { self.m.w16(at + px * 2, small(c, ff) as u16) }
+                };
+                let (tx, ty) = (iu[i], iv[i]);
+                let mut c = (c0 + dc * F4::all(far + i as f32)) * F4::all(k[i]);
+                if K & SOFT != 0 {
+                    let (a, b, c0, c1) = (col(tx), col(tx.wrapping_add(1)), row(ty), row(ty.wrapping_add(1)));
+                    c = c * F4::blend(two(a, b, c0), two(a, b, c1), fu[i] as u32 & 511, fv[i] as u32 & 511) * tone;
+                } else if K & BARE == 0 {
+                    let s = texel(col(tx), row(ty));
+                    if K & MIX != 0 && K & MARK == 0 && s >> 24 == 0 && usual {
+                        if self.zwrite && self.atest.is_none_or(|[f, v, k]| passes(f, 0, v & k)) { self.m.w16(za + px * 2, z[i] as u16) }
+                        continue;
+                    }
+                    if plain && (K & MIX == 0 || s >> 24 == 255 && usual) {
+                        if self.zwrite { self.m.w16(za + px * 2, z[i] as u16) }
+                        put(s);
+                        continue;
+                    }
+                    c = c * F4::color(s) * tone;
+                }
+                if K & FOG != 0 { let m = c.min(top); c = m + (mist - m) * (hues * F4::all(fog[i])) }
+                let c = (c + bit).max(low).min(top);
+                let mut p = c.to_color();
+                if let Some([f, v, k]) = self.atest && !passes(f, p >> 24 & k, v & k) { continue }
+                if self.zwrite { self.m.w16(za + px * 2, z[i] as u16) }
+                if K & MIX != 0 && !(usual && p >> 24 == 255) {
+                    let old = if ff == 3 { self.m.r32(at + px * 4) } else { full(self.m.r16(at + px * 2) as u32, ff) };
+                    let o = F4::color(old);
+                    if usual {
+                        let a = F4::all(c.floats()[3] * (1.0 / 255.0));
+                        p = (c * a + o * (one - a) + bit).min(top).to_color();
+                    } else if let Some(b) = self.blend {
+                        p = (self.mingle(b, c, o, (old >> 24) as f32) + bit).max(low).min(top).to_color();
+                    }
+                }
+                put(p);
+            }
+            x += 4;
+        }
+    }
+    /// Les mélanges plus rares : additions, ombres, reflets.
+    #[inline(always)]
+    fn mingle(&self, [src, dst, eq]: [u32; 3], c: F4, o: F4, da: f32) -> F4 {
+        let (one, n) = (F4::all(1.0), F4::all(1.0 / 255.0));
+        let sa = c.floats()[3];
+        let f = |k: u32, other: F4, fix: &[f32; 3]| match k {
+            0 => other * n, 1 => one - other * n, 2 => F4::all(sa / 255.0), 3 => F4::all(1.0 - sa / 255.0), 4 => F4::all(da / 255.0), 5 => F4::all(1.0 - da / 255.0),
+            6 => F4::all(sa / 127.5), 7 => F4::all(1.0 - (sa / 127.5).min(1.0)), 8 => F4::all(da / 127.5), 9 => F4::all(1.0 - (da / 127.5).min(1.0)), _ => F4::new([fix[0], fix[1], fix[2], 0.0]) * n,
+        };
+        let (a, b) = (c * f(src, o, &self.fix[0]), o * f(dst, c, &self.fix[1]));
+        match eq { 0 => a + b, 1 => a - b, 2 => b - a, 3 => c.min(o), 4 => c.max(o), _ => (c - o).max(o - c) }
+    }
+    /// Pose une couleur en laissant la transparence déjà là.
+    #[inline(always)]
+    fn put(&self, ff: u32, at: u32, x: u32, c: u32) {
+        if ff == 3 { let at = at + x * 4; self.m.w32(at, c & 0xFF_FFFF | self.m.r32(at) & 0xFF00_0000) } else {
+            let at = at + x * 2;
+            let old = full(self.m.r16(at) as u32, ff);
+            self.m.w16(at, small(c & 0xFF_FFFF | old & 0xFF00_0000, ff) as u16)
+        }
     }
     #[inline(always)]
     fn dot(&self, x: i32, y: i32, z: f32, uv: [f32; 2], mut c: [f32; 4], spec: [f32; 3], fog: f32) {
+        let (func, tex_alpha, double, stencil, ctest, dither, linear) = (self.func, self.tex_alpha, self.double, self.stencil, self.ctest, self.dither, self.linear);
+        let (blend, fogged, ff) = (self.blend, self.fog, self.ff);
         let (za, z) = (self.zb + (y as u32 * self.zw + x as u32) * 2, z as u32 & 0xFFFF);
         let near = self.ztest == 1 || passes(self.ztest, z, self.m.r16(za) as u32);
-        if !near && self.stencil.is_none() { return }
+        if !near && stencil.is_none() { return }
         if let Some(t) = self.tex {
-            let s = self.sample(t, uv);
-            let a = if self.tex_alpha { s[3] / 255.0 } else { 1.0 };
+            let s = self.sample(t, uv, linear);
+            let a = if tex_alpha { s[3] / 255.0 } else { 1.0 };
             // Un point tout à fait transparent ne change rien à l'image : la plupart des dessins en sont pleins.
-            if a == 0.0 && self.func == 0 && self.blend == Some([2, 3, 0]) && self.stencil.is_none() && self.ctest.is_none() && !self.dither {
+            if a == 0.0 && func == 0 && blend == Some([2, 3, 0]) && stencil.is_none() && ctest.is_none() && !dither {
                 if self.zwrite && self.atest.is_none_or(|[f, v, k]| passes(f, 0, v & k)) { self.m.w16(za, z as u16) }
                 return;
             }
-            for i in 0..3 {
-                c[i] = match self.func {
-                    0 => c[i] * s[i] / 255.0,
+            const ONE: f32 = 1.0 / 255.0;
+            if func == 0 { c = std::array::from_fn(|i| if i < 3 || tex_alpha { c[i] * s[i] * ONE } else { c[i] }) } else { for i in 0..3 {
+                c[i] = match func {
                     1 => c[i] * (1.0 - a) + s[i] * a,
                     2 => c[i] * (1.0 - s[i] / 255.0) + self.env[i] * s[i] / 255.0,
                     3 => s[i],
                     _ => c[i] + s[i],
                 };
-            }
-            if self.tex_alpha { c[3] = match self.func { 1 => c[3], 3 => s[3], _ => c[3] * a } }
+            } }
+            if tex_alpha && func != 0 { c[3] = match func { 1 => c[3], 3 => s[3], _ => c[3] * a } }
         }
-        if self.double { for v in &mut c[..3] { *v *= 2.0 } }
+        if double { for v in &mut c[..3] { *v *= 2.0 } }
         for i in 0..3 { c[i] += spec[i] }
-        if let Some(f) = self.fog { for i in 0..3 { c[i] = f[i] + (c[i].min(255.0) - f[i]) * fog } }
-        let mut c = c.map(|v| (v + 0.25).clamp(0.0, 255.0));
+        if let Some(f) = fogged { for i in 0..3 { c[i] = f[i] + (c[i].min(255.0) - f[i]) * fog } }
+        let mut c = c.map(|v| (v + 0.25).max(0.0).min(255.0));
         if let Some([f, v, k]) = self.atest && !passes(f, c[3] as u32 & k, v & k) { return }
-        if let Some([f, v, k]) = self.ctest { let q = c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16; if !passes(f, q & k, v & k) { return } }
-        let at = self.fb + (y as u32 * self.fw + x as u32) * if self.ff == 3 { 4 } else { 2 };
-        let old = if self.ff == 3 { self.m.r32(at) } else { full(self.m.r16(at) as u32, self.ff) };
+        // Tout à fait transparent : rien à changer.
+        if c[3] < 1.0 && blend == Some([2, 3, 0]) && stencil.is_none() && ctest.is_none() && !dither { if self.zwrite { self.m.w16(za, z as u16) } return }
+        if let Some([f, v, k]) = ctest { let q = c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16; if !passes(f, q & k, v & k) { return } }
+        let at = self.fb + (y as u32 * self.fw + x as u32) * if ff == 3 { 4 } else { 2 };
+        let old = if ff == 3 { self.m.r32(at) } else { full(self.m.r16(at) as u32, ff) };
         let mut st = old >> 24;
-        if let Some([f, v, k]) = self.stencil {
+        if let Some([f, v, k]) = stencil {
             let hit = passes(f, v & k, st & k);
             let op = if !hit { self.ops[0] } else if !near { self.ops[1] } else { self.ops[2] };
-            st = match op { 1 => 0, 2 => v, 3 => !st & 255, 4 => (st + 1).min(255), 5 => st.saturating_sub(1), _ => st };
-            if !hit || !near { return self.write(at, old & 0xFF_FFFF | st << 24, old) }
+            st = mark(op, v, st);
+            if !hit || !near { return self.write(ff, at, old & 0xFF_FFFF | st << 24, old) }
         }
         if self.zwrite { self.m.w16(za, z as u16) }
-        if self.blend == Some([2, 3, 0]) && c[3] == 255.0 {
+        if blend == Some([2, 3, 0]) && c[3] == 255.0 {
             for v in &mut c[..3] { *v = (*v + 0.25).min(255.0) }
-        } else if let Some([src, dst, eq]) = self.blend {
+        } else if blend == Some([2, 3, 0]) {
+            let a = c[3] * (1.0 / 255.0);
+            let o: [f32; 4] = std::array::from_fn(|i| (old >> (i * 8) & 255) as i32 as f32);
+            let v: [f32; 4] = std::array::from_fn(|i| (c[i] * a + o[i] * (1.0 - a) + 0.25).min(255.0));
+            c = [v[0], v[1], v[2], c[3]];
+        } else if let Some([src, dst, eq]) = blend {
             let o = rgb(old);
             let da = (old >> 24) as f32;
             let f = |k: u32, i: usize, other: &[f32; 3], fix: &[f32; 3]| -> f32 {
@@ -665,13 +1000,13 @@ impl Look<'_> {
             });
             for i in 0..3 { c[i] = (v[i] + 0.25).clamp(0.0, 255.0) }
         }
-        if self.dither { let k = self.r[0xE2 + (y & 3) as usize] >> ((x & 3) * 4) & 15; let k = if k > 7 { k as f32 - 16.0 } else { k as f32 }; for v in &mut c[..3] { *v = (*v + k).clamp(0.0, 255.0) } }
+        if dither { let k = self.r[0xE2 + (y & 3) as usize] >> ((x & 3) * 4) & 15; let k = if k > 7 { k as f32 - 16.0 } else { k as f32 }; for v in &mut c[..3] { *v = (*v + k).clamp(0.0, 255.0) } }
         let a = if self.clear { c[3] as u32 } else { st };
-        self.write(at, c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16 | a << 24, old);
+        self.write(ff, at, c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16 | a << 24, old);
     }
     #[inline(always)]
-    fn write(&self, at: u32, v: u32, old: u32) {
+    fn write(&self, ff: u32, at: u32, v: u32, old: u32) {
         let v = v & !self.keep | old & self.keep;
-        if self.ff == 3 { self.m.w32(at, v) } else { self.m.w16(at, small(v, self.ff) as u16) }
+        if ff == 3 { self.m.w32(at, v) } else { self.m.w16(at, small(v, ff) as u16) }
     }
 }

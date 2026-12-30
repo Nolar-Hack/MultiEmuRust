@@ -783,21 +783,21 @@ impl Dash {
         });
     }
 
-    /// À la place de la carte : la finesse de l'image, et les derniers moments en grand.
+    /// À la place de la carte : la résolution de l'image, et les derniers moments en grand.
     fn recent(&mut self, ui: &mut Ui, r: Rect, v: &View, look: &Look, images: &mut Images, out: &mut Vec<Action>) {
         ui.painter().rect_filled(r, 16.0, look.card);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(12.0)).id_salt("récents"));
         scroll().id_salt("récents").show(&mut child, |ui| {
             let look = &Look { card: look.raised, ..*look };
-            let key = if v.system == "n64" { "n64.scale" } else { "ps1.scale" };
+            let key = match v.system { "n64" => "n64.scale", "psp" => "psp.scale", _ => "ps1.scale" };
             if v.now.0.contains_key(key) {
-                head(ui, look, "Finesse de l'image");
+                head(ui, look, "Résolution de l'image");
                 const LEVELS: [(&str, &str); 5] = [("auto", "Auto"), ("1", "×1"), ("2", "×2"), ("3", "×3"), ("4", "×4")];
                 let now = v.now.text(key);
                 if let Some(i) = chips(ui, look, "finesse", &LEVELS.map(|l| (l.1, l.0 == now))) {
                     out.push(Action::Tune(key, Value::Text(LEVELS[i].0.into())));
                 }
-                note(ui, look, match now { "auto" => "La plus belle image qui ne ralentit pas le jeu.", "1" => "Comme sur la vraie console.", _ => "Si le jeu ralentit, choisissez « Auto »." });
+                note(ui, look, match now { "auto" => "La plus nette qui ne ralentit pas le jeu.", "1" => "Comme sur la vraie console.", _ => "Si le jeu ralentit, choisissez « Auto »." });
             }
             head(ui, look, "Revenir à un moment");
             if v.moments.is_empty() { note(ui, look, "Des points de retour se gardent ici tout seuls pendant que vous jouez. « Garder » en ajoute un tout de suite.") }
@@ -1903,7 +1903,7 @@ impl Dash {
         if let Some(i) = chips(ui, &look, "réactivité", &AHEAD.map(|x| (x.1, x.0 == v.now.int("emu.run_ahead")))) {
             out.push(Action::Tune("emu.run_ahead", Value::Int(AHEAD[i].0)));
         }
-        note(ui, &look, "Demande plus de puissance. Si l'image saute, revenez à « Normale ».");
+        note(ui, &look, "Demande plus de puissance. Si l'image saute, revenez à « Normal ».");
     }
 
     fn act_cheats(&mut self, ui: &mut Ui, v: &View, out: &mut Vec<Action>) {

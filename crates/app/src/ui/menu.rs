@@ -32,11 +32,11 @@ pub enum Page { /// Réglages choisis par le joueur.
 pub const PAGES: [(Page, &str, &str); 13] = [
     (Page::Game, icon::PAD, "Partie"),
     (Page::States, icon::STATES, "Sauvegardes"),
-    (Page::Mine, icon::STAR, "L'essentiel"),
+    (Page::Mine, icon::STAR, "Favoris"),
     (Page::Image, icon::SCREEN, "Image"),
     (Page::Sound, icon::SOUND, "Son"),
     (Page::Controls, icon::KEYS, "Boutons"),
-    (Page::Party, icon::FAST, "Confort"),
+    (Page::Party, icon::FAST, "Partie"),
     (Page::Second, icon::TABLET, "Compagnon"),
     (Page::Core, icon::CHIP, "Console"),
     (Page::Look, icon::BRUSH, "Apparence"),
@@ -59,8 +59,8 @@ enum Sub {
     Group(&'static str),
     Family(usize),
     Styles,
-    /// Ce qui sert moins souvent dans un onglet.
-    Rest(Page),
+    /// La résolution de chaque console en 3D.
+    Fine,
     /// Choisir un jeu à régler à part.
     Pick,
     /// Prendre les réglages d'une autre console.
@@ -97,7 +97,7 @@ enum Sub {
 impl Sub {
     /// De quoi reconnaître une page ouverte en bas.
     fn id(&self) -> &'static str {
-        match self { Sub::Section(s) => s.name, Sub::Core(g) => g, Sub::Styles => "styles", Sub::Rest(_) => "suite", _ => "" }
+        match self { Sub::Section(s) => s.name, Sub::Core(g) => g, Sub::Styles => "styles", Sub::Fine => "résolution", _ => "" }
     }
 }
 
@@ -215,8 +215,6 @@ pub struct Focus {
     pub def: Option<&'static SettingDef>,
     pub slot: Option<usize>,
     pub scope: Scope,
-    /// Peut-on choisir pour qui ?
-    pub scoped: bool,
     /// On choisit pour qui : marche de l'escalier, et ce qui y est à part.
     pub step: Option<(usize, Vec<(String, String)>)>,
 }
@@ -322,46 +320,37 @@ fn tell(row: &str, p: Page) -> &'static str {
     let is = |t: &str| row.starts_with(t);
     match row {
         "" => about(p),
-        "Reprendre" => "Revenir au jeu, là où il s'est arrêté.",
-        "Sauvegarder ici" => "Garde une copie de la partie à cet instant précis.",
-        "Reprendre la sauvegarde" => "Revient au moment de la dernière sauvegarde de cet emplacement. On peut ensuite annuler.",
+        "Sauvegarder ici" => "Garde la partie à cet instant.",
+        "Reprendre la sauvegarde" => "Revient à la dernière sauvegarde. On peut annuler ensuite.",
         "Autres actions" => "Avance rapide, capture d'écran, redémarrage, traduction, autre jeu.",
-        "Avance rapide" => "Le jeu accélère jusqu'à ce qu'on la coupe.",
-        "Capture d'écran" => "Enregistre l'image du jeu.",
         "Codes de triche" => "Des codes connus pour ce jeu, ou les vôtres.",
-        "Changer de disque" => "Met le disque suivant dans la console, quand le jeu le demande.",
-        "Redémarrer la console" => "Comme le bouton Reset : ce qui n'est pas sauvegardé est perdu.",
-        "Retour à l'accueil" => "Ferme le jeu et montre les derniers joués.",
-        "Quitter" => "Ferme MultiEmuRust.",
+        "Changer de disque" => "Quand le jeu demande le disque suivant.",
+        "Redémarrer la console" => "Attention : ce qui n'est pas sauvegardé est perdu.",
+        "Retour à l'accueil" => "Ferme le jeu.",
         "Effet d'écran" => "Imite un vieil écran : télévision, Game Boy, borne d'arcade…",
-        "Style de l'image" => "Change toute l'allure de l'image d'un seul toucher.",
+        "Style de l'image" => "Des looks tout prêts : net, vieille télé, borne d'arcade…",
         "Chercher un réglage…" => "Écrivez un mot : volume, carte, vibration…",
-        "Plus d'options" => "Le reste, pour aller plus loin. Rien d'obligatoire : tout marche bien sans y toucher.",
-        "Faire comme une autre console…" => "Reprend d'un coup les réglages à part d'une autre console.",
-        "Tout remettre d'origine" | "Suivre la règle générale en tout" | "Suivre sa console en tout" => "Oublie tout ce qui a été changé ici. Vos sauvegardes ne sont pas touchées.",
-        "Chercher un jeu…" => "Écrivez un bout de son nom.",
-        "Annuler la remise à zéro" => "Remet les réglages tels qu'ils étaient juste avant. Possible tant que MultiEmuRust reste ouvert.",
-        "Remettre à zéro…" => "Pour un jeu, une console ou tout. Vous choisissez, et vous pouvez annuler.",
-        "Lancer depuis Cocoon" => "Crée les fichiers qui permettent à Cocoon ou Daijishō de lancer MultiEmuRust avec vos options.",
-        "Annuler le chargement" => "Revient à la partie telle qu'elle était juste avant.",
-        "Annuler la dernière sauvegarde" => "Remet la sauvegarde d'avant, que vous venez de remplacer.",
-        "Recommencer sa carte" => "Efface la carte déjà dessinée ; elle se redessine en jouant. Votre partie n'est pas touchée.",
-        "Remettre cette console d'origine" => "Annule tout ce que vous avez changé sur cette page. Vos sauvegardes ne sont pas touchées.",
-        "Détails de l'effet" => "Tout ce que son auteur laisse régler, un par un.",
-        "Réglages avancés" => "Choisir un fichier vous-même, et l'appliquer au jeu ou à tout l'écran.",
-        "Favoris" => "Les effets que vous avez marqués avec Y.",
+        "Faire comme une autre console…" => "Copie les réglages d'une autre console.",
+        "Tout remettre d'origine" | "Revenir aux réglages communs" | "Revenir aux réglages de sa console" => "Efface vos réglages ici, pas vos sauvegardes.",
+        "Annuler la remise à zéro" => "Retrouve vos réglages. Possible jusqu'à la fermeture de l'application.",
+        "Remettre à zéro…" => "Un jeu, une console ou tout. On peut annuler.",
+        "Lancer depuis Cocoon" => "Pour lancer vos jeux depuis Cocoon ou Daijishō.",
+        "Annuler le chargement" => "Revient à la partie d'avant.",
+        "Annuler la dernière sauvegarde" => "Retrouve la sauvegarde que vous venez de remplacer.",
+        "Recommencer sa carte" => "Efface la carte dessinée, pas votre partie.",
+        "Remettre cette console d'origine" => "Efface les réglages de cette console, pas vos sauvegardes.",
+        "Détails de l'effet" => "Régler l'effet plus finement.",
+        "Effets favoris" => "Les effets que vous avez marqués avec Y.",
         "Toute la bibliothèque" => "Tous les effets, dossier par dossier.",
         "Relire le dossier" => "À faire après avoir copié des effets.",
-        "Rétablir toute cette page" => "Retrouve les réglages d'origine.",
         "Tout couper" => "Arrête tous les codes de triche.",
         "Chercher les nouveaux jeux" => "Relit vos dossiers.",
-        "Ranger cette page" => "Change leur ordre, ou enlève ceux qui ne servent plus.",
-        "Ordre des onglets" => "Met devant celles qui vous servent, et cache les autres. La recherche trouve toujours tout.",
-        "Ordre de l'accueil" => "Choisit ce que montre l'accueil, et dans quel ordre.",
-        "Remettre l'ordre de départ" => "Retrouve la liste d'origine. Vos réglages ne changent pas.",
-        "Profils" => "Enregistre tous vos réglages sous un nom, pour passer d'un ensemble à un autre.",
-        _ if is("Ouvrir un jeu") => "Choisir un autre jeu dans les dossiers.",
-        _ if is("Appliquer une traduction") => "Avec un fichier de traduction (IPS, UPS ou BPS). Votre jeu d'origine n'est pas modifié.",
+        "Ranger cette page" => "Déplacer ou enlever des réglages.",
+        "Ordre des onglets" => "Déplacer ou cacher des onglets.",
+        "Ordre de l'accueil" => "Déplacer ou cacher des parties de l'accueil.",
+        "Remettre l'ordre de départ" => "Vos réglages ne changent pas.",
+        "Profils" => "Garder plusieurs jeux de réglages et passer de l'un à l'autre.",
+        _ if is("Appliquer une traduction") => "Fichier IPS, UPS ou BPS. Votre jeu n'est pas modifié.",
         _ => "",
     }
 }
@@ -375,18 +364,18 @@ fn margin(size: egui::Vec2) -> f32 {
 fn about(p: Page) -> &'static str {
     match p {
         Page::Game => "Reprendre, sauvegarder, tricher ou changer de jeu.",
-        Page::Mine => "Ce qui sert le plus souvent. Vous pouvez y mettre ce que vous voulez.",
-        Page::States => "Des copies de la partie, à reprendre quand on veut.",
-        Page::Image => "À quoi ressemble le jeu : sa taille, ses couleurs, son cadre.",
-        Page::Sound => "Le volume, et un son plus doux ou plus net.",
-        Page::Core => "Les réglages qui n'existent que sur une console : accessoires, couleurs, sons.",
-        Page::Party => "Reprendre où l'on était, accélérer, revenir en arrière après une erreur.",
+        Page::Mine => "Vos réglages favoris.",
+        Page::States => "Vos sauvegardes.",
+        Page::Image => "Netteté, taille, couleurs, bordure.",
+        Page::Sound => "Volume, balance, aigus.",
+        Page::Core => "Réglages propres à cette console.",
+        Page::Party => "Sauvegardes automatiques, vitesse, retour en arrière.",
         Page::Controls => "Quel bouton fait quoi.",
         Page::Second => "Ce que montre le second écran.",
         Page::Look => "Les couleurs et la taille du texte des menus.",
         Page::Front => "Ce que montre l'écran d'accueil.",
         Page::Help => "Que cherchez-vous à faire ?",
-        Page::Tools => "Chercher un réglage, garder un ensemble, tout remettre d'origine.",
+        Page::Tools => "Chercher un réglage, profils, remise à zéro.",
         Page::Library => "Ajouter des jeux, compléter les jaquettes.",
     }
 }
@@ -914,11 +903,11 @@ impl Menu {
                 Sub::Group(g) => g.to_string(),
                 Sub::Family(i) => presets::FAMILIES[*i].name.into(),
                 Sub::Styles => "Style de l'image".into(),
+                Sub::Fine => "Résolution de l'image".into(),
                 Sub::Profiles => "Profils".into(),
                 Sub::Arrange(List::Pins) => "Ranger cette page".into(),
                 Sub::Arrange(List::Tabs) => "Ordre des onglets".into(),
                 Sub::Arrange(List::Home) => "Ordre de l'accueil".into(),
-                Sub::Rest(p) => format!("{} : plus d'options", PAGES.iter().find(|x| x.0 == *p).map_or("", |x| x.2)),
                 Sub::Pick => format!("Quel jeu {} ?", v.game.map_or("", |g| g.1)),
                 Sub::Copy => "Faire comme quelle console ?".into(),
                 Sub::Wipe => "Remettre à zéro".into(),
@@ -932,7 +921,7 @@ impl Menu {
                 Sub::Changed => format!("À part pour {}", if self.scope == Scope::Game { self.whose(v) } else { scope_name(self.scope, v) }),
                 Sub::Shaders(d) if d.is_empty() => "Bibliothèque".into(),
                 Sub::Shaders(d) => d.trim_end_matches('/').rsplit('/').next().unwrap_or(d).into(),
-                Sub::Favorites => "Favoris".into(),
+                Sub::Favorites => "Effets favoris".into(),
                 Sub::Found => format!("« {} »", self.search),
                 Sub::Params => "Détails de l'effet".into(),
                 Sub::Text(_) => "Écrire".into(),
@@ -955,10 +944,10 @@ impl Menu {
                 (0, Scope::Global) => "Tout est d'origine".to_string(),
                 (1, Scope::Global) => "1 changé".into(),
                 (n, Scope::Global) => format!("{n} changés"),
-                (0, Scope::Game) => "Suit sa console".into(),
-                (0, _) => "Suit la règle générale".into(),
-                (1, _) => "1 réglage à part".into(),
-                (n, _) => format!("{n} réglages à part"),
+                (0, Scope::Game) => "Comme sa console".into(),
+                (0, _) => "Réglages communs".into(),
+                (1, _) => "1 réglage différent".into(),
+                (n, _) => format!("{n} réglages différents"),
             };
             let ink = if n > 0 { look.accent } else { look.dim };
             let w = p.layout_no_wrap(text.clone(), bold(13.0), ink).size().x + 44.0;
@@ -1074,12 +1063,12 @@ impl Menu {
         let help = help.filter(|h| !h.is_empty()).unwrap_or_else(|| if def.is_some() { String::new() } else { tell(&named, self.page).into() });
         self.focus = Some(Focus {
             page: self.page, icon: if shelves { icon::FOLDER } else { pages[at].1 }, section: match (shelves, self.subs.is_empty()) { (true, _) => "Mes jeux".into(), (_, true) => pages[at].2.into(), _ => format!("{} › {name}", pages[at].2) },
-            title: named.clone(), help: help.clone(), def, slot, scope: self.scope, scoped, step: None,
+            title: named.clone(), help: help.clone(), def, slot, scope: self.scope, step: None,
         });
         // Dans la colonne, c'est elle qui s'explique.
         let guide = self.left.then(|| doors.get(to.and_then(|w| doors.iter().position(|d| d.who == w)).unwrap_or(door))).flatten();
         if let Some(d) = guide {
-            self.focus = Some(Focus { icon: d.icon, section: "Pour qui ?".into(), title: d.name.clone(), help: d.help.clone(), def: None, slot: None, page: Page::Look, scope: self.scope, scoped: false, step: self.stair(d.who, v) });
+            self.focus = Some(Focus { icon: d.icon, section: "Pour qui ?".into(), title: d.name.clone(), help: d.help.clone(), def: None, slot: None, page: Page::Look, scope: self.scope, step: self.stair(d.who, v) });
         }
         let (named, help) = guide.map_or((named, help), |d| (d.name.clone(), d.help.clone()));
         if v.helped {
@@ -1153,15 +1142,15 @@ impl Menu {
             }
         };
         let doomed = &mut self.doomed;
-        row(r, icon::TRASH, "Tout, partout", "Jeux, consoles et règle générale reviennent à l'origine. Vos sauvegardes, vos jeux et vos profils ne sont pas touchés.".into(), total, &every, owned.iter().map(|o| o.path.clone()).collect(), doomed);
+        row(r, icon::TRASH, "Tout, partout", "Vos sauvegardes, vos jeux et vos profils ne sont pas touchés.".into(), total, &every, owned.iter().map(|o| o.path.clone()).collect(), doomed);
         // Une console et le dossier de ses jeux portent le même nom : une seule ligne.
         let mut list: Vec<(Scope, String, String, std::collections::BTreeSet<&str>, Vec<std::path::PathBuf>)> = vec![];
         for o in &owned {
             let (scope, text, help) = match o.scope {
-                Scope::Global => (Scope::Global, "Tous les jeux".to_string(), "La règle générale. Ce qui est à part pour une console ou un jeu reste.".to_string()),
-                Scope::System => (Scope::System, name(&o.system), format!("Ce qui est à part pour tous les jeux {}.", name(&o.system))),
-                Scope::Folder => { let n = crate::library::short(&o.name); (Scope::System, n.clone(), format!("Ce qui est à part pour tous les jeux {n}.")) }
-                Scope::Game => (Scope::Game, super::start::clean(&o.name), format!("Ce qui est à part pour ce seul jeu, {}.", name(&o.system))),
+                Scope::Global => (Scope::Global, "Tous les jeux".to_string(), "Sauf les réglages propres à une console ou à un jeu.".to_string()),
+                Scope::System => (Scope::System, name(&o.system), format!("Réglages des jeux {}.", name(&o.system))),
+                Scope::Folder => { let n = crate::library::short(&o.name); (Scope::System, n.clone(), format!("Réglages des jeux {n}.")) }
+                Scope::Game => (Scope::Game, super::start::clean(&o.name), format!("Réglages de ce jeu, {}.", name(&o.system))),
             };
             let keys = o.keys.iter().map(|k| k.as_str());
             match list.iter_mut().find(|x| scope == Scope::System && x.0 == scope && x.1 == text) {
@@ -1195,6 +1184,7 @@ impl Menu {
 
     fn content(&mut self, r: &mut Rows, v: &View, images: &mut Images, out: &mut Vec<Action>) {
         match self.subs.last().map(|s| s.0.clone()) {
+            Some(Sub::Fine) => { let list: Vec<_> = plan::fine().collect(); return self.settings(r, v, &list, out) }
             Some(Sub::Choice(d)) => return self.choice(r, v, d, out),
             Some(Sub::Color(d)) => return self.color(r, v, d, out),
             Some(Sub::Section(s)) => return self.section(r, v, s, out),
@@ -1210,7 +1200,6 @@ impl Menu {
             Some(Sub::Shader) => return self.shader(r, v, out),
             Some(Sub::Profiles) => return self.profiles(r, v, out),
             Some(Sub::Arrange(l)) => return self.arrange(r, v, l, out),
-            Some(Sub::Rest(p)) => return self.rest(r, v, p, out),
             Some(Sub::Answer(i)) => return r.say(&help::list(v.now)[i].2),
             Some(Sub::Pick) => return self.pick_page(r, v, out),
             Some(Sub::Copy) => return self.copy_page(r, v, out),
@@ -1253,6 +1242,15 @@ impl Menu {
                 let h = r.button(icon::WAND, "Style de l'image", "", presets::style_now(&s).map_or("À ma façon", |s| s.1), true);
                 self.lead(&h, Sub::Styles, v);
                 if !self.subs.is_empty() { return }
+                // La première chose qu'on cherche sur les consoles en 3D.
+                let fine: Vec<_> = v.core_defs.iter().filter(|d| plan::FINE.contains(&d.key)).collect();
+                self.settings(r, v, &fine, out);
+                if !self.subs.is_empty() { return }
+                if v.aim.system.is_none() {
+                    let h = r.button(icon::FOCUS, "Résolution de l'image", "", "PlayStation, N64, PSP", true);
+                    self.lead(&h, Sub::Fine, v);
+                    if !self.subs.is_empty() { return }
+                }
                 self.front(r, v, out);
                 let bezel = crate::options::OPTIONS.iter().find(|d| d.key == "bezel.mode").map_or("", |d| shown(d, &s));
                 let h = r.button(plan::BEZEL.icon, plan::BEZEL.name, "", bezel, true);
@@ -1265,7 +1263,7 @@ impl Menu {
                 if r.button(icon::BRUSH, "Effet d'écran", "", if shader.is_empty() { "Aucun" } else { shader }, true).ok {
                     return self.open(Sub::Shader, 0);
                 }
-                self.more_options(r, v);
+                self.card_list(r, v, &plan::sheet(self.page).links.iter().collect::<Vec<_>>());
             }
             Page::Sound | Page::Party | Page::Controls => self.sheet(r, v, out),
             Page::Core => self.console(r, v, out),
@@ -1408,32 +1406,11 @@ impl Menu {
         let list: Vec<_> = plan::sheet(self.page).front.iter().filter_map(|k| plan::find(k)).map(|x| x.0).filter(|d| !plan::absent(d) && plan::fits(d.key, v.aim)).collect();
         self.settings(r, v, &list, out);
     }
-    /// L'utile, les pages à part, puis le reste derrière une seule ligne.
+    /// L'utile, puis les pages à part.
     fn sheet(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
         self.front(r, v, out);
         if !self.subs.is_empty() { return }
         self.card_list(r, v, &plan::sheet(self.page).links.iter().collect::<Vec<_>>());
-        if self.subs.is_empty() { self.more_options(r, v) }
-    }
-    fn extra(p: Page, v: &View) -> Vec<(&'static str, Vec<&'static SettingDef>)> {
-        let t = plan::sheet(p);
-        t.rest.iter().map(|g| (*g, crate::options::OPTIONS.iter().filter(|d| d.group == *g && !t.front.contains(&d.key) && !plan::absent(d) && plan::fits(d.key, v.aim)).collect::<Vec<_>>())).filter(|x| !x.1.is_empty()).collect()
-    }
-    fn more_options(&mut self, r: &mut Rows, v: &View) {
-        let list: Vec<_> = Self::extra(self.page, v).into_iter().flat_map(|x| x.1).collect();
-        if list.is_empty() { return }
-        let h = r.button(icon::PLUS, "Plus d'options", "", &self.touched(&list, v), true);
-        self.lead(&h, Sub::Rest(self.page), v);
-    }
-    fn rest(&mut self, r: &mut Rows, v: &View, p: Page, out: &mut Vec<Action>) {
-        let s = self.values(v);
-        let list = Self::extra(p, v);
-        for (g, list) in &list {
-            if list.iter().any(|d| plan::useful(d.key, &s)) { r.title(g) }
-            self.settings(r, v, list, out);
-        }
-        let all: Vec<_> = list.into_iter().flat_map(|x| x.1).collect();
-        self.restore(r, v, &all, out);
     }
     /// « 3 changés », ou rien.
     fn touched(&self, list: &[&'static SettingDef], v: &View) -> String {
@@ -1507,7 +1484,7 @@ impl Menu {
     }
 
     fn found(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
-        let all = crate::options::OPTIONS.iter().map(|d| (d, false)).chain(v.core_defs.iter().map(|d| (d, true)));
+        let all = crate::options::OPTIONS.iter().map(|d| (d, false)).chain(v.core_defs.iter().chain(plan::fine().filter(|_| v.core_defs.is_empty())).map(|d| (d, true)));
         let list: Vec<_> = all.map(|(d, core)| (d, plan::place(d, core)))
             .filter(|(d, place)| !plan::absent(d) && plan::matches(d, place, &self.wanted)).collect();
         if list.is_empty() {
@@ -1518,7 +1495,7 @@ impl Menu {
 
     /// Réglages changés au niveau choisi.
     fn changes(&self, v: &View) -> Vec<(&'static SettingDef, String)> {
-        let all = crate::options::OPTIONS.iter().map(|d| (d, false)).chain(v.core_defs.iter().map(|d| (d, true)));
+        let all = crate::options::OPTIONS.iter().map(|d| (d, false)).chain(v.core_defs.iter().chain(plan::fine().filter(|_| v.core_defs.is_empty())).map(|d| (d, true)));
         all.filter(|(d, _)| v.cfg.is_set(self.scope, d.key)).map(|(d, core)| (d, plan::place(d, core))).collect()
     }
 
@@ -1567,16 +1544,44 @@ impl Menu {
     }
 
     fn setting(&mut self, r: &mut Rows, v: &View, d: &'static SettingDef, out: &mut Vec<Action>) {
+        // En bas, il y a la place : tous les choix se voient, à toucher directement.
+        if let Kind::Choice(list) = d.kind && r.low { return self.spread(r, v, d, list, out) }
         self.setting_row(r, v, d, out);
-        // En bas, il y a la place : chaque réglage s'explique sous sa ligne.
-        if r.low && !matches!(d.kind, Kind::Bind(_)) {
-            let s = self.values(v);
-            let mut t = words::help(d);
-            if matches!(d.kind, Kind::Choice(_)) && s.text(d.key) != "auto" && let about = words::choice(d.key, s.text(d.key)) && !about.is_empty() {
-                t = format!("{t}\n{} : {about}", shown(d, &s));
-            }
-            r.note(&t);
+        if r.low && !matches!(d.kind, Kind::Bind(_)) && let t = words::help(d) && !t.is_empty() { r.note(&t) }
+    }
+    /// Un réglage et tous ses choix, avec ce que fait celui en cours.
+    fn spread(&mut self, r: &mut Rows, v: &View, d: &'static SettingDef, list: &'static [(&'static str, &'static str)], out: &mut Vec<Action>) {
+        let s = self.values(v);
+        let at = list.iter().position(|c| c.0 == s.text(d.key)).unwrap_or(0);
+        let width = r.cols.as_ref().map_or(r.ui.available_width(), |c| c.w) - 24.0;
+        let (mut spots, mut x, mut y) = (vec![], 0.0, 0.0);
+        for c in list {
+            let g = r.ui.painter().layout_no_wrap(c.1.into(), bold(14.0), Color32::WHITE);
+            let w = g.size().x + 26.0;
+            if x > 0.0 && x + w > width { (x, y) = (0.0, y + 44.0) }
+            spots.push((Rect::from_min_size(pos2(x, y), vec2(w, 38.0)), g));
+            x += w + 7.0;
         }
+        let h = r.row(y + 38.0 + 56.0);
+        let mine = v.cfg.is_set(self.scope, d.key);
+        if h.focused { r.hints.push(("◀ ▶", "Changer")); if mine { r.hints.push(("X", "D'origine")) } }
+        if h.alt || h.long { return out.push(Action::Mine(Do::Pin(d.key))) }
+        let mut to = if h.step != 0 || h.ok { Some((at as i64 + if h.ok { 1 } else { h.step }).rem_euclid(list.len() as i64) as usize) } else { None };
+        if let Some(b) = h.rect {
+            let top = Rect::from_min_size(b.min, vec2(b.width(), 44.0));
+            r.name(top, if mine { icon::RESET } else { "" }, &plan::title(d, v.aim), "", 10.0, false);
+            if mine && (h.reset || h.tap.is_some_and(|t| t.x < b.left() + 44.0 && t.y < top.bottom())) { return out.push(Action::Set(self.scope, d.key.into(), None)) }
+            for (i, (q, g)) in spots.into_iter().enumerate() {
+                let q = q.translate(b.min.to_vec2() + vec2(12.0, 44.0));
+                let ink = if i == at { r.look.over(r.look.accent) } else { r.look.text };
+                r.ui.painter().rect_filled(q, 19.0, if i == at { r.look.accent } else { r.look.raised });
+                r.ui.painter().galley_with_override_text_color(q.center() - g.size() / 2.0, g, ink);
+                if h.tap.is_some_and(|t| q.expand(3.0).contains(t)) { to = Some(i) }
+            }
+        }
+        if let Some(i) = to { out.push(Action::Set(self.scope, d.key.into(), Some(Value::Text(list[i].0.into())))) }
+        let t = [words::choice(d.key, list[at].0), &words::help(d)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
+        if !t.is_empty() { r.note(&t) }
     }
     fn setting_row(&mut self, r: &mut Rows, v: &View, d: &'static SettingDef, out: &mut Vec<Action>) {
         let s = self.values(v);
@@ -1593,15 +1598,15 @@ impl Menu {
                 t = format!("{t} {}", words::choice(d.key, s.text(d.key)));
             }
             if !helped && v.cfg.effective().0.get(d.key) != s.0.get(d.key) {
-                t = format!("En ce moment, un autre réglage passe avant celui-ci. {t}");
+                t = format!("Sans effet en ce moment : un autre réglage passe avant. {t}");
             }
             r.help = Some(t);
             if mine {
-                r.hints.push(("X", if self.scope == Scope::Global { "D'origine" } else { "Suivre la règle" }));
+                r.hints.push(("X", if self.scope == Scope::Global { "D'origine" } else { "Réglage commun" }));
             }
         }
         let loved = v.mine.pinned(d.key);
-        if h.focused { r.hints.push(("Y", if loved { "Enlever de L'essentiel" } else { "Mettre dans L'essentiel" })) }
+        if h.focused { r.hints.push(("Y", if loved { "Enlever des favoris" } else { "Ajouter aux favoris" })) }
         if h.alt || h.long {
             return out.push(Action::Mine(Do::Pin(d.key)));
         }
@@ -1656,15 +1661,14 @@ impl Menu {
                 // Au doigt : chaque flèche dans son sens, le mot ouvre la liste, le reste choisit la ligne.
                 let near = |x: f32| h.tap.is_some_and(|p| (p.x - x).abs() < 22.0);
                 let step = if h.step != 0 { h.step } else if near(word.right() + 14.0) { 1 } else if near(word.left() - 14.0) { -1 }
-                    // Le second écran montre déjà tous les choix : une liste ici les répéterait.
-                    else if helped && (h.ok || h.tap.is_some_and(|p| word.x_range().contains(p.x))) { 1 } else { 0 };
+                    else { 0 };
                 if step != 0 {
                     let to = (at as i64 + step).rem_euclid(list.len() as i64) as usize;
                     set(Some(Value::Text(list[to].0.into())));
                 } else if h.ok || h.tap.is_some_and(|p| word.x_range().contains(p.x)) {
                     self.open(Sub::Choice(d), at);
                 }
-                if h.focused { r.hints.extend([("◀ ▶", "Changer"), ("A", if helped { "Suivant" } else { "Liste" })]); }
+                if h.focused { r.hints.extend([("◀ ▶", "Changer"), ("A", "Voir les choix")]); }
             }
             Kind::Color(_) => {
                 r.name(b, ico, &plan::title(d, v.aim), &under, 80.0, false);
@@ -2130,14 +2134,12 @@ impl Menu {
         let s = self.values(v);
         for (k, l) in list {
             let on = s.text(d.key) == *k;
-            let h = r.button("", l, "", "", true);
+            let about = words::choice(d.key, k);
+            let h = r.button("", l, about, "", true);
             if on && let Some(b) = h.rect {
                 r.ui.painter().text(pos2(b.right() - 24.0, b.center().y), Align2::CENTER_CENTER, icon::CHECK, icons(18.0), r.look.accent);
             }
-            if h.focused {
-                let t = words::choice(d.key, k);
-                r.help = Some(if t.is_empty() { words::help(d) } else { t.into() });
-            }
+            if h.focused { r.help = Some(words::help(d)) }
             if h.ok {
                 out.push(Action::Set(self.scope, d.key.into(), Some(Value::Text(k.to_string()))));
                 self.back();
@@ -2260,7 +2262,7 @@ impl Menu {
                 return self.open(Sub::Group(g), 0);
             }
         }
-        if r.button(icon::STAR, "Favoris", "", &v.favorites.len().to_string(), true).ok {
+        if r.button(icon::STAR, "Effets favoris", "", &v.favorites.len().to_string(), true).ok {
             return self.open(Sub::Favorites, 0);
         }
         if r.button(icon::LIST, "Toute la bibliothèque", "", &self.presets.all.len().to_string(), true).ok {

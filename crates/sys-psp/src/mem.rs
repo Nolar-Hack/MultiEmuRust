@@ -48,6 +48,8 @@ impl Mem {
     pub fn w16(&self, a: u32, v: u16) { unsafe { (self.ptr(place(a), 2) as *mut u16).write_unaligned(v.to_le()) } }
     #[inline(always)]
     pub fn w32(&self, a: u32, v: u32) { unsafe { (self.ptr(place(a), 4) as *mut u32).write_unaligned(v.to_le()) } }
+    pub fn vram_ptr(&self) -> *mut u8 { self.ptr(RAM, VRAM) }
+    pub fn vram(&self) -> &[u8] { unsafe { std::slice::from_raw_parts(self.vram_ptr(), VRAM) } }
     pub fn rf(&self, a: u32) -> f32 { f32::from_bits(self.r32(a)) }
     pub fn w64(&self, a: u32, v: u64) { self.w32(a, v as u32); self.w32(a + 4, (v >> 32) as u32) }
     pub fn r64(&self, a: u32) -> u64 { self.r32(a) as u64 | (self.r32(a + 4) as u64) << 32 }

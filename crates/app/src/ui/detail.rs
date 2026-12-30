@@ -71,7 +71,7 @@ pub fn show(ui: &mut Ui, menu: &mut Menu, v: &View, images: &mut Images) -> Vec<
 
 /// Du plus général au plus précis : chaque marche suit celle d'avant, sauf pour ce qu'elle change.
 fn stair(ui: &mut Ui, step: usize, own: &[(String, String)], look: &Look) {
-    let list = [(icon::GLOBE, "Tous les jeux", "La règle générale."), (icon::CHIP, "Une console", "Suit la règle, sauf ce que vous changez pour elle."), (icon::PAD, "Un seul jeu", "Suit sa console, sauf ce que vous changez pour lui.")];
+    let list = [(icon::GLOBE, "Tous les jeux", "Les réglages communs."), (icon::CHIP, "Une console", "Réglages communs, sauf ceux que vous changez ici."), (icon::PAD, "Un seul jeu", "Comme sa console, sauf ce que vous changez ici.")];
     ui.spacing_mut().item_spacing.y = 5.0;
     for (i, (ico, name, about)) in list.into_iter().enumerate() {
         let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::hover());
@@ -137,21 +137,16 @@ fn setting(ui: &mut Ui, f: &Focus, d: &'static SettingDef, v: &View, look: &Look
     let mine = told.contains(&f.scope);
     let line = match wins {
         _ if v.cfg.effective().0.get(d.key) != v.cfg.view(Scope::Game).0.get(d.key) => "En ce moment, votre profil ou Cocoon décide à la place de ce réglage.".into(),
-        None if f.scoped => format!("D'origine. Si vous le changez, ce sera {}.", whom(f.scope, v)),
-        None => "D'origine.".into(),
-        Some(w) if w == f.scope && !f.scoped => "Changé par vous.".into(),
-        Some(w) if w == f.scope && f.scope != Scope::Global => format!("À part, {}.", whom(w, v)),
-        Some(w) if w == f.scope => format!("Changé par vous, {}.", whom(w, v)),
         Some(w) if Scope::ALL.iter().position(|x| *x == w) > Scope::ALL.iter().position(|x| *x == f.scope) =>
             format!("Attention : votre réglage {} passe avant celui-ci.", whom(w, v)),
-        Some(Scope::Global) => format!("Suit la règle générale. Si vous le changez ici, ce sera à part, {}.", whom(f.scope, v)),
-        Some(w) => format!("Réglé {}. Si vous le changez ici, ce sera {}.", whom(w, v), whom(f.scope, v)),
+        // Rien à signaler : la colonne de gauche dit déjà pour qui l'on règle.
+        _ => String::new(),
     };
-    text(ui, &line, 13.5, look.dim);
+    if !line.is_empty() { text(ui, &line, 13.5, look.dim) }
     if mine {
         let base = Settings([(d.key.to_string(), d.default())].into());
         // Au niveau d'au-dessus, une autre valeur peut encore s'appliquer.
-        let back = if let Some(up) = v.cfg.above(f.scope) { format!("{} : {}", if up == Scope::Global { "Suivre la règle générale" } else { "Suivre sa console" }, words::spell(d, &v.cfg.view(up))) } else { format!("Remettre d'origine : {}", words::spell(d, &base)) };
+        let back = if let Some(up) = v.cfg.above(f.scope) { format!("{} : {}", if up == Scope::Global { "Revenir au réglage commun" } else { "Comme sa console" }, words::spell(d, &v.cfg.view(up))) } else { format!("Remettre d'origine : {}", words::spell(d, &base)) };
         let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
         let b = Rect::from_min_size(q.min, vec2(q.width().min(450.0), 42.0));
         if tile(ui, b, look, Tile { icon: icon::RESET, text: &back, on: false, enabled: true, hold: false }).clicked() {

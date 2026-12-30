@@ -16,19 +16,19 @@ use emu_core::{Button, Core, Files, Firmware, Frame, Input, Kind, Media, Region,
 use hw::Hw;
 
 static SETTINGS: [SettingDef; 10] = [
-    SettingDef { key: "ps1.scale", group: "Finesse", label: "Finesse de l'image", help: "Dessine les jeux en 3D avec beaucoup plus de points : les bords deviennent nets. « Automatique » choisit la plus belle image qui ne ralentit pas le jeu.",
-        kind: Kind::Choice(&[("auto", "Automatique"), ("1", "D'origine"), ("2", "2 fois plus fine"), ("3", "3 fois plus fine"), ("4", "4 fois plus fine")]), restart: false },
-    SettingDef { key: "ps1.steady", group: "Finesse", label: "Formes stables", help: "Sur la vraie console, les murs et les personnages tremblent un peu. Ceci les tient en place.", kind: Kind::Bool(true), restart: false },
-    SettingDef { key: "ps1.straight", group: "Finesse", label: "Sols et murs droits", help: "Empêche les dessins des sols et des murs de se tordre quand on s'en approche. Demande « Formes stables ».", kind: Kind::Bool(true), restart: false },
-    SettingDef { key: "ps1.colors", group: "Finesse", label: "Dégradés lisses", help: "Remplace les petits points de couleur par de vrais dégradés.", kind: Kind::Bool(true), restart: false },
-    SettingDef { key: "ps1.smooth", group: "Finesse", label: "Surfaces adoucies", help: "Fond les gros carrés de couleur posés sur les objets en 3D. Certains préfèrent sans.", kind: Kind::Bool(false), restart: false },
-    SettingDef { key: "ps1.wide", group: "Finesse", label: "Image élargie", help: "Montre plus de décor sur les côtés dans les jeux en 3D. Les textes et les dessins à plat s'étirent, et quelques jeux laissent des trous au bord.", kind: Kind::Bool(false), restart: false },
-    SettingDef { key: "ps1.trim", group: "Finesse", label: "Enlever les bandes noires", help: "Beaucoup de jeux laissent du noir autour de l'image, que les vieux téléviseurs cachaient. Ceci le retire et agrandit l'image.", kind: Kind::Bool(true), restart: false },
-    SettingDef { key: "ps1.logo", group: "Console", label: "Logo au démarrage", help: "Montre l'ouverture de la PlayStation avant le jeu. Sans elle, il démarre plus vite.", kind: Kind::Bool(true), restart: true },
-    SettingDef { key: "ps1.pad", group: "Console", label: "Manette", help: "Les premiers jeux ne connaissent que la manette d'origine, sans stick.",
+    SettingDef { key: "ps1.scale", group: "Finesse", label: "Résolution de l'image", help: "Si le jeu ralentit, baissez.",
+        kind: Kind::Choice(&[("auto", "Automatique"), ("1", "×1, comme la vraie console"), ("2", "×2"), ("3", "×3"), ("4", "×4")]), restart: false },
+    SettingDef { key: "ps1.steady", group: "Finesse", label: "Empêcher le décor de trembler", help: "Les jeux 3D de cette console tremblaient un peu.", kind: Kind::Bool(true), restart: false },
+    SettingDef { key: "ps1.straight", group: "Finesse", label: "Empêcher les sols et murs de se tordre", help: "Demande aussi « Empêcher le décor de trembler ».", kind: Kind::Bool(true), restart: false },
+    SettingDef { key: "ps1.colors", group: "Finesse", label: "Dégradés de couleurs lisses", help: "", kind: Kind::Bool(true), restart: false },
+    SettingDef { key: "ps1.smooth", group: "Finesse", label: "Lisser les textures", help: "Moins de gros carrés sur les objets en 3D, mais un peu plus flou.", kind: Kind::Bool(false), restart: false },
+    SettingDef { key: "ps1.wide", group: "Finesse", label: "Image élargie (jeux 3D)", help: "Montre plus de décor sur les côtés. Les textes sont étirés.", kind: Kind::Bool(false), restart: false },
+    SettingDef { key: "ps1.trim", group: "Finesse", label: "Enlever les bandes noires", help: "", kind: Kind::Bool(true), restart: false },
+    SettingDef { key: "ps1.logo", group: "Console", label: "Logo au démarrage", help: "Désactivé : le jeu démarre plus vite.", kind: Kind::Bool(true), restart: true },
+    SettingDef { key: "ps1.pad", group: "Console", label: "Modèle de manette", help: "",
         kind: Kind::Choice(&[("dual", "Avec sticks et vibrations"), ("digital", "D'origine, sans stick")]), restart: false },
-    SettingDef { key: "ps1.sticks", group: "Console", label: "Sticks", help: "Le jeu les allume lui-même s'il les connaît. Allumez-les ici si rien ne bouge.",
-        kind: Kind::Choice(&[("auto", "Le jeu décide"), ("on", "Toujours allumés")]), restart: false },
+    SettingDef { key: "ps1.sticks", group: "Console", label: "Sticks", help: "À activer si les sticks ne font rien dans un jeu.",
+        kind: Kind::Choice(&[("auto", "Automatique"), ("on", "Toujours activés")]), restart: false },
 ];
 
 const BIOS: usize = 0x8_0000;

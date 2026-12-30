@@ -24,11 +24,11 @@ Tout se fait à la manette comme au doigt. Dans les listes de jeux, un appui lon
 et L2 / R2 sautent d'une lettre à l'autre. Dans les menus, l'écran ne se redessine que si quelque chose change,
 et Android peut le mettre en veille : la batterie dure plus longtemps.
 
-Dans les réglages, on choisit d'abord **pour qui**, à gauche : tous les jeux (la règle générale), une console, ou un
-seul jeu. Puis **quoi**, dans les onglets : L'essentiel, Image, Son, Boutons, Confort, Compagnon, Console. Ce qu'on ne
-touche pas suit la règle ; ce qui est à part porte une flèche, à toucher pour suivre de nouveau. Une console peut
+Dans les réglages, on choisit d'abord **pour qui**, à gauche : tous les jeux (les réglages communs), une console, ou un
+seul jeu. Puis **quoi**, dans les onglets : Favoris, Image, Son, Boutons, Partie, Compagnon, Console. Ce qu'on ne
+touche pas suit les réglages communs ; ce qui est à part porte une flèche, à toucher pour suivre de nouveau. Une console peut
 reprendre d'un coup les réglages d'une autre. L1 / R1 changent d'onglet, L2 / R2 changent « pour qui ».
-Y, ou un appui long, met un réglage dans « L'essentiel » ; « Aide et application » répond aux questions simples, et change l'ordre des onglets et celui des
+Y, ou un appui long, met un réglage dans « Favoris » ; « Aide et application » répond aux questions simples, et change l'ordre des onglets et celui des
 blocs de l'accueil, ou en cache. Ces choix sont dans `a-ma-facon.txt`.
 
 ## Bordures
@@ -41,12 +41,12 @@ Une bordure en image, ou venue de RetroArch, reste possible.
 
 Les boutons tactiles, eux, ne s'affichent que sur un appareil sans vrais boutons ni manette branchée.
 
-## PlayStation et Nintendo 64
+## PlayStation, Nintendo 64 et PSP
 
-La page « Console » des réglages, et le compagnon pendant le jeu, proposent la **finesse de l'image** : d'origine, 2, 3 ou
+Sur PlayStation, Nintendo 64 et PSP, la page « Image » des réglages et le compagnon pendant le jeu proposent la **résolution de l'image** : d'origine, 2, 3 ou
 4 fois plus fine, ou « Automatique », qui prend la plus belle image sans ralentir le jeu. On y trouve aussi :
 
-- pour les deux : enlever les bandes noires autour de l'image ;
+- PlayStation et Nintendo 64 : enlever les bandes noires autour de l'image ;
 - PlayStation : formes stables, sols et murs droits, dégradés lisses, surfaces adoucies, image élargie ;
 - Nintendo 64 : surfaces d'origine, plus douces ou en carrés nets, puissance de la console, mémoire en plus,
   accessoire au dos de la manette, rôle de la croix, force du stick.

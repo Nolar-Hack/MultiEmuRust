@@ -28,7 +28,7 @@ pub(super) const WIDE: f32 = 214.0;
 pub(super) const STRIP: f32 = 46.0;
 
 fn apart(n: usize) -> String {
-    match n { 0 => "Suit la règle générale".into(), 1 => "1 réglage à part".into(), n => format!("{n} réglages à part") }
+    match n { 0 => "Réglages communs".into(), 1 => "1 réglage différent".into(), n => format!("{n} réglages différents") }
 }
 
 impl Menu {
@@ -74,20 +74,20 @@ impl Menu {
         if v.live {
             list.push(door(Who::Play, icon::PAUSE, "Partie en pause", "Reprendre, sauvegarder".into(), "Reprendre la partie, la sauvegarder, ou changer de jeu.".into()));
         }
-        list.push(door(Who::All, icon::GLOBE, "Tous les jeux", "La règle générale".into(),
-            "Ce que vous choisissez ici vaut partout. Une console, ou un seul jeu, peut ensuite faire autrement : le reste continue de suivre la règle.".into()));
+        list.push(door(Who::All, icon::GLOBE, "Tous les jeux", "Réglages communs".into(),
+            "S'applique à toutes les consoles et à tous les jeux.".into()));
         let console = v.game.map_or("", |g| g.1);
         let game = |v: &View| {
             let n = v.cfg.count(Scope::Game);
             let name = v.game.map_or(String::new(), |g| super::super::start::clean(g.0));
-            Door { inner: true, ..door(Who::Game, icon::PAD, if v.live { "Ce jeu seulement" } else { &name }, if n == 0 { "Suit sa console".into() } else { apart(n) },
-                format!("Rien que pour {name}. Ce que vous ne touchez pas suit sa console.")) }
+            Door { inner: true, ..door(Who::Game, icon::PAD, if v.live { "Ce jeu seulement" } else { &name }, if n == 0 { "Comme sa console".into() } else { apart(n) },
+                format!("S'applique seulement à {name}.")) }
         };
         let own = v.cfg.has_scope(Scope::Game);
         let here = self.shelf(v);
         if v.live || v.game.is_some() && here.is_none() {
             list.push(Door { tint: v.game.map(|g| crate::ui::tint(g.2)), ..door(Who::Console, icon::CHIP, console, apart(v.cfg.count(v.cfg.console())),
-                format!("Tous vos jeux {console}. Ce que vous ne touchez pas suit la règle générale.")) });
+                format!("S'applique seulement aux jeux {console}.")) });
             if own { list.push(game(v)) }
         }
         if !v.live {
@@ -95,7 +95,7 @@ impl Menu {
                 let on = here == Some(i);
                 let n = if on { v.cfg.count(v.cfg.console()) } else { self.told(v, i).0 };
                 list.push(Door { tint: Some(crate::ui::tint(s.system)), ..door(Who::Shelf(i), icon::CHIP, &s.name, apart(n),
-                    format!("Vos {} jeux {}. Ce que vous ne touchez pas suit la règle générale.", s.games.len(), s.name)) });
+                    format!("S'applique seulement à vos {} jeux {}.", s.games.len(), s.name)) });
                 if on && self.who(v) != Who::App {
                     if own { list.push(game(v)) }
                     list.push(Door { inner: true, ..door(Who::Pick, icon::SEARCH, if own { "Un autre jeu…" } else { "Un seul jeu…" }, String::new(), format!("Choisissez un jeu {} qui doit faire autrement que les autres.", s.name)) });
@@ -184,7 +184,7 @@ impl Menu {
                     label(p, pos2(x, b.center().y), Align2::LEFT_CENTER, &d.name, bold(13.5), ink, w + 6.0);
                 } else {
                     crate::ui::fit(p, pos2(x, b.center().y - 8.5), Align2::LEFT_CENTER, &d.name, bold(14.5), ink, w);
-                    let dim = if hand { ink.gamma_multiply(0.8) } else if d.under.ends_with("à part") { look.accent } else { look.dim };
+                    let dim = if hand { ink.gamma_multiply(0.8) } else if d.under.contains("différent") { look.accent } else { look.dim };
                     crate::ui::fit(p, pos2(x, b.center().y + 10.0), Align2::LEFT_CENTER, &d.under, body(11.5), dim, w);
                 }
                 if resp.clicked() { tapped = Some(d.who) }
@@ -225,7 +225,7 @@ impl Menu {
         let all: Vec<_> = s.games.iter().filter(|e| plan::plain(&e.name).contains(&find)).map(|e| (e, many(e))).collect();
         let last = |e: &crate::library::Entry| v.recents.iter().any(|x| x.name == e.name && x.system.is_some_and(|y| y.0 == s.system));
         let parts: [(&str, Vec<_>); 3] = [
-            ("Déjà réglés à part", all.iter().filter(|x| x.1 > 0).collect()),
+            ("Déjà réglés", all.iter().filter(|x| x.1 > 0).collect()),
             ("Joués récemment", all.iter().filter(|x| x.1 == 0 && last(x.0)).collect()),
             ("Ses autres jeux", all.iter().filter(|x| x.1 == 0 && !last(x.0)).collect()),
         ];
@@ -248,8 +248,8 @@ impl Menu {
         if list.is_empty() {
             r.note(match w {
                 Who::All => "Tout est comme à l'origine.",
-                Who::Game => "Ce jeu suit sa console en tout. Changez un réglage dans un onglet : il deviendra le sien.",
-                _ => "Cette console suit la règle générale en tout. Changez un réglage dans un onglet : il deviendra le sien.",
+                Who::Game => "Rien de changé pour ce jeu : il a les réglages de sa console.",
+                _ => "Rien de changé pour cette console : elle a les réglages communs.",
             });
         }
         self.placed(r, v, &list, out);
@@ -259,7 +259,7 @@ impl Menu {
         if console && v.library.shelves.len() > 1 && r.button(icon::COPY, "Faire comme une autre console…", "", "", true).ok {
             return self.open(Sub::Copy, 0);
         }
-        let text = match w { Who::All => "Tout remettre d'origine", Who::Game => "Suivre sa console en tout", _ => "Suivre la règle générale en tout" };
+        let text = match w { Who::All => "Tout remettre d'origine", Who::Game => "Revenir aux réglages de sa console", _ => "Revenir aux réglages communs" };
         if !list.is_empty() && self.confirm(r, icon::RESET, text, true) {
             out.extend(list.iter().map(|(d, _)| Action::Set(self.scope, d.key.into(), None)));
         }
@@ -267,7 +267,7 @@ impl Menu {
 
     /// Prendre les réglages d'une autre console.
     pub(super) fn copy_page(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
-        r.note("Cette console prendra les réglages à part d'une autre, à la place des siens. Ce qui n'existe que sur l'une des deux ne bouge pas.");
+        r.note("Copie ici les réglages de la console choisie.");
         let here = self.shelf(v);
         let mut any = false;
         for (i, s) in v.library.shelves.iter().enumerate().filter(|s| Some(s.0) != here) {
@@ -291,7 +291,7 @@ impl Menu {
                 self.doomed = Some(key);
             }
         }
-        if !any { r.note("Aucune autre console n'a de réglage à part pour l'instant.") }
+        if !any { r.note("Aucune autre console n'a de réglages à copier.") }
     }
 
     /// Ce que dit le niveau du dessus, pour une ligne réglée à part ; ou qui d'autre fait autrement.

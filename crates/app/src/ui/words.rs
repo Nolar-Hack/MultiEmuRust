@@ -20,8 +20,9 @@ pub fn number(d: &SettingDef, x: i64) -> String {
     match (d.key, x) {
         ("emu.backup", 0) => return "Jamais".into(),
         (k, _) if k.contains(".vol_") => return format!("{x} %"),
-        ("emu.run_ahead", 0) => return "Normale".into(),
-        ("audio.balance" | "video.move_x" | "video.warmth" | "video.move_y", 0) => return "Au milieu".into(),
+        ("emu.run_ahead", 0) => return "Normal".into(),
+        ("video.warmth", 0) => return "Neutre".into(),
+        ("audio.balance" | "video.move_x" | "video.move_y", 0) => return "Au milieu".into(),
         ("audio.balance", _) => return if x < 0 { format!("Gauche {}", -x) } else { format!("Droite {x}") },
         ("video.move_x", _) => return if x < 0 { format!("Gauche {} %", -x) } else { format!("Droite {x} %") },
         ("video.move_y", _) => return if x < 0 { format!("Haut {} %", -x) } else { format!("Bas {x} %") },
@@ -51,35 +52,16 @@ pub fn spell(d: &SettingDef, s: &Settings) -> String {
     }
 }
 
-/// À quoi sert ce réglage. Jamais vide.
+/// Ce qu'il faut savoir de plus que son nom. Vide quand le nom dit tout.
 pub fn help(d: &SettingDef) -> String {
-    let k = d.key;
-    let after = k.split_once('.').map_or(k, |x| x.1);
-    let own = match d.kind {
-        Kind::Bind(_) if k.starts_with("hot.") => "Raccourci pendant le jeu. Choisissez cette ligne, puis appuyez sur le bouton voulu.",
-        Kind::Bind(_) if after.starts_with("turbo_") => "Tant qu'on le tient, ce bouton appuie tout seul, très vite. Choisissez cette ligne, puis appuyez sur le bouton voulu.",
-        Kind::Bind(_) => "Choisissez cette ligne, puis appuyez sur le bouton ou la touche qui jouera ce rôle.",
-        _ if !d.help.is_empty() => d.help,
-        _ if after == "vol_noise" => "Les bruits du jeu : explosions, vent, percussions.",
-        _ if after.starts_with("vol_") => "Volume d'une seule voix de la puce sonore. À 0, elle se tait : utile pour écouter une musique sans ses bruitages.",
-        _ if after == "show_sprites" => "Les personnages et les objets qui bougent. À laisser activé pour jouer ; le couper montre le décor seul.",
-        _ if after.starts_with("show_") || after == "blending" || after == "mosaic" => "Une couche de l'image. À laisser activé pour jouer ; la couper montre ce qu'il y a derrière.",
-        _ if after == "saturation" => "Force des couleurs. À 0, l'image est en noir et blanc.",
-        _ if after == "palette" => "Les couleurs données à l'image des jeux de cette console.",
-        _ if after == "tilt_force" || after == "lean_force" => "Plus haut, il suffit de pencher un peu.",
-        _ if after == "crosshair" => "Montre où l'on vise.",
-        _ if after == "multi" => "Pour jouer à trois ou quatre, dans les jeux qui le permettent.",
-        _ if after == "aim_y" => "En pixels, si les tirs tombent trop haut ou trop bas.",
-        _ if after == "pad2" => "Le modèle de manette branché pour le joueur 2.",
-        _ if after.starts_with("crop_") => "Cache des bords où la console affichait parfois des saletés.",
-        _ if after == "turbo" => "Le tir continue tant qu'on appuie.",
-        _ if after == "filter" => "La puce adoucissait les aigus, plus ou moins selon la console.",
-        _ if after == "smooth" => "Comment la console adoucissait ses sons.",
-        _ => "",
-    };
-    let mut t = own.to_string();
+    let mut t = match d.kind {
+        Kind::Bind(_) if d.key.contains(".turbo_") => "Garder ce bouton appuyé fait des appuis très rapides.",
+        Kind::Bind(_) => "Choisissez la ligne, puis appuyez sur le bouton voulu.",
+        _ => d.help,
+    }.to_string();
     if d.restart {
-        t += if t.is_empty() { "Prend effet au prochain lancement du jeu." } else { " Prend effet au prochain lancement du jeu." };
+        if !t.is_empty() { t.push(' ') }
+        t += "Prend effet au prochain lancement du jeu.";
     }
     t
 }
@@ -89,8 +71,9 @@ pub fn also(key: &str) -> &'static str {
     match key {
         "shader.enabled" | "shader.preset" | "shader.area" => "shader filtre crt lcd scanline",
         "video.scale" => "mise à l'échelle échelle entière integer scale zoom",
-        "video.aspect" => "proportions ratio aspect 4/3 16/9",
-        "video.filter" => "filtrage filtre lissage bilinéaire",
+        "ps1.scale" | "n64.scale" | "psp.scale" => "finesse netteté définition upscaling pixels x2 x3 x4",
+        "video.aspect" => "forme proportions ratio aspect 4/3 16/9",
+        "video.filter" => "netteté filtrage filtre lissage bilinéaire",
         "video.vsync" => "synchronisation verticale vsync tearing",
         k if k.ends_with(".sprite_limit") => "sprites limite clignotement flicker",
         k if k.ends_with(".ghosting") => "rémanence ghosting",
@@ -125,69 +108,57 @@ pub fn also(key: &str) -> &'static str {
     }
 }
 
-/// Ce que fait chaque choix, quand son nom ne suffit pas.
+/// Ce que fait un choix, quand son nom ne suffit pas.
 pub fn choice(key: &str, id: &str) -> &'static str {
     match (key, id) {
-        ("video.scale", "fit") => "L'image est aussi grande que possible, sans rien couper ni déformer.",
-        ("video.scale", "integer") => "Tous les pixels ont exactement la même taille. Très net, mais l'image est un peu plus petite.",
-        ("video.scale", "fill") => "L'image touche les quatre bords. Ce qui dépasse est coupé.",
-        ("video.scale", "stretch") => "L'image prend tout l'écran, au prix d'une déformation.",
-        ("video.aspect", "console") => "Comme sur la télévision ou l'écran de l'époque.",
-        ("video.aspect", "pixel") => "Des carrés parfaits, même si la console étirait l'image.",
-        ("video.aspect", "4:3") => "La forme des vieilles télévisions.",
-        ("video.aspect", "16:9") => "La forme des écrans larges : les jeux paraissent étirés.",
-        ("video.filter", "sharp") => "Des bords nets et des pixels tous de la même largeur.",
-        ("video.filter", "nearest") => "Les pixels sans aucune retouche ; certains peuvent être un peu plus larges que d'autres.",
-        ("video.filter", "linear") => "Une image adoucie, un peu floue.",
-        ("video.surround", "blur") => "L'image du jeu, agrandie et floue, éclaire les bords.",
-        ("video.surround", "color") => "Une seule couleur autour de l'image.",
+        ("ps1.scale" | "n64.scale" | "psp.scale", "auto") => "La plus nette qui ne ralentit pas le jeu.",
+        ("ps1.scale" | "n64.scale" | "psp.scale", "1") => "Comme sur la vraie console. Le plus léger.",
+        ("ps1.scale" | "n64.scale" | "psp.scale", "4") => "Le plus net, mais le plus lourd.",
+        ("video.scale", "fit") => "On voit toute l'image.",
+        ("video.scale", "integer") => "Tous les pixels ont la même taille. L'image est un peu plus petite.",
+        ("video.scale", "fill") => "Pas de bandes noires, mais le haut et le bas du jeu sont coupés.",
+        ("video.scale", "stretch") => "Pas de bandes noires, mais tout paraît plus large.",
+        ("video.aspect", "console") => "Le même format que sur la vraie console.",
+        ("video.aspect", "pixel") => "Sans l'étirement que faisaient les télévisions.",
+        ("video.aspect", "4:3") => "Presque carré.",
+        ("video.aspect", "16:9") => "Remplit mieux un écran large, mais les personnages paraissent plus larges.",
+        ("video.filter", "sharp") => "Pixels nets et réguliers.",
+        ("video.filter", "nearest") => "Pixels bruts, parfois de tailles un peu différentes.",
+        ("video.filter", "linear") => "Pixels adoucis, image un peu floue.",
         ("shader.area", "auto") => "MultiEmuRust choisit selon l'effet.",
-        ("shader.area", "image") => "L'effet ne touche que le jeu.",
-        ("shader.area", "screen") => "Pour les effets qui dessinent une télévision entière.",
-        ("shader.area", "4:3") => "Dans un cadre de la forme d'une vieille télévision.",
-        ("bezel.mode", "auto") => "Votre image si le dossier « bezels » en contient une pour ce jeu ou sa console, sinon une bordure dessinée.",
-        ("bezel.mode", "builtin") => "Une bordure dessinée par MultiEmuRust. Ses détails se règlent dans Image, « Bordure ».",
-        ("bezel.mode", "file") => "Une image que vous choisissez.",
-        ("bezel.mode", "none") => "Rien autour du jeu.",
-        ("bezel.style", "console") => "La console d'origine en gros plan : sa coque, ses boutons et son nom.",
-        ("bezel.version", "auto") => "Celle du Japon quand le nom du jeu dit qu'il est japonais.",
-        ("bezel.fit", "height") => "La bordure remplit l'écran de haut en bas.",
-        ("bezel.fit", "width") => "La bordure remplit l'écran de gauche à droite.",
-        ("bezel.fit", "stretch") => "La bordure remplit tout l'écran, au prix d'une déformation.",
-        ("second.where", "auto") => "Sur le second écran de la console portable, s'il y en a un.",
-        ("second.where", "side") => "Sur le même écran, à côté du jeu.",
-        ("second.where", "window") => "Dans une fenêtre à part.",
-        ("second.where", "off") => "Le jeu seul, sans compagnon.",
-        ("second.mode", "companion") => "Le jeu en haut, le compagnon en bas.",
-        ("second.mode", "swap") => "Le jeu en bas, le compagnon en haut.",
-        ("map.style", "glow") => "Des bords qui se dissolvent, un halo, et les découvertes qui s'allument.",
-        ("map.style", "paper") => "La même chose, à l'encre sur du papier ancien.",
-        ("map.style", "plain") => "La carte seule, sans effet.",
-        ("map.loot", "all") => "Tout ce qui se ramasse, même les objets cachés. Montre donc des surprises.",
-        ("map.loot", "seen") => "Seulement ce qu'on voit dans le jeu.",
-        ("map.loot", "none") => "La carte sans aucun repère d'objet.",
-        ("map.zoom", "fit") => "Toute la carte d'un coup.",
-        ("home.start", "home") => "Votre dernière partie, puis vos consoles.",
-        ("home.start", "games") => "La liste des jeux de votre première console.",
-        ("ui.color", "auto") => "Chaque console a sa couleur.",
-        ("ui.theme", "black") => "Économise la batterie sur un écran OLED.",
-        ("touch.controls", "auto") => "Seulement si l'appareil n'a pas de boutons, ni de manette branchée.",
-        ("touch.controls", "on") => "Même avec une manette.",
-        ("gb.model", "dmg") => "La première, en quatre teintes.",
-        ("gb.model", "cgb") => "Colorise aussi les jeux de la première Game Boy.",
-        ("gb.model" | "gba.save" | "gba.rtc" | "nes.region" | "snes.region" | "md.region" | "sms.region" | "md.pad1" | "md.tap" | "nes.control" | "snes.port1" | "snes.port2" | "gba.map" | "md.map" | "snes.map" | "nes.disk", "auto") => "MultiEmuRust choisit selon le jeu. Convient presque toujours.",
-        ("md.map" | "snes.map", "1") => "Le plus souvent, le sol et les murs.",
-        ("md.map" | "snes.map", "2") => "Le plus souvent, ce qu'on voit au loin : ciel, montagnes.",
-        ("snes.map", "3") => "Le plus souvent, les textes et les compteurs.",
-        ("gba.map", "1" | "2" | "3" | "4") => "Chaque jeu les range à sa façon : essayez-les l'un après l'autre.",
-        ("snes.smooth", "gauss") => "Le son de la vraie console, un peu étouffé.",
-        ("snes.smooth", "linear") => "Des aigus plus présents.",
+        ("shader.area", "screen") => "Pour les effets qui dessinent aussi une télévision autour.",
+        ("bezel.mode", "auto") => "Votre image s'il y en a une pour ce jeu, sinon la console dessinée.",
+        ("bezel.mode", "file") => "Un fichier que vous choisissez.",
+        ("bezel.version", "auto") => "Modèle japonais pour les jeux japonais.",
+        ("second.where", "auto") => "Sur l'écran du bas de la console.",
+        ("second.where", "side") => "Sur le même écran que le jeu.",
+        ("second.where", "off") => "Pas de compagnon.",
+        ("map.style", "glow") => "Bords lumineux.",
+        ("map.style", "paper") => "Comme une vieille carte au trésor.",
+        ("map.style", "plain") => "Sans effet.",
+        ("map.loot", "all") => "Attention, cela dévoile les secrets du jeu.",
+        ("ui.color", "auto") => "Une couleur par console.",
+        ("ui.theme", "black") => "Consomme moins sur un écran OLED.",
+        ("touch.controls", "auto") => "Affichés seulement s'il n'y a ni boutons ni manette.",
+        ("gb.model", "cgb") => "Met aussi des couleurs aux anciens jeux.",
+        ("md.tap", "team") => "Pour la plupart des jeux.",
+        ("md.tap", "four") => "Pour les jeux Electronic Arts.",
+        ("snes.smooth", "gauss") => "Un peu étouffé.",
+        ("snes.smooth", "linear") => "Plus d'aigus.",
         ("snes.smooth", "off") => "Le plus clair, mais il peut grésiller.",
-        ("gba.sound", "console") => "Avec le grésillement de la vraie console.",
-        ("gba.sound", "smooth") => "Un son plus propre que sur la vraie console.",
-        ("md.filter", "model1") => "Le son le plus rond.",
-        ("md.filter", "model2") => "Un peu plus clair.",
-        ("md.filter", "off") => "Tous les aigus.",
+        ("gba.sound", "console") => "Grésille un peu, comme la vraie.",
+        ("md.filter", "model1") => "Le plus étouffé.",
+        ("md.filter", "off") => "Le plus clair.",
+        ("n64.power", "strong") => "Moins de ralentissements, mais certains jeux peuvent avoir des bugs.",
+        ("n64.power", "light") => "Si un jeu ne tourne pas assez vite sur votre appareil.",
+        ("n64.plug", "auto") => "Carte mémoire si le jeu en a besoin pour sauvegarder, sinon vibrations.",
+        ("n64.cross", "auto") => "Remplace le stick tant que vous n'y touchez pas.",
+        ("ps1.pad", "digital") => "Pour les premiers jeux, s'ils ne réagissent pas à l'autre.",
+        ("ps1.sticks", "auto") => "Le jeu les active lui-même.",
+        ("md.map" | "snes.map", "1") => "Souvent le sol et les murs.",
+        ("md.map" | "snes.map", "2") => "Souvent le ciel et les montagnes.",
+        ("snes.map", "3") => "Souvent les textes et les compteurs.",
+        (_, "auto") => "Conseillé.",
         _ => "",
     }
 }
@@ -196,15 +167,16 @@ pub fn choice(key: &str, id: &str) -> &'static str {
 /// avec les réglages communs, il ne doit pas porter le même nom.
 pub fn group(g: &'static str) -> (&'static str, &'static str) {
     match g {
-        "Couleurs" => ("Couleurs de la console", "Les couleurs de l'écran d'époque, ou les vôtres."),
-        "Couleurs des sprites" => ("Couleurs des personnages", "Pour qu'ils ressortent du décor, dans les jeux de la première Game Boy."),
-        "Affichage" => ("Clignotement et bords", "Les petits défauts de l'image d'époque, à garder ou à corriger."),
-        "Calques" => ("Montrer ou cacher", "Cachez le décor, les personnages ou le score, par exemple pour une belle capture. Pour jouer, laissez tout activé."),
-        "Son" => ("Son de la console", "Comme à l'époque, ou plus propre."),
-        "Volumes" => ("Volume des instruments", "Montez ou coupez un seul instrument de la musique, ou les bruitages."),
-        "Commandes" => ("Accessoires", "Ce que la console ou ses cartouches acceptaient en plus d'une manette."),
+        "Couleurs" => ("Couleurs de la console", ""),
+        "Couleurs des sprites" => ("Couleurs des personnages", ""),
+        "Affichage" => ("Clignotement et bords", ""),
+        "Calques" => ("Cacher des éléments", "Par exemple cacher le score pour une belle capture d'écran."),
+        "Son" => ("Son de la console", ""),
+        "Volumes" => ("Volume des instruments", "Baisser ou couper un instrument de la musique."),
+        "Commandes" => ("Accessoires", "Pistolet, souris, manettes en plus…"),
         "Console" => ("La console", ""),
-        "Carte automatique" => ("Décor de la carte", "À changer si la carte dessine le ciel ou des textes au lieu du niveau."),
+        "Finesse" => ("Netteté de l'image", ""),
+        "Carte automatique" => ("Carte du compagnon", ""),
         g => (g, ""),
     }
 }
@@ -214,10 +186,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_setting_is_explained() {
+    fn settings_read_at_a_glance() {
         let cores = crate::game::systems().flat_map(|s| s.info.settings);
         for d in crate::options::OPTIONS.iter().chain(cores) {
-            assert!(!help(d).is_empty(), "{} n'est pas expliqué", d.key);
+            // Une ligne se lit d'un coup d'œil : rien pour remplir, rien de trop long.
+            assert!(d.help.chars().count() <= 85, "{} : explication trop longue", d.key);
+            assert!(name(d).chars().count() <= 42, "{} : nom trop long", d.key);
+            assert_ne!(d.help, d.label, "{}", d.key);
+            if let Kind::Choice(l) = d.kind { for c in l { assert!(choice(d.key, c.0).chars().count() <= 75, "{} {} : trop long", d.key, c.0) } }
             // Les mots d'ingénieur restent dans la recherche, pas à l'écran.
             let text = format!("{} {}", d.label, help(d)).to_lowercase();
             for w in ["sprite", "calque", "rémanence", "palette", "carré 1", "onde", "pcm", "psg", "convertisseur", "couche", "échantillon"] {
@@ -234,6 +210,6 @@ mod tests {
         assert_eq!(number(d("emu.fast_speed"), 4), "×4");
         assert_eq!(number(d("emu.backup"), 0), "Jamais");
         assert_eq!(number(d("audio.balance"), -20), "Gauche 20");
-        assert_eq!(name(d("audio.volume")), "Volume général");
+        assert_eq!(name(d("audio.volume")), "Volume");
     }
 }

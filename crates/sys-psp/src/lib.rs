@@ -3,7 +3,9 @@
 
 mod cpu;
 mod film;
+mod fine;
 mod font;
+mod four;
 mod ge;
 mod hle;
 mod inflate;
@@ -16,11 +18,13 @@ mod sound;
 mod utility;
 mod vfpu;
 
-use emu_core::{Button, Core, Frame, Input, Kind, Media, Region, SettingDef, Settings, StateIo, System, SystemInfo, cheat::Patch};
+use emu_core::{Button, Core, Frame, Input, Kind, Media, Region, SettingDef, Settings, StateIo, System, SystemInfo, cheat::Patch, pace::Pace};
 use kernel::Psp;
 
-static SETTINGS: [SettingDef; 1] = [
-    SettingDef { key: "psp.lang", group: "Console", label: "Langue des jeux", help: "Beaucoup de jeux PSP parlent plusieurs langues et suivent ce choix.",
+static SETTINGS: [SettingDef; 2] = [
+    SettingDef { key: "psp.scale", group: "Finesse", label: "Résolution de l'image", help: "Si le jeu ralentit, baissez.",
+        kind: Kind::Choice(&[("auto", "Automatique"), ("1", "×1, comme la vraie console"), ("2", "×2"), ("3", "×3"), ("4", "×4")]), restart: false },
+    SettingDef { key: "psp.lang", group: "Console", label: "Langue des jeux", help: "Seulement si le jeu contient cette langue.",
         kind: Kind::Choice(&[("fr", "Français"), ("en", "Anglais"), ("ja", "Japonais"), ("es", "Espagnol"), ("de", "Allemand"), ("it", "Italien")]), restart: true },
 ];
 
@@ -39,7 +43,7 @@ static INFO: SystemInfo = SystemInfo {
 };
 pub static SYSTEMS: [System; 1] = [System { info: &INFO, load: |m, s| Ok(Box::new(Portable::new(m, s)?)) }];
 
-pub struct Portable { psp: Psp, codes: Vec<Patch> }
+pub struct Portable { psp: Psp, codes: Vec<Patch>, /** La résolution se règle toute seule. */ pace: Option<Pace> }
 
 fn build(mut iso: iso::Iso, lang: u32) -> Result<Psp, String> {
     let sfo = iso.file("PSP_GAME/PARAM.SFO").ok_or("ce n'est pas un jeu PSP")?;
@@ -64,7 +68,9 @@ impl Portable {
     fn new(mut m: Media, s: &Settings) -> Result<Self, String> {
         let from: Box<dyn emu_core::Source> = if !m.disc.is_empty() { m.disc.remove(0).1 } else { Box::new(m.rom) };
         let lang = match s.text("psp.lang") { "ja" => 0, "en" => 1, "es" => 3, "de" => 4, "it" => 5, _ => 2 };
-        Ok(Self { psp: build(iso::Iso::open(from)?, lang)?, codes: vec![] })
+        let mut c = Self { psp: build(iso::Iso::open(from)?, lang)?, codes: vec![], pace: None };
+        c.configure(s);
+        Ok(c)
     }
 }
 
@@ -78,6 +84,7 @@ impl Core for Portable {
     fn info(&self) -> &'static SystemInfo { &INFO }
 
     fn run_frame(&mut self, input: &Input, out: &mut Frame) {
+        let since = std::time::Instant::now();
         let p = &mut self.psp;
         p.keys = KEYS.iter().fold(0, |k, (b, x)| k | if input.pads[0].pressed(*x) { *b } else { 0 });
         p.stick = input.stick.map(|v| (128.0 + v * 127.0).clamp(0.0, 255.0) as u8);
@@ -87,28 +94,55 @@ impl Core for Portable {
             if c.compare.is_some_and(|v| v != p.mem.r8(a) as u16) { continue }
             if c.wide { p.mem.w16(a, c.value) } else { p.mem.w8(a, c.value as u8) }
         }
-        (out.width, out.height, out.pixel_aspect) = (480, 272, 1.0);
-        out.pixels.clear();
         p.ge.ready(p.screen[0]);
         let [at, pitch, format, _] = p.screen;
-        for y in 0..272 {
-            for x in 0..480 {
-                let i = y * pitch + x;
-                let c = if at == 0 { 0 } else if format == 3 { p.mem.r32(at + i * 4) } else { ge::full(p.mem.r16(at + i * 2) as u32, format) };
-                out.pixels.push((c | 0xFF00_0000).to_le_bytes());
+        let size = if format == 3 { 4 } else { 2 };
+        let fine = p.ge.fine.clone();
+        let n = fine.as_ref().map_or(1, |f| f.scale);
+        (out.width, out.height, out.pixel_aspect) = (480 * n, 272 * n, 1.0);
+        let vram = at & 0x0F80_0000 == 0x0400_0000;
+        if let Some(f) = fine.as_ref().filter(|_| vram) { f.catch_up(&p.mem, (at & 0x1F_FFFF) as usize, (pitch * size * 272) as usize) }
+        out.pixels.resize(480 * n * 272 * n, [0, 0, 0, 255]);
+        let read = |s: &fine::Sheet, a: u32| (if format == 3 { s.r32(a) } else { ge::full(s.r16(a) as u32, format) } | 0xFF00_0000).to_le_bytes();
+        // Par morceaux de 64 octets : là où tous les exemplaires se valent, un seul est lu.
+        let step = (64 / size) as usize;
+        let fine = fine.as_ref().filter(|_| vram).map(|f| (f, (0..n * n).map(|k| f.sheet(k, &p.mem)).collect::<Vec<_>>()));
+        for (y, rows) in out.pixels.chunks_exact_mut(480 * n * n).enumerate() {
+            for x0 in (0..480).step_by(step) {
+                let from = at + y as u32 * pitch * size + x0 as u32 * size;
+                let xs = x0..(x0 + step).min(480);
+                match &fine {
+                    Some((f, sheets)) if !f.same((from & 0x1F_FFFF) as usize, xs.len() * size as usize) => for (k, s) in sheets.iter().enumerate() {
+                        for x in xs.clone() { rows[k / n * 480 * n + x * n + k % n] = read(s, from + (x - x0) as u32 * size) }
+                    },
+                    _ => for x in xs {
+                        let a = from + (x - x0) as u32 * size;
+                        let c = if at == 0 { [0, 0, 0, 255] } else if format == 3 { (p.mem.r32(a) | 0xFF00_0000).to_le_bytes() } else { (ge::full(p.mem.r16(a) as u32, format) | 0xFF00_0000).to_le_bytes() };
+                        for l in 0..n { rows[l * 480 * n + x * n..][..n].fill(c) }
+                    },
+                }
             }
         }
         out.audio.clear();
         p.snd.listen(p.now, &mut out.audio);
+        let room = std::time::Duration::from_micros(16_683);
+        if let Some(q) = &mut self.pace && q.told(since.elapsed(), room) { let n = q.level as usize; p.ge.refine(n, &p.mem) }
     }
 
     fn reset(&mut self) {
         let p = &mut self.psp;
         let empty = iso::Iso::open(Box::new(vec![0u8; 32])).unwrap();
         let (iso, card) = (std::mem::replace(&mut p.iso, empty), std::mem::take(&mut p.io.card));
-        if let Ok(mut n) = build(iso, p.lang) { n.io.card = card; *p = n }
+        let scale = p.ge.fine.as_ref().map_or(1, |f| f.scale);
+        if let Ok(mut n) = build(iso, p.lang) { n.io.card = card; n.ge.refine(scale, &n.mem); *p = n }
     }
-    fn configure(&mut self, _: &Settings) {}
+    fn configure(&mut self, s: &Settings) {
+        let scale = match s.text("psp.scale").parse::<u32>() {
+            Ok(n) => { self.pace = None; n.clamp(1, 4) }
+            _ => self.pace.get_or_insert_with(|| Pace::rising(4)).level,
+        };
+        self.psp.ge.refine(scale as usize, &self.psp.mem);
+    }
 
     fn save_ram(&self) -> Option<Vec<u8>> { Some(self.psp.io.pack()) }
     fn load_save_ram(&mut self, d: &[u8]) { self.psp.io.unpack(d) }
@@ -118,5 +152,5 @@ impl Core for Portable {
     fn memory(&self, r: Region) -> &[u8] { if r == Region::Ram { self.psp.mem.ram() } else { &[] } }
 
     fn save_state(&mut self) -> Vec<u8> { self.psp.ge.finish(); StateIo::save(b"MPSP0001", &mut self.psp) }
-    fn load_state(&mut self, d: &[u8]) -> Result<(), String> { self.psp.ge.finish(); StateIo::load(b"MPSP0001", d, &mut self.psp)?; self.psp.ge.forget(); Ok(()) }
+    fn load_state(&mut self, d: &[u8]) -> Result<(), String> { self.psp.ge.finish(); StateIo::load(b"MPSP0001", d, &mut self.psp)?; self.psp.ge.forget(&self.psp.mem); Ok(()) }
 }
