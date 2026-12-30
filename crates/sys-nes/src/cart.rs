@@ -102,6 +102,19 @@ impl Persist for Cart {
     }
 }
 
+/// Pour chaque réglage, où va chaque fil d'adresse : la même ligne de la colonne 0 donne sa place dans le fichier.
+const PRG_JUMBLE: [&[u32]; 4] = [&[16, 17, 15, 14], &[17, 16, 14, 15], &[14, 15, 16, 17], &[15, 14, 17, 16]];
+const CHR_JUMBLE: [&[u32]; 8] = [
+    &[15, 12, 16, 17, 14, 13], &[14, 15, 13, 12, 17, 16], &[12, 13, 14, 15, 16, 17], &[16, 14, 12, 13, 17, 15],
+    &[15, 13, 17, 16, 12, 14], &[14, 12, 15, 16, 17, 13], &[13, 16, 14, 15, 12, 17], &[12, 15, 16, 17, 13, 14],
+];
+fn jumble(bank: u32, table: &[&[u32]], how: u16, base: u32) -> u32 {
+    let (from, to) = (table[how as usize % table.len()], table[0]);
+    let moved = from.iter().zip(to).map(|(a, b)| (bank >> (a - base) & 1) << (b - base)).sum::<u32>();
+    let mask = from.iter().map(|a| 1 << (a - base)).sum::<u32>();
+    bank & !mask | moved
+}
+
 /// Variante sans numéro officiel.
 const ODD: u8 = 99;
 
@@ -126,6 +139,8 @@ impl Cart {
             155 => 1,
             248 => 115,
             225 => 255,
+            // Rangée comme la 150, malgré son en-tête.
+            243 if name.contains("Tough Cop") => 150,
             n => n,
         };
         let mut sub = if v2 { h[8] >> 4 } else { 0 };
@@ -259,13 +274,19 @@ impl Cart {
                 (self.m[1], self.m[2], self.r[1]) = (1, 1, 1);
                 self.mmc1();
             }
-            4 | 12 | 37 | 47 | 64 | 74 | 76 | 88 | 95 | 115 | 118 | 119 | 154 | 158 | 189 | 192 | 206 => {
+            4 | 12 | 37 | 47 | 64 | 74 | 76 | 88 | 95 | 115 | 118 | 119 | 154 | 158 | 189 | 192 | 206 | 245 | 249 => {
                 self.r[..8].copy_from_slice(&all);
                 self.r[15] = !0;
                 self.m[4] = 0x80;
                 self.mmc3();
             }
-            5 | 7 | 11 | 34 | 66 | 79 | 99 | 113 | 140 | 146 | 148 | 111 | 15 | 36 | 38 | 41 | 46 | 107 | 133 | 177 | 216 | 228 | 234 | 240 | 241 | 242 | 255 => self.prg32(0),
+            5 | 7 | 11 | 34 | 66 | 79 | 99 | 113 | 140 | 146 | 148 | 111 | 15 | 36 | 38 | 41 | 46 | 107 | 133 | 177 | 216 | 228 | 234 | 240 | 241 | 242 | 255
+            | 132 | 136 | 147 | 172 | 173 | 137 | 138 | 139 | 141 | 150 | 243 => self.prg32(0),
+            117 | 91 => {}
+            90 | 209 | 211 => self.jingtai(),
+            163 => self.nanjing(),
+            164 => self.prg16(2, 31),
+            156 => self.mirror(FIRST),
             40 => {
                 (0..4).for_each(|i| self.prg8(i, [4, 5, 0, 7][i]));
                 self.low = (ROM, 6 * 0x2000, false);
@@ -335,6 +356,14 @@ impl Cart {
             (36, 0x4100..=0x4FFF) if a & 0x100 != 0 => return (self.r[0] as u8) << 4 | open & 0xCF,
             (143, 0x4100..=0x5FFF) if a & 0x100 != 0 => return !(a as u8) & 0x3F | open & 0xC0,
             (216, 0x5000..=0x5FFF) => return 0,
+            (132 | 136 | 147 | 172 | 173, 0x4100..=0x5FFF) if a & 0xE100 == 0x4100 => return self.adder_read(open),
+            (150 | 243, 0x4100..=0x5FFF) if a & 0xC101 == 0x4101 => return self.r[self.m[0] as usize] as u8 | open & 0xF8,
+            (163, 0x5000..=0x5FFF) => return if a & 0x700 == 0x500 { !self.m[3] & 4 } else { 4 },
+            (164, 0x5000..=0x5FFF) => return if a & 0xF00 == 0x500 { 4 } else { open },
+            (90 | 209 | 211, 0x5000..=0x5FFF) => {
+                let product = (self.m[4] as u16 * self.m[5] as u16).to_le_bytes();
+                return match a & 0x803 { 0x800 => product[0], 0x801 => product[1], 0x803 => self.m[6], _ if a & 0x3FF == 0 => 0, _ => open };
+            }
             (241, 0x5000..=0x5FFF) => return 0x50,
             // Cette cartouche change de jeu quand on lit certaines adresses.
             (234, 0xFF80..=0xFF9F | 0xFFE8..=0xFFF7) => {
@@ -516,6 +545,99 @@ impl Cart {
                 self.chr8(w & 3);
             }
             149 if high => self.chr8(w >> 7),
+            // Puce à additionneur de Sachen et TXC : le jeu la fait calculer pour se protéger.
+            132 | 136 | 147 | 172 | 173 => self.adder_write(a, v),
+            // Sachen : un numéro de registre, puis sa valeur.
+            137 | 138 | 139 | 141 | 150 | 243 if a & 0xC101 == 0x4100 => self.m[0] = v & 7,
+            137 | 138 | 139 | 141 | 150 | 243 if a & 0xC101 == 0x4101 => {
+                self.r[self.m[0] as usize] = v as u16 & 7;
+                self.sachen();
+            }
+            163 if a >> 12 == 5 => {
+                let swap = |v: u8| if self.m[2] & 1 != 0 { v & !3 | v >> 1 & 1 | v << 1 & 2 } else { v };
+                match a & 0xF01 {
+                    0x100 => self.m[3] = swap(v) & 4,
+                    0x101 => if swap(v) & 1 != 0 { self.m[3] ^= 4 },
+                    n => match n >> 8 { 0 => self.m[0] = swap(v), 2 => self.m[1] = swap(v), 3 => self.m[2] = v, _ => {} },
+                }
+                self.nanjing();
+            }
+            164 if a >> 12 == 5 => {
+                match a >> 8 & 15 { n @ 0..=1 => self.m[n as usize] = v, 3 => self.m[2] = v, _ => return }
+                let (m, outer) = (self.m[0] as i32, (self.m[1] as i32 & 3) << 5);
+                if m & 0x10 != 0 {
+                    self.prg32((m & 15 | outer >> 1 & !15) & 63);
+                    self.mirror((self.m[2] & 0x80 == 0) as u8);
+                } else {
+                    self.prg16(0, m & 15 | m >> 1 & 16 | outer);
+                    self.prg16(2, if m & 0x40 != 0 { 28 | m << 1 & 2 } else { 31 } | outer);
+                    self.mirror(VERTICAL);
+                }
+                if m & 0x80 == 0 { self.chr8(0) }
+            }
+            156 if a >> 13 == 6 => match a & 0x1F {
+                n @ 0..=15 => {
+                    let (i, shift) = ((n & 3 | n >> 1 & 4) as usize, (n & 4) * 2);
+                    self.r[i] = self.r[i] & !(0xFF << shift) | (v as u16) << shift;
+                    self.chr1(i, self.r[i] as u32);
+                }
+                0x10 => self.prg16(0, b),
+                0x14 => self.mirror(v & 1),
+                _ => {}
+            },
+            117 if high => match a & 0xF00F {
+                n @ 0x8000..=0x8002 => self.prg8(n as usize & 3, b),
+                n @ 0xA000..=0xA007 => self.chr1(n as usize & 7, w),
+                0xC001 => self.irq.latch = v as u16,
+                0xC002 => self.irq.line = false,
+                0xC003 => self.irq.counter = self.irq.latch,
+                0xD000 => self.mirror(v & 1),
+                0xE000 => (self.irq.enable, self.irq.line) = (v & 1 != 0, false),
+                _ => {}
+            },
+            91 if a >> 13 == 3 => match a & 0x7003 {
+                n @ 0x6000..=0x6003 => self.chr2((n as usize & 3) * 2, w),
+                n @ 0x7000..=0x7001 => self.prg8(n as usize & 1, b & 15),
+                0x7002 => (self.irq.enable, self.irq.line) = (false, false),
+                _ => (self.irq.enable, self.irq.counter) = (true, 64),
+            },
+            90 | 209 | 211 => {
+                let i = a as usize & 7;
+                match a >> 12 {
+                    5 if a & 0x800 != 0 => match i & 3 {
+                        0 => self.m[4] = v,
+                        1 => self.m[5] = v,
+                        3 => self.m[6] = v,
+                        _ => {}
+                    },
+                    0xC => {
+                        let q = &mut self.irq;
+                        match i {
+                            0 => q.enable = v & 1 != 0,
+                            1 => q.mode = v,
+                            2 => q.enable = false,
+                            3 => q.enable = true,
+                            4 => q.scaler = (v ^ q.latch as u8) as i32,
+                            5 => q.counter = v as u16 ^ q.latch,
+                            6 => q.latch = v as u16,
+                            _ => {}
+                        }
+                        if !q.enable { (q.line, q.scaler) = (false, 0) }
+                        return;
+                    }
+                    _ if a & 0x800 != 0 => return,
+                    8 => self.r[12 + (i & 3)] = v as u16 & 0x7F,
+                    9 => self.r[i] = self.r[i] & 0xFF00 | v as u16,
+                    0xA => self.r[i] = self.r[i] & 0xFF | (v as u16) << 8,
+                    0xB => {
+                        let k = 8 + (i & 3);
+                        self.r[k] = if i < 4 { self.r[k] & 0xFF00 | v as u16 } else { self.r[k] & 0xFF | (v as u16) << 8 };
+                    }
+                    0xD => self.m[i & 3] = v,
+                    _ => return,
+                }
+                self.jingtai();
+            }
             177 if high => {
                 self.prg32(b & 31);
                 self.mirror(v >> 5 & 1);
@@ -693,7 +815,7 @@ impl Cart {
                 let t = (w >> 5 & 1) * 8 + 16;
                 (0..4).for_each(|i| self.table(i, CHR, t + i as u32));
             }
-            4 | 12 | 37 | 47 | 64 | 74 | 76 | 88 | 95 | 115 | 118 | 119 | 154 | 158 | 189 | 192 | 206 => self.mmc3_write(a, v),
+            4 | 12 | 37 | 47 | 64 | 74 | 76 | 88 | 95 | 115 | 118 | 119 | 154 | 158 | 189 | 192 | 206 | 245 | 249 => self.mmc3_write(a, v),
             9 | 10 => {
                 match a >> 12 {
                     0xA if self.mapper == 9 => self.prg8(0, b & 15),
@@ -958,6 +1080,154 @@ impl Cart {
         }
     }
 
+    /// Registre de la puce à additionneur, et sa sortie vers les banques.
+    fn adder_write(&mut self, a: u16, v: u8) {
+        let txc = matches!(self.mapper, 132 | 173);
+        // Le brochage change d'une carte à l'autre.
+        let pins = match self.mapper { 147 => v >> 2, 172 => v.reverse_bits() >> 2, _ => v } & if txc { 15 } else { 63 };
+        let (low, high) = if txc { (7, 0) } else { (15, 0x30) };
+        let flag = pins & 1 != 0;
+        match a & 0xE103 {
+            0x4100 => {
+                let (input, reg) = (self.r[0] as u8, self.r[1] as u8);
+                self.r[1] = if self.m[2] != 0 {
+                    reg & !low | reg.wrapping_add(1) & low
+                } else {
+                    (if self.m[1] != 0 { !input } else { input }) & low | input & high
+                } as u16;
+            }
+            0x4101 => self.m[1] = flag as u8,
+            0x4102 => self.r[0] = pins as u16,
+            0x4103 => self.m[2] = flag as u8,
+            0x8000.. => {
+                self.r[2] = self.r[1];
+                if self.mapper == 172 {
+                    self.mirror(if self.m[1] != 0 { VERTICAL } else { HORIZONTAL });
+                }
+            }
+            _ => return,
+        }
+        let out = self.r[2] as u32;
+        match self.mapper {
+            132 => { self.prg32(out as i32 >> 2 & 1); self.chr8(out & 3) }
+            136 => { self.prg32(out as i32 >> 4 & 1); self.chr8(out & 7) }
+            147 => { self.prg32((out & 1 | out >> 4 & 2) as i32); self.chr8(out >> 1 & 15) }
+            172 => self.chr8(out & 3),
+            _ => self.chr8(out & 1 | if self.m[1] == 0 { 2 } else { 0 }),
+        }
+    }
+    fn adder_read(&self, open: u8) -> u8 {
+        let (input, reg, flip) = (self.r[0] as u8, self.r[1] as u8, self.m[1] != 0);
+        if matches!(self.mapper, 132 | 173) {
+            return reg & 7 | (input ^ (flip as u8) << 3) & 8 | open & 0xF0;
+        }
+        let v = reg ^ if flip { 0x30 } else { 0 };
+        match self.mapper { 147 => v << 2 | open & 3, 172 => (v << 2).reverse_bits() | open & 0xC0, _ => v | open & 0xC0 }
+    }
+
+    fn sachen(&mut self) {
+        let r = self.r.map(|v| v as u32);
+        self.prg32(r[5] as i32 & if matches!(self.mapper, 150 | 243) { 3 } else { 7 });
+
+        const DOWN: [u32; 4] = [0, 1, 0, 1];
+        const ACROSS: [u32; 4] = [0, 0, 1, 1];
+        // Quatre écrans possibles, dans un ordre propre à chaque carte.
+        let tables = match self.mapper {
+            137 => [ACROSS, DOWN, [0, 1, 1, 1], [0; 4]],
+            138 | 139 | 141 => [DOWN, ACROSS, [0, 1, 1, 1], [0; 4]],
+            _ => [[0, 0, 0, 1], ACROSS, DOWN, [1; 4]],
+        };
+        let simple = r[7] & 1 != 0 && !matches!(self.mapper, 150 | 243);
+        let t = tables[if simple { 0 } else { r[7] as usize >> 1 }];
+        (0..4).for_each(|i| self.table(i, CIRAM, t[i]));
+        match self.mapper {
+            // Des copies mal rangées de Honey Peach passent par le bit du registre 2.
+            150 => self.chr8(r[6] & 3 | (r[4] & 1) << 2 | (r[2] & 1) << 3),
+            243 => self.chr8(r[2] & 1 | (r[4] & 1) << 1 | (r[6] & 3) << 2),
+            137 => {
+                for i in 0..4 {
+                    let n = if simple { 0 } else { i };
+                    let top = if i > 0 { (r[4] >> (i - 1) & 1) << 4 } else { 0 };
+                    self.chr1(i, r[n] | top | if i == 3 { (r[6] & 1) << 3 } else { 0 });
+                }
+                let last = (self.chr.len() / 0x1000) as u32 - 1;
+                self.chr4(4, last);
+            }
+            _ => {
+                let shift = match self.mapper { 138 => 0, 141 => 1, _ => 2 };
+                for i in 0..4 {
+                    let bank = r[4] << 3 | r[if simple { 0 } else { i }];
+                    // Les fils du bas viennent droit de la puce vidéo.
+                    self.chr2(i * 2, bank << shift | i as u32 & ((1 << shift) - 1));
+                }
+            }
+        }
+    }
+
+    fn nanjing(&mut self) {
+        let low = if self.m[2] & 4 != 0 { self.m[0] & 15 } else { self.m[0] & 15 | 3 };
+        self.prg32((self.m[1] as i32 & 3) << 4 | low as i32);
+        if self.m[0] & 0x80 == 0 { self.chr8(0) }
+    }
+
+    /// Puce de J.Y. Company : tout se règle, taille des banques comprise.
+    fn jingtai(&mut self) {
+        let [mode, tables, side, outer] = [0, 1, 2, 3].map(|i| self.m[i]);
+        let outer = (outer as i32 >> 1 & 3) << 6;
+        let bank = |c: &Self, i: usize| {
+            let v = c.r[12 + i] as u8;
+            (if mode & 3 == 3 { (v << 1).reverse_bits() } else { v }) as i32
+        };
+        let last = if mode & 4 != 0 { bank(self, 3) } else { -1 };
+        let low = match mode & 3 {
+            0 => { self.prg32(last & 15 | outer >> 2); (bank(self, 3) << 2 | 3) & 63 }
+            1 => {
+                let first = bank(self, 1);
+                self.prg16(0, first & 31 | outer >> 1);
+                self.prg16(2, last & 31 | outer >> 1);
+                (bank(self, 3) << 1 | 1) & 63
+            }
+            _ => {
+                for i in 0..3 { let b = bank(self, i); self.prg8(i, b & 63 | outer) }
+                self.prg8(3, last & 63 | outer);
+                bank(self, 3) & 63
+            }
+        };
+        self.low = if mode & 0x80 != 0 { (ROM, (low | outer) as u32 * 0x2000, false) } else if self.ram.is_empty() { (OPEN, 0, false) } else { (RAM, 0, true) };
+        let c = std::array::from_fn::<u32, 8, _>(|i| self.r[i] as u32);
+        match mode >> 3 & 3 {
+            0 => self.chr8(c[0]),
+            1 if self.m[3] & 0x80 != 0 => (0..2).for_each(|i| self.chr4(i * 4, c[i * 4 + self.latch[i] as usize * 2])),
+            1 => (0..2).for_each(|i| self.chr4(i * 4, c[i * 4])),
+            2 => (0..4).for_each(|i| self.chr2(i * 2, c[i * 2])),
+            _ => (0..8).for_each(|i| self.chr1(i, c[i])),
+        }
+        if self.mapper == 90 || mode & 0x20 == 0 && tables & 8 == 0 {
+            return self.mirror(tables & 3);
+        }
+        for i in 0..4 {
+            let v = self.r[8 + i] as u32;
+            let rom = mode & 0x20 != 0 && (mode & 0x40 != 0 || (v as u8 ^ side) & 0x80 != 0);
+            if rom { self.table(i, CHR, v) } else { self.table(i, CIRAM, v & 1) }
+        }
+    }
+    /// Son compteur a deux étages, et compte dans les deux sens.
+    fn jingtai_count(i: &mut Irq) {
+        let (up, down) = (i.mode & 0x40 != 0, i.mode & 0x80 != 0);
+        if !i.enable || up == down {
+            return;
+        }
+        let mask = if i.mode & 4 != 0 { 7 } else { 0xFF };
+        let step = |v: i32, m: i32| { let n = if up { v + 1 } else { v - 1 } & m; (v & !m | n, n == if up { 0 } else { m }) };
+        let (scaler, wrap) = step(i.scaler, mask);
+        i.scaler = scaler & 0xFF;
+        if wrap {
+            let (counter, end) = step(i.counter as i32, 0xFF);
+            i.counter = counter as u16 & 0xFF;
+            i.line |= end;
+        }
+    }
+
     fn jump2(&mut self) {
         let outer = if self.r[..4].contains(&1) { 16 } else { 0 };
         self.prg16(0, outer | self.m[0] as i32);
@@ -1019,6 +1289,10 @@ impl Cart {
                 self.r[14] = v as u16 & 7;
                 return self.mmc3();
             }
+            (249, 0x5000..=0x5FFF) => {
+                self.r[14] = v as u16 & 7;
+                return self.mmc3();
+            }
             (_, 0x8000..) => {}
             _ => return,
         }
@@ -1068,10 +1342,13 @@ impl Cart {
         // Cartouches à plusieurs jeux : un bloc extérieur s'ajoute.
         let (mask, outer) = match self.mapper {
             47 => (15, (r[14] as i32 & 1) << 4),
+            245 => (63, (r[0] as i32 & 2) << 5),
             37 => match r[14] { 3 => (7, 8), 0..=2 => (7, 0), 7 => (7, 24), _ => (15, 16) },
             _ => (if rambo { 31 } else { 63 }, 0),
         };
         let banks = [r[6] as i32, r[7] as i32, if rambo { r[15] as i32 } else { -2 }, -1].map(|b| b & mask | outer);
+        // Waixing mélange les fils d'adresse, d'une façon que le jeu choisit.
+        let banks = if self.mapper == 249 { banks.map(|b| jumble(b as u32, &PRG_JUMBLE, r[14], 13) as i32) } else { banks };
         let swap = if prg { 2 } else { 0 };
         self.prg8(swap, banks[0]);
         self.prg8(1, banks[1]);
@@ -1084,6 +1361,9 @@ impl Cart {
         }
         if self.mapper == 76 {
             return (0..4).for_each(|i| self.chr2(i * 2, r[2 + i] as u32));
+        }
+        if self.mapper == 245 && self.chr_ram {
+            return self.chr8(0);
         }
         let mut page = [0u16; 8];
         for i in 0..2 {
@@ -1101,6 +1381,7 @@ impl Cart {
                 47 => p = p & 127 | (r[14] as u32 & 1) << 7,
                 37 => p = p & 127 | (r[14] as u32 >> 2 & 1) << 7,
                 12 | 115 => {}
+                249 if !self.chr_ram => p = jumble(p, &CHR_JUMBLE, r[14], 10),
                 _ => {}
             }
             match self.mapper {
@@ -1278,6 +1559,7 @@ impl Cart {
             i.line |= i.late == 0;
         }
         match self.mapper {
+            90 | 209 | 211 if i.mode & 3 == 0 => Self::jingtai_count(i),
             5 => self.mmc5.clock(),
             40 if i.enable => {
                 i.counter += 1;
@@ -1363,7 +1645,38 @@ impl Cart {
 
     /// La puce vidéo pose une adresse : certains circuits comptent les lignes ainsi.
     pub fn bus(&mut self, a: u16) {
-        let delay = match self.mapper { 4 | 12 | 37 | 47 | 74 | 115 | 118 | 119 | 189 | 192 => 0, 48 => 6, 64 | 158 => 3, _ => return };
+        match self.mapper {
+            // L'image se dessine point par point : le haut de l'écran prend une moitié des motifs, le bas l'autre.
+            163 | 164 => {
+                let table = a & 0x2000 != 0;
+                if table && !self.irq.a12 && self.m[0] & 0x80 != 0 {
+                    let half = a as u32 >> 9 & 1;
+                    (0..2).for_each(|i| self.chr4(i * 4, half));
+                }
+                return self.irq.a12 = table;
+            }
+            90 | 209 | 211 => {
+                let high = a & 0x1000 != 0;
+                let rise = high && !std::mem::replace(&mut self.irq.a12, high);
+                if rise && self.irq.mode & 3 == 1 || self.irq.mode & 3 == 2 { Self::jingtai_count(&mut self.irq) }
+                return self.irq.a12 = high;
+            }
+            91 | 117 => {
+                let high = a & 0x1000 != 0;
+                let i = &mut self.irq;
+                if high && !std::mem::replace(&mut i.a12, high) {
+                    // La 91 compte toutes les montées, la 117 une par ligne.
+                    if (i.quiet == 0 || self.mapper == 91) && i.enable && i.counter > 0 {
+                        i.counter -= 1;
+                        i.line |= i.counter == 0;
+                    }
+                    i.quiet = 6;
+                }
+                return i.a12 = high;
+            }
+            _ => {}
+        }
+        let delay = match self.mapper { 4 | 12 | 37 | 47 | 74 | 115 | 118 | 119 | 189 | 192 | 245 | 249 => 0, 48 => 6, 64 | 158 => 3, _ => return };
         let i = &mut self.irq;
         let high = a & 0x1000 != 0;
         if high && !std::mem::replace(&mut i.a12, high) {
@@ -1383,12 +1696,12 @@ impl Cart {
             return self.mmc5_fetch(a);
         }
         let v = self.peek_chr(a);
-        if matches!(self.mapper, 9 | 10) && a & 0x2FF0 >= 0xFD0 && a & 0x2000 == 0 {
+        if matches!(self.mapper, 9 | 10 | 90 | 209 | 211) && a & 0x2FF0 >= 0xFD0 && a & 0x2000 == 0 {
             let side = (a >> 12 & 1) as usize;
             let new = match a & 0xFF8 { 0xFD8 => false, 0xFE8 => true, _ => return v };
             if self.latch[side] != new {
                 self.latch[side] = new;
-                self.latched();
+                if self.mapper < 90 { self.latched() } else if self.m[3] & 0x80 != 0 { self.jingtai() }
             }
         }
         v
@@ -1469,6 +1782,16 @@ mod tests {
         assert_eq!(see(&mut c), [6, 7, 6, 7]);
         c.write(0x8000 | 2 << 6, 0);
         assert_eq!(see(&mut c), [4, 5, 6, 7]);
+        // Puce à additionneur : le jeu vérifie ses calculs.
+        let mut c = cart(136, 4, 8);
+        for (a, v) in [(0x4101, 0), (0x4103, 0), (0x4102, 0x13), (0x4100, 0), (0x4103, 1), (0x4100, 0)] { c.write(a, v) }
+        assert_eq!(c.read(0x4100, 0xC0), 0xD4);
+        c.write(0x8000, 0);
+        assert_eq!((see(&mut c), c.chr_map[0]), ([4, 5, 6, 7], 4 * 0x2000));
+        // Waixing : au réglage 2, le fil 14 sort sur le 16.
+        assert_eq!(jumble(2, &PRG_JUMBLE, 2, 13), 8);
+        assert_eq!((0..4).map(|h| (0..64).map(|b| jumble(b, &PRG_JUMBLE, h, 13)).collect::<std::collections::BTreeSet<_>>().len()).collect::<Vec<_>>(), [64; 4]);
+        assert_eq!((0..8).map(|h| (0..256).map(|b| jumble(b, &CHR_JUMBLE, h, 10)).collect::<std::collections::BTreeSet<_>>().len()).collect::<Vec<_>>(), [256; 8]);
         // Super Mario Bros. 2 japonais, copié sur cartouche.
         let mut c = cart(40, 4, 1);
         assert_eq!((c.read(0x6000, 0), see(&mut c)), (6, [4, 5, 0, 7]));

@@ -4,6 +4,9 @@
 //! Pour chaque suspect, on revient juste avant sa baisse, on lui donne la plus petite valeur
 //! possible et on rejoue les mêmes touches : si rien ne change avant le coup, mais que le coup
 //! est devenu mortel, c'était bien la vie. `CODES` : bases de codes, pour se corriger soi-même.
+//!
+//! Avec une adresse en quatrième colonne de `jeux.tsv`, ne cherche pas : joue d'autres parties
+//! et contre-interroge cette seule adresse (voir `confirm`).
 
 use emu_core::cheat::Patch;
 use emu_core::{Button, Core, Frame, Input, Media, Region, Settings};
@@ -44,6 +47,8 @@ fn resting(n: usize) -> bool {
 /// `other` : fait autre chose que prévu, pour voir ce qui en dépend.
 fn play(n: usize, style: usize, other: usize) -> Input {
     use Button::*;
+    // Façons 2 à 5, pour la contre-épreuve : les mêmes, décalées après les menus.
+    let (n, style) = if style > 1 && n >= START + 900 { (n + [0, 0, 130, 230, 410, 570][style], style & 1) } else { (n, style & 1) };
     let mut i = Input::default();
     let mut set = |b, on: bool| if on { i.pads[0].set(b, true) };
     match other {
@@ -387,6 +392,93 @@ fn hunt(core: &mut dyn Core, sys: &'static str, truth: &[u32], style: usize, unt
     (out, lives, h.spent)
 }
 
+/// Contre-épreuve d'une adresse, sur quatre parties différentes. Colonnes : baisses, essais mortels
+/// et réussis, remises au plus haut et celles que le jeu respecte, morts évitées et essayées, baisses
+/// qui ne dépendent pas du joueur et essayées, délai médian et part des délais pareils (%), plus haut,
+/// remontées, sauts de l'image ; puis les cadres changés à l'écran.
+fn confirm(core: &mut dyn Core, sys: &'static str, address: u32) -> String {
+    let ram = Ram { sys };
+    let first = ram.parts(core)[0].len();
+    let size = first + ram.parts(core)[1].len();
+    let Some(at) = (0..size).find(|i| ram.address(first, *i) == address) else { return "HORS MEMOIRE".into() };
+    let fresh = core.save_state();
+    let mut h = Hunt { core, ram, first, style: 0, states: vec![], f: Frame::default(), spent: 0 };
+    let (mut kill, mut spare, mut save, mut clock) = ([0; 2], [0; 2], [0; 2], [0; 2]);
+    let (mut falls, mut top, mut rises, mut gaps, mut boxes, mut moved) = (0, 0, 0, vec![], vec![], 0);
+    for style in [2, 3, 4, 5] {
+        // Assez de preuves, ou rien à espérer : une valeur qui ne bouge jamais.
+        if clock[1] >= 4 || style == 4 && falls == 0 || h.core.load_state(&fresh).is_err() { break }
+        (h.style, h.states) = (style, vec![]);
+        let (mut log, mut was): (Vec<Drop>, Option<u8>) = (vec![], None);
+        for n in 0..LENGTH {
+            if n % KEEP == 0 { let s = h.core.save_state(); h.states.push(s) }
+            h.core.run_frame(&play(n, style, 0), &mut h.f);
+            if n < START - 200 { continue }
+            let v = h.read(at);
+            if let Some(a) = was {
+                if v < a { log.push(Drop { at: at as u32, frame: n as u32, from: a, to: v }) }
+                rises += (v > a) as usize;
+            }
+            top = top.max(v);
+            was = Some(v);
+        }
+        falls += log.len();
+        gaps.extend(log.windows(2).map(|w| w[1].frame - w[0].frame));
+        let calm: Vec<Drop> = log.iter().enumerate().filter(|(i, d)| (*i == 0 || d.frame > log[i - 1].frame + 20) && (d.frame as usize) < LENGTH - 200 && d.frame as usize > START - 100).map(|(_, d)| *d).collect();
+        let mut picks: Vec<Drop> = if calm.len() <= 3 { calm.clone() } else { [0, calm.len() / 2, calm.len() - 1].map(|n| calm[n]).to_vec() };
+        // La mort elle-même : lui rendre toute sa vie doit l'éviter.
+        if let Some(d) = calm.iter().find(|d| d.to == 0) && !picks.iter().any(|p| p.frame == d.frame) { picks.push(*d) }
+        for d in picks {
+            let event = d.frame as usize;
+            let slot = (event - 16) / KEEP;
+            let (mut full, mut base) = (Frame::default(), BTreeMap::new());
+            h.replay(slot, None, event + AFTER, 0, &mut |n, h| {
+                if n % 10 == 9 { base.insert(n, small(&h.f)); }
+                if n + 1 == event / 10 * 10 { full.width = h.f.width; full.height = h.f.height; full.pixels.clone_from(&h.f.pixels) }
+                false
+            });
+            let (need, mut seen) = (d.from - d.to, [0; 5]);
+            if d.to > 0 {
+                kill[1] += 1;
+                let a = h.effect(slot, (at, need), event, &base, &full, &mut seen, false);
+                let good = fatal(a[0], a[1]) || { let b = h.effect(slot, (at, 0), event, &base, &full, &mut seen, false); fatal(b[0], b[1]) };
+                kill[0] += good as usize;
+            }
+            // Le plus haut, puis la même baisse : le jeu compte bien à partir de ce qu'on a écrit.
+            if d.from != top {
+                let (mut last, mut ok) = (top, false);
+                h.replay(slot, Some((at, top)), event + 3, 0, &mut |n, h| {
+                    let v = h.read(at);
+                    ok |= n + 3 > event && last == top && v == top.saturating_sub(need);
+                    last = v;
+                    false
+                });
+                spare = [spare[0] + ok as usize, spare[1] + 1];
+                let a = h.effect(slot, (at, top), event, &base, &full, &mut seen, false);
+                if d.to == 0 { save = [save[0] + fatal(a[0], a[1]) as usize, save[1] + 1] }
+                moved += (a[0] > 2.0 * CALM) as usize;
+            }
+            boxes.push(seen);
+            clock[1] += 1;
+            clock[0] += (1..3).all(|other| {
+                let (mut was, mut hit) = (None, false);
+                h.replay(slot, None, event + 3, other, &mut |n, h| {
+                    let v = h.read(at);
+                    hit |= was == Some(d.from) && v == d.to && n + 3 > event;
+                    was = Some(v);
+                    false
+                });
+                hit
+            }) as usize;
+        }
+    }
+    gaps.sort();
+    let mid = gaps.get(gaps.len() / 2).copied().unwrap_or(0);
+    let even = gaps.iter().filter(|g| g.abs_diff(mid) <= 4.max(mid / 20)).count() * 100 / gaps.len().max(1);
+    let two = |a: [usize; 2]| format!("{}/{}", a[0], a[1]);
+    format!("{falls}\t{}\t{}\t{}\t{}\t{mid}\t{even}\t{top}\t{rises}\t{moved}\t{}", two(kill), two(spare), two(save), two(clock), boxes.iter().map(|s| s.map(|v| v.to_string()).join("/")).collect::<Vec<_>>().join(";"))
+}
+
 fn hints(sys: &str, name: &str) -> Vec<companion::Hint> {
     let (mut hints, mut keep) = (vec![], false);
     let Ok(d) = std::env::var("CODES") else { return hints };
@@ -407,6 +499,9 @@ fn game(line: &str, bios: &str) -> String {
     let (sys, name) = (c[0], c[1]);
     let Some(mut core) = load(sys, c[2], bios) else { return format!("{sys}\t{name}\tILLISIBLE\n") };
     let sys = core.info().id;
+    if let Some(at) = c.get(3).and_then(|a| u32::from_str_radix(a, 16).ok()) {
+        return format!("{}\t{name}\t{at:X}\t{}\n", c[0], confirm(&mut *core, sys, at));
+    }
     let t = std::time::Instant::now();
     let limit = std::time::Duration::from_secs(std::env::var("LIMITE").ok().and_then(|n| n.parse().ok()).unwrap_or(90));
     let known: Vec<String> = companion::sources(&*core, name, &hints(sys, name)).1.iter()

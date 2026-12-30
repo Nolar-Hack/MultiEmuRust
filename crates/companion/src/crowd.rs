@@ -138,6 +138,8 @@ impl Actor {
 #[derive(Default)]
 pub struct Cast {
     sprites: Vec<Sprite>,
+    /// Chemin de la caméra que chaque sprite du haut et du bas a fait sans bouger à l'écran.
+    stuck: BTreeMap<Area, f32>,
     actors: Vec<Actor>,
     /// Celui que la caméra suit, ou qui obéit à la manette.
     hero: Option<usize>,
@@ -192,9 +194,30 @@ impl Cast {
     pub fn step(&mut self, core: &dyn Core, size: Pos, d: Pos) {
         self.sprites.clear();
         core.sprites(&mut self.sprites);
+        self.stick(size, d);
         let areas = gather(&self.sprites, size);
         self.track(areas, size, d);
         self.meet();
+    }
+
+    /// Retire les compteurs : des sprites en haut ou en bas, qui ne bougent pas d'un point quand le décor
+    /// défile. Sinon, un ennemi qui passe dessous s'y colle, et l'ensemble a l'air de bouger.
+    fn stick(&mut self, size: Pos, d: Pos) {
+        let way = (d[0].abs() + d[1].abs()) as f32;
+        let place = |s: &Sprite| [s[0], s[1], s[2], s[3]];
+        if way > 0.0 {
+            // Les absents s'oublient : un clignotement ne suffit pas, un vrai départ, si.
+            self.stuck.retain(|_, n| { *n -= way; *n > 0.0 });
+            for s in &self.sprites {
+                let c = s[1] + s[3] / 2;
+                if c < size[1] / 4 || c > size[1] * 7 / 8 {
+                    let n = self.stuck.entry(place(s)).or_default();
+                    *n = (*n + 2.0 * way).min(8.0 * SURE);
+                }
+            }
+        }
+        let stuck = &self.stuck;
+        self.sprites.retain(|s| stuck.get(&place(s)).is_none_or(|n| *n < 3.0 * SURE));
     }
 
     /// Un joueur qui vient d'être blessé clignote, dans presque tous les jeux d'action.
@@ -281,6 +304,8 @@ impl Cast {
             if self.own.get(l).is_none_or(|n| *n < 60) && (self.known.len() < 2000 || self.known.contains_key(l)) {
                 let k = self.known.entry(*l).or_default();
                 k[what] = k[what].saturating_add(much);
+                // Disparu en faisant monter un compteur : bien plus sûr que d'avoir été là lors d'un coup.
+                if what == 1 { k[0] /= 2 }
                 self.news = true;
             }
         }
@@ -298,8 +323,11 @@ impl Cast {
 
     /// Un seul suspect : c'est lui. Sinon, il faudra le revoir.
     fn blame(&mut self, near: &[Vec<i32>]) {
-        for m in near {
-            self.learn(m, 0, if near.len() == 1 { 2 } else { 1 });
+        // Ce qu'on ramasse d'habitude n'a pas fait mal : les anneaux perdus tombent autour du blessé.
+        let good = |m: &&Vec<i32>| m.iter().filter_map(|l| self.known.get(l)).any(|k| k[1] >= 2 && k[1] > k[0]);
+        let bad: Vec<Vec<i32>> = near.iter().filter(|m| !good(m)).cloned().collect();
+        for m in &bad {
+            self.learn(m, 0, if bad.len() == 1 { 2 } else { 1 });
         }
     }
 
@@ -445,6 +473,24 @@ fn edge(a: &Area, size: Pos) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counters_are_not_people() {
+        let (mut c, size) = (Cast::default(), [320, 224]);
+        for i in 0..90 {
+            // Un compteur, et un joueur qui saute devant lui.
+            c.sprites = vec![[16, 8, 32, 16, 1], [150, 40 + i % 9, 16, 16, 2]];
+            c.stick(size, [3, 0]);
+            assert!(c.sprites.iter().any(|s| s[4] == 2));
+        }
+        assert_eq!(c.sprites.len(), 1);
+        // Le compteur parti, sa place redevient libre.
+        for _ in 0..200 {
+            c.sprites.clear();
+            c.stick(size, [3, 0]);
+        }
+        assert!(c.stuck.is_empty());
+    }
 
     #[test]
     fn finds_who_the_camera_follows() {
