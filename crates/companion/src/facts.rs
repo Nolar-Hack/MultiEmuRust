@@ -564,6 +564,23 @@ impl Calm {
     }
 }
 
+/// Bien des jeux comptent en décimal codé : après 9 vient 10 en hexadécimal, soit sept de plus.
+/// Les codes publics ne le disent pas ; la valeur le montre en bougeant.
+#[derive(Clone, Copy, Default)]
+struct Coded { last: Option<u32>, ones: u8, turns: u8, never: bool }
+impl Coded {
+    /// Vrai si la valeur se lit en décimal codé.
+    fn sees(&mut self, v: u32) -> bool {
+        self.never |= (0..8).any(|i| v >> (i * 4) & 15 > 9);
+        if let Some(was) = self.last.replace(v) && was != v {
+            let (low, high) = (was.min(v), was.max(v));
+            self.ones = self.ones.saturating_add((high - low == 1) as u8);
+            self.turns = self.turns.saturating_add((low & 15 == 9 && high - low == 7) as u8);
+        }
+        !self.never && (self.turns >= 3 || self.turns > 0 && self.ones >= 3)
+    }
+}
+
 /// Carte automatique, plus ce qu'on sait lire de ce jeu.
 pub struct Known {
     inner: Box<dyn Guide>,
@@ -578,6 +595,8 @@ pub struct Known {
     top: Vec<u32>,
     /// Tenue de chaque valeur devinée.
     calm: Vec<Calm>,
+    /// Écriture de chaque valeur devinée, et forme annoncée par les codes.
+    coded: Vec<(Coded, As)>,
     /// Dernières valeurs des vies et de l'énergie.
     last: Vec<Option<u32>>,
     /// Dernières valeurs de tout ce qui se perd ou se gagne au contact.
@@ -617,7 +636,7 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
     if list.is_empty() && gear.is_empty() && bag.is_empty() && dazes.is_empty() {
         return inner;
     }
-    Box::new(Known { dazes, dazed: 0, sore: 0, bag, sure, clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], last: vec![None; list.len()], purse: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
+    Box::new(Known { dazes, dazed: 0, sore: 0, bag, sure, clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], coded: list.iter().map(|w| (Coded::default(), w.how)).collect(), last: vec![None; list.len()], purse: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
         arsenal: ARSENALS.iter().find(|a| a.system == id && a.title.contains(&title.as_str())) })
 }
 
@@ -745,14 +764,22 @@ impl Guide for Known {
         self.inner.update(core, screen);
         self.status = self.inner.status().clone();
         for i in 0..self.list.len() {
+            let sure = self.sure.contains(&self.list[i].label);
+            let (coded, how) = &mut self.coded[i];
+            if !sure && self.clock.is_some() && let Num(n) | Big(n) = *how && let Some(v) = number(core, self.list[i].at, *how) {
+                self.list[i].how = match (coded.sees(v), &*how) { (false, h) => *h, (_, Big(_)) => Pairs(n), _ => Bcd(n) };
+            }
             let x = self.list[i];
-            let sure = self.sure.contains(&x.label);
             if !sure && x.icon == Icon::Time && let Some(c) = &mut self.clock && !c.sees(number(core, x.at, x.how)) {
                 continue;
             }
             // Seules les valeurs devinées ont une horloge à vérifier. Un score peut défiler.
             let calm = number(core, x.at, x.how).is_none_or(|v| self.calm[i].sees(v));
             if !sure && self.clock.is_some() && !calm && !matches!(x.icon, Icon::Time) && x.label != "Score" {
+                continue;
+            }
+            // Une énergie vide depuis cinq secondes : le jeu n'a pas commencé, ou ce n'en était pas une.
+            if !sure && self.clock.is_some() && matches!(x.how, Gauge(_)) && self.calm[i].last == 0 && self.calm[i].since > 75 {
                 continue;
             }
             if let Some(value) = self.read(core, i) {
@@ -972,6 +999,16 @@ mod tests {
             assert_eq!(key(t), *t);
         }
         assert_eq!(key("Legend of Zelda, The - A Link to the Past (USA)"), "legendofzeldaalinktopast");
+    }
+
+    #[test]
+    fn sees_how_a_number_is_written() {
+        let run = |f: &dyn Fn(u32) -> u32| { let mut c = Coded::default(); (0..14).map(|i| c.sees(f(25 - i))).last().unwrap() };
+        assert!(run(&|n| n / 10 * 16 + n % 10), "décimal codé");
+        assert!(!run(&|n| n), "nombre ordinaire");
+        // Un gain de sept points ne suffit pas.
+        let mut c = Coded::default();
+        assert!(![9, 16, 16, 20].map(|v| c.sees(v)).contains(&true));
     }
 
     #[test]

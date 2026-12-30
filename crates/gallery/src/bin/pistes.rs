@@ -20,10 +20,10 @@ use robot::Robot;
 
 /// Images d'un bout de partie, et d'une partie entière.
 const PART: usize = 60;
-const LENGTH: usize = 6600;
+const LENGTH: usize = 4800;
 /// Assez pour juger un code.
 const ENOUGH: u32 = 3;
-const TRIES: usize = 30;
+const TRIES: usize = 12;
 
 fn load(sys: &str, path: &str, bios: &str) -> Option<Box<dyn Core>> {
     let path = path.replacen("D:/", "/mnt/d/", 1);
@@ -68,7 +68,12 @@ fn codes(sys: &str, name: &str, known: &[&str]) -> Vec<(&'static str, Vec<Patch>
             if !p.is_empty() && p.len() <= 4 && p.iter().all(|p| rom(p.addr)) && !out.iter().any(|o| o.1 == p) { out.push((what, p)) }
         }
     }
-    out.truncate(14);
+    // Deux codes par intitulé au plus : les listes répètent souvent le même.
+    let mut kept: Vec<(&'static str, Vec<Patch>)> = vec![];
+    for o in out {
+        if kept.iter().filter(|k| k.0 == o.0).count() < 2 && kept.len() < 7 { kept.push(o) }
+    }
+    let out = kept;
     out
 }
 
@@ -192,7 +197,7 @@ fn game(line: &str, bios: &str) -> String {
         }
         core.set_cheats(&[]);
         // Une seconde partie, seulement si un code n'a pas servi.
-        if events.iter().all(|e| *e > 1) { break }
+        if style == 1 || events.iter().any(|e| *e > 1) { break }
     }
     let mut out = String::new();
     for (k, (what, p)) in list.iter().enumerate() {

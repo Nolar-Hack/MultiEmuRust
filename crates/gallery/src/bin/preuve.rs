@@ -131,7 +131,7 @@ fn game(line: &str, codes: &str, bios: &str) -> String {
     let mut at = 0;
     let mut robot = Robot::new(1, 1);
     // Tout ce que chaque valeur a contenu en jouant, avec ses deux voisines : de quoi savoir comment elle s'écrit.
-    let mut held = vec![(std::collections::BTreeSet::new(), 0u8, 0u8, 0u32, 0u8); list.len()];
+    let mut held = vec![(std::collections::BTreeSet::new(), 0u8, 0u8, 0u32, 0u8, 0u32, 0u32); list.len()];
     let mut played = 0;
     // `LISTE` : dit seulement où sont les valeurs, sans jouer. `JOUE` : joue sans rien imposer, bien plus vite.
     let watch = std::env::var("JOUE").is_ok();
@@ -146,6 +146,9 @@ fn game(line: &str, codes: &str, bios: &str) -> String {
                 for (x, h) in list.iter().zip(&mut held) {
                     let [low, v, high] = [-1i32, 0, 1].map(|d| companion::peek(&*core, x.1.wrapping_add_signed(d)).unwrap_or(0));
                     h.3 += (v != h.4) as u32;
+                    // Images à zéro, et remontées : un compte à rebours est presque toujours à zéro.
+                    h.5 += (v == 0) as u32;
+                    h.6 += (v > h.4) as u32;
                     h.4 = v;
                     h.0.insert(v);
                     (h.1, h.2) = (h.1.max(low), h.2.max(high));
@@ -190,7 +193,7 @@ fn game(line: &str, codes: &str, bios: &str) -> String {
     for (((label, a, how), r), h) in list.iter().zip(&seen).zip(&held) {
         // Valeurs différentes, plus petite, plus grande, chiffres au-delà de 9, changements, voisines au plus haut.
         let odd = h.0.iter().filter(|v| **v & 15 > 9 || **v >> 4 > 9).count();
-        let form = format!("{}/{}/{}/{odd}/{}/{}/{}/{played}", h.0.len(), h.0.first().unwrap_or(&0), h.0.last().unwrap_or(&0), h.3, h.1, h.2);
+        let form = format!("{}/{}/{}/{odd}/{}/{}/{}/{played}/{}/{}", h.0.len(), h.0.first().unwrap_or(&0), h.0.last().unwrap_or(&0), h.3, h.1, h.2, h.5, h.6);
         writeln!(out, "{sys}\t{name}\t{}\t{label}\t{a:X}\t{how}\t{}/{}\t{:.2}\t{:.2}\t{:?}\t{form}", if known { "fiche" } else { "code" }, r.0, r.1, r.2 * 100.0, r.3 * 100.0, r.4).unwrap();
     }
     out
