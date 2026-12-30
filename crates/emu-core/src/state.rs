@@ -63,6 +63,35 @@ fn checksum(d: &[u8]) -> u64 {
 
 pub trait Persist {
     fn persist(&mut self, s: &mut StateIo);
+    /// Toute une suite. Les grandes mémoires en octets passent d'un bloc.
+    fn persist_all(all: &mut [Self], s: &mut StateIo) where Self: Sized {
+        all.iter_mut().for_each(|x| x.persist(s));
+    }
+}
+
+impl Persist for u8 {
+    fn persist(&mut self, s: &mut StateIo) {
+        s.bytes(std::slice::from_mut(self));
+    }
+    fn persist_all(all: &mut [Self], s: &mut StateIo) {
+        s.bytes(all);
+    }
+}
+impl Persist for u16 {
+    fn persist(&mut self, s: &mut StateIo) {
+        let mut b = self.to_le_bytes();
+        s.bytes(&mut b);
+        *self = Self::from_le_bytes(b);
+    }
+    fn persist_all(all: &mut [Self], s: &mut StateIo) {
+        let mut b = [0; 1024];
+        for part in all.chunks_mut(512) {
+            let b = &mut b[..part.len() * 2];
+            b.as_chunks_mut::<2>().0.iter_mut().zip(&*part).for_each(|(b, v)| *b = v.to_le_bytes());
+            s.bytes(b);
+            part.iter_mut().zip(b.as_chunks::<2>().0).for_each(|(v, b)| *v = Self::from_le_bytes(*b));
+        }
+    }
 }
 
 macro_rules! ints {
@@ -76,7 +105,7 @@ macro_rules! ints {
         }
     )*};
 }
-ints!(u8 u16 u32 u64 u128 i8 i16 i32 i64 f32 f64);
+ints!(u32 u64 u128 i8 i16 i32 i64 f32 f64);
 
 impl Persist for usize {
     fn persist(&mut self, s: &mut StateIo) {
@@ -96,14 +125,14 @@ impl Persist for bool {
 
 impl<T: Persist, const N: usize> Persist for [T; N] {
     fn persist(&mut self, s: &mut StateIo) {
-        self.iter_mut().for_each(|x| x.persist(s));
+        T::persist_all(self, s);
     }
 }
 
 /// La longueur est fixée par la construction du cœur, elle n'est pas stockée.
 impl<T: Persist> Persist for Vec<T> {
     fn persist(&mut self, s: &mut StateIo) {
-        self.iter_mut().for_each(|x| x.persist(s));
+        T::persist_all(self, s);
     }
 }
 

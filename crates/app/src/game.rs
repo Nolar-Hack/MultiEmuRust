@@ -220,7 +220,7 @@ impl Game {
         if let Some(f) = system.info.firmware.iter().find(|f| f.required && !firmware.contains_key(f.id)) {
             return Err(format!("il manque le bios {} ({} octets) : ouvrez-le avec « Ouvrir un jeu… », ou placez-le dans {}", f.names[0], f.size, bios[0].display()));
         }
-        let mut core = (system.load)(Media { rom, name: file_name, firmware }, &s)?;
+        let mut core = (system.load)(Media { rom, name: file_name, firmware, ..Default::default() }, &s)?;
         let place = |key: &str, name: &str| match s.text(key) { "" => dirs.sub(name), p => p.into() };
         let save_path = place("dir.saves", "saves").join(id).join(format!("{name}.srm"));
         match std::fs::read(&save_path) {

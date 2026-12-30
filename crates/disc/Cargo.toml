@@ -1,0 +1,8 @@
+[package]
+name = "disc"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+emu-core.workspace = true
+miniz_oxide = "0.8"

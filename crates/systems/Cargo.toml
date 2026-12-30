@@ -11,3 +11,4 @@ sys-md.workspace = true
 sys-nes.workspace = true
 sys-snes.workspace = true
 sys-gba.workspace = true
+sys-ps1.workspace = true

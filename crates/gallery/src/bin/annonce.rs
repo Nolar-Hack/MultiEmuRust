@@ -49,7 +49,7 @@ fn main() {
                 let (data, file) = rom(sys, path)?;
                 let firmware = system.info.firmware.iter().map(|w| (w.id, vec![0; w.size])).collect();
                 let set = emu_core::Settings(system.info.settings.iter().map(|d| (d.key.to_string(), d.default())).collect());
-                let core = (system.load)(emu_core::Media { rom: data, name: file, firmware }, &set).ok()?;
+                let core = (system.load)(emu_core::Media { rom: data, name: file, firmware, ..Default::default() }, &set).ok()?;
                 Some(companion::offered(&*core, name, &hints).into_iter().map(|o| o.0).collect::<Vec<_>>())
             }).ok().flatten();
             let Some(real) = r else { println!("{sys}\t{name}\tILLISIBLE"); continue };

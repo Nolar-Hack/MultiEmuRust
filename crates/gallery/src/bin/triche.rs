@@ -44,7 +44,7 @@ fn wire(sys: &str, dir: &str, name: &str, bios: &str) {
     let run = |code: &str| {
         let mut firmware = BTreeMap::new();
         if sys == "gba" { firmware.insert("gba", std::fs::read(bios).unwrap()); }
-        let media = emu_core::Media { rom: rom(dir, name).unwrap(), name: name.into(), firmware };
+        let media = emu_core::Media { rom: rom(dir, name).unwrap(), name: name.into(), firmware, ..Default::default() };
         let set = emu_core::Settings(system.info.settings.iter().map(|d| (d.key.to_string(), d.default())).collect());
         let mut core = (system.load)(media, &set).unwrap();
         core.set_cheats(&if code.is_empty() { vec![] } else { emu_core::cheat::parse(sys, code).unwrap() });

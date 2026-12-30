@@ -21,26 +21,28 @@ pub enum Button {
     L, R,
     Start, Select,
     C, Z,
+    /// Gâchettes du bas, et sticks que l'on enfonce.
+    L2, R2, L3, R3,
 }
 
 impl Button {
-    pub const ALL: [Button; 14] = [
+    pub const ALL: [Button; 18] = [
         Button::Up, Button::Down, Button::Left, Button::Right,
         Button::A, Button::B, Button::X, Button::Y,
         Button::L, Button::R, Button::Start, Button::Select,
-        Button::C, Button::Z,
+        Button::C, Button::Z, Button::L2, Button::R2, Button::L3, Button::R3,
     ];
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub struct Pad(pub u16);
+pub struct Pad(pub u32);
 
 impl Pad {
     pub fn pressed(self, b: Button) -> bool {
         self.0 >> b as u8 & 1 != 0
     }
     pub fn set(&mut self, b: Button, down: bool) {
-        self.0 = self.0 & !(1 << b as u8) | (down as u16) << b as u8;
+        self.0 = self.0 & !(1 << b as u8) | (down as u32) << b as u8;
     }
 }
 
@@ -58,6 +60,8 @@ pub struct Input {
     pub pads: [Pad; 4],
     /// Stick analogique du premier joueur, de -1 à 1, vers la droite et vers le bas.
     pub stick: [f32; 2],
+    /// Son stick de droite, s'il en a un.
+    pub stick2: [f32; 2],
     /// Absent quand le pointeur est hors de l'image.
     pub pointer: Option<Pointer>,
 }
@@ -142,11 +146,38 @@ pub struct Firmware {
     pub required: bool,
 }
 
+/// Un gros fichier lu par morceaux : une image de disque ne tient pas en mémoire.
+pub trait Source: Send {
+    fn size(&mut self) -> u64;
+    /// Remplit `out` ; faux si le fichier s'arrête avant.
+    fn read_at(&mut self, at: u64, out: &mut [u8]) -> bool;
+}
+impl Source for Vec<u8> {
+    fn size(&mut self) -> u64 {
+        self.len() as u64
+    }
+    fn read_at(&mut self, at: u64, out: &mut [u8]) -> bool {
+        let from = (at as usize).min(self.len());
+        self.get(from..from + out.len()).map(|b| out.copy_from_slice(b)).is_some()
+    }
+}
+impl Source for std::fs::File {
+    fn size(&mut self) -> u64 {
+        self.metadata().map_or(0, |m| m.len())
+    }
+    fn read_at(&mut self, at: u64, out: &mut [u8]) -> bool {
+        use std::io::{Read, Seek, SeekFrom};
+        self.seek(SeekFrom::Start(at)).is_ok() && self.read_exact(out).is_ok()
+    }
+}
+
 /// Tout ce qu'il faut pour démarrer un jeu. Un cœur n'ouvre jamais de fichier
 /// lui-même : sous Android, les jeux arrivent par des adresses `content://`.
 #[derive(Default)]
 pub struct Media {
     pub rom: Vec<u8>,
+    /// Pour un jeu sur disque : ses fichiers et leurs noms, le principal d'abord.
+    pub disc: Vec<(String, Box<dyn Source>)>,
     /// Nom du fichier : il indique souvent la région, ce que le jeu ne fait pas toujours.
     pub name: String,
     /// Contenu des bios trouvés, par identifiant.

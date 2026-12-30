@@ -1,0 +1,104 @@
+//! Joue à un jeu sur disque sans fenêtre : `BIOS=dossier disque jeu.chd planche.png "gestes"`
+//!
+//! Gestes : `run=600`, `press=Start` (dix images), `hold=Up*60`, `shot`, `every=60` (une vue
+//! toutes les 60 images). Les vues sont réunies sur une planche, quatre par ligne.
+//! `SON=fichier.wav` garde le son.
+
+use emu_core::{Button, Frame, Input, Media, Settings, Source, Value};
+
+/// `disque --reunir dossier` : une page par vingtaine de planches, deux jeux par ligne.
+fn gather(dir: &str) {
+    let mut all: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "png") && !p.file_name().unwrap().to_string_lossy().starts_with('_')).collect();
+    all.sort();
+    for (n, page) in all.chunks(18).enumerate() {
+        let mut out = image::RgbaImage::new(1300, page.len().div_ceil(2) as u32 * 124);
+        for (i, p) in page.iter().enumerate() {
+            println!("page {n} ligne {} {} : {}", i / 2 + 1, ["gauche", "droite"][i % 2], p.file_stem().unwrap().to_string_lossy());
+            let im = image::open(p).unwrap().to_rgba8();
+            for (y, x) in (0..120).flat_map(|y| (0..640).map(move |x| (y, x))) { out.put_pixel(i as u32 % 2 * 660 + x, i as u32 / 2 * 124 + y, *im.get_pixel(x * 2, y * 2)) }
+        }
+        out.save(format!("{dir}/_{n}.png")).unwrap();
+    }
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    if a[1] == "--reunir" { return gather(&a[2]) }
+    let path = std::path::Path::new(&a[1]);
+    let bios = std::env::var("BIOS").unwrap_or_else(|_| "/mnt/d/05-Retro/Bios".into());
+    let id = std::env::var("CONSOLE").unwrap_or_else(|_| "psx".into());
+    let system = systems::all().find(|s| s.info.id == id).expect("console inconnue");
+    let firmware = system.info.firmware.iter().filter_map(|w| w.names.iter().find_map(|n| std::fs::read(format!("{bios}/{n}")).ok()).map(|d| (w.id, d))).collect();
+    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    let mut settings = Settings::with_defaults(system.info.settings);
+    for s in std::env::var("REGLAGES").unwrap_or_default().split(' ').filter_map(|s| s.split_once('=')) {
+        let v = match s.1 { "true" => Value::Bool(true), "false" => Value::Bool(false), t => t.parse().map(Value::Int).unwrap_or(Value::Text(t.into())) };
+        settings.0.insert(s.0.into(), v);
+    }
+    let program = std::fs::File::open(path).is_ok_and(|mut f| { let mut b = [0; 8]; f.read_at(0, &mut b) && &b == b"PS-X EXE" });
+    let mut media = Media { name: name.clone(), firmware, ..Default::default() };
+    if program {
+        media.rom = std::fs::read(path).unwrap();
+    } else {
+        media.disc.push((name, Box::new(std::fs::File::open(path).unwrap())));
+        if path.extension().is_some_and(|e| e == "cue") {
+            for n in disc::cited(&std::fs::read_to_string(path).unwrap()) {
+                media.disc.push((n.clone(), Box::new(std::fs::File::open(path.with_file_name(&n)).expect("piste absente"))));
+            }
+        }
+    }
+    let mut core = (system.load)(media, &settings).unwrap_or_else(|e| panic!("{e}"));
+    let (mut f, mut shots, mut every, mut tick, mut sound) = (Frame::default(), vec![], 0, 0, vec![]);
+    let start = std::time::Instant::now();
+    let mut slowest = 0f64;
+    for g in a.get(3).map_or("run=600 shot", |s| s).split_whitespace() {
+        let (k, v) = g.split_once('=').unwrap_or((g, ""));
+        let (what, n) = v.split_once('*').map_or((v, 10), |(w, n)| (w, n.parse().unwrap()));
+        let mut i = Input::default();
+        let count = match k {
+            "every" => { every = v.parse().unwrap(); 0 }
+            "shot" => { shots.push((tick, f.width, f.height, f.pixels.clone())); 0 }
+            "run" => v.parse().unwrap(),
+            _ => {
+                for b in what.split('+') { i.pads[0].set(Button::ALL.into_iter().find(|x| format!("{x:?}").eq_ignore_ascii_case(b)).expect("bouton inconnu"), true) }
+                n
+            }
+        };
+        for n in 0..count + if k == "press" { 10 } else { 0 } {
+            if n == count { i = Input::default() }
+            let t = std::time::Instant::now();
+            core.run_frame(&i, &mut f);
+            slowest = slowest.max(t.elapsed().as_secs_f64());
+            sound.extend_from_slice(&f.audio);
+            tick += 1;
+            if every > 0 && tick % every == 0 { shots.push((tick, f.width, f.height, f.pixels.clone())) }
+        }
+    }
+    let t = start.elapsed().as_secs_f64();
+    println!("{tick} images en {t:.1} s : {:.0} par seconde, la pire en {:.1} ms ; {} vues", tick as f64 / t, slowest * 1000.0, shots.len());
+    let peak = sound.iter().flatten().fold(0f32, |m, s| m.max(s.abs()));
+    println!("son : {} échantillons, au plus {peak:.2}", sound.len());
+    let (w, h, cols) = (320u32, 240u32, 4u32);
+    let mut out = image::RgbaImage::new(cols * w, (shots.len() as u32).div_ceil(cols).max(1) * h);
+    for (n, (_, sw, sh, p)) in shots.iter().enumerate() {
+        for y in 0..h {
+            for x in 0..w {
+                let c = p[(y as usize * sh / h as usize) * sw + x as usize * sw / w as usize];
+                out.put_pixel(n as u32 % cols * w + x, n as u32 / cols * h + y, image::Rgba(c));
+            }
+        }
+    }
+    out.save(&a[2]).unwrap();
+    if let Ok(p) = std::env::var("SON") {
+        let data: Vec<u8> = sound.iter().flatten().flat_map(|s| ((s * 32767.0) as i16).to_le_bytes()).collect();
+        let mut o = b"RIFF".to_vec();
+        o.extend((data.len() as u32 + 36).to_le_bytes());
+        o.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+        o.extend(44_100u32.to_le_bytes());
+        o.extend(176_400u32.to_le_bytes());
+        o.extend(b"\x04\0\x10\0data");
+        o.extend((data.len() as u32).to_le_bytes());
+        o.extend(data);
+        std::fs::write(p, o).unwrap();
+    }
+}

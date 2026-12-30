@@ -37,7 +37,7 @@ fn load(sys: &str, path: &str, bios: &str) -> Option<Box<dyn Core>> {
         std::fs::read_dir(bios).ok()?.flatten().find(|e| w.names.iter().any(|n| e.file_name().to_string_lossy().eq_ignore_ascii_case(n)))
             .and_then(|e| std::fs::read(e.path()).ok()).map(|d| (w.id, d))
     }).collect();
-    (system.load)(Media { rom, name, firmware }, &Settings::with_defaults(system.info.settings)).ok()
+    (system.load)(Media { rom, name, firmware, ..Default::default() }, &Settings::with_defaults(system.info.settings)).ok()
 }
 
 fn hints(codes: &str, sys: &str, name: &str) -> Vec<companion::Hint> {

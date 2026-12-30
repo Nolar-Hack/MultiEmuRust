@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 emu-core.workspace = true
 systems.workspace = true
+disc.workspace = true
 companion.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }

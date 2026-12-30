@@ -16,7 +16,7 @@ fn main() {
     let ext = name.rsplit('.').next().unwrap().to_lowercase();
     let sys = systems::all().find(|s| s.info.extensions.contains(&ext.as_str())).unwrap();
     let firmware = std::env::var_os("BIOS").filter(|_| !sys.info.firmware.is_empty()).map(|p| (sys.info.firmware[0].id, std::fs::read(p).unwrap()));
-    let mut core = (sys.load)(Media { rom, name, firmware: firmware.into_iter().collect() }, &Settings::with_defaults(sys.info.settings)).unwrap();
+    let mut core = (sys.load)(Media { rom, name, firmware: firmware.into_iter().collect(), ..Default::default() }, &Settings::with_defaults(sys.info.settings)).unwrap();
     let mut out = Frame::default();
     for i in 0..1500 {
         let mut p = Input::default();

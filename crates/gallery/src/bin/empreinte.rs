@@ -22,7 +22,7 @@ fn game(line: &str, frames: usize, bios: &str) -> Option<String> {
         std::fs::read_dir(bios).ok()?.flatten().find(|e| w.names.iter().any(|n| e.file_name().to_string_lossy().eq_ignore_ascii_case(n)))
             .and_then(|e| std::fs::read(e.path()).ok()).map(|d| (w.id, d))
     }).collect();
-    let mut core = (system.load)(Media { rom, name, firmware }, &Settings::with_defaults(system.info.settings)).ok()?;
+    let mut core = (system.load)(Media { rom, name, firmware, ..Default::default() }, &Settings::with_defaults(system.info.settings)).ok()?;
     let mut f = Frame::default();
     let (mut h, mut out) = (DefaultHasher::new(), String::new());
     for n in 0..frames {

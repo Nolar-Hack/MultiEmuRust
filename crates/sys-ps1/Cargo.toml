@@ -1,0 +1,8 @@
+[package]
+name = "sys-ps1"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+emu-core.workspace = true
+disc.workspace = true

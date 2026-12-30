@@ -126,7 +126,7 @@ fn main() {
     f.read_to_end(&mut rom).unwrap();
     let ext = name.rsplit('.').next().unwrap().to_lowercase();
     let sys = systems::all().find(|s| s.info.extensions.contains(&ext.as_str())).unwrap();
-    let core = (sys.load)(Media { rom, name, firmware: std::env::var_os("BIOS").map(|p| (sys.info.firmware[0].id, std::fs::read(p).unwrap())).into_iter().collect() }, &Settings::with_defaults(sys.info.settings)).unwrap();
+    let core = (sys.load)(Media { rom, name, firmware: std::env::var_os("BIOS").map(|p| (sys.info.firmware[0].id, std::fs::read(p).unwrap())).into_iter().collect(), ..Default::default() }, &Settings::with_defaults(sys.info.settings)).unwrap();
     // CODES : dossier des bases de codes, pour les relevés déduits.
     let title = PathBuf::from(&a[0]).file_stem().unwrap().to_string_lossy().into_owned();
     let mut hints = vec![];

@@ -34,7 +34,7 @@ fn load(sys: &str, path: &str, bios: &str) -> Option<Box<dyn Core>> {
             .and_then(|e| std::fs::read(e.path()).ok()).map(|d| (w.id, d))
     }).collect();
     if rom.is_empty() { return None }
-    (system.load)(Media { rom, name, firmware }, &Settings::with_defaults(system.info.settings)).ok()
+    (system.load)(Media { rom, name, firmware, ..Default::default() }, &Settings::with_defaults(system.info.settings)).ok()
 }
 
 /// La mémoire de travail, à la suite, et l'adresse que voit le processeur.
