@@ -1874,6 +1874,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "libatrac"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "26f692960e9ea6a1dd5967f0fb50f6aeba2037b73ca7bccc14a2f3e557914176"
+
+[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3787,6 +3793,7 @@ version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "emu-core",
+ "libatrac",
  "openh264",
 ]
 

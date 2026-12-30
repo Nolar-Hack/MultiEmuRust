@@ -30,6 +30,8 @@ pub struct Film {
     /// Images prises par le jeu et pas encore décodées.
     queue: Vec<Unit>,
     pub format: u32,
+    /// Morceaux de son pris et pas encore décodés.
+    heard: Vec<Unit>, track: crate::music::Track,
     decoder: Option<Decoder>,
     /// La dernière image, en rouge, vert, bleu.
     pic: Picture,
@@ -38,7 +40,7 @@ impl Persist for Film {
     fn persist(&mut self, s: &mut StateIo) {
         list(&mut self.video, s); list(&mut self.cuts, s); self.scan.persist(s); list(&mut self.marks, s); list(&mut self.packs, s);
         list(&mut self.sound, s); self.times.persist(s); self.got.persist(s); self.total.persist(s); self.asked.persist(s);
-        list(&mut self.queue, s); self.format.persist(s);
+        list(&mut self.queue, s); self.format.persist(s); list(&mut self.heard, s);
         // Le décodeur ne se garde pas : le film reprend à sa prochaine image complète.
         if s.loading() { self.decoder = None }
     }
@@ -120,8 +122,8 @@ impl Film {
         let h = self.sound.get(start..start + 4)?;
         let n = start + ((h[2] as usize & 3) << 8 | h[3] as usize) * 8 + 16;
         if self.sound.len() < n { return None }
-        self.sound.drain(..n);
         let at = self.times[1];
+        self.heard.push(Unit { at, data: self.sound.drain(..n).skip(start).collect() });
         self.times[1] += SOUND;
         Some(at)
     }
@@ -154,6 +156,17 @@ pub fn unit(p: &mut Psp, sound: bool) -> u32 {
     if ring != 0 && !sound { p.mem.w32(ring + 12, p.film.left()) }
     let Some(at) = at else { return NO_DATA };
     for i in 0..2 { p.mem.w32(au + i * 8, (at >> 32) as u32); p.mem.w32(au + i * 8 + 4, at as u32) }
+    0
+}
+
+/// Décode le son que le jeu a pris.
+pub fn hear(p: &mut Psp) -> u32 {
+    let (at, to) = (when(p), p.a(2));
+    let f = &mut p.film;
+    let n = f.heard.iter().rposition(|u| u.at == at).map_or(f.heard.len().min(1), |i| i + 1);
+    let mut out = vec![0; 8192];
+    for u in f.heard.drain(..n) { out = f.track.play(&u.data) }
+    p.mem.put(to, &out);
     0
 }
 

@@ -166,7 +166,7 @@ pub fn table(v: &mut Vec<(&'static str, Call)>) {
         "sceMpegAvcDecodeStop" => |p| { p.mem.w32(p.a(3), 0); 0 }, "sceMpegAvcDecodeStopYCbCr" => |p| { p.mem.w32(p.a(2), 0); 0 }, "sceMpegAvcDecodeFlush" => |_| 0, "sceMpegAvcDecodeMode" => |p| { let k = p.mem.r32(p.a(1) + 4); if k < 4 { p.film.format = k } 0 }, "sceMpegAvcCsc" => film::convert, "sceMpegAvcInitYCbCr" => |_| 0,
         "sceMpegAvcDecodeDetail" => |p| { p.mem.fill(p.a(1), 0, 48); 0 },
         "sceMpegAvcQueryYCbCrSize" => |p| { p.mem.w32(p.a(4), p.a(2) * p.a(3) * 3 / 2 + 128); 0 },
-        "sceMpegAtracDecode" => |p| { p.mem.fill(p.a(2), 0, 8192); 0 },
+        "sceMpegAtracDecode" => film::hear,
         "scePsmfSetPsmf" => |p| { p.ui.movie[6] = p.a(1); p.ui.movie[7] = 0; 0 }, "scePsmfVerifyPsmf" => |_| 0, "scePsmfGetNumberOfStreams" => |_| 2, "scePsmfGetNumberOfSpecificStreams" => |_| 1,
         "scePsmfSpecifyStream" => |p| { p.ui.movie[7] = p.a(1); 0 }, "scePsmfSpecifyStreamWithStreamType" => |p| { p.ui.movie[7] = p.a(1).min(1); 0 }, "scePsmfSpecifyStreamWithStreamTypeNumber" => |p| { p.ui.movie[7] = p.a(1).min(1); 0 },
         "scePsmfGetCurrentStreamType" => |p| { p.mem.w32(p.a(1), p.ui.movie[7]); p.mem.w32(p.a(2), 0); 0 }, "scePsmfGetCurrentStreamNumber" => |p| p.ui.movie[7],

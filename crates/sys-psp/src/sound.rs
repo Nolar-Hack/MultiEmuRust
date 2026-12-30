@@ -131,7 +131,7 @@ impl Sound {
             for o in &mut out {
                 if v.kind == 2 {
                     self.noise = self.noise.wrapping_mul(0x41C6_4E6D).wrapping_add(12345);
-                    v.buf[2] = (self.noise >> 16) as i16;
+                    (v.buf[2], v.frac) = ((self.noise >> 16) as i16, 0);
                 } else {
                     while v.left == 0 || v.frac >> 12 >= 28 {
                         if v.left != 0 { v.frac -= 28 << 12 }
@@ -165,52 +165,6 @@ fn output(p: &mut Psp, c: usize, at: u32, vol: [u32; 2], wait: bool) -> u32 {
     n
 }
 fn voice(p: &mut Psp) -> Option<&mut Voice> { let i = p.a(1) as usize; p.snd.voices.get_mut(i) }
-
-fn atrac(p: &mut Psp, at: u32, size: u32, id: Option<u32>) -> u32 {
-    // a : total de sons, b : sons par bloc, c : position, d : tours ; data : octets par bloc, taille, débit, voies, début de boucle, fin.
-    let (m, mut i) = (&p.mem, 12);
-    let (mut total, mut size_data, mut frame, mut codec, mut chans, mut rate, mut lo) = (0, 0, 0x178, 0xFFFE, 2, 132, [0, 0]);
-    if m.r32(at) == 0x4646_4952 {
-        while i + 8 <= size.max(64) {
-            let (k, n) = (m.r32(at + i), m.r32(at + i + 4));
-            let b = at + i + 8;
-            match k {
-                0x2074_6D66 => { codec = m.r16(b) as u32; chans = m.r16(b + 2) as u32; rate = m.r32(b + 8) * 8 / 1000; frame = m.r16(b + 12) as u32 }
-                0x7463_6166 => total = m.r32(b),
-                0x6C70_6D73 => if m.r32(b + 28) > 0 { lo = [m.r32(b + 44), m.r32(b + 48)] },
-                0x6174_6164 => { size_data = n; break }
-                _ => {}
-            }
-            i += 8 + n + (n & 1);
-        }
-    }
-    let step = if codec == 0x270 { 1024 } else { 2048 };
-    if total == 0 { total = size_data / frame.max(1) * step }
-    let data = vec![frame, size_data, rate, chans, lo[0], lo[1], size, i + 8];
-    match id {
-        Some(id) => match p.obj(id, Kind::Atrac) { Some(o) => { (o.a, o.b, o.c, o.data) = (total, step, 0, data); 0 } None => 0x8063_0005 },
-        None => {
-            let slot = (0..6).find(|n| !p.objs.iter().any(|o| o.kind == Kind::Atrac && o.uid == *n)).unwrap_or(5);
-            p.objs.retain(|o| o.kind != Kind::Atrac || o.uid != slot);
-            p.objs.push(Obj { uid: slot, kind: Kind::Atrac, a: total, b: step, data, ..Default::default() });
-            slot
-        }
-    }
-}
-fn decode(p: &mut Psp) -> u32 {
-    let (id, out, n, end, left) = (p.a(0), p.a(1), p.a(2), p.a(3), p.a(4));
-    let Some(o) = p.obj(id, Kind::Atrac) else { return 0x8063_0005 };
-    let k = o.b.min(o.a.saturating_sub(o.c));
-    o.c += k;
-    let mut done = o.c >= o.a;
-    if done && o.d != 0 { if o.d as i32 > 0 { o.d -= 1 } o.c = o.data[4].min(o.a); done = false }
-    // La musique compressée n'est pas encore décodée : elle avance, en silence.
-    if out != 0 { p.mem.fill(out, 0, k as usize * 4) }
-    if n != 0 { p.mem.w32(n, k) }
-    if end != 0 { p.mem.w32(end, done as u32) }
-    if left != 0 { p.mem.w32(left, !0) }
-    if k == 0 { 0x8063_0024 } else { 0 }
-}
 
 pub fn table(v: &mut Vec<(&'static str, Call)>) {
     add!(v:
@@ -261,24 +215,5 @@ pub fn table(v: &mut Vec<(&'static str, Call)>) {
             // Laisse la main aux autres tâches, comme la vraie puce pendant qu'elle travaille.
             p.sleep(180, false)
         },
-        "sceAtracSetDataAndGetID" => |p| atrac(p, p.a(0), p.a(1), None), "sceAtracSetHalfwayBufferAndGetID" => |p| atrac(p, p.a(0), p.a(1), None),
-        "sceAtracSetData" => |p| atrac(p, p.a(1), p.a(2), Some(p.a(0))), "sceAtracSetHalfwayBuffer" => |p| atrac(p, p.a(1), p.a(2), Some(p.a(0))),
-        "sceAtracGetAtracID" => |p| { let slot = (0..6).find(|n| !p.objs.iter().any(|o| o.kind == Kind::Atrac && o.uid == *n)); let Some(uid) = slot else { return 0x8063_0003 }; p.objs.push(Obj { uid, kind: Kind::Atrac, b: 2048, data: vec![0x178, 0, 132, 2, 0, 0, 0, 0], ..Default::default() }); uid },
-        "sceAtracReleaseAtracID" => |p| { let u = p.a(0); p.objs.retain(|o| o.kind != Kind::Atrac || o.uid != u); 0 },
-        "sceAtracDecodeData" => decode,
-        "sceAtracGetRemainFrame" => |p| { p.mem.w32(p.a(1), !0); 0 },
-        "sceAtracGetStreamDataInfo" => |p| { for i in 1..4 { p.mem.w32(p.a(i), 0) } 0 }, "sceAtracAddStreamData" => |_| 0,
-        "sceAtracGetSecondBufferInfo" => |p| { p.mem.w32(p.a(1), 0); p.mem.w32(p.a(2), 0); 0x8063_0022 }, "sceAtracSetSecondBuffer" => |_| 0, "sceAtracIsSecondBufferNeeded" => |_| 0, "sceAtracReinit" => |_| 0,
-        "sceAtracGetNextDecodePosition" => |p| { let v = p.obj(p.a(0), Kind::Atrac).map_or(0, |o| o.c); p.mem.w32(p.a(1), v); 0 },
-        "sceAtracGetSoundSample" => |p| { let v = p.obj(p.a(0), Kind::Atrac).map_or([0, 0, 0], |o| [o.a.saturating_sub(1), o.data[4], o.data[5]]); p.mem.w32(p.a(1), v[0]); let l = v[2] > 0; if p.a(2) != 0 { p.mem.w32(p.a(2), if l { v[1] } else { !0 }) } if p.a(3) != 0 { p.mem.w32(p.a(3), if l { v[2] } else { !0 }) } 0 },
-        "sceAtracGetNextSample" => |p| { let v = p.obj(p.a(0), Kind::Atrac).map_or(0, |o| o.b.min(o.a.saturating_sub(o.c))); p.mem.w32(p.a(1), v); 0 },
-        "sceAtracGetMaxSample" => |p| { let v = p.obj(p.a(0), Kind::Atrac).map_or(2048, |o| o.b); p.mem.w32(p.a(1), v); 0 },
-        "sceAtracGetChannel" => |p| { p.mem.w32(p.a(1), 2); 0 }, "sceAtracGetOutputChannel" => |p| { p.mem.w32(p.a(1), 2); 0 },
-        "sceAtracGetBitrate" => |p| { let v = p.obj(p.a(0), Kind::Atrac).map_or(132, |o| o.data[2]); p.mem.w32(p.a(1), v); 0 },
-        "sceAtracSetLoopNum" => |p| { let n = p.a(1); p.obj(p.a(0), Kind::Atrac).map(|o| o.d = n); 0 },
-        "sceAtracGetLoopStatus" => |p| { let v = p.obj(p.a(0), Kind::Atrac).map_or(0, |o| o.d); if p.a(1) != 0 { p.mem.w32(p.a(1), v) } if p.a(2) != 0 { p.mem.w32(p.a(2), (v != 0) as u32) } 0 },
-        "sceAtracGetInternalErrorInfo" => |p| { p.mem.w32(p.a(1), 0); 0 },
-        "sceAtracResetPlayPosition" => |p| { let n = p.a(1); p.obj(p.a(0), Kind::Atrac).map(|o| o.c = n.min(o.a)); 0 },
-        "sceAtracGetBufferInfoForResetting" => |p| { p.mem.fill(p.a(2), 0, 32); 0 }, "sceAtracGetBufferInfoForReseting" => |p| { p.mem.fill(p.a(2), 0, 32); 0 },
     );
 }

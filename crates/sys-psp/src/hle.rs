@@ -22,6 +22,7 @@ pub fn table() -> Vec<(&'static str, Call)> {
     system(&mut v);
     crate::io::table(&mut v);
     crate::sound::table(&mut v);
+    crate::music::table(&mut v);
     crate::utility::table(&mut v);
     v
 }
