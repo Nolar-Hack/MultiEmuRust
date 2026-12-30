@@ -40,7 +40,15 @@ fn main() {
     }
     let program = std::fs::File::open(path).is_ok_and(|mut f| { let mut b = [0; 8]; f.read_at(0, &mut b) && &b == b"PS-X EXE" });
     let mut media = Media { name: name.clone(), firmware, ..Default::default() };
-    if program {
+    // Une cartouche, seule ou dans une archive.
+    let cartridge = |n: &str| system.info.extensions.iter().any(|e| n.to_lowercase().ends_with(&format!(".{e}"))) && !n.to_lowercase().ends_with(".chd") && !n.to_lowercase().ends_with(".cue");
+    if path.extension().is_some_and(|e| e == "zip") {
+        let mut z = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        for i in 0..z.len() {
+            let mut f = z.by_index(i).unwrap();
+            if cartridge(&f.name().unwrap()) { std::io::Read::read_to_end(&mut f, &mut media.rom).unwrap(); break }
+        }
+    } else if program || cartridge(&media.name) {
         media.rom = std::fs::read(path).unwrap();
     } else {
         media.disc.push((name, Box::new(std::fs::File::open(path).unwrap())));
@@ -65,7 +73,7 @@ fn main() {
                 let saved = core.save_state();
                 let mut second = |core: &mut Box<dyn emu_core::Core>| (0..60).map(|_| { core.run_frame(&i, &mut f); (f.pixels.clone(), f.audio.clone()) }).collect::<Vec<_>>();
                 let one = second(&mut core);
-                core.load_state(&saved).expect("état refusé");
+                if let Err(e) = core.load_state(&saved) { println!("état refusé : {e}"); continue }
                 let two = second(&mut core);
                 match one.iter().zip(&two).position(|(a, b)| a != b) {
                     None => println!("état : fidèle, {} Ko", saved.len() / 1024),

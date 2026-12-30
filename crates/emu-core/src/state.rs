@@ -123,6 +123,9 @@ impl Persist for bool {
     }
 }
 
+impl<T: Persist> Persist for Box<T> {
+    fn persist(&mut self, s: &mut StateIo) { (**self).persist(s) }
+}
 impl<T: Persist, const N: usize> Persist for [T; N] {
     fn persist(&mut self, s: &mut StateIo) {
         T::persist_all(self, s);
