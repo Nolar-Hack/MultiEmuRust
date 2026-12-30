@@ -12,6 +12,7 @@ gb|Kiteretsu Daihyakka - Bouken Ooedo Juraki|Énergie|C928 g1
 gb|Kung-Fu Master|Énergie|C717 g1
 gb|Mani 4 in 1|Énergie|CD32 g1
 gb|Mercenary Force|Énergie|C31F g1
+gb|Metal Masters|Énergie|FFE5 g1
 gb|Mickey Mouse IV|Temps|C339 n1
 gb|Mighty Morphin Power Rangers|Énergie|CC04 g1
 gb|Miracle Adventure of Esparks - Ushinawareta Seiseki Perivron|Énergie|C01F g1
@@ -32,6 +33,7 @@ gb|Shaq Fu|Énergie|D0A5 g1
 gb|Shippuu! Iron Leaguer|Énergie|FFC7 g1
 gb|Sonic 6|Temps|DF8C n1
 gb|Sonic 6|Vies|DFB8 n1
+gb|Soreyuke!! Kid|Vies|C3B4 n1
 gb|Spy vs Spy - Operation Boobytrap|Énergie|C41B g1
 gb|Star Hawk|Crédits|C532 n1
 gb|Super Chinese Land 1.2.3'|Vies|C908 n1
@@ -56,23 +58,20 @@ gba|Dragon Ball Z - Supersonic Warriors|Énergie|300273E g1
 gba|Godzilla - Domination!|Énergie|3002F02 g1
 gba|Rayman - 10th Anniversary|Vies|203FFF6 n1
 gba|Sigma Star Saga|Énergie|30002E1 g1
-gba|Wilden Fussball-Kerle, Die - Entscheidung im Teufelstopf|Énergie|2006BD4 g1
 gbc|Beach'n Ball|Score|C0C7 n1
 gbc|Blaster Master - Enemy Below|Énergie|C124 g1
 gbc|Bomberman Max - Blue Champion|Bombes|C2F3 n1
 gbc|Bomberman Max - Blue Champion|Temps|C301 n1
 gbc|Bomberman Max - Blue Champion|Vies|C2F7 n1
 gbc|Bomberman Max - Blue Champion|Énergie|C304 g1
-gbc|Densha de Go!|Énergie|D2A6 g1
 gbc|Game Boy Gallery 3|Score|C180 p2
 gbc|Game Boy Gallery 4|Score|C17E d4
 gbc|Grinch, The|Vies|C089 n1
 gbc|Kettou Transformers Beast Wars - Beast Senshi Saikyou Ketteisen|Énergie|D960 g1
 gbc|Kirikou|Énergie|C9BE g1
 gbc|Looney Tunes Collector - Martian Revenge!|Munitions|C860 n1
-gbc|Maus, Die - Verrueckte Olympiade|Vies|CA83 n1
 gbc|Muppets, The|Vies|DABC n1
-gbc|Nakayoshi Pet Series 2 - Kawaii Usagi|Énergie|C2EC g1
+gbc|Ottifanten - Kommando Stoertebeker|Énergie|C0BC g1
 gbc|Paperboy|Vies|C36E n1
 gbc|Pikabomber V1.10|Bombes|C1EE n1
 gbc|Pikabomber V1.10|Cœurs|C473 n1
@@ -84,6 +83,7 @@ gbc|Roi Lion, Le - Les Adventures de Simba|Énergie|CB38 g1
 gbc|SD Hiryuu no Ken EX|Énergie|D4FB g1
 gbc|Tintin in Tibet|Vies|C4E6 n1
 gbc|Tom & Jerry|Vies|D54E n1
+gbc|Totsugeki! Papparatai|Vies|D004 n1
 gbc|Woody Woodpecker|Énergie|C9EB g1
 gg|Captain America and the Avengers|Énergie|C320 g1
 gg|G-LOC - Air Battle|Missiles|C2C7 n1
@@ -95,6 +95,7 @@ gg|Phantom 2040|Munitions|CF8A n1
 gg|Psychic World|Énergie|DF10 g1
 gg|Super Space Invaders|Protection|C7EE n1
 gg|Woody Pop|Balles|C111 n1
+gg|dcastle|Vies|C220 n1
 md|Alien 3 - Survivor Mod|Énergie|FF0881 g1
 nes|1942 Cold Winter|Vies|432 n1
 nes|1944|Énergie|411 g1
@@ -109,8 +110,8 @@ nes|Alter Ego|Vies|6BB n1
 nes|Apocalyptic Explosion|Vies|90 n1
 nes|Back to the Future Part II & III|Énergie|4C4 g1
 nes|Bass Dr. W|Score|72 n1
-nes|Best Play Pro Yakyuu|Énergie|FF g1
 nes|Booky Man|Temps|44 e3
+nes|Bugs Bunny Blowout, The|Énergie|428 g1
 nes|Castlevania - Blood Moon|Temps|42 b2
 nes|Castlevania - Blood Moon|Énergie|45 g1
 nes|Castlevania - Orchestra of Despair v2|Temps|42 b2
@@ -120,8 +121,8 @@ nes|Cheril The Goddess - Alternate Jump|Vies|5B2 n1
 nes|Conquest of the Crystal Palace|Énergie|540 g1
 nes|Contra 1993|Arme spéciale|AA n1
 nes|Contra 1993|Vies|32 n1
+nes|Contra Force|Vies|B6 n1
 nes|D.J. Boy|Temps|82 b1
-nes|Defender of the Crown|Énergie|511 g1
 nes|Dirty Harry|Pistolet|6D2 n1
 nes|Donald Duck|Temps|448 n1
 nes|Double Dragon IV|Temps|EB n1
@@ -140,6 +141,7 @@ nes|Geimos|Vies|31A n1
 nes|Little Lancelot|Temps|287 d3
 nes|Little Lancelot|Vies|F7 n1
 nes|Little Lancelot|Énergie|FC g1
+nes|Majou Densetsu II - Daimashikyou Galious|Énergie|B2 g1
 nes|Megaman II - The Revenge of the Eight Robot Masters|Réserves|A7 n1
 nes|Megaman II - The Revenge of the Eight Robot Masters|Vies|A8 n1
 nes|Megaman II - The Revenge of the Eight Robot Masters|Énergie|6C0 g1
@@ -156,20 +158,20 @@ nes|Pokemon Yellow|Temps|3A9 t3
 nes|Pokemon Yellow|Vies|3A5 t2
 nes|Power Rangers 2|Arme spéciale|400 n1
 nes|Probotector|Vies|32 n1
-nes|Rampart|Énergie|5AE g1
 nes|Samurai Pizza Cats|Énergie|3F g1
 nes|Sansuu 3 Nen - Keisan Game|Vies|B7 n1
 nes|Sansuu 4 Nen - Keisan Game|Vies|5F n1
 nes|Saturn Smash|Énergie|64E g1
+nes|Shadow Warriors - Ninja Gaiden|Énergie|65 g1
 nes|Super Mario 14|Clés|6ED n1
 nes|Super Mario 14|Vies|6A3 n1
 nes|Super Mario 14|Énergie|6EB g1
 nes|Tiger Jenny|Énergie|458 g1
 nes|Trolls in Crazyland, The|Vies|725 n1
 nes|Wacky Races|Cœurs|459 n1
+nes|Xevious|Vies|8D n1
 sms|Alocos|Temps|C0F4 n1
 sms|Alocos|Vies|C12C n1
-sms|California Games ~ Jogos de Verao|Vies|C0A0 n1
 sms|Global Defense|Arme spéciale|C136 n1
 sms|Jornada do Mymo|Argent|C019 n1
 sms|Jornada do Mymo|Soins|C01B n1
@@ -223,6 +225,8 @@ snes|Chrono Trigger - Prophets Guile|Argent|7E2C53 n3
 snes|Donkey Kong Country|Temps|7E0047 n1
 snes|Donkey Kong Country - Competition Cartridge|Fruits|7E052C d2
 snes|Donkey Kong Country - Competition Cartridge|Énergie|7E0579 g1
+snes|Earth Defense Force|Vies|7E0181 n1
+snes|Garry Kitchen's Super Battletank|Munitions|7E049E n1
 snes|Genocide 2|Énergie|7E8CDD g1
 snes|Goof Troop|Énergie|7E0100 g1
 snes|Harley's Humongous Adventure|Munitions|7EAB54 n1
@@ -230,6 +234,7 @@ snes|Home Improvement - Power Tool Pursuit!|Vies|7E1A0D n1
 snes|Hyper Street Kart.|Crédits|7E0154 n1
 snes|Hyper Street Kart.|Pièces|7E0E00 n1
 snes|Jikkyou Oshaberi Parodius|Vies|7E00AC n1
+snes|Kamen Rider SD - Shutsugeki!! Rider Machine|Énergie|7E0720 g1
 snes|Kid Klown in Crazy Chase|Énergie|7E0F34 g1
 snes|Mario Kart R1.1|Crédits|7E0154 n1
 snes|Mario Kart R1.1|Pièces|7E0E00 n1
