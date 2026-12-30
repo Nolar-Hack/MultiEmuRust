@@ -869,6 +869,8 @@ impl Menu {
             ui.ctx().request_repaint();
         }
         let pages = self.pages(v);
+        // L'onglet d'une console, alors qu'on règle pour toutes.
+        if !shelves && pages.iter().all(|p| p.0 != self.page) { self.go(pages[0].0) }
         let at = pages.iter().position(|p| p.0 == self.page).unwrap_or(0);
         let second = Rect::from_min_size(zone.min, vec2(zone.width(), if shelves { 46.0 } else { 52.0 }));
         if shelves {
@@ -1006,7 +1008,7 @@ impl Menu {
         let key_cut = egui::Id::unique(("colonnes", self.page as u8, self.subs.len(), &name));
         let known = ui.data(|d| d.get_temp::<(usize, f32)>(key_cut));
         // Une page qui tient dans l'écran, ou presque, reste sur une colonne : elle se lit de haut en bas.
-        let two = wide && known.is_none_or(|k| k.1 > list.height() * 1.6);
+        let two = wide && known.is_none_or(|k| k.1 > list.height() * 2.0);
         if wide && known.is_none() {
             // Une image pour mesurer la page, sans la montrer de travers.
             child.set_opacity(0.0);
