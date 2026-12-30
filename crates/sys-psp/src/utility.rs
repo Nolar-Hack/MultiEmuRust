@@ -173,7 +173,7 @@ pub fn table(v: &mut Vec<(&'static str, Call)>) {
             let (b, out) = (p.a(1), p.a(2));
             if p.mem.r32(b) != 0x464D_5350 { p.mem.w32(out, 0); return 0x806A_11FE }
             let (size, end, start) = (big(p, b + 12), big(p, b + 0x5C), big(p, b + 0x56));
-            let frames = (end.saturating_sub(start) / 3003).clamp(1, 300);
+            let frames = (end.saturating_sub(start) / 3003).clamp(1, 100_000);
             p.ui.last = end as u64;
             let m = &mut p.ui.movie;
             (m[1], m[2], m[3], m[4], m[5]) = (0, frames, 0, ((size as u64 / 2048 * 256) / frames as u64) as u32, 0);
