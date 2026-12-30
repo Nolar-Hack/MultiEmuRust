@@ -41,6 +41,11 @@ impl StateIo {
         Ok(())
     }
 
+    /// Une sauvegarde d'une version plus ancienne peut s'arrêter plus tôt.
+    pub fn over(&self) -> bool {
+        self.loading && self.pos == self.data.len()
+    }
+
     pub fn loading(&self) -> bool {
         self.loading
     }

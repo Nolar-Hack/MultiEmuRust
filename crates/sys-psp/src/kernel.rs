@@ -95,6 +95,7 @@ pub struct Psp {
     pub io: crate::io::Io,
     pub snd: crate::sound::Sound,
     pub ui: crate::utility::Dialogs,
+    pub film: crate::film::Film,
     pub screen: [u32; 4], pub keys: u32, pub stick: [u8; 2], pub latch: [u32; 2], pub read_at: u32,
     pub umd: bool, pub id: String, pub title: String,
     pub names: Vec<(&'static str, Call)>, pub nids: std::collections::HashMap<u32, u32>,
@@ -113,6 +114,8 @@ impl Persist for Psp {
         n.persist(s);
         self.strange.resize((n as usize).min(9999), String::new());
         for t in &mut self.strange { word(t, s) }
+        // Les sauvegardes d'avant les films s'arrêtent ici.
+        if !s.over() { self.film.persist(s) }
     }
 }
 

@@ -1,13 +1,13 @@
 //! Les fenêtres du système (sauvegardes, messages, clavier) et les films.
 
-use crate::font;
+use crate::{film, font};
 use crate::hle::add;
 use crate::kernel::*;
 use emu_core::persist;
 
 /// Sauvegarde, message, clavier, et les autres, qu'on referme aussitôt.
 #[derive(Default)]
-pub struct Dialogs { state: [u32; 4], param: [u32; 4], movie: [u32; 12], player: u32, last: u64 }
+pub struct Dialogs { state: [u32; 4], param: [u32; 4], pub movie: [u32; 12], player: u32, last: u64 }
 persist!(Dialogs { state, param, movie, player, last });
 impl Dialogs { pub fn tick(&mut self) {} }
 
@@ -121,28 +121,6 @@ fn savedata(p: &mut Psp, at: u32) -> u32 {
 }
 
 fn big(p: &Psp, a: u32) -> u32 { p.mem.r32(a).swap_bytes() }
-const NO_DATA: u32 = 0x8061_8001;
-/// Films : on ne sait pas encore les montrer. Dix secondes de noir au plus, puis la fin : certains titres de jeu en dépendent.
-/// movie : 0 tampon, 1 image en cours, 2 total d'images, 3 son en cours, 4 paquets par image x 256, 5 reste.
-fn m_last(p: &Psp) -> bool { p.ui.movie[1] >= p.ui.movie[2] }
-fn unit(p: &mut Psp, sound: bool) -> u32 {
-    let (au, m) = (p.a(2), &mut p.ui.movie);
-    let (k, step) = if sound { (3, 4180) } else { (1, 3003) };
-    let ring = m[0];
-    let pts = m[k] as u64 * step;
-    if pts >= m[2] as u64 * 3003 { if ring != 0 { p.mem.w32(ring + 12, 0) } return NO_DATA }
-    if ring != 0 && p.mem.r32(ring + 12) == 0 { return NO_DATA }
-    m[k] += 1;
-    if !sound {
-        m[5] += m[4];
-        let n = m[5] >> 8;
-        m[5] &= 255;
-        if ring != 0 { p.mem.w32(ring + 12, p.mem.r32(ring + 12).saturating_sub(n)) }
-    }
-    let pts = if !sound && m_last(p) { p.ui.last } else { pts + 90_000 };
-    for i in 0..2 { p.mem.w32(au + i * 8, (pts >> 32) as u32); p.mem.w32(au + i * 8 + 4, pts as u32) }
-    0
-}
 
 pub fn table(v: &mut Vec<(&'static str, Call)>) {
     add!(v:
@@ -157,7 +135,7 @@ pub fn table(v: &mut Vec<(&'static str, Call)>) {
         "sceUtilityGetSystemParamString" => |p| { p.mem.put_text(p.a(1), "MultiEmu", p.a(2) as usize); 0 },
         "sceUtilitySetSystemParamInt" => |_| 0,
         "sceMpegInit" => |_| 0, "sceMpegFinish" => |_| 0, "sceMpegQueryMemSize" => |_| 0x1_0000, "sceMpegDelete" => |_| 0,
-        "sceMpegCreate" => |p| { let (m, d, ring) = (p.a(0), p.a(1), p.a(3)); p.mem.w32(m, d + 0x30); p.mem.put(d + 0x30, b"LIBMPEG\x00001\0"); p.ui.movie = [0; 12]; p.ui.movie[0] = ring; if ring != 0 { p.mem.w32(ring + 40, m) } 0 },
+        "sceMpegCreate" => |p| { let (m, d, ring) = (p.a(0), p.a(1), p.a(3)); p.mem.w32(m, d + 0x30); p.mem.put(d + 0x30, b"LIBMPEG\x00001\0"); p.ui.movie = [0; 12]; p.ui.movie[0] = ring; (p.film.format, p.ui.last) = (3, 0); p.film.start(0); if ring != 0 { p.mem.w32(ring + 40, m) } 0 },
         "sceMpegRingbufferQueryMemSize" => |p| p.a(0) * (104 + 2048),
         "sceMpegRingbufferConstruct" => |p| { let r = p.a(0); for (i, v) in [p.a(1), 0, 0, 0, 2048, p.a(2), p.a(4), p.a(5), p.a(2) + p.a(1) * 2048, 0, 0].into_iter().enumerate() { p.mem.w32(r + i as u32 * 4, v) } 0 },
         "sceMpegRingbufferDestruct" => |_| 0,
@@ -167,17 +145,14 @@ pub fn table(v: &mut Vec<(&'static str, Call)>) {
             let n = n.min(p.mem.r32(r).saturating_sub(p.mem.r32(r + 12)));
             if n == 0 { return 0 }
             let got = p.invoke(p.mem.r32(r + 24), &[p.mem.r32(r + 20), n, p.mem.r32(r + 28)]);
-            if got as i32 > 0 { p.mem.w32(r + 12, p.mem.r32(r + 12) + got.min(n)); p.mem.w32(r + 8, p.mem.r32(r + 8) + got) }
+            if got as i32 > 0 { p.mem.w32(r + 12, p.mem.r32(r + 12) + got.min(n)); p.mem.w32(r + 8, p.mem.r32(r + 8) + got); let d = p.mem.take(p.mem.r32(r + 20), got.min(n) as usize * 2048); p.film.feed(&d) }
             got
         },
         "sceMpegQueryStreamOffset" => |p| {
             let (b, out) = (p.a(1), p.a(2));
             if p.mem.r32(b) != 0x464D_5350 { p.mem.w32(out, 0); return 0x806A_11FE }
-            let (size, end, start) = (big(p, b + 12), big(p, b + 0x5C), big(p, b + 0x56));
-            let frames = (end.saturating_sub(start) / 3003).clamp(1, 100_000);
-            p.ui.last = end as u64;
-            let m = &mut p.ui.movie;
-            (m[1], m[2], m[3], m[4], m[5]) = (0, frames, 0, ((size as u64 / 2048 * 256) / frames as u64) as u32, 0);
+            let size = big(p, b + 12);
+            p.film.start(size);
             let v = big(p, b + 8);
             p.mem.w32(out, v);
             0
@@ -186,9 +161,9 @@ pub fn table(v: &mut Vec<(&'static str, Call)>) {
         "sceMpegRegistStream" => |p| 0x100 + p.a(1), "sceMpegUnRegistStream" => |_| 0, "sceMpegFlushAllStream" => |_| 0, "sceMpegMallocAvcEsBuf" => |_| 1, "sceMpegFreeAvcEsBuf" => |_| 0,
         "sceMpegInitAu" => |p| { let a = p.a(2); p.mem.fill(a, 0, 24); p.mem.w32(a + 16, p.a(1)); 0 },
         "sceMpegQueryAtracEsSize" => |p| { p.mem.w32(p.a(1), 2112); p.mem.w32(p.a(2), 8192); 0 },
-        "sceMpegGetAvcAu" => |p| unit(p, false), "sceMpegGetAtracAu" => |p| unit(p, true),
-        "sceMpegAvcDecode" => |p| { p.mem.w32(p.a(4), 1); p.sleep(3000, false) }, "sceMpegAvcDecodeYCbCr" => |p| { p.mem.w32(p.a(3), 1); 0 },
-        "sceMpegAvcDecodeStop" => |p| { p.mem.w32(p.a(3), 0); 0 }, "sceMpegAvcDecodeStopYCbCr" => |p| { p.mem.w32(p.a(2), 0); 0 }, "sceMpegAvcDecodeFlush" => |_| 0, "sceMpegAvcDecodeMode" => |_| 0, "sceMpegAvcCsc" => |_| 0, "sceMpegAvcInitYCbCr" => |_| 0,
+        "sceMpegGetAvcAu" => |p| film::unit(p, false), "sceMpegGetAtracAu" => |p| film::unit(p, true),
+        "sceMpegAvcDecode" => film::decode, "sceMpegAvcDecodeYCbCr" => film::decode_raw,
+        "sceMpegAvcDecodeStop" => |p| { p.mem.w32(p.a(3), 0); 0 }, "sceMpegAvcDecodeStopYCbCr" => |p| { p.mem.w32(p.a(2), 0); 0 }, "sceMpegAvcDecodeFlush" => |_| 0, "sceMpegAvcDecodeMode" => |p| { let k = p.mem.r32(p.a(1) + 4); if k < 4 { p.film.format = k } 0 }, "sceMpegAvcCsc" => film::convert, "sceMpegAvcInitYCbCr" => |_| 0,
         "sceMpegAvcDecodeDetail" => |p| { p.mem.fill(p.a(1), 0, 48); 0 },
         "sceMpegAvcQueryYCbCrSize" => |p| { p.mem.w32(p.a(4), p.a(2) * p.a(3) * 3 / 2 + 128); 0 },
         "sceMpegAtracDecode" => |p| { p.mem.fill(p.a(2), 0, 8192); 0 },
