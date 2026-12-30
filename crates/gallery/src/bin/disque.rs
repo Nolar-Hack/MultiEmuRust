@@ -23,9 +23,28 @@ fn gather(dir: &str) {
     }
 }
 
+/// `disque --serrer dossier` : deux vues par jeu, quatre jeux par ligne.
+fn squeeze(dir: &str) {
+    let mut all: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "png") && !p.file_name().unwrap().to_string_lossy().starts_with('_')).collect();
+    all.sort();
+    for (n, page) in all.chunks(40).enumerate() {
+        let mut out = image::RgbaImage::new(1300, page.len().div_ceil(4) as u32 * 124);
+        for (i, p) in page.iter().enumerate() {
+            if i % 4 == 0 { print!("\n{n}.{} ", i / 4 + 1) }
+            print!("| {} ", p.file_stem().unwrap().to_string_lossy().chars().take(24).collect::<String>());
+            let Ok(im) = image::open(p) else { continue };
+            let im = im.to_rgba8();
+            for (y, x) in (0..120).flat_map(|y| (0..320).map(move |x| (y, x))) { if let Some(c) = im.get_pixel_checked(x * 2, y * 2) { out.put_pixel(i as u32 % 4 * 326 + x, i as u32 / 4 * 124 + y, *c) } }
+        }
+        out.save(format!("{dir}/_s{n}.png")).unwrap();
+    }
+    println!();
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a[1] == "--reunir" { return gather(&a[2]) }
+    if a[1] == "--serrer" { return squeeze(&a[2]) }
     let path = std::path::Path::new(&a[1]);
     let bios = std::env::var("BIOS").unwrap_or_else(|_| "/mnt/d/05-Retro/Bios".into());
     let id = std::env::var("CONSOLE").unwrap_or_else(|_| "psx".into());

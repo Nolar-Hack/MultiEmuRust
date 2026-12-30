@@ -405,7 +405,7 @@ impl Game {
             self.past.clear();
             self.past.step = step;
         }
-        if record && self.tick % set.int("emu.rewind_step").max(1) as u32 == 0 {
+        if record && self.tick % self.past.every(step) as u32 == 0 {
             self.past.push(self.core.save_state(), (set.int("emu.rewind_mb") as usize) << 20);
         }
         self.tick = self.tick.wrapping_add(1);
@@ -457,12 +457,12 @@ impl Game {
 
     /// Secondes qu'on peut encore remonter.
     pub fn behind(&self, set: &Settings) -> f64 {
-        self.past.len() as f64 * set.int("emu.rewind_step").max(1) as f64 / self.core.fps()
+        self.past.len() as f64 * self.past.every(set.int("emu.rewind_step")) as f64 / self.core.fps()
     }
 
     /// Recule d'un coup. Faux si la mémoire ne va pas si loin : on revient alors au plus ancien point.
     pub fn jump_back(&mut self, seconds: u32, set: &Settings) -> bool {
-        let want = (seconds as f64 * self.core.fps() / set.int("emu.rewind_step").max(1) as f64).round() as usize;
+        let want = (seconds as f64 * self.core.fps() / self.past.every(set.int("emu.rewind_step")) as f64).round() as usize;
         let far = want <= self.past.len();
         for _ in 1..want.min(self.past.len()) {
             self.past.pop();

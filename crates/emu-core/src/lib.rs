@@ -5,6 +5,7 @@ pub mod audio;
 pub mod cheat;
 pub mod clock;
 pub mod crew;
+pub mod pace;
 pub mod eeprom;
 pub mod i2c;
 pub mod settings;

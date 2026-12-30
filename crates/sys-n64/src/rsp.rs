@@ -128,12 +128,12 @@ impl Rsp {
             _ => 0,
         }
     }
-    pub fn write(&mut self, reg: u32, v: u32, ram: &Ram) {
+    pub fn write(&mut self, reg: u32, v: u32, ram: &Ram, rdp: &mut Rdp) {
         match reg & 7 {
             0 => self.dma[0] = v & 0x1FF8,
             1 => self.dma[1] = v & 0xFF_FFF8,
-            2 => self.copy(v, true, ram),
-            3 => self.copy(v, false, ram),
+            2 => self.copy(v, true, ram, rdp),
+            3 => self.copy(v, false, ram, rdp),
             4 => {
                 let pair = |old: bool, at: u32| match v >> at & 3 { 1 => false, 2 => true, _ => old };
                 self.halt = pair(self.halt, 0);
@@ -147,9 +147,10 @@ impl Rsp {
             _ => {}
         }
     }
-    fn copy(&mut self, v: u32, to_rsp: bool, ram: &Ram) {
+    fn copy(&mut self, v: u32, to_rsp: bool, ram: &Ram, rdp: &mut Rdp) {
         let (len, count, skip) = ((v & 0xFFF | 7) + 1, (v >> 12 & 0xFF) + 1, v >> 20 & 0xFF8);
         let [mut inner, mut outer, _] = self.dma;
+        rdp.wait_at(outer, outer + (len + skip) * count);
         let bank = inner & 0x1000;
         for _ in 0..count {
             for _ in 0..len / 4 {
@@ -188,15 +189,20 @@ impl Rsp {
 
     /// Avance d'au plus `most` instructions, et dit combien ont été faites.
     pub fn run(&mut self, most: u32, ram: &Ram, rdp: &mut Rdp) -> u32 {
-        for n in 0..most {
+        let mut n = 0;
+        while n < most {
             if self.halt { return n }
+            n += 1;
             let i = self.imem[self.pc as usize >> 2 & 0x3FF];
             self.pc = self.next;
             self.next = (self.next + 4) & 0xFFC;
             self.step(i, ram, rdp);
             self.r[0] = 0;
+            // Lire un registre de contrôle fait attendre plusieurs temps : le programme qui guette
+            // en boucle avance donc bien moins vite qu'une instruction par temps.
+            if i >> 21 == 16 << 5 { n += 7 }
         }
-        most
+        n
     }
 
     #[inline(always)]
@@ -256,7 +262,7 @@ impl Rsp {
             15 => self.r[rt] = i << 16,
             16 => match rs {
                 0 => self.r[rt] = if rd & 8 != 0 { rdp.read(rd as u32) } else { self.read(rd as u32) },
-                4 => if rd & 8 != 0 { rdp.write(rd as u32, t, ram, &self.dmem) } else { self.write(rd as u32, t, ram) },
+                4 => if rd & 8 != 0 { rdp.write(rd as u32, t, ram, &self.dmem) } else { self.write(rd as u32, t, ram, rdp) },
                 _ => {}
             },
             18 => if rs & 16 != 0 { self.vector(i) } else { self.moves(i, rs, rt, rd) },

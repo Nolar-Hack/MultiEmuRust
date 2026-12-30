@@ -52,6 +52,10 @@ fn sx(v: u32) -> u64 { v as i32 as i64 as u64 }
 
 type Read<T> = Option<T>;
 
+/// Une adresse où la puce de dessin peint peut-être encore.
+#[inline(always)]
+fn guard(h: &mut Hw, pa: u32) { if pa.wrapping_sub(h.guard.0) < h.guard.1 { h.settle(pa, pa + 8) } }
+
 impl Cpu {
     /// État laissé par la console quand elle rend la main au jeu.
     pub fn new(seed: u32, pal: bool) -> Self {
@@ -148,48 +152,48 @@ impl Cpu {
     #[inline(always)]
     fn r8(&mut self, h: &mut Hw, va: u32) -> Read<u8> {
         let pa = self.place(va, false)?;
-        Some(if pa < 0x80_0000 { h.ram.r8(pa) } else { (h.read(pa & !3) >> ((3 - (pa & 3)) * 8)) as u8 })
+        Some(if pa < 0x80_0000 { guard(h, pa); h.ram.r8(pa) } else { (h.read(pa & !3) >> ((3 - (pa & 3)) * 8)) as u8 })
     }
     #[inline(always)]
     fn r16(&mut self, h: &mut Hw, va: u32) -> Read<u16> {
         if va & 1 != 0 { self.bad_address(va, ADEL); return None }
         let pa = self.place(va, false)?;
-        Some(if pa < 0x80_0000 { h.ram.r16(pa) } else { (h.read(pa & !3) >> ((2 - (pa & 2)) * 8)) as u16 })
+        Some(if pa < 0x80_0000 { guard(h, pa); h.ram.r16(pa) } else { (h.read(pa & !3) >> ((2 - (pa & 2)) * 8)) as u16 })
     }
     #[inline(always)]
     fn r32(&mut self, h: &mut Hw, va: u32) -> Read<u32> {
         if va & 3 != 0 { self.bad_address(va, ADEL); return None }
         let pa = self.place(va, false)?;
-        Some(if pa < 0x80_0000 { h.ram.r32(pa) } else { h.read(pa) })
+        Some(if pa < 0x80_0000 { guard(h, pa); h.ram.r32(pa) } else { h.read(pa) })
     }
     #[inline(always)]
     fn r64(&mut self, h: &mut Hw, va: u32) -> Read<u64> {
         if va & 7 != 0 { self.bad_address(va, ADEL); return None }
         let pa = self.place(va, false)?;
-        Some(if pa < 0x80_0000 { h.ram.r64(pa) } else { (h.read(pa) as u64) << 32 | h.read(pa + 4) as u64 })
+        Some(if pa < 0x80_0000 { guard(h, pa); h.ram.r64(pa) } else { (h.read(pa) as u64) << 32 | h.read(pa + 4) as u64 })
     }
     #[inline(always)]
     fn w8(&mut self, h: &mut Hw, va: u32, v: u32) {
         let Some(pa) = self.place(va, true) else { return };
-        if pa < 0x80_0000 { h.ram.w8(pa, v as u8) } else { let k = (3 - (pa & 3)) * 8; h.write(pa & !3, v << k, 0xFF << k) }
+        if pa < 0x80_0000 { guard(h, pa); h.ram.w8(pa, v as u8) } else { let k = (3 - (pa & 3)) * 8; h.write(pa & !3, v << k, 0xFF << k) }
     }
     #[inline(always)]
     fn w16(&mut self, h: &mut Hw, va: u32, v: u32) {
         if va & 1 != 0 { return self.bad_address(va, ADES) }
         let Some(pa) = self.place(va, true) else { return };
-        if pa < 0x80_0000 { h.ram.w16(pa, v as u16) } else { let k = (2 - (pa & 2)) * 8; h.write(pa & !3, v << k, 0xFFFF << k) }
+        if pa < 0x80_0000 { guard(h, pa); h.ram.w16(pa, v as u16) } else { let k = (2 - (pa & 2)) * 8; h.write(pa & !3, v << k, 0xFFFF << k) }
     }
     #[inline(always)]
     fn w32(&mut self, h: &mut Hw, va: u32, v: u32) {
         if va & 3 != 0 { return self.bad_address(va, ADES) }
         let Some(pa) = self.place(va, true) else { return };
-        if pa < 0x80_0000 { h.ram.w32(pa, v) } else { h.write(pa, v, !0) }
+        if pa < 0x80_0000 { guard(h, pa); h.ram.w32(pa, v) } else { h.write(pa, v, !0) }
     }
     #[inline(always)]
     fn w64(&mut self, h: &mut Hw, va: u32, v: u64) {
         if va & 7 != 0 { return self.bad_address(va, ADES) }
         let Some(pa) = self.place(va, true) else { return };
-        if pa < 0x80_0000 { h.ram.w64(pa, v) } else { h.write(pa, (v >> 32) as u32, !0); h.write(pa + 4, v as u32, !0) }
+        if pa < 0x80_0000 { guard(h, pa); h.ram.w64(pa, v) } else { h.write(pa, (v >> 32) as u32, !0); h.write(pa + 4, v as u32, !0) }
     }
 
     // --- Exécution ---

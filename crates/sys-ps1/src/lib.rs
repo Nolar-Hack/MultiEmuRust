@@ -12,12 +12,12 @@ mod spu;
 
 use cpu::Cpu;
 use disc::Disc;
-use emu_core::{Button, Core, Files, Firmware, Frame, Input, Kind, Media, Region, SettingDef, Settings, StateIo, System, SystemInfo, cheat::Patch, persist};
+use emu_core::{Button, Core, Files, Firmware, Frame, Input, Kind, Media, Region, SettingDef, Settings, StateIo, System, SystemInfo, cheat::Patch, pace::Pace, persist};
 use hw::Hw;
 
 static SETTINGS: [SettingDef; 9] = [
-    SettingDef { key: "ps1.scale", group: "Finesse", label: "Finesse de l'image", help: "Dessine les jeux en 3D avec beaucoup plus de points : les bords deviennent nets. Plus c'est fin, plus la console travaille : revenez en arrière si le jeu ralentit.",
-        kind: Kind::Choice(&[("2", "2 fois plus fine"), ("1", "D'origine"), ("3", "3 fois plus fine"), ("4", "4 fois plus fine")]), restart: false },
+    SettingDef { key: "ps1.scale", group: "Finesse", label: "Finesse de l'image", help: "Dessine les jeux en 3D avec beaucoup plus de points : les bords deviennent nets. « Automatique » choisit la plus belle image qui ne ralentit pas le jeu.",
+        kind: Kind::Choice(&[("auto", "Automatique"), ("1", "D'origine"), ("2", "2 fois plus fine"), ("3", "3 fois plus fine"), ("4", "4 fois plus fine")]), restart: false },
     SettingDef { key: "ps1.steady", group: "Finesse", label: "Formes stables", help: "Sur la vraie console, les murs et les personnages tremblent un peu. Ceci les tient en place.", kind: Kind::Bool(true), restart: false },
     SettingDef { key: "ps1.straight", group: "Finesse", label: "Sols et murs droits", help: "Empêche les dessins des sols et des murs de se tordre quand on s'en approche. Demande « Formes stables ».", kind: Kind::Bool(true), restart: false },
     SettingDef { key: "ps1.colors", group: "Finesse", label: "Dégradés lisses", help: "Remplace les petits points de couleur par de vrais dégradés.", kind: Kind::Bool(true), restart: false },
@@ -72,6 +72,10 @@ pub struct Ps1 {
     pal: bool,
     dual: bool,
     always: bool,
+    /// La finesse se règle toute seule.
+    pace: Option<Pace>,
+    /// Formes stables demandées.
+    steady: bool,
     codes: Vec<Patch>,
 }
 persist!(Ps1 { cpu, hw, watch });
@@ -89,7 +93,7 @@ impl Ps1 {
             .ok_or("il manque le bios de la PlayStation : un fichier comme scph5501.bin, de 512 Ko, à ouvrir avec « Ouvrir un jeu… »")?;
         let mut c = Self {
             cpu: Cpu::default(), hw: Hw::new(bios, cd, region == 1), watch: true, logo: s.bool("ps1.logo"), pal: region == 1, program,
-            dual: true, always: false, codes: vec![],
+            dual: true, always: false, codes: vec![], pace: None, steady: true,
         };
         c.configure(s);
         Ok(c)
@@ -114,6 +118,12 @@ impl Ps1 {
         }
     }
 
+    fn refine(&mut self, look: draw::Look) {
+        let steady = look.scale > 1 && self.steady;
+        self.hw.gpu.art.restyle(look);
+        (self.hw.gpu.exact.on, self.cpu.gte.precise) = (steady, steady);
+    }
+
     fn run<const WATCH: bool>(&mut self) {
         loop {
             if WATCH && self.watch && self.cpu.pc == SHELL { self.at_shell() }
@@ -135,6 +145,7 @@ impl Core for Ps1 {
     }
 
     fn run_frame(&mut self, input: &Input, out: &mut Frame) {
+        let since = std::time::Instant::now();
         for i in 0..2 {
             let keys = KEYS.iter().enumerate().fold(0, |k, (n, b)| k | (input.pads[i].pressed(*b) as u16) << n);
             let axis = |v: f32| (128.0 + v * 127.0).clamp(0.0, 255.0) as u8;
@@ -152,6 +163,11 @@ impl Core for Ps1 {
         (out.width, out.height, out.pixel_aspect) = self.hw.gpu.show(&mut out.pixels);
         out.audio.clear();
         out.audio.append(&mut self.hw.spu.out);
+        let room = std::time::Duration::from_secs_f64(1.0 / self.fps());
+        if let Some(p) = &mut self.pace && p.told(since.elapsed(), room) {
+            let look = draw::Look { scale: p.level as i32, ..self.hw.gpu.art.look() };
+            self.refine(look);
+        }
     }
 
     fn reset(&mut self) {
@@ -171,10 +187,12 @@ impl Core for Ps1 {
     fn configure(&mut self, s: &Settings) {
         self.dual = s.text("ps1.pad") != "digital";
         self.always = s.text("ps1.sticks") == "on";
-        let scale = s.text("ps1.scale").parse().unwrap_or(1).clamp(1, 4);
-        let steady = scale > 1 && s.bool("ps1.steady");
-        self.hw.gpu.art.restyle(draw::Look { scale, smooth_colors: s.bool("ps1.colors"), smooth_textures: s.bool("ps1.smooth"), straight: s.bool("ps1.straight") });
-        (self.hw.gpu.exact.on, self.cpu.gte.precise) = (steady, steady);
+        let scale = match s.text("ps1.scale").parse() {
+            Ok(n) => { self.pace = None; 4.min(n).max(1) }
+            _ => self.pace.get_or_insert_with(|| Pace::new(2, 4)).level,
+        };
+        self.steady = s.bool("ps1.steady");
+        self.refine(draw::Look { scale: scale as i32, smooth_colors: s.bool("ps1.colors"), smooth_textures: s.bool("ps1.smooth"), straight: s.bool("ps1.straight") });
         (self.hw.gpu.wide, self.cpu.gte.wide) = (s.bool("ps1.wide"), s.bool("ps1.wide"));
         for i in 0..2 { self.hw.sio.plug(i, i == 0, self.dual) }
     }

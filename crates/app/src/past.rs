@@ -2,24 +2,35 @@
 //! les autres ne gardent que leurs différences avec le suivant.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
+use std::thread::JoinHandle;
 
 #[derive(Default)]
 pub struct Past {
-    last: Option<Vec<u8>>,
+    last: Option<Arc<Vec<u8>>>,
+    /// Le dernier rangement, quand un autre processeur s'en charge.
+    work: Option<JoinHandle<Vec<u8>>>,
     old: VecDeque<Vec<u8>>,
     bytes: usize,
     /// Images entre deux états.
     pub step: i64,
 }
 
+/// À partir de cette taille, le rangement se fait ailleurs.
+const HEAVY: usize = 1 << 20;
+
 impl Past {
     pub fn push(&mut self, state: Vec<u8>, room: usize) {
+        self.settle();
         self.bytes += state.len();
-        if let Some(l) = self.last.replace(state) {
+        let state = Arc::new(state);
+        if let Some(l) = self.last.replace(state.clone()) {
             self.bytes -= l.len();
-            let d = shrink(&l, self.last.as_deref().unwrap_or(&[]));
-            self.bytes += d.len();
-            self.old.push_back(d);
+            if l.len() < HEAVY {
+                self.store(shrink(&l, &state));
+            } else {
+                self.work = Some(std::thread::spawn(move || shrink(&l, &state)));
+            }
         }
         while self.bytes > room {
             let Some(d) = self.old.pop_front() else { break };
@@ -27,23 +38,41 @@ impl Past {
         }
     }
 
+    fn store(&mut self, d: Vec<u8>) {
+        self.bytes += d.len();
+        self.old.push_back(d);
+    }
+    fn settle(&mut self) {
+        match self.work.take().map(|w| w.join()) {
+            Some(Ok(d)) => self.store(d),
+            // Sans ce maillon, ce qui précède ne se relit plus.
+            Some(Err(_)) => { self.bytes -= self.old.drain(..).map(|d| d.len()).sum::<usize>(); }
+            None => {}
+        }
+    }
+
     pub fn pop(&mut self) -> Option<Vec<u8>> {
+        self.settle();
         let l = self.last.take()?;
         self.bytes -= l.len();
         if let Some(d) = self.old.pop_back() {
             self.bytes -= d.len();
             let p = grow(&d, &l);
             self.bytes += p.len();
-            self.last = Some(p);
+            self.last = Some(Arc::new(p));
         }
-        Some(l)
+        Some(Arc::unwrap_or_clone(l))
     }
 
     pub fn len(&self) -> usize {
-        self.old.len() + self.last.is_some() as usize
+        self.old.len() + self.last.is_some() as usize + self.work.is_some() as usize
     }
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+    /// Les états des consoles en 3D pèsent des mégaoctets : on en garde moins souvent.
+    pub fn every(&self, asked: i64) -> i64 {
+        asked.max(1) * if self.last.as_ref().is_some_and(|l| l.len() >= HEAVY) { 8 } else { 1 }
     }
 }
 
@@ -93,6 +122,11 @@ fn gives_back_every_state_in_a_small_room() {
     assert!(p.len() == 200 && p.bytes < 1 << 19, "{} {}", p.len(), p.bytes);
     while let Some(x) = all.pop() { assert!(p.pop() == Some(x)) }
     assert!(p.pop().is_none() && p.bytes == 0);
+    // Les gros états sont rangés par un autre processeur, dans le même ordre.
+    (0..6u8).for_each(|n| p.push([vec![n; 100], vec![7; HEAVY]].concat(), 9 << 20));
+    assert_eq!((p.len(), p.every(3)), (6, 24));
+    for n in (0..6u8).rev() { assert!(p.pop().unwrap()[..101] == [vec![n; 100], vec![7]].concat()) }
+    assert_eq!((p.len(), p.bytes, p.every(3)), (0, 0, 3));
     (0..50u8).for_each(|n| p.push(vec![n; 1000], 5000));
     assert!(p.len() < 6 && p.pop() == Some(vec![49; 1000]));
 }

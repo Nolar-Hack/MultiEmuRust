@@ -122,6 +122,9 @@ pub struct Rdp {
     style: Option<Arc<Style>>,
     /// Zones peintes depuis la dernière attente : début, fin, largeur.
     fresh: Vec<(u32, u32, u32)>,
+    /// Zones de mémoire où il reste peut-être à peindre, et le repère au bout duquel c'est fait ;
+    /// `u64::MAX` tant qu'on y dessine encore.
+    pending: Vec<(u32, u32, u64)>,
     textures: HashMap<TexKey, Arc<Vec<u32>>>,
     ram: Arc<Ram>,
     look: Look,
@@ -147,7 +150,7 @@ impl Persist for Rdp {
         (self.modes.persist(s), self.combine.persist(s), self.work.persist(s), self.prim_lod.persist(s), self.min_level.persist(s));
         (self.key.persist(s), self.convert.persist(s), self.scissor.persist(s), self.source.persist(s), self.color.persist(s));
         (self.style, self.current) = (None, None);
-        self.fresh.clear();
+        (self.fresh.clear(), self.pending.clear());
     }
 }
 
@@ -161,7 +164,7 @@ impl Rdp {
             start: 0, end: 0, cur: 0, start_valid: false, xbus: false, freeze: false, part: vec![], tmem: Box::new([0; 0x1000]), tiles: [Tile::default(); 8],
             modes: 0, combine: 0, fill_color: 0, fog: 0, blend: 0, prim: 0, env: 0, prim_lod: 0, min_level: 0, prim_z: 0, key: [0; 6], convert: [0; 6],
             scissor: [0; 4], field: None, source: [0; 4], color: [0; 4], depth: 0, sync: false, work: 0, crew: Self::team(&ram), targets: vec![], current: None, style: None,
-            fresh: vec![], textures: HashMap::new(), ram, look, seed: 1,
+            fresh: vec![], pending: vec![], textures: HashMap::new(), ram, look, seed: 1,
         }
     }
     fn team(ram: &Arc<Ram>) -> Crew<Order> {
@@ -175,10 +178,25 @@ impl Rdp {
         self.look = look;
         self.targets.clear();
         self.textures.clear();
+        self.leave();
+    }
+    /// Attend seulement ce qui se peint entre ces deux adresses.
+    pub fn wait_at(&mut self, a: u32, b: u32) {
+        let now = self.crew.mark();
+        if let Some(n) = self.pending.iter().filter(|p| p.0 < b && a < p.1).map(|p| p.2.min(now)).max() { self.crew.wait_for(n) }
+    }
+    /// Les zones où il reste à peindre.
+    pub fn busy(&mut self, out: &mut Vec<(u32, u32)>) {
+        self.crew.send();
+        out.clear();
+        if !self.crew.done(self.crew.mark()) { out.extend(self.pending.iter().filter(|p| p.2 == u64::MAX || !self.crew.done(p.2)).map(|p| (p.0, p.1))) }
+    }
+    /// On quitte l'image en cours pour une autre.
+    fn leave(&mut self) {
+        let now = self.crew.mark();
+        for p in &mut self.pending { p.2 = p.2.min(now) }
         (self.current, self.style) = (None, None);
     }
-    /// Attend que tout ce qui a été demandé soit peint.
-    pub fn wait(&mut self) { self.crew.wait(); self.fresh.clear() }
 
     // --- Registres ---
 
@@ -266,10 +284,10 @@ impl Rdp {
             0x3B => { self.env = w as u32; self.style = None }
             0x3C => { self.combine = w; self.style = None }
             0x3D => self.source = [f(0, 24), f(32, 10) + 1, f(51, 2), f(53, 3)],
-            0x3E => { self.depth = f(0, 24) & !1; (self.current, self.style) = (None, None) }
+            0x3E => { self.depth = f(0, 24) & !1; self.leave() }
             0x3F => {
                 self.color = [f(0, 24), f(32, 10) + 1, f(51, 2), f(53, 3)];
-                (self.current, self.style) = (None, None);
+                self.leave();
             }
             _ => {}
         }
@@ -300,6 +318,9 @@ impl Rdp {
         let clash = self.fresh.iter().any(|f| f.0 < b && a < f.1 && (f.2 != t.pitch * t.bytes || (f.0.abs_diff(a)) % (f.2 * BAND as u32) != 0));
         if clash { self.fresh.clear() }
         if !self.fresh.iter().any(|f| f.0 == a && f.1 >= b && f.2 == t.pitch * t.bytes) { self.fresh.push((a, b, t.pitch * t.bytes)) }
+        let c = &self.crew;
+        self.pending.retain(|p| p.2 == u64::MAX || !c.done(p.2));
+        self.pending.push((a, t.addr + t.pitch * t.bytes * t.rows.max(((self.scissor[3] + 3) >> 2) as u32), u64::MAX));
         clash
     }
     fn screens(&mut self) -> (Arc<Target>, Option<Arc<Target>>) {
@@ -401,7 +422,7 @@ impl Rdp {
     /// Les textures peuvent venir d'une image tout juste dessinée : il faut alors l'attendre.
     fn settle(&mut self, a: u32, b: u32) {
         self.style = None;
-        if self.fresh.iter().any(|f| f.0 < b && a < f.1) { self.wait() }
+        self.wait_at(a, b);
     }
 
     fn load_palette(&mut self, w: u64) {
@@ -646,7 +667,7 @@ impl Rdp {
     /// Copie vers l'écran `w` x `h` points de la console, à partir de l'adresse donnée. Rend la
     /// finesse obtenue.
     pub fn show(&mut self, addr: u32, pitch: u32, bytes: u32, w: u32, h: u32, out: &mut Vec<[u8; 4]>) -> u32 {
-        self.wait();
+        self.wait_at(addr, addr + pitch * bytes * h);
         let ram = &self.ram;
         let from = self.targets.iter().rev().find_map(|t| {
             if t.depth || t.scale == 0 || t.bytes != bytes || t.pitch == 0 || addr < t.addr { return None }

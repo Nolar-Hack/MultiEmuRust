@@ -132,6 +132,8 @@ fn unmapped(system: &str) -> &'static str {
     if solid(system) { "Ce jeu est en 3D : il n'a pas de carte à dessiner. Vos moments gardés, vos touches et vos astuces sont à côté." } else { "La carte se dessine toute seule pendant que vous jouez." }
 }
 fn solid(system: &str) -> bool { matches!(system, "psx" | "n64") }
+/// Un jeu en 3D dont on ne connaît pas de carte : sa place va à ce qui sert.
+fn flat_less(v: &View) -> bool { solid(v.system) && v.status.is_none_or(|s| s.map.is_none() && s.world.is_none()) }
 
 pub struct View<'a> {
     pub look: Look,
@@ -241,7 +243,7 @@ impl Dash {
             if s.is_some_and(|s| s.battle.is_some()) {
                 t.push((Tab::Battle, icon::SWORD, "Combat"));
             }
-            t.push((Tab::Map, icon::MAP, "Carte"));
+            if !flat_less(v) { t.push((Tab::Map, icon::MAP, "Carte")) }
             if s.is_some_and(|s| !s.team.is_empty()) {
                 t.push((Tab::Team, icon::TEAM, "Équipe"));
             }
@@ -742,7 +744,7 @@ impl Dash {
             (Rect::from_min_size(r.min, vec2(r.width(), h)), Rect::from_min_max(pos2(r.left(), r.top() + h + gap), r.max))
         };
         let map = left;
-        self.mini(ui, map, v, images, out);
+        if flat_less(v) { self.recent(ui, map, v, &look, images, out) } else { self.mini(ui, map, v, images, out) }
         // Un coup reçu se voit aussi en bas.
         let clock = ui.input(|i| i.time);
         let hurt = 1.0 - ((clock - self.hurt) / 0.7).clamp(0.0, 1.0) as f32;
@@ -778,6 +780,29 @@ impl Dash {
                 boosts(ui, v, &look, out);
             }
             tally(ui, v, &look);
+        });
+    }
+
+    /// À la place de la carte : la finesse de l'image, et les derniers moments en grand.
+    fn recent(&mut self, ui: &mut Ui, r: Rect, v: &View, look: &Look, images: &mut Images, out: &mut Vec<Action>) {
+        ui.painter().rect_filled(r, 16.0, look.card);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(12.0)).id_salt("récents"));
+        scroll().id_salt("récents").show(&mut child, |ui| {
+            let look = &Look { card: look.raised, ..*look };
+            let key = if v.system == "n64" { "n64.scale" } else { "ps1.scale" };
+            if v.now.0.contains_key(key) {
+                head(ui, look, "Finesse de l'image");
+                const LEVELS: [(&str, &str); 5] = [("auto", "Auto"), ("1", "×1"), ("2", "×2"), ("3", "×3"), ("4", "×4")];
+                let now = v.now.text(key);
+                if let Some(i) = chips(ui, look, "finesse", &LEVELS.map(|l| (l.1, l.0 == now))) {
+                    out.push(Action::Tune(key, Value::Text(LEVELS[i].0.into())));
+                }
+                note(ui, look, match now { "auto" => "La plus belle image qui ne ralentit pas le jeu.", "1" => "Comme sur la vraie console.", _ => "Si le jeu ralentit, choisissez « Auto »." });
+            }
+            head(ui, look, "Revenir à un moment");
+            if v.moments.is_empty() { note(ui, look, "Des points de retour se gardent ici tout seuls pendant que vous jouez. « Garder » en ajoute un tout de suite.") }
+            let list: Vec<_> = v.moments.iter().rev().take(6).collect();
+            for row in list.chunks(2) { moment_row(ui, v, images, out, row, 2) }
         });
     }
 

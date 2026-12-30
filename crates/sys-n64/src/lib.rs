@@ -11,14 +11,14 @@ mod rsp;
 mod save;
 
 use cpu::Cpu;
-use emu_core::{Button, Core, Frame, Input, Kind, Media, Region, SettingDef, Settings, StateIo, System, SystemInfo, cheat::Patch, persist};
+use emu_core::{Button, Core, Frame, Input, Kind, Media, Region, SettingDef, Settings, StateIo, System, SystemInfo, cheat::Patch, pace::Pace, persist};
 use hw::Hw;
 use rdp::Look;
 use save::Save;
 
 static SETTINGS: [SettingDef; 5] = [
-    SettingDef { key: "n64.scale", group: "Finesse", label: "Finesse de l'image", help: "Dessine les jeux avec beaucoup plus de points : les bords deviennent nets. Plus c'est fin, plus la console travaille : revenez en arrière si le jeu ralentit.",
-        kind: Kind::Choice(&[("2", "2 fois plus fine"), ("1", "D'origine"), ("3", "3 fois plus fine"), ("4", "4 fois plus fine")]), restart: false },
+    SettingDef { key: "n64.scale", group: "Finesse", label: "Finesse de l'image", help: "Dessine les jeux avec beaucoup plus de points : les bords deviennent nets. « Automatique » choisit la plus belle image qui ne ralentit pas le jeu.",
+        kind: Kind::Choice(&[("auto", "Automatique"), ("1", "D'origine"), ("2", "2 fois plus fine"), ("3", "3 fois plus fine"), ("4", "4 fois plus fine")]), restart: false },
     SettingDef { key: "n64.surface", group: "Finesse", label: "Surfaces", help: "Comment les dessins posés sur les objets sont agrandis quand on s'en approche.",
         kind: Kind::Choice(&[("origin", "Comme la vraie console"), ("smooth", "Plus douces"), ("blocky", "En carrés nets")]), restart: false },
     SettingDef { key: "n64.plug", group: "Console", label: "Au dos de la manette", help: "La vraie manette n'accepte qu'un accessoire à la fois. « Automatique » choisit la carte mémoire si le jeu en a besoin pour sauvegarder, sinon les vibrations.",
@@ -120,6 +120,8 @@ pub struct N64 {
     pal: bool,
     traits: &'static str,
     range: f32,
+    /// La finesse se règle toute seule.
+    pace: Option<Pace>,
     /// La croix joue le rôle du stick : toujours, jamais, ou tant qu'il n'a pas bougé.
     cross: Option<bool>,
     moved: bool,
@@ -136,7 +138,7 @@ impl N64 {
         let pal = b"DFHILPSUWXYZ".contains(&rom[0x3E]);
         let traits = save::traits(&rom[0x3B..0x3E]);
         let (cpu, hw) = Self::start(rom, Save::new(traits), pal, Look { scale: 1, smooth: false, blocky: false });
-        let mut c = Self { cpu, hw, pal, traits, range: 1.0, cross: None, moved: false, codes: vec![], owed: 0.0 };
+        let mut c = Self { cpu, hw, pal, traits, range: 1.0, pace: None, cross: None, moved: false, codes: vec![], owed: 0.0 };
         c.configure(s);
         Ok(c)
     }
@@ -222,6 +224,7 @@ impl Core for N64 {
     fn fps(&self) -> f64 { if self.pal { 50.0 } else { INFO.fps } }
 
     fn run_frame(&mut self, input: &Input, out: &mut Frame) {
+        let since = std::time::Instant::now();
         self.hold(input);
         let from = self.hw.now;
         self.hw.frame = false;
@@ -241,6 +244,11 @@ impl Core for N64 {
         let n = self.owed as usize;
         self.owed -= n as f64;
         self.hw.listen(n, &mut out.audio);
+        let room = std::time::Duration::from_secs_f64(1.0 / self.fps());
+        if let Some(p) = &mut self.pace && p.told(since.elapsed(), room) {
+            let rdp = &mut self.hw.duo.get().rdp;
+            rdp.restyle(Look { scale: p.level, ..rdp.look() });
+        }
     }
 
     fn reset(&mut self) {
@@ -252,7 +260,10 @@ impl Core for N64 {
     }
 
     fn configure(&mut self, s: &Settings) {
-        let scale = s.text("n64.scale").parse().unwrap_or(1).clamp(1, 4);
+        let scale = match s.text("n64.scale").parse() {
+            Ok(n) => { self.pace = None; 4.min(n).max(1) }
+            _ => self.pace.get_or_insert_with(|| Pace::new(2, 4)).level,
+        };
         let kind = s.text("n64.surface");
         self.hw.duo.get().rdp.restyle(Look { scale, smooth: kind == "smooth", blocky: kind == "blocky" });
         self.range = s.int("n64.stick") as f32 / 100.0;

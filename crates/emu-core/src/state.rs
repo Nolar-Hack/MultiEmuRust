@@ -10,10 +10,15 @@ pub struct StateIo {
 
 impl StateIo {
     pub fn save(tag: &[u8; 8], what: &mut impl Persist) -> Vec<u8> {
-        let mut s = StateIo { data: tag.to_vec(), pos: 0, loading: false, failed: false };
+        // La place est prise d'un coup : d'une fois sur l'autre, la taille change peu.
+        thread_local!(static LAST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+        let mut data = Vec::with_capacity(LAST.get() + 256);
+        data.extend_from_slice(tag);
+        let mut s = StateIo { data, pos: 0, loading: false, failed: false };
         what.persist(&mut s);
         let sum = checksum(&s.data);
         s.data.extend(sum.to_le_bytes());
+        LAST.set(s.data.len());
         s.data
     }
 

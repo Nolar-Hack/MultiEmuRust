@@ -86,12 +86,16 @@ pub struct Hw {
     ri: [u32; 8],
     /// Le RSP a pris de l'avance : le jeu doit encore le croire au travail.
     rsp_busy: bool,
+    /// Zones que la puce de dessin peint encore alors que le jeu les croit finies, et leur étendue.
+    painting: Vec<(u32, u32)>,
+    pub guard: (u32, u32),
 }
 
 impl emu_core::Persist for Hw {
     fn persist(&mut self, s: &mut emu_core::StateIo) {
         use emu_core::Persist as P;
         self.duo.get().rdp.persist(s);
+        (self.painting.clear(), self.guard = (0, 0));
         self.ram.0.persist(s);
         (P::persist(&mut self.now, s), P::persist(&mut self.next, s), self.due.persist(s), self.check.persist(s));
         (self.save.persist(s), self.flash.persist(s), self.duo.get().rsp.persist(s), self.pif.persist(s), self.snd.persist(s));
@@ -125,7 +129,7 @@ impl Hw {
         let mut h = Self {
             now: 0, next: 0, due: [NEVER; EVENTS], check: false, duo: Desk::new(Duo { rsp: Rsp::new(), rdp: Rdp::new(ram.clone(), look) }, ram.clone(), SLICE), ram, rom, save, flash: Flash::default(), pif: Pif::default(), snd: Sound::default(),
             mi_irq: 0, mi_mask: 0, mi_mode: 0, count_base: 0, compare: 0, vi: [0; 14], field: 0, field_start: 0, field_time, frame: false, pi: [0; 13], pi_busy: false, pi_latch: 0,
-            si_addr: 0, si_busy: false, ri: [0; 8], rsp_busy: false,
+            si_addr: 0, si_busy: false, ri: [0; 8], rsp_busy: false, painting: vec![], guard: (0, 0),
         };
         h.snd.rate = 44100;
         h.vi[3] = 0x3FF;
@@ -133,6 +137,8 @@ impl Hw {
         h.ri[3] = 0x14;
         h.at(Event::Field, field_time);
         h.set_compare(0);
+        // La vitesse de la cartouche est écrite dans ses quatre premiers octets.
+        if let Some(&[_, a, b, c]) = h.rom.first_chunk::<4>() { (h.pi[5], h.pi[6], h.pi[7], h.pi[8]) = (c as u32, b as u32, a as u32 & 15, a as u32 >> 4 & 3) }
         // La taille de la mémoire, que le démarrage aurait mesurée.
         h.ram.w32(0x318, 0x80_0000);
         h.ram.w32(0x3F0, 0x80_0000);
@@ -146,7 +152,13 @@ impl Hw {
     fn poke(&mut self) { self.check = true; self.next = self.next.min(self.now) }
 
     pub fn count(&self) -> u32 { ((self.now / 2) as u32).wrapping_add(self.count_base) }
-    pub fn set_count(&mut self, v: u32) { self.count_base = v.wrapping_sub((self.now / 2) as u32); self.set_compare(self.compare) }
+    pub fn set_count(&mut self, v: u32) {
+        // Le tout premier appel vient du démarrage. La vraie console passe ensuite un bon moment à
+        // régler sa mémoire, ce que nous sautons ; des jeux comptent dessus.
+        let v = if self.now < 100_000 { v.wrapping_add(0x80_0000) } else { v };
+        self.count_base = v.wrapping_sub((self.now / 2) as u32);
+        self.set_compare(self.compare)
+    }
     pub fn set_compare(&mut self, v: u32) {
         self.compare = v;
         let left = v.wrapping_sub(self.count());
@@ -175,12 +187,29 @@ impl Hw {
                 4 => { self.pi_busy = false; self.raise(PI) }
                 5 => { self.si_busy = false; self.raise(SI) }
                 6 => self.rsp_turn(),
-                7 => { self.duo.get().rdp.wait(); self.raise(DP) }
+                7 => {
+                    self.duo.get().rdp.busy(&mut self.painting);
+                    self.set_guard();
+                    self.raise(DP);
+                }
                 _ => { self.flash.finish(); self.save.busy = false }
             }
         }
         self.next = self.due.iter().copied().min().unwrap_or(NEVER);
         bell
+    }
+    fn set_guard(&mut self) {
+        let (a, b) = self.painting.iter().fold((!0, 0), |g, p| (g.0.min(p.0), g.1.max(p.1)));
+        self.guard = if a < b { (a, b - a) } else { (0, 0) };
+    }
+    /// Le jeu touche à la mémoire entre ces deux adresses : si on y peint encore, on finit d'abord.
+    #[cold]
+    #[inline(never)]
+    pub fn settle(&mut self, a: u32, b: u32) {
+        if !self.painting.iter().any(|p| p.0 < b && a < p.1) { return }
+        self.duo.get().rdp.wait_at(a, b);
+        self.painting.retain(|p| p.0 >= b || a >= p.1);
+        self.set_guard();
     }
     fn line_event(&mut self, start: u64) {
         let (lines, at) = (self.vi[6].max(1) as u64, (self.vi[3] & 0x3FF) as u64);
@@ -191,7 +220,7 @@ impl Hw {
     fn rsp_turn(&mut self) {
         let r = &mut self.duo.get().rsp;
         let (halt, lower) = (r.halt, std::mem::take(&mut r.lower));
-        let irq = halt && std::mem::take(&mut r.irq);
+        let irq = std::mem::take(&mut r.irq);
         if lower { self.lower(SP) }
         self.drawing();
         self.rsp_busy = !halt;
@@ -255,11 +284,11 @@ impl Hw {
                 }
                 4..=7 => {
                     let r = a >> 2 & 7;
-                    if r != 4 { return self.duo.get().rsp.write(r, v, &self.ram) }
+                    if r != 4 { let Duo { rsp, rdp } = self.duo.get(); return rsp.write(r, v, &self.ram, rdp) }
                     match v >> 3 & 3 { 1 => self.lower(SP), 2 => self.raise(SP), _ => {} }
-                    let r = &mut self.duo.get().rsp;
+                    let Duo { rsp: r, rdp } = self.duo.get();
                     let was = r.halt;
-                    r.write(4, v & !0x18, &self.ram);
+                    r.write(4, v & !0x18, &self.ram, rdp);
                     let starts = was && !r.halt;
                     if starts { self.after(Event::Rsp, 0) }
                 }
@@ -296,7 +325,7 @@ impl Hw {
                 }
                 2 => self.snd.on = v & 1 != 0,
                 3 => self.lower(AI),
-                4 => self.snd.rate = (if self.field_time > 1_700_000 { 49_656_530 } else { 48_681_812 }) / ((v & 0x3FFF) + 1),
+                4 => self.snd.rate = (if self.field_time > 1_700_000 { 49_656_530 } else { 48_681_812 }) / ((v & 0x3FFF) + 1).max(500),
                 _ => {}
             },
             0x46 => {
@@ -345,20 +374,33 @@ impl Hw {
     // --- Cartouche ---
 
     fn cart_read(&mut self, len: u32) {
-        let (to, from) = (self.pi[0], self.pi[1]);
-        // Les longueurs impaires s'arrondissent, sauf pour un tout petit bout.
-        let len = if len >= 0x7F && len & 1 != 0 { len + 1 } else { len };
+        let (mut to, from) = (self.pi[0], self.pi[1]);
+        self.settle(to, to + len);
         let rom = from.wrapping_sub(0x1000_0000) as usize;
-        for i in 0..len {
-            let a = to + i;
-            if a >= 0x80_0000 { break }
-            let b = if from >= 0x1000_0000 { self.rom.get(rom + i as usize).copied().unwrap_or(0) }
-                else if from >= 0x800_0000 { if self.save.flash { self.flash.byte(&self.save, from - 0x800_0000, i) } else { self.save.byte(from - 0x800_0000 + i) } } else { 0xFF };
-            self.ram.w8(a, b);
+        // La puce copie par blocs de 128 octets ; une adresse mal alignée raccourcit le premier.
+        let (mut left, mut at, mut first, mut most) = (len as i32, 0u32, true, 128i32);
+        while left > 0 {
+            let odd = (to & 7) as i32;
+            let row = 0x800 - (to & 0x7FF) as i32;
+            let n = left.min((most - odd).min(row));
+            let read = n + (n & 1);
+            let put = if first && n < 127 - odd { n - odd } else { read - odd };
+            for i in 0..put.max(0) as u32 {
+                let k = at + i;
+                let b = if from >= 0x1000_0000 { self.rom.get(rom + k as usize).copied().unwrap_or(0) }
+                    else if from >= 0x800_0000 { if self.save.flash { self.flash.byte(&self.save, from - 0x800_0000, k) } else { self.save.byte(from - 0x800_0000 + k) } } else { 0xFF };
+                if to < 0x80_0000 { self.ram.w8(to, b) }
+                to += 1;
+            }
+            to = (to + 7) & 0xFF_FFF8;
+            at += read as u32;
+            left -= read;
+            first = false;
+            most = if row < 8 { 128 - odd } else { 128 };
         }
-        self.pi[0] = (to + len + 7) & 0xFF_FFF8;
-        self.pi[1] = from.wrapping_add(len + 1 & !1);
-        self.cart_time(len);
+        self.pi[0] = to;
+        self.pi[1] = from.wrapping_add(at);
+        self.cart_time(from, len);
     }
     fn cart_write(&mut self, len: u32) {
         let (from, to) = (self.pi[0], self.pi[1]);
@@ -367,11 +409,26 @@ impl Hw {
         }
         self.pi[0] = (from + len + 7) & 0xFF_FFF8;
         self.pi[1] = to.wrapping_add(len);
-        self.cart_time(len);
+        self.cart_time(to, len);
     }
-    fn cart_time(&mut self, len: u32) {
+    /// La cartouche répond à la vitesse que le jeu a demandée, page par page.
+    fn cart_time(&mut self, from: u32, len: u32) {
         self.pi_busy = true;
-        self.after(Event::Cart, 200 + len as u64 * 19 / 2);
+        let d = if matches!(from >> 24, 5 | 8..=15) { &self.pi[9..13] } else { &self.pi[5..9] };
+        let (wait, pulse, shift, rest) = (d[0] as u64, d[1] as u64, (d[2] & 15) + 2, (d[3] & 3) as u64);
+        let (len, page) = ((len | 1) + 1, 1 << shift);
+        let last = from + len - 2;
+        let pages = ((last >> shift) - (from >> shift) + 1) as u64;
+        let (mut full, mut part) = (0, 0);
+        if pages == 1 {
+            if len == 128 { full = 1 } else { part = len }
+        } else {
+            if from & (page - 1) == 0 { full += 1 } else { part += page - (from & (page - 1)) }
+            if (last + 2) & (page - 1) == 0 { full += 1 } else { part += (last & (page - 1)) + 2 }
+            full += (pages as u32 - 2) * page / 128;
+        }
+        let ticks = (15 + wait) * pages + (pulse + rest + 2) * len as u64 / 2 + full as u64 * 28 + part as u64;
+        self.after(Event::Cart, ticks * 3 / 2);
     }
 
     // --- Manettes ---

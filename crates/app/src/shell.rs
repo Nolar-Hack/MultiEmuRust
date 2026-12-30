@@ -784,15 +784,21 @@ fn console(p: &mut Paper, g: &Plan, id: &str, coat: Option<Rgb>, band: f32) {
                 if g.pad {
                     // La manette à trois branches : la croix, le stick, et six boutons de couleur.
                     let grey = hex(0xA9A9AE);
-                    p.disc(l, -12.0, 13.4 * k, raised(grey, 0.9));
-                    p.cross(l, -22.5 + 4.0, 5.4 * k, hex(0x4A4A50));
-                    p.disc(l, 5.0, 5.2 * k, sunk(mix(grey, INK, 0.25), 0.7));
-                    p.disc(l, 5.0, 3.2 * k, raised(hex(0xC9C9CC), 1.0));
-                    p.disc(l, 5.0, 1.8 * k, sunk(hex(0xB4B4B8), 0.5));
-                    p.button(l + 9.0 * k, -2.0, 1.8 * k, hex(0x2F9A4E), "B", INK);
-                    p.button(l + 11.4 * k, 3.4, 1.8 * k, hex(0x2C5FC0), "A", INK);
-                    for (x, y) in [(-9.6, -4.6), (-11.8, -1.0), (-7.4, -1.0), (-9.6, 2.6)] { p.button(l + x * k, y, 1.35 * k, hex(0xE8BE34), "", INK) }
-                    p.button(l, -8.6, 1.3 * k, RED, "", INK);
+                    let k = k * 0.86;
+                    let at = |x: f32, y: f32| (l + x * k, -14.0 + y * k);
+                    for (x, y, w, h) in [(-9.6, 5.0, 6.4, 19.0), (9.6, 5.0, 6.4, 19.0), (0.0, 8.0, 6.8, 24.0), (0.0, 0.0, 26.4, 12.0)] {
+                        let c = at(x, y);
+                        p.slab(c.0, c.1, w * k, h * k, 3.2 * k, raised(grey, 0.7));
+                    }
+                    let c = at(-8.6, -0.4);
+                    p.cross(c.0, c.1, 3.6 * k, hex(0x4A4A50));
+                    let c = at(0.0, 5.6);
+                    p.disc(c.0, c.1, 2.9 * k, sunk(mix(grey, INK, 0.3), 0.7));
+                    p.disc(c.0, c.1, 1.8 * k, raised(hex(0xD6D6D9), 1.0));
+                    for (x, y, size, ink) in [(0.0, -2.0, 1.1, RED), (4.6, -0.6, 1.3, hex(0x2F9A4E)), (6.4, 2.6, 1.3, hex(0x2C5FC0)), (9.4, -4.0, 1.0, hex(0xE8BE34)), (9.4, 0.4, 1.0, hex(0xE8BE34)), (7.2, -1.8, 1.0, hex(0xE8BE34)), (11.6, -1.8, 1.0, hex(0xE8BE34))] {
+                        let c = at(x, y);
+                        p.button(c.0, c.1, size * k, ink, "", INK);
+                    }
                 } else {
                     p.slots(l, -14.0, room, 9, 2.7, 0.0, shell);
                 }

@@ -111,10 +111,15 @@ impl<T: Send + Sync + 'static> Crew<T> {
     }
 
     /// Attend que tout soit fait.
-    pub fn wait(&mut self) {
-        self.send();
-        let sent = self.shared.sent.load(Acquire);
-        self.shared.until(|| self.shared.all_done(sent));
+    pub fn wait(&mut self) { let n = self.mark(); self.wait_for(n) }
+
+    /// Repère : tout ce qui est demandé jusqu'ici.
+    pub fn mark(&self) -> u64 { self.shared.sent.load(Acquire) + !self.next.is_empty() as u64 }
+    pub fn done(&self, mark: u64) -> bool { self.shared.all_done(mark) }
+    /// Attend que tout soit fait jusqu'à ce repère.
+    pub fn wait_for(&mut self, mark: u64) {
+        if self.shared.sent.load(Acquire) < mark { self.send() }
+        self.shared.until(|| self.shared.all_done(mark));
     }
 }
 
@@ -148,7 +153,9 @@ mod tests {
                 }
             }));
             for i in 0..2000 { crew.push(i, true) }
-            crew.wait();
+            let m = crew.mark();
+            crew.wait_for(m);
+            assert!(crew.done(m));
             assert!((0..32).all(|i| cells[32 + i].load(Relaxed) == 2000), "{n}");
         }
     }
