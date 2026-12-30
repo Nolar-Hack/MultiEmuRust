@@ -440,7 +440,7 @@ fn pools(v: &mut Vec<(&'static str, Call)>) {
         "sceKernelCancelMsgPipe" => |p| { let u = p.a(0); p.obj(u, Kind::Pipe).map(|o| o.data.clear()); for w in p.waiting(why::PIPE, u).into_iter().chain(p.waiting(why::PIPE_SEND, u)) { p.wake(w, 0x8002_01A9) } 0 },
         "sceKernelReferMsgPipeStatus" => |p| { let at = p.a(1); let (b, n) = p.obj(p.a(0), Kind::Pipe).map_or((0, 0), |o| (o.b, o.data.len() as u32)); p.mem.w32(at + 0x28, b); p.mem.w32(at + 0x2C, b - n); 0 },
         "sceKernelMaxFreeMemSize" => |p| p.room().0, "sceKernelTotalFreeMemSize" => |p| p.room().1,
-        "sceKernelAllocPartitionMemory" => |p| { let Some(at) = p.give(p.a(3), p.a(2), p.a(4)) else { return 0x8002_00D9 }; p.add(Obj { kind: Kind::Block, name: p.text(1), a: at, b: p.a(3), ..Default::default() }) },
+        "sceKernelAllocPartitionMemory" => |p| { let Some(at) = p.give(p.a(3), p.a(2), p.a(4)) else { if p.loud { let mut b = p.blocks.clone(); b.sort(); eprintln!("plein {b:X?}") } return 0x8002_00D9 }; p.add(Obj { kind: Kind::Block, name: p.text(1), a: at, b: p.a(3), ..Default::default() }) },
         "sceKernelFreePartitionMemory" => |p| { let Some(a) = p.obj(p.a(0), Kind::Block).map(|o| o.a) else { return 0x8002_00CB }; p.free(a); let u = p.a(0); p.objs.retain(|o| o.uid != u); 0 },
         "sceKernelGetBlockHeadAddr" => |p| p.obj(p.a(0), Kind::Block).map_or(0, |o| o.a),
         "sceKernelAllocMemoryBlock" => |p| { let Some(at) = p.give(p.a(2), p.a(1), 0) else { return 0x8002_00D9 }; p.add(Obj { kind: Kind::Block, name: p.text(0), a: at, b: p.a(2), ..Default::default() }) },
@@ -534,7 +534,7 @@ fn system(v: &mut Vec<(&'static str, Call)>) {
             let Some((entry, name)) = p.obj(uid, Kind::Module).map(|o| (o.a, o.name.clone())) else { return 0x8002_012E };
             if status != 0 { p.mem.w32(status, 0) }
             if entry == 0 { return uid }
-            let Some(t) = p.new_thread(name, entry, 0x20, 0x4_0000, 0) else { return NO_MEMORY };
+            let Some(t) = p.new_thread(name, entry, 0x20, 0x4_0000, crate::kernel::BRIEF) else { return NO_MEMORY };
             let i = p.thread(t).unwrap();
             p.start(i, n, args);
             p.block(Wait { kind: why::END, id: t, b: uid, ..Default::default() }, 0, false);
@@ -571,7 +571,7 @@ fn system(v: &mut Vec<(&'static str, Call)>) {
         "sceGeUnsetCallback" => |p| { let u = p.a(0); p.ge.calls.retain(|c| c[0] != u); 0 },
         "sceGeListEnQueue" => |p| enqueue(p, false), "sceGeListEnQueueHead" => |p| enqueue(p, true),
         "sceGeListDeQueue" => |p| { let u = p.a(0); p.ge.lists.retain(|l| l.uid != u); 0 },
-        "sceGeListUpdateStallAddr" => |p| { let (u, s) = (p.a(0), p.a(1)); if let Some(l) = p.ge.lists.iter_mut().find(|l| l.uid == u) { l.stall = s } draw(p); 0 },
+        "sceGeListUpdateStallAddr" => |p| { let (u, s) = (p.a(0), p.a(1)); if let Some(l) = p.ge.lists.iter_mut().find(|l| l.uid == u) { l.stall = s & 0x0FFF_FFFF } draw(p); 0 },
         "sceGeListSync" => |p| { let u = p.a(0); match p.ge.lists.iter().find(|l| l.uid == u) { None => 0, Some(_) if p.a(1) != 0 => 3, Some(_) => 0 } },
         "sceGeDrawSync" => |p| if p.a(0) != 0 && p.ge.lists.iter().any(|l| l.pc != l.stall) { 2 } else { 0 },
         "sceGeBreak" => nil, "sceGeContinue" => nil,
@@ -582,7 +582,7 @@ fn system(v: &mut Vec<(&'static str, Call)>) {
         "sceUmdActivate" => |p| { p.umd = true; let c = p.io.umd_call; p.notify(c, 0x32); 0 },
         "sceUmdGetDriveStat" => |_| 0x32, "sceUmdWaitDriveStat" => nil, "sceUmdWaitDriveStatWithTimer" => nil,
         "sceUmdWaitDriveStatCB" => |p| { if p.cur != NONE { p.callbacks(p.cur); } 0 },
-        "sceUmdRegisterUMDCallBack" => |p| { p.io.umd_call = p.a(0); 0 }, "sceUmdUnRegisterUMDCallBack" => |p| { p.io.umd_call = 0; 0 },
+        "sceUmdRegisterUMDCallBack" => |p| { let c = p.a(0); p.io.umd_call = c; if p.umd { p.notify(c, 0x32) } 0 }, "sceUmdUnRegisterUMDCallBack" => |p| { p.io.umd_call = 0; 0 },
         "sceUmdGetDiscInfo" => |p| { p.mem.w32(p.a(0) + 4, 0x10); 0 },
         "scePowerRegisterCallback" => |p| { p.notify(p.a(1), 0x1000 | 0x80 | 100); 0 },
         "scePowerGetCpuClockFrequency" => |_| 222, "scePowerGetCpuClockFrequencyInt" => |_| 222, "scePowerGetBusClockFrequency" => |_| 111, "scePowerGetBusClockFrequencyInt" => |_| 111, "scePowerGetPllClockFrequencyInt" => |_| 222,

@@ -86,7 +86,7 @@ pub struct Psp {
     /// Mémoire donnée : début, taille.
     pub blocks: Vec<[u32; 2]>,
     pub exports: Vec<Export>, pub wanted: Vec<Export>,
-    pub gp: u32,
+    pub gp: u32, pub stack: u32,
     pub intr: Vec<[u32; 5]>,
     /// Vrai pendant qu'un morceau de programme répond à un événement : il ne peut pas attendre.
     pub nested: u32, pub returned: bool,
@@ -116,6 +116,8 @@ impl Persist for Psp {
 }
 
 /// Appels réservés : fin d'une tâche, retour d'une réponse à un événement, service inconnu.
+/// Tâche qui lance un programme : finie, elle rend sa mémoire.
+pub const BRIEF: u32 = 0x0100_0000;
 const EXITED: u32 = 0xF_FFF0;
 const RETURNED: u32 = 0xF_FFF1;
 const STRANGE: u32 = 0x8_0000;
@@ -388,7 +390,7 @@ impl Psp {
     pub fn call(&mut self, n: u32) {
         self.now += 60;
         match n {
-            EXITED => { let v = self.cpu.r[2]; if self.cur != NONE { self.end_thread(self.cur, v, false) } }
+            EXITED => { let v = self.cpu.r[2]; if self.cur != NONE { self.end_thread(self.cur, v, self.threads[self.cur].attr & BRIEF != 0) } }
             RETURNED => self.returned = true,
             STRANGE.. => {
                 if self.loud { eprintln!("service inconnu {} ({:X} {:X} {:X})", self.strange[(n - STRANGE) as usize], self.a(0), self.a(1), self.a(2)) }
@@ -396,11 +398,11 @@ impl Psp {
             }
             _ => {
                 let Some((name, f)) = self.names.get(n as usize).copied() else { return };
-                let (cur, args) = (self.cur, [self.a(0), self.a(1), self.a(2), self.a(3)]);
+                let (cur, args, from) = (self.cur, [self.a(0), self.a(1), self.a(2), self.a(3)], self.cpu.r[31]);
                 let turn = if cur == NONE { 0 } else { self.threads[cur].turn };
                 let v = f(self);
                 if self.loud && !matches!(name, "sceKernelCpuSuspendIntr" | "sceKernelCpuResumeIntr" | "sceDisplayGetVcount" | "sceKernelGetSystemTimeLow" | "sceKernelGetSystemTimeWide") {
-                    eprintln!("{} {} {name}({:X}, {:X}, {:X}, {:X}) = {v:X}", self.vcount, if cur == NONE { "-" } else { self.threads.get(cur).map_or("?", |t| &t.name) }, args[0], args[1], args[2], args[3]);
+                    eprintln!("{} {} {name}({:X}, {:X}, {:X}, {:X}) = {v:X} @{from:X}", self.vcount, if cur == NONE { "-" } else { self.threads.get(cur).map_or("?", |t| &t.name) }, args[0], args[1], args[2], args[3]);
                 }
                 // Une tâche qui s'est arrêtée recevra sa réponse au réveil.
                 if self.cur == cur && (cur == NONE || self.threads.get(cur).is_some_and(|t| t.turn == turn)) { self.cpu.r[2] = v }
@@ -460,10 +462,17 @@ impl Psp {
         let info = base.wrapping_add(first[2]).wrapping_add((first[3] & 0x7FFF_FFFF).wrapping_sub(first[1]));
         let name = self.mem.text(info + 4);
         let v: [u32; 5] = std::array::from_fn(|i| self.mem.r32(info + 32 + i as u32 * 4));
-        let mut at = v[1];
+        let (mut at, mut entry) = (v[1], if w(24) == u32::MAX { 0 } else { base.wrapping_add(w(24)) });
+        self.stack = 0x4_0000;
         while at < v[2] {
             let (lib, vars, funcs, table) = (self.mem.r32(at), self.mem.r8(at + 9) as u32, self.mem.r16(at + 10) as u32, self.mem.r32(at + 12));
-            if lib != 0 {
+            if lib == 0 {
+                // Ce que le programme dit de lui-même : par où commencer, et avec quelle pile.
+                for i in 0..funcs + vars {
+                    let to = self.mem.r32(table + (funcs + vars + i) * 4);
+                    match self.mem.r32(table + i * 4) { 0xD632_ACDB => entry = to, 0x0F7C_276C => self.stack = self.mem.r32(to + 8).clamp(0x1000, 0x10_0000), _ => {} }
+                }
+            } else {
                 let lib = self.mem.text(lib);
                 for i in 0..funcs { self.exports.push(Export { lib: lib.clone(), nid: self.mem.r32(table + i * 4), at: self.mem.r32(table + (funcs + vars + i) * 4) }) }
             }
@@ -476,7 +485,7 @@ impl Psp {
             at += (self.mem.r8(at + 8) as u32).max(5) * 4;
         }
         self.link();
-        Ok((base.wrapping_add(w(24)), v[0], name))
+        Ok((entry, v[0], name))
     }
     fn link(&mut self) {
         for i in 0..self.wanted.len() {
@@ -504,7 +513,7 @@ impl Psp {
             .ok_or("ce jeu PSP est verrouillé : son programme est protégé, et on ne sait pas encore le lire")?;
         let (entry, gp, _) = self.load(&main)?;
         self.gp = gp;
-        let uid = self.new_thread("user_main".into(), entry, 0x20, 0x4_0000, 0x8000_0000).ok_or("mémoire pleine")?;
+        let uid = self.new_thread("user_main".into(), entry, 0x20, self.stack, 0x8000_0000 | BRIEF).ok_or("mémoire pleine")?;
         let path = b"disc0:/PSP_GAME/SYSDIR/EBOOT.BIN\0";
         self.mem.put(0x0800_0200, path);
         let t = self.thread(uid).unwrap();

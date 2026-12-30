@@ -121,8 +121,9 @@ fn savedata(p: &mut Psp, at: u32) -> u32 {
 
 fn big(p: &Psp, a: u32) -> u32 { p.mem.r32(a).swap_bytes() }
 const NO_DATA: u32 = 0x8061_8001;
-/// Films : ils défilent sans image, au bon rythme, jusqu'à leur fin.
+/// Films : on ne sait pas encore les montrer. Trois images noires, puis la fin.
 /// movie : 0 tampon, 1 image en cours, 2 total d'images, 3 son en cours, 4 paquets par image x 256, 5 reste.
+fn m_last(p: &Psp) -> bool { p.ui.movie[1] >= p.ui.movie[2] }
 fn unit(p: &mut Psp, sound: bool) -> u32 {
     let (au, m) = (p.a(2), &mut p.ui.movie);
     let (k, step) = if sound { (3, 4180) } else { (1, 3003) };
@@ -137,7 +138,7 @@ fn unit(p: &mut Psp, sound: bool) -> u32 {
         m[5] &= 255;
         if ring != 0 { p.mem.w32(ring + 12, p.mem.r32(ring + 12).saturating_sub(n)) }
     }
-    let pts = pts + 90_000;
+    let pts = if !sound && m_last(p) { p.ui.last } else { pts + 90_000 };
     for i in 0..2 { p.mem.w32(au + i * 8, (pts >> 32) as u32); p.mem.w32(au + i * 8 + 4, pts as u32) }
     0
 }
@@ -172,7 +173,8 @@ pub fn table(v: &mut Vec<(&'static str, Call)>) {
             let (b, out) = (p.a(1), p.a(2));
             if p.mem.r32(b) != 0x464D_5350 { p.mem.w32(out, 0); return 0x806A_11FE }
             let (size, end, start) = (big(p, b + 12), big(p, b + 0x5C), big(p, b + 0x56));
-            let frames = (end.saturating_sub(start) / 3003).clamp(1, 200_000);
+            let frames = (end.saturating_sub(start) / 3003).clamp(1, 3);
+            p.ui.last = end as u64;
             let m = &mut p.ui.movie;
             (m[1], m[2], m[3], m[4], m[5]) = (0, frames, 0, ((size as u64 / 2048 * 256) / frames as u64) as u32, 0);
             let v = big(p, b + 8);
@@ -189,6 +191,12 @@ pub fn table(v: &mut Vec<(&'static str, Call)>) {
         "sceMpegAvcDecodeDetail" => |p| { p.mem.fill(p.a(1), 0, 48); 0 },
         "sceMpegAvcQueryYCbCrSize" => |p| { p.mem.w32(p.a(4), p.a(2) * p.a(3) * 3 / 2 + 128); 0 },
         "sceMpegAtracDecode" => |p| { p.mem.fill(p.a(2), 0, 8192); 0 },
+        "scePsmfSetPsmf" => |p| { p.ui.movie[6] = p.a(1); p.ui.movie[7] = 0; 0 }, "scePsmfVerifyPsmf" => |_| 0, "scePsmfGetNumberOfStreams" => |_| 2, "scePsmfGetNumberOfSpecificStreams" => |_| 1,
+        "scePsmfSpecifyStream" => |p| { p.ui.movie[7] = p.a(1); 0 }, "scePsmfSpecifyStreamWithStreamType" => |p| { p.ui.movie[7] = p.a(1).min(1); 0 }, "scePsmfSpecifyStreamWithStreamTypeNumber" => |p| { p.ui.movie[7] = p.a(1).min(1); 0 },
+        "scePsmfGetCurrentStreamType" => |p| { p.mem.w32(p.a(1), p.ui.movie[7]); p.mem.w32(p.a(2), 0); 0 }, "scePsmfGetCurrentStreamNumber" => |p| p.ui.movie[7],
+        "scePsmfQueryStreamOffset" => |p| { let v = big(p, p.a(0) + 8); p.mem.w32(p.a(1), v); 0 }, "scePsmfQueryStreamSize" => |p| { let v = big(p, p.a(0) + 12); p.mem.w32(p.a(1), v); 0 },
+        "scePsmfGetPresentationStartTime" => |p| { let v = big(p, p.ui.movie[6] + 0x56); p.mem.w32(p.a(1), v); 0 }, "scePsmfGetPresentationEndTime" => |p| { let v = big(p, p.ui.movie[6] + 0x5C); p.mem.w32(p.a(1), v); 0 },
+        "scePsmfGetVideoInfo" => |p| { p.mem.w32(p.a(1), 480); p.mem.w32(p.a(1) + 4, 272); 0 }, "scePsmfGetAudioInfo" => |p| { p.mem.w32(p.a(1), 2); p.mem.w32(p.a(1) + 4, 2); 0 }, "scePsmfGetNumberOfEPentries" => |_| 0,
         "scePsmfPlayerCreate" => |p| { p.ui.player = 1; p.mem.w32(p.a(0), 1); 0 }, "scePsmfPlayerDelete" => |p| { p.ui.player = 0; 0 }, "scePsmfPlayerSetPsmf" => |p| { p.ui.player = 2; 0 }, "scePsmfPlayerSetPsmfCB" => |p| { p.ui.player = 2; 0 },
         "scePsmfPlayerReleasePsmf" => |p| { p.ui.player = 1; 0 }, "scePsmfPlayerStart" => |p| { p.ui.player = 0x200; 0 }, "scePsmfPlayerStop" => |p| { p.ui.player = 2; 0 }, "scePsmfPlayerUpdate" => |_| 0, "scePsmfPlayerBreak" => |_| 0, "scePsmfPlayerConfigPlayer" => |_| 0,
         "scePsmfPlayerGetCurrentStatus" => |p| p.ui.player, "scePsmfPlayerGetVideoData" => |_| 0x8061_600C, "scePsmfPlayerGetAudioData" => |p| { p.mem.fill(p.a(1), 0, 8192); 0x8061_600C }, "scePsmfPlayerGetAudioOutSize" => |_| 2048, "scePsmfPlayerGetPsmfInfo" => |_| 0,

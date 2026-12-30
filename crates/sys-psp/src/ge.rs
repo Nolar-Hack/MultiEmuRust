@@ -48,7 +48,7 @@ pub struct Ge {
     world: [f32; 12], view: [f32; 12], proj: [f32; 16], tgen: [f32; 12], bones: [f32; 96], at: [u32; 5],
     clut: Vec<u32>, clut_sum: u64, vaddr: u32, iaddr: u32,
     cache: HashMap<(u32, u32, u32, u32, u64), Kept>, epoch: u32, target: (u32, u32),
-    crew: Option<Crew<Draw>>, pub drawn: u32,
+    crew: Option<Crew<Draw>>, pub drawn: u32, loud: bool,
 }
 impl Persist for Ge {
     fn persist(&mut self, s: &mut StateIo) {
@@ -70,7 +70,7 @@ impl Ge {
         (reg[0x9D], reg[0x9F], reg[0xD5], reg[0x16]) = (512, 512, 479 | 271 << 10, 479 | 271 << 10);
         Self {
             reg, lists: vec![], calls: vec![], due: vec![], world: [0.0; 12], view: [0.0; 12], proj: [0.0; 16], tgen: [0.0; 12], bones: [0.0; 96], at: [0; 5],
-            clut: vec![0; 512], clut_sum: 0, vaddr: 0, iaddr: 0, cache: HashMap::new(), epoch: 0, target: (0, 0), crew: None, drawn: 0,
+            clut: vec![0; 512], clut_sum: 0, vaddr: 0, iaddr: 0, cache: HashMap::new(), epoch: 0, target: (0, 0), crew: None, drawn: 0, loud: std::env::var("PSP_GE").is_ok(),
         }
     }
     pub fn finish(&mut self) { if let Some(c) = &mut self.crew { c.wait() } }
@@ -94,6 +94,7 @@ impl Ge {
             if l.stall != 0 && l.pc == l.stall { return false }
             let v = m.r32(l.pc);
             l.pc += 4;
+            if self.loud { eprintln!("{:08X} : {v:08X}", l.pc - 4) }
             let (op, a) = ((v >> 24) as usize, v & 0xFF_FFFF);
             let far = |a: u32| ((l.base << 8 & 0xFF00_0000 | a).wrapping_add(l.offset)) & 0x0FFF_FFFF;
             match op {
@@ -363,6 +364,7 @@ impl Ge {
         let target = (self.reg[0x9C] | self.reg[0x9D] << 24, self.reg[0x9E] ^ self.reg[0x9D] >> 16 << 24 ^ self.reg[0xD2] << 28);
         let apart = std::mem::replace(&mut self.target, target) != target;
         let d = Draw { r: self.reg, tex, tris, rects, through };
+        if self.loud { eprintln!("regs {:X?}", [0x20usize, 0x21, 0x22, 0x23, 0x24, 0x27, 0xDB, 0xDE, 0xDC, 0xE0, 0xE1, 0xE8, 0xE9, 0xC9, 0xC5, 0xD8, 0xD4, 0xD5, 0x15, 0x16].map(|i| (i, d.r[i]))); eprintln!("trace {kind} {} tri {} rect, sommets {:06X}, image {:?} {:X} {}x{} pas {} sorte {} mode {:X}, vers {:X} f{} z{:X}, mélange {:X} clair {:X}, {:?}", d.tris.len(), d.rects.len(), d.r[0x12], d.r[0xA0], d.r[0xA8], 1 << (d.r[0xB8] & 15), 1 << (d.r[0xB8] >> 8 & 15), d.r[0xA8] & 0x7FF, d.r[0xC3], d.r[0xC2], d.r[0x9C], d.r[0xD2], d.r[0x9E], d.r[0xDF], d.r[0xD3], d.rects.first().map(|r| r.map(|v| (v.p, v.uv, v.c))).or(d.tris.first().map(|r| [r[0], r[1]].map(|v| (v.p, v.uv, v.c))))) }
         let crew = self.crew.get_or_insert_with(|| { let m = m.clone(); Crew::new(hands(5), Arc::new(move |k, n, d: &Draw| paint(&m, d, k as i32, n as i32))) });
         crew.push(d, apart);
     }

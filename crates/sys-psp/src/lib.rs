@@ -46,7 +46,7 @@ fn build(mut iso: iso::Iso, lang: u32) -> Result<Psp, String> {
     let nids = names.iter().enumerate().map(|(i, n)| (kernel::nid(n.0), i as u32)).chain(hle::ALIASES.iter().filter_map(|(k, n)| Some((*k, names.iter().position(|x| x.0 == *n)? as u32)))).collect();
     let mut p = Psp {
         cpu: Default::default(), mem: std::sync::Arc::new(mem::Mem::new()), iso, now: 0, vblank: kernel::MHZ * 16_683, vcount: 0, frame: false,
-        threads: vec![], cur: kernel::NONE, turns: 0, next_uid: 0x100, objs: vec![], blocks: vec![], exports: vec![], wanted: vec![], gp: 0, intr: vec![],
+        threads: vec![], cur: kernel::NONE, turns: 0, next_uid: 0x100, objs: vec![], blocks: vec![], exports: vec![], wanted: vec![], gp: 0, stack: 0x4_0000, intr: vec![],
         nested: 0, returned: false, ge: ge::Ge::new(), io: Default::default(), snd: Default::default(), ui: Default::default(),
         screen: [0x0400_0000, 512, 3, 0], keys: 0, stick: [128; 2], latch: [0; 2], read_at: 0, umd: false, id, title, names, nids, strange: vec![],
         loud: std::env::var("PSP_LOG").is_ok(), ended: false, lang,
