@@ -460,7 +460,7 @@ impl Pokemon {
         let species = self.species_name(m, r.species);
         Monster {
             name: if name.is_empty() { species.clone() } else { name },
-            species, level: r.level, hp: r.hp, hp_max: r.hp_max, status, types, moves, picture: self.picture(m, r.species), weak, secret: None,
+            species, level: r.level, hp: r.hp, hp_max: r.hp_max, status, types, moves, picture: self.picture(m, r.species), weak, secret: None, hero: None,
         }
     }
 
@@ -502,7 +502,7 @@ impl Pokemon {
             moves: std::array::from_fn(|i| half[attacks + i]), pp: std::array::from_fn(|i| pp[i]), bonus: half[growth + 4] as u8,
         };
         if egg {
-            return Some(Monster { name: "Œuf".into(), species: "Œuf".into(), level: 0, hp: 0, hp_max: 0, status: None, types: vec![], moves: vec![], picture: None, weak: vec![], secret: None });
+            return Some(Monster { name: "Œuf".into(), species: "Œuf".into(), level: 0, hp: 0, hp_max: 0, status: None, types: vec![], moves: vec![], picture: None, weak: vec![], secret: None, hero: None });
         }
         let secret = self.secret(m, p, &half, blocks);
         let mut one = self.monster(m, &r, m.text(p + 8, 10), None);

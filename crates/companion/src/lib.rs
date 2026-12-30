@@ -14,6 +14,7 @@ mod pokemon;
 mod pokemon3;
 mod pokemon_gfx;
 mod region;
+mod rpg;
 mod stock;
 pub mod loot;
 mod walk;
@@ -151,6 +152,17 @@ pub struct Monster {
     /// Types qui lui font mal, avec leur effet en quarts.
     pub weak: Vec<(Type, u8)>,
     pub secret: Option<Arc<Secret>>,
+    /// Personnage de jeu de rôle, et non Pokémon.
+    pub hero: Option<Hero>,
+}
+
+/// Ce qu'un personnage de jeu de rôle a de plus.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Hero {
+    /// Magie, et son maximum.
+    pub mp: Option<(u16, u16)>,
+    /// Ce qu'il porte : où, et quoi.
+    pub worn: Vec<(&'static str, String)>,
 }
 
 #[derive(Clone)]

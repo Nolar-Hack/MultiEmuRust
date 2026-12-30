@@ -425,7 +425,7 @@ impl Pokemon {
         Monster {
             name: if name.is_empty() { species.clone() } else { name },
             species, level: r.level, hp: r.hp, hp_max: r.hp_max, status, types, moves,
-            picture: self.picture(gb, r.species), weak, secret: None,
+            picture: self.picture(gb, r.species), weak, secret: None, hero: None,
         }
     }
 

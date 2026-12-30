@@ -1577,6 +1577,9 @@ impl Dash {
             self.member(ui, Rect::from_min_max(pos2(r.left(), head.bottom() + 8.0), r.max), v, m);
             return;
         }
+        if s.team.iter().any(|m| m.hero.is_some()) {
+            return heroes(ui, r, &look, &s.team, images);
+        }
         let two = r.width() > 380.0;
         let (cols, rows) = if r.width() > r.height() * 1.1 { (3, 2) } else if two { (2, 3) } else { (1, 6) };
         let (w, h) = ((r.width() - 8.0 * (cols - 1) as f32) / cols as f32, ((r.height() - 8.0 * (rows - 1) as f32) / rows as f32).min(if two { 230.0 } else { 90.0 }));
@@ -2411,6 +2414,34 @@ fn nice(t: &str) -> String {
     }).collect()
 }
 
+/// L'équipe d'un jeu de rôle : une rangée chacun, avec ce qu'il porte.
+fn heroes(ui: &mut Ui, r: Rect, look: &Look, team: &[Monster], images: &mut Images) {
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).id_salt("héros"));
+    child.spacing_mut().item_spacing.y = 0.0;
+    let high = ((r.height() + 8.0) / team.len().clamp(1, 4) as f32 - 8.0).clamp(96.0, 132.0);
+    scroll().id_salt("héros").show(&mut child, |ui| for (i, m) in team.iter().enumerate() {
+        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), high + 8.0), Sense::hover());
+        let q = Rect::from_min_size(q.min, vec2(q.width(), high));
+        let worn = m.hero.as_ref().map_or(&[][..], |h| &h.worn);
+        let left = if worn.is_empty() { q } else { Rect::from_min_size(q.min, vec2(q.width() * 0.52, high)) };
+        card(ui, left, look, m, images, &format!("équipe {i}"), true);
+        if worn.is_empty() {
+            continue;
+        }
+        let right = Rect::from_min_max(pos2(left.right() + 8.0, q.top()), q.max);
+        let p = ui.painter_at(right);
+        p.rect_filled(right, 16.0, look.card);
+        let cols = if worn.len() > 3 { 2 } else { 1 };
+        let rows = worn.len().div_ceil(cols);
+        let (w, h) = ((right.width() - 24.0) / cols as f32, (high - 12.0) / rows as f32);
+        for (k, (place, name)) in worn.iter().enumerate() {
+            let at = pos2(right.left() + 12.0 + (k / rows) as f32 * w, right.top() + 6.0 + ((k % rows) as f32 + 0.5) * h);
+            label(&p, at - vec2(0.0, 8.0), Align2::LEFT_CENTER, place, body(11.5), look.dim, w - 8.0);
+            label(&p, at + vec2(0.0, 7.0), Align2::LEFT_CENTER, &nice(name), bold(13.5), look.text, w - 8.0);
+        }
+    });
+}
+
 /// Fiche d'un Pokémon : portrait, nom, niveau, vie, types.
 fn card(ui: &Ui, r: Rect, look: &Look, m: &Monster, images: &mut Images, name: &str, wide: bool) {
     let p = ui.painter_at(r);
@@ -2427,6 +2458,11 @@ fn card(ui: &Ui, r: Rect, look: &Look, m: &Monster, images: &mut Images, name: &
         picture(&p, &t, Rect::from_center_size(pic.center(), s));
     }
     let level = format!("N. {}", m.level);
+    let hero = m.hero.as_ref();
+    if hero.is_some() && m.picture.is_none() {
+        let first = m.name.chars().next().map_or(String::new(), |c| c.to_uppercase().collect());
+        p.text(pic.center(), Align2::CENTER_CENTER, first, title(side * 0.5), look.accent);
+    }
     let hp = format!("{} / {}", m.hp, m.hp_max);
     let (x, w) = if wide { (pic.right() + 12.0, r.right() - pic.right() - 26.0) } else { (r.left() + 12.0, r.width() - 24.0) };
     let mut y = if wide { r.center().y - 36.0 } else { r.bottom() - 62.0 };
@@ -2438,6 +2474,14 @@ fn card(ui: &Ui, r: Rect, look: &Look, m: &Monster, images: &mut Images, name: &
     label(&p, pos2(x, y), Align2::LEFT_CENTER, &hp, bold(12.5), look.text, w * 0.6);
     if let Some(s) = m.status {
         label(&p, pos2(x + w, y), Align2::RIGHT_CENTER, s, bold(12.5), if m.hp == 0 { BAD } else { WARN }, w * 0.4);
+    }
+    // Magie : une barre de plus, en couleur du thème.
+    if let Some((mp, max)) = hero.and_then(|h| h.mp) {
+        let at = y;
+        if m.status.is_none() {
+            label(&p, pos2(x + w, y), Align2::RIGHT_CENTER, &format!("{mp} / {max}"), bold(12.5), look.dim, w * 0.4);
+        }
+        bar(&p, Rect::from_min_size(pos2(x, at + 10.0), vec2(w, 4.0)), mp as f32 / max as f32, mix(look.card, Color32::BLACK, 0.35), look.accent);
     }
     y += if wide { 12.0 } else { 9.0 };
     if y + 14.0 < r.bottom() {

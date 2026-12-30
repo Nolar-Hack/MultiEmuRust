@@ -1832,6 +1832,25 @@ impl Rehearsal {
             "state" => if let Some(g) = &mut self.app.game {
                 g.core.load_state(&std::fs::read(v).map_err(|e| e.to_string())?)?;
             },
+            // Le même, gardé pour l'essai suivant.
+            "keep" => if let Some(g) = &mut self.app.game {
+                std::fs::write(v, g.core.save_state()).map_err(|e| e.to_string())?;
+            },
+            // `right*90` : maintenu pendant 90 images ; `b+right*90` : les deux.
+            "hold" => {
+                let (b, n) = v.split_once('*').unwrap_or((v, "1"));
+                let mut input = emu_core::Input::default();
+                for b in b.split('+') {
+                    input.pads[0].set(emu_core::Button::ALL.into_iter().find(|x| format!("{x:?}").eq_ignore_ascii_case(b)).ok_or("bouton inconnu")?, true);
+                }
+                for _ in 0..n.parse::<u32>().unwrap_or(1) {
+                    let s = &self.app.settings;
+                    let Some(g) = &mut self.app.game else { break };
+                    g.run(&input, s, false);
+                    if s.bool("emu.moments") { g.remember() }
+                    g.note();
+                }
+            }
             // Mémoires du jeu, pour y chercher un nombre lu à l'écran.
             "ram" => if let Some(g) = &self.app.game {
                 use emu_core::Region::*;

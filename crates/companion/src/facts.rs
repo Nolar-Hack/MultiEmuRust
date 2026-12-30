@@ -2,7 +2,7 @@
 //! Les grands classiques ont leur fiche ; pour les autres jeux, l'adresse est
 //! déduite des codes de triche connus : « Infinite Lives » dit où sont les vies.
 
-use crate::{learn, Fact, Guide, Icon, Order, Pick, Shelf, Status, Thing, loot::Bag, stock};
+use crate::{learn, Fact, Guide, Icon, Order, Pick, Shelf, Status, Thing, loot::Bag, rpg::Rpg, stock};
 use std::sync::Arc;
 use emu_core::cheat::Patch;
 use emu_core::{Button, Core, Frame, Pad, Region};
@@ -646,6 +646,8 @@ pub struct Known {
     sore: u8,
     status: Status,
     arsenal: Option<&'static Arsenal>,
+    /// Équipe et sac d'un jeu de rôle connu.
+    rpg: Option<Rpg>,
     /// Intitulés vérifiés en jeu : montrés tels quels.
     sure: Vec<&'static str>,
     /// Chrono deviné, à vérifier avant de le montrer.
@@ -669,16 +671,21 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
     // Deux noms pour le même endroit : un seul dit vrai, et c'est presque toujours le premier.
     let mut seen = vec![];
     list.retain(|w| sure.contains(&w.label) || !matches!(w.how, Num(1) | Gauge(1)) || { let new = !seen.contains(&w.at); seen.push(w.at); new });
+    let rpg = if name.contains(" + ") { None } else { Rpg::new(id, core.memory(Region::Rom)) };
+    // L'équipe dit déjà la vie, la magie et le niveau ; le reste, deviné, mêlerait plusieurs personnages.
+    if rpg.is_some() {
+        list.retain(|w| matches!(w.icon, Money | Coin | Time) || sure.contains(&w.label) && !matches!(w.label, "Énergie" | "Magie" | "Niveau"));
+    }
     let gear = stock::GEARS.iter().find(|g| g.system.contains(&id) && g.title.contains(&title.as_str())).map_or(&[][..], |g| g.shelves);
     // Une fiche écrite à la main vaut mieux que ce qu'on déduit des codes.
-    let mut bag = Bag::new(id, if gear.is_empty() && items.is_empty() && !name.contains(" + ") { hints } else { &[] });
+    let mut bag = Bag::new(id, if rpg.is_none() && gear.is_empty() && items.is_empty() && !name.contains(" + ") { hints } else { &[] });
     // Ce qui a déjà sa jauge n'est pas répété.
     bag.forget(|at| list.iter().any(|w| w.at & !1 == at & !1));
     let dazes = if name.contains(" + ") { vec![] } else { dazes(id, hints, core.memory(Region::Rom)) };
-    if list.is_empty() && gear.is_empty() && bag.is_empty() && dazes.is_empty() {
+    if list.is_empty() && gear.is_empty() && bag.is_empty() && dazes.is_empty() && rpg.is_none() {
         return inner;
     }
-    Box::new(Known { dazes, dazed: 0, sore: 0, bag, sure, clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], coded: list.iter().map(|w| (Coded::default(), w.how)).collect(), last: vec![None; list.len()], purse: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
+    Box::new(Known { rpg, dazes, dazed: 0, sore: 0, bag, sure, clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], coded: list.iter().map(|w| (Coded::default(), w.how)).collect(), last: vec![None; list.len()], purse: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
         arsenal: ARSENALS.iter().find(|a| a.system == id && a.title.contains(&title.as_str())) })
 }
 
@@ -846,10 +853,16 @@ impl Guide for Known {
             // « 1 » seul ne dirait rien : « Monde 1 ».
             m.title = if f.value.bytes().all(|b| b.is_ascii_digit()) { format!("{} {}", f.label, f.value) } else { f.value.clone() };
         }
+        let read = |a| byte(core, a).unwrap_or(0);
+        if let Some(r) = &self.rpg {
+            self.status.team = r.team(&read);
+        }
         // Deux fois par seconde suffisent.
         if self.tick % 8 == 0 {
-            let read = |a| byte(core, a).unwrap_or(0);
             let mut all = stock::fill(self.gear, read);
+            if let Some(r) = self.rpg.as_ref().filter(|_| !self.status.team.is_empty()) {
+                all.extend(r.shelves(&read));
+            }
             all.extend(self.bag.shelves(read));
             if !self.items.is_empty() {
                 all.insert(all.len().min(1), Shelf { title: "Objets", icon: Icon::Bag, things: self.items.iter().map(|(a, names)| {
@@ -860,7 +873,7 @@ impl Guide for Known {
                 }).collect() });
             }
             // Rien du tout : écran titre, ou partie pas encore chargée. Un inventaire vide se montre dès que la partie est lue.
-            if self.status.facts.is_empty() && !still && (!self.list.is_empty() || !all.iter().any(|s| s.things.iter().any(|t| t.have))) {
+            if self.status.facts.is_empty() && !still && self.status.team.is_empty() && (!self.list.is_empty() || !all.iter().any(|s| s.things.iter().any(|t| t.have))) {
                 all.clear();
             }
             self.stock = Arc::new(all);
