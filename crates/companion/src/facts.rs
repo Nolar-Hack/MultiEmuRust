@@ -279,6 +279,8 @@ fn correct(system: &str, titles: &[String], list: &mut Vec<Watch>) -> Vec<&'stat
                 let word = WORDS.iter().chain(TRAITS).find(|x| x.2 == label);
                 (w.label, w.icon, w.limit) = (label, word.map_or(Badge, |x| x.1), word.map_or(99_999_999, |x| x.3));
                 match old { Some(i) => list[i] = w, None => list.push(w) }
+                // Une autre valeur devinée au même endroit s'est trompée de nom.
+                list.retain(|o| o.label == label || o.at != w.at);
             }
             changed = true;
             if trusted { sure.push(label) }

@@ -166,6 +166,7 @@ la vie, les vies et le temps d'un jeu, puis les prouve. `pistes` rejoue une part
 chaque code de triche pour voir ce qu'il protège, et `jumeaux` rapproche les jeux presque
 identiques. `trouvailles.txt` vient de ces trois-là. `empreinte` vérifie qu'un cœur modifié donne
 toujours la même image, le même son et la même mémoire.
+`noms.txt` dit sous quel autre titre chercher un jeu : « Shadow Warriors » en Europe, « Ninja Gaiden » dans les codes.
 
 ## Organisation
 

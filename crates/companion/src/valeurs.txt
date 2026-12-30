@@ -317,3 +317,4 @@ gba|Golden Sun - The Lost Age|Magie|2000A8A n2/2000A86
 gba|Golden Sun - The Lost Age|Niveau|2000A5F n1
 gba|Golden Sun - The Lost Age|Pièces|2000250 n4
 gba|Golden Sun - The Lost Age|Argent|-
+gb|Tom and Jerry - Frantic Antics!|Vies|-
