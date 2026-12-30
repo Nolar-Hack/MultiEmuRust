@@ -2206,7 +2206,9 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, _events: &ActiveEventLoop) {
+        #[cfg(target_os = "android")]
+        if crate::android::gone() { return _events.exit() }
         if let Some(s) = &self.screen {
             s.window().request_redraw();
         }

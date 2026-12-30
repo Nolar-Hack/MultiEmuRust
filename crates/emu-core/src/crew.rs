@@ -42,6 +42,8 @@ impl<T> Shared<T> {
         }
         let mut g = self.batches.lock().unwrap();
         self.asleep.fetch_add(1, SeqCst);
+        // Sans cette barrière, un processeur ARM peut regarder `ok` avant que l'autre nous sache endormi.
+        std::sync::atomic::fence(SeqCst);
         while !ok() { g = self.bell.wait(g).unwrap() }
         self.asleep.fetch_sub(1, SeqCst);
     }

@@ -47,10 +47,15 @@ pub fn take() -> Vec<Message> {
 }
 
 pub fn receive(text: &str) {
+    if text == "gone" { return GONE.store(true, std::sync::atomic::Ordering::SeqCst) }
     if let Some(m) = parse(text) {
         INBOX.lock().unwrap_or_else(|e| e.into_inner()).push(m);
     }
 }
+
+static GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Android supprime la fenêtre, et attend pour cela que la boucle s'arrête.
+pub fn gone() -> bool { GONE.load(std::sync::atomic::Ordering::SeqCst) }
 
 fn parse(text: &str) -> Option<Message> {
     let mut it = text.split(SEP);

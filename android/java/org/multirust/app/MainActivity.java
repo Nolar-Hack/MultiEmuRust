@@ -54,6 +54,10 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
     /** Vrai dès que ce processus a servi à une fenêtre. */
     private static boolean used;
     private static boolean restarting;
+    /** Vrai quand Android a supprimé la fenêtre sans que l'émulateur l'ait demandé. */
+    private boolean gone;
+    /** Vrai pour la fenêtre que l'émulateur dessine. */
+    private boolean drawn;
 
     private static native void send(String message);
 
@@ -77,7 +81,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
             finish();
             return;
         }
-        used = true;
+        used = drawn = true;
         // Sans file d'entrée native, Android livre tout aux méthodes dispatch ci-dessous.
         getWindow().takeInputQueue(null);
         getSystemService(InputManager.class).registerInputDeviceListener(this, null);
@@ -95,6 +99,9 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
     @Override protected void onDestroy() {
         getSystemService(InputManager.class).unregisterInputDeviceListener(this);
         getSystemService(DisplayManager.class).unregisterDisplayListener(displays);
+        // Android attend ici la fin de la boucle de Rust : sans cela, un jeu demandé par un
+        // frontend pendant que l'application est cachée resterait sur un écran noir.
+        if (drawn) { gone = true; send("gone"); }
         super.onDestroy();
     }
 
@@ -375,7 +382,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
                     break;
                 case "buzz": buzz(arg); break;
                 case "export": new Thread(() -> export(new File(arg))).start(); break;
-                case "quit": finishAndRemoveTask(); exit(); break;
+                case "quit": if (!gone) finishAndRemoveTask(); exit(); break;
                 case "fail":
                     new AlertDialog.Builder(this).setTitle("MultiEmuRust").setMessage(arg)
                         .setOnDismissListener(d -> { finishAndRemoveTask(); exit(); })
@@ -388,7 +395,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
     /** La boucle de Rust ne peut servir qu'une fois par processus : le suivant doit être neuf. */
     private void exit() {
         // Le relais s'en charge, une fois la nouvelle fenêtre prête à partir.
-        if (!restarting) getWindow().getDecorView().postDelayed(() -> System.exit(0), 300);
+        new android.os.Handler(getMainLooper()).postDelayed(() -> { if (!restarting) System.exit(0); }, 300);
     }
 
     /** Copie les fichiers d'un dossier dans Téléchargements/MultiEmuRust, où les autres applications les voient. */
