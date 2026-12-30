@@ -52,6 +52,8 @@ enum As {
     Bcd(u32),
     /// Le même, dont le dernier chiffre ne compte pas.
     Tens(u32),
+    /// Nombre compté en dixièmes.
+    Tenth(u32),
     /// Un chiffre par octet, le plus fort d'abord.
     Digits(u32),
     /// Décimal codé, octet fort d'abord.
@@ -144,7 +146,7 @@ static ARSENALS: &[Arsenal] = &[
         ],
     },
     Arsenal {
-        system: "snes", title: &["legendofzeldaalinktopast", "zeldanodensetsukamigaminotriforce"], at: 0x7E0202, play: (0x7E0010, &[7, 9]), how: How::Menu(0x7E0010, 0x0E), hands: &[Button::Y], list: &[
+        system: "snes", title: &["legendofzeldaalinktopast", "legendofzeldaparallelworlds", "legendofzeldaparalellworldsremodel", "zeldanodensetsukamigaminotriforce"], at: 0x7E0202, play: (0x7E0010, &[7, 9]), how: How::Menu(0x7E0010, 0x0E), hands: &[Button::Y], list: &[
             (1, "Arc", 0x7EF340, 0xFF), (2, "Boomerang", 0x7EF341, 0xFF), (3, "Grappin", 0x7EF342, 0xFF), (4, "Bombes", 0x7EF343, 0xFF),
             (5, "Poudre", 0x7EF344, 0xFF), (6, "Baguette de feu", 0x7EF345, 0xFF), (7, "Baguette de glace", 0x7EF346, 0xFF), (8, "Bombos", 0x7EF347, 0xFF),
             (9, "Éther", 0x7EF348, 0xFF), (10, "Quake", 0x7EF349, 0xFF), (11, "Lanterne", 0x7EF34A, 0xFF), (12, "Marteau", 0x7EF34B, 0xFF),
@@ -201,7 +203,7 @@ static SHEETS: &[Sheet] = &[
         w(Heart, "Réserve", 0x7E09D6, Num(2)).max(0x7E09D4).limit(400),
         w(Place, "Lieu", 0x7E079F, Name(&["Crateria", "Brinstar", "Norfair", "Épave", "Maridia", "Tourian", "Colonie Ceres"])),
     ] },
-    Sheet { system: &["snes"], title: &["legendofzeldagodessofwisdom", "legendofzeldaalinktopast", "zeldanodensetsukamigaminotriforce"], items: &[
+    Sheet { system: &["snes"], title: &["legendofzeldagodessofwisdom", "legendofzeldaalinktopast", "legendofzeldaparallelworlds", "legendofzeldaparalellworldsremodel", "zeldanodensetsukamigaminotriforce"], items: &[
         (0x7EF340, &["Arc", "Arc", "Arc et flèches d'argent", "Arc et flèches d'argent"]),
         (0x7EF341, &["Boomerang", "Boomerang magique"]), (0x7EF342, &["Grappin"]), (0x7EF343, &["Bombes"]), (0x7EF344, &["Champignon", "Poudre magique"]),
         (0x7EF345, &["Baguette de feu"]), (0x7EF346, &["Baguette de glace"]), (0x7EF347, &["Médaillon Bombos"]), (0x7EF348, &["Médaillon Éther"]),
@@ -304,7 +306,7 @@ fn place(spec: &str) -> Option<Watch> {
     let (form, by) = form.split_once('x').map_or((form, 1), |(f, b)| (f, b.parse().unwrap_or(1)));
     let cut = form.find(['+', '-']).unwrap_or(form.len());
     let (n, add) = (form.get(1..cut)?.parse().ok()?, form[cut..].parse::<i32>().unwrap_or(0));
-    let how = match form.as_bytes()[0] { b'n' => Num(n), b'N' => Big(n), b'b' => Bcd(n), b'p' => Pairs(n), b'd' => Digits(n), b'e' => Slid(n), b'c' => Cent(n), b't' => Tiles(n), b'g' => Gauge(n), _ => return None };
+    let how = match form.as_bytes()[0] { b'n' => Num(n), b'N' => Big(n), b'b' => Bcd(n), b'p' => Pairs(n), b'd' => Digits(n), b'e' => Slid(n), b'c' => Cent(n), b't' => Tiles(n), b'g' => Gauge(n), b's' => Tenth(n), _ => return None };
     Some(Watch { by, clock, max, ..w(Badge, "", u32::from_str_radix(at, 16).ok()?, how).add(add as u32) })
 }
 
@@ -318,6 +320,8 @@ fn byte(core: &dyn Core, a: u32) -> Option<u8> {
         "gb" | "gbc" => (Region::SaveRam, a.checked_sub(0xA000)?),
         "sms" | "gg" => (Region::Ram, a.checked_sub(0xC000)? & 0x1FFF),
         "md" => (Region::Ram, a & 0xFFFF),
+        // Mémoire de la cartouche, où les jeux à puce SA-1 rangent tout.
+        "snes" if a >> 20 == 4 => (Region::SaveRam, a & 0xF_FFFF),
         "snes" => (Region::Ram, if a >> 17 == 0x3F { a & 0x1_FFFF } else { a & 0x1FFF }),
         "gba" if a >> 24 == 2 => (Region::Ram, a & 0x3_FFFF),
         "gba" if a >> 24 == 3 => (Region::High, a & 0x7FFF),
@@ -343,6 +347,7 @@ fn number(core: &dyn Core, at: u32, how: As) -> Option<u32> {
         Cent(n) => (0..n).rev().try_fold(0, |x, i| byte(core, at + i).filter(|b| *b < 100).map(|b| x * 100 + b as u32))?,
         Tiles(n) => (0..n).try_fold(0, |x, i| byte(core, at + i).filter(|b| b & 15 < 10).map(|b| x * 10 + (b & 15) as u32))?,
         Tens(n) => number(core, at, Bcd(n))? / 10,
+        Tenth(n) => get(n)? / 10,
         Digits(n) => (0..n).try_fold(0, |x, i| byte(core, at + i).filter(|d| *d < 10).map(|d| x * 10 + d as u32))?,
     })
 }
@@ -422,7 +427,7 @@ pub(crate) fn is_ram(system: &str, a: u32) -> bool {
         "gb" | "gbc" => (0xA000..0xC000).contains(&a) || (0xC000..0xE000).contains(&(a & 0xFFFF)) || a >= 0xFF80 && a < 0x1_0000,
         "sms" | "gg" => a >= 0xC000,
         "md" => a >= 0xFF_0000,
-        "snes" => a >> 17 == 0x3F,
+        "snes" => a >> 17 == 0x3F || a >> 20 == 4,
         "gba" => matches!(a >> 24, 2 | 3),
         _ => false,
     }

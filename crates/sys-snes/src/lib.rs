@@ -250,6 +250,10 @@ impl Core for Snes {
     fn run_frame(&mut self, input: &Input, out: &mut Frame) {
         for i in 0..self.hw.cheats.writes.len() {
             let p = self.hw.cheats.writes[i];
+            if let Some(b) = self.hw.cart.cell(p.addr) {
+                *b = p.value as u8;
+                continue;
+            }
             let at = if p.addr >> 17 == 0x3F { p.addr & 0x1_FFFF } else { p.addr & 0x1FFF };
             self.hw.wram[at as usize] = p.value as u8;
         }
@@ -296,7 +300,8 @@ impl Core for Snes {
     }
 
     fn set_cheats(&mut self, list: &[emu_core::cheat::Patch]) {
-        self.hw.cheats = emu_core::cheat::Cheats::new(list, |a| a >> 17 == 0x3F || a & 0x40_E000 == 0);
+        let shared = self.hw.cart.shared();
+        self.hw.cheats = emu_core::cheat::Cheats::new(list, |a| a >> 17 == 0x3F || a & 0x40_E000 == 0 || shared(a));
     }
 
     fn memory(&self, region: Region) -> &[u8] {

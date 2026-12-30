@@ -422,6 +422,19 @@ impl Cart {
         };
         other.unwrap_or(self.rom[at])
     }
+    /// Mémoires que la puce SA-1 lit sans passer par le processeur : un code de triche doit y écrire.
+    pub fn shared(&self) -> impl Fn(u32) -> bool + use<> {
+        let sa1 = matches!(self.chip, Chip::Sa1(_));
+        move |a| sa1 && (a >> 20 == 4 || a & 0x40_F800 == 0x3000)
+    }
+    pub fn cell(&mut self, a: u32) -> Option<&mut u8> {
+        if !self.shared()(a) { return None; }
+        let len = self.ram.len().max(1);
+        match &mut self.chip {
+            Chip::Sa1(c) if a >> 20 != 4 => Some(c.cell(a)),
+            _ => self.ram.get_mut((a & 0xF_FFFF) as usize % len),
+        }
+    }
     pub fn chip_read(&mut self, a: u32, open: u8) -> u8 {
         let mut m = Mem { rom: &self.rom, ram: &mut self.ram, dirty: &mut self.dirty };
         match &mut self.chip {

@@ -552,6 +552,10 @@ impl Sa1 {
             m.set(a as usize, v);
         }
     }
+    /// Case de la petite mémoire de la puce, pour un code de triche.
+    pub fn cell(&mut self, a: u32) -> &mut u8 {
+        &mut self.r.iram[a as usize & 0x7FF]
+    }
     pub fn read(&mut self, a: u32, open: u8) -> u8 {
         let r = &self.r;
         match a & 0xFFFF {

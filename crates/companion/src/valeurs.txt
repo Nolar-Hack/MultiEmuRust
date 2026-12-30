@@ -3,6 +3,7 @@
 #   n2 nombre de 2 octets, N2 octet fort d'abord ; b2 décimal codé, p2 octet fort d'abord ;
 #   d3 un chiffre par octet, e3 unités d'abord ; ensuite +1 ou -1, puis x10 s'il y a lieu ;
 #   /ADRESSE à la fin donne le maximum, « 12 / 30 » ; h les cœurs de Zelda sur NES ;
+#   s2 nombre de 2 octets compté en dixièmes ;
 #   m à la fin montre des minutes et secondes : b2m pour 1:30 écrit 130, n2m pour 90 secondes.
 # « =-1 » corrige seulement le nombre affiché ; « - » retire une valeur fausse.
 gb|Atomic Punk|Argent|C0E0 n2
@@ -40,7 +41,7 @@ gbc|Duke Nukem|Score|CEBB b3
 gbc|Game & Watch Gallery 2|Score|C180 p2
 gbc|Metal Walker|Argent|-
 gbc|Pocket Bomberman|Temps|C403 n2
-gbc|Samurai Kid|Énergie|DE34 n1
+gbc|Samurai Kid|Énergie|DE34 n1/DE35
 gg|Earthworm Jim|Vies|=-1
 gg|Earthworm Jim|Munitions|C193 n2
 sms|Astro Warrior|Vies|=-1
@@ -366,3 +367,23 @@ snes|Pink Goes to Hollywood|Temps|7E0203 b1
 snes|RoboCop 3|Temps|7E030C b2
 snes|Timecop|Temps|7E0638 b1
 snes|Zool - Ninja of the 'Nth' Dimension|Temps|7E1CEF b1
+snes|Kirby's Dream Land 3|Vies|4039CF n2-1
+gba|Super Mario Advance 2 - Super Mario World|Vies|30042C0 n2+1
+gba|Super Mario Advance 2 - Super Mario World|Score|300428C n4x10
+gba|Super Mario Advance 2 - Super Mario World|Temps|30054E6 d3
+gba|Super Mario Advance 3 - Yoshi's Island|Étoiles|3006ACE s2
+gba|Mega Man & Bass|Énergie|202D37E g1
+gba|Castlevania - Harmony of Dissonance|Énergie|201854E n2/2018786
+gba|Castlevania - Harmony of Dissonance|Magie|2018550 n2/2018788
+gba|Castlevania - Harmony of Dissonance|Cœurs|2018794 n2/201878A
+gba|Castlevania - Harmony of Dissonance|Expérience|2018798 n4
+gba|Final Fantasy V Advance|Énergie|200D878 n2/200D87A
+gba|Final Fantasy V Advance|Magie|200D87C n2/200D87E
+gba|Final Fantasy V Advance|Niveau|200D872 n1
+gba|Final Fantasy V Advance|Argent|200DE88 n4
+gba|Harry Potter and the Prisoner of Azkaban|Énergie|30024F4 n2/3002510
+gba|Harry Potter and the Prisoner of Azkaban|Magie|30024F6 n2/3002512
+gba|Dragon Ball Z - Buu's Fury|Argent|300155C n4
+snes|Breath of Fire II|Énergie|7E51E8 n2/7E51EA
+snes|Breath of Fire II|Magie|7E51EC n2/7E51EE
+snes|Breath of Fire II|Niveau|7E51E7 n1

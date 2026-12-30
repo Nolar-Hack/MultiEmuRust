@@ -1832,6 +1832,13 @@ impl Rehearsal {
             "state" => if let Some(g) = &mut self.app.game {
                 g.core.load_state(&std::fs::read(v).map_err(|e| e.to_string())?)?;
             },
+            // Mémoires du jeu, pour y chercher un nombre lu à l'écran.
+            "ram" => if let Some(g) = &self.app.game {
+                use emu_core::Region::*;
+                for (r, end) in [(Ram, "ram"), (High, "high"), (SaveRam, "save")] {
+                    std::fs::write(format!("{v}.{end}"), g.core.memory(r)).map_err(|e| e.to_string())?;
+                }
+            },
             "menu" => self.app.show_menu(!self.app.menu_open),
             "home" => self.app.act(Action::Home),
             // Relit les dossiers et attend la fin.
