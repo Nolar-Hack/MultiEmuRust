@@ -15,6 +15,15 @@ pub fn system_for(ext: &str) -> Option<&'static System> {
     systems().find(|s| s.info.extensions.contains(&ext))
 }
 
+/// La console annoncée par le lanceur, sauf si le fichier dit clairement autre chose : on range souvent
+/// des jeux Master System avec ceux de la Game Gear, et des disquettes avec les cartouches NES.
+fn choose(forced: Option<&'static System>, file: Option<&'static System>) -> Option<&'static System> {
+    match (forced, file) {
+        (Some(a), Some(b)) if matches!((a.info.id, b.info.id), ("gg", "sms") | ("sms", "gg") | ("nes", "fds") | ("fds", "nes")) => Some(b),
+        _ => forced.or(file),
+    }
+}
+
 fn extension(p: &Path) -> String {
     p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
@@ -46,7 +55,7 @@ fn open_rom(path: &Path, forced: Option<&str>) -> Result<(&'static System, Vec<u
         return Err(err(&"seules les archives zip sont prises en charge"));
     }
     if extension(path) != "zip" {
-        let sys = forced.or_else(|| system_for(&extension(path)))
+        let sys = choose(forced, system_for(&extension(path)))
             .ok_or_else(|| err(&"console non reconnue, précisez --system"))?;
         let name = path.file_name().unwrap_or_default().to_string_lossy().into();
         return Ok((sys, read(&mut file)?, name));
@@ -56,7 +65,7 @@ fn open_rom(path: &Path, forced: Option<&str>) -> Result<(&'static System, Vec<u
     let (name, sys) = names.iter()
         .find_map(|n| {
             let s = system_for(&extension(Path::new(n)))?;
-            Some((n, forced.unwrap_or(s)))
+            Some((n, choose(forced, Some(s))?))
         })
         .ok_or_else(|| err(&"aucun jeu reconnu dans l'archive"))?;
     let mut f = zip.by_name(name).map_err(|e| err(&e))?;
@@ -567,6 +576,13 @@ pub fn unpack(d: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_file_corrects_the_launcher() {
+        let s = |id: &str| systems().find(|s| s.info.id == id);
+        let id = |a: &str, b: &str| choose(s(a), s(b)).map(|s| s.info.id);
+        assert_eq!([id("gg", "sms"), id("nes", "fds"), id("gbc", "gb"), id("md", "sms"), id("", "gg"), id("snes", "")], [Some("sms"), Some("fds"), Some("gbc"), Some("md"), Some("gg"), Some("snes")]);
+    }
 
     #[test]
     fn rewind_returns_to_the_exact_past() {

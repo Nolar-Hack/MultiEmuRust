@@ -353,7 +353,7 @@ impl Library {
 
 fn plain(t: &str) -> String {
     t.to_lowercase().chars().filter_map(|c| match c {
-        'é' | 'è' | 'ê' | 'ë' => Some('e'), 'à' | 'â' | 'ä' => Some('a'), 'ô' | 'ö' | 'ō' => Some('o'), 'û' | 'ü' | 'ù' | 'ū' => Some('u'), 'î' | 'ï' => Some('i'), 'ç' => Some('c'),
+        'é' | 'è' | 'ê' | 'ë' => Some('e'), 'à' | 'â' | 'ä' | 'á' | 'ã' => Some('a'), 'ô' | 'ö' | 'ō' | 'ó' => Some('o'), 'û' | 'ü' | 'ù' | 'ū' | 'ú' => Some('u'), 'î' | 'ï' | 'í' => Some('i'), 'ç' => Some('c'), 'ñ' => Some('n'),
         c if c.is_alphanumeric() => Some(c), _ => None,
     }).collect()
 }
@@ -366,7 +366,7 @@ fn sort_key(name: &str) -> String {
     for c in n.chars().chain([' ']) {
         if c.is_ascii_digit() { digits.push(c); continue }
         if !digits.is_empty() { out += &format!("{digits:0>6}"); digits.clear() }
-        out.push(c);
+        if c.is_ascii() { out.push(c) } else { out += &plain(c.encode_utf8(&mut [0; 4])) }
     }
     out
 }
@@ -374,7 +374,8 @@ fn sort_key(name: &str) -> String {
 /// Première lettre pour sauter dans la liste ; `#` pour les chiffres.
 pub fn letter(name: &str) -> char {
     let n = name.strip_prefix("The ").unwrap_or(name);
-    n.chars().next().map(|c| c.to_ascii_uppercase()).filter(|c| c.is_ascii_uppercase()).unwrap_or('#')
+    // « Équipe » se range à E.
+    plain(n.get(..n.chars().next().map_or(0, char::len_utf8)).unwrap_or("")).chars().next().map(|c| c.to_ascii_uppercase()).filter(|c| c.is_ascii_uppercase()).unwrap_or('#')
 }
 
 fn walk(dir: &Path, depth: usize, ext: &[&str], out: &mut Vec<Found>) {
@@ -432,6 +433,7 @@ mod tests {
         assert_eq!(l.lasts(&dir.join("temps")), [Some(1), None]);
         assert_eq!(l.source(Path::new("/cache/Tetris 2.zip")).as_deref(), Some("/x/Game Boy/Tetris 2.gb"));
         assert_eq!(l.source(Path::new("/cache/Absent.zip")), None);
+        assert!(sort_key("Équipe") < sort_key("Fable") && letter("Équipe") == 'E' && letter("3D") == '#');
         assert_eq!((l.favorites(), l.search("TETRIS 1"), l.search("rien").len()), (vec![(0, 1)], vec![(0, 1)], 0));
         std::fs::remove_dir_all(dir).unwrap();
     }
