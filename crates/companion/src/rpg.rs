@@ -409,13 +409,25 @@ const DUNGEON2: Sheet = Sheet {
 const ORIGINS: Sheet = Sheet {
     system: "psx", mark: &[(0, b"SLUS_015.41")],
     letters: Letters { runs: &[(0xA1, 'A', 26), (0xBB, 'a', 26)], odd: &[(0xFB, " ")] },
-    names: Names::Live(shelf_disc::origins), tales: None, own: &[], money: None,
+    names: Names::Live(shelf_disc::origins), tales: None, own: &[], money: Some((0xBE070, 4)),
     team: Some(Team {
         at: 0xBDE54, step: 0x50, seats: 4, called: Called::Until(0, 6, 0xFF), level: 0xA, hp: (0x10, 0x12), grown: Some(shelf_disc::origins_grown),
         worn: &[("Arme", 0x30), ("Bouclier", 0x31), ("Tête", 0x32), ("Corps", 0x33), ("Mains", 0x34)], ..TEAM
     }),
     bags: &[Bag::Found(shelf_disc::origins_bag)],
     shelves: &[(1, "Objets clés", Key), (32, "Objets", Flask), (64, "Armes", Ammo), (112, "Tenues", Shield), (128, "Boucliers", Shield), (137, "Coiffes", Shield), (144, "Mains", Shield)],
+};
+/// Le second jeu du même disque : pas de niveau, et un objet par case.
+const ORIGINS2: Sheet = Sheet {
+    letters: Letters { runs: &[(0x0A, 'A', 26), (0x24, 'a', 26)], odd: &[(0xF9, " ")] },
+    names: Names::Live(shelf_disc::origins2), money: Some((0xAF7C4, 4)),
+    team: Some(Team {
+        at: 0xAF5E8, step: 0x76, seats: 4, called: Called::Until(2, 6, 0xFF), level: NO_LEVEL, hp: (0xA, 0xC), mp: Some((0xE, 0x10)), grown: Some(shelf_disc::origins2_grown),
+        worn: &[("Main droite", 0x1B), ("Main gauche", 0x1C), ("Tête", 0x1D), ("Corps", 0x1E), ("Mains", 0x1F), ("Objet", 0x20), ("Objet", 0x21)], ..TEAM
+    }),
+    bags: &[Bag::Each(0xAF7D0, 63, 0)],
+    shelves: &[(1, "Objets clés", Key), (16, "Objets", Flask), (49, "Boucliers", Shield), (58, "Armes", Ammo), (112, "Coiffes", Shield), (122, "Tenues", Shield), (142, "Mains", Shield), (152, "Parchemins", Book)],
+    ..ORIGINS
 };
 /// Tactics Ogre range la troupe en colonnes : tous les niveaux, puis toutes les vies… Une « fiche » est donc un rang.
 const OGRE: Sheet = Sheet {
@@ -767,7 +779,7 @@ pub static SHEETS: &[Sheet] = &[
 ];
 
 /// Fiche et mémoire d'un jeu de rôle connu.
-pub struct Rpg { sheet: &'static Sheet, names: Vec<String>, tales: Vec<String>, people: Vec<String>, classes: Vec<String>, kinds: Vec<u8>, live: OnceCell<Vec<String>> }
+pub struct Rpg { sheet: &'static Sheet, names: Vec<String>, tales: Vec<String>, people: Vec<String>, classes: Vec<String>, kinds: Vec<u8>, live: OnceCell<Vec<String>>, twin: Option<Box<Rpg>> }
 
 pub(crate) type Read<'a> = &'a dyn Fn(u32) -> u8;
 
@@ -775,6 +787,10 @@ impl Rpg {
     /// Son sac se lit.
     pub fn carries(&self) -> bool { !self.sheet.bags.is_empty() }
     pub fn money(&self) -> Option<(u32, u8)> { self.sheet.money }
+    /// L'autre jeu du même disque, quand c'est lui qui tourne.
+    fn twin(&self, read: Read) -> Option<&Self> { self.twin.as_deref().filter(|_| shelf_disc::origins2_runs(read)) }
+    /// La bourse du jeu qui tourne, s'il y en a deux sur le disque.
+    pub fn purse(&self, read: Read) -> Option<u32> { self.twin.as_ref()?; self.twin(read).unwrap_or(self).sheet.money.map(|m| m.0) }
     /// `file` : un fichier du disque. Sur une console à disques, le numéro du disque tient lieu de cartouche.
     pub fn new(system: &str, rom: &[u8], file: File) -> Option<Self> {
         let serial = if system == "psx" { shelf_disc::serial(file) } else { vec![] };
@@ -786,9 +802,11 @@ impl Rpg {
         };
         if let Names::Disc(read) = sheet.names {
             let [names, tales] = read(file);
-            return Some(Self { sheet, people, classes, kinds, names, tales, live: OnceCell::new() });
+            return Some(Self { sheet, people, classes, kinds, names, tales, live: OnceCell::new(), twin: None });
         }
-        Some(Self { live: OnceCell::new(), sheet, people, classes, kinds, names: names(sheet, &sheet.names, rom), tales: sheet.tales.as_ref().map_or(vec![], |t| names(sheet, t, rom)) })
+        // Deux jeux sur un même disque : la mémoire dira lequel tourne.
+        let twin = (sheet.mark == ORIGINS.mark).then(|| Box::new(Self { sheet: &ORIGINS2, names: vec![], tales: vec![], people: vec![], classes: vec![], kinds: vec![], live: OnceCell::new(), twin: None }));
+        Some(Self { twin, live: OnceCell::new(), sheet, people, classes, kinds, names: names(sheet, &sheet.names, rom), tales: sheet.tales.as_ref().map_or(vec![], |t| names(sheet, t, rom)) })
     }
     fn name(&self, i: usize, read: Read) -> &str {
         if let Names::Live(find) = self.sheet.names {
@@ -838,6 +856,7 @@ impl Rpg {
     }
     /// L'équipe ; vide tant que la partie n'a pas commencé.
     pub fn team(&self, read: Read) -> Vec<Monster> {
+        if let Some(t) = self.twin(read) { return t.team(read) }
         let Some(t) = &self.sheet.team else { return vec![] };
         let two = |a: u32| u16::from_le_bytes([read(a), read(a + 1)]) & 0x3FFF;
         let one = |a: u32| if t.tiny { read(a) as u16 } else { two(a) };
@@ -879,6 +898,7 @@ impl Rpg {
     }
     /// Le sac, rangé.
     pub fn shelves(&self, read: Read) -> Vec<Shelf> {
+        if let Some(t) = self.twin(read) { return t.shelves(read) }
         let mut have: Vec<(usize, u32)> = vec![];
         let each = |have: &mut Vec<(usize, u32)>, at: u32, n: u32, none: u8| (0..n).map(|i| read(at + i)).filter(|v| *v != none).for_each(|v| match have.iter_mut().find(|h| h.0 == v as usize) {
             Some(h) => h.1 += 1,

@@ -899,6 +899,9 @@ impl Guide for Known {
         self.inner.jumped();
     }
     fn update(&mut self, core: &dyn Core, screen: &Frame) {
+        if let Some(at) = self.rpg.as_ref().and_then(|r| r.purse(&|a| byte(core, a).unwrap_or(0))) {
+            self.list.iter_mut().filter(|x| x.label == "Argent").for_each(|x| x.at = at);
+        }
         self.feel(core);
         self.inner.update(core, screen);
         self.status = self.inner.status().clone();

@@ -422,6 +422,31 @@ pub fn origins_bag(look: Look) -> Vec<(usize, u32)> {
     (0..100).map(|i| 0xBDFA2 + i * 2).map(|a| (look(a) as usize, u32::from(look(a + 1)))).filter(|(i, n)| *i != 0 && (1..=99).contains(n)).collect()
 }
 
+/// Le second jeu a « Canoe » à un endroit précis.
+pub fn origins2_runs(look: Look) -> bool { [0x0C, 0x24, 0x31, 0x32, 0x28].iter().zip(0xCF66B..).all(|(c, a)| look(a) == *c) }
+/// Ses noms se suivent, sans case vide.
+pub fn origins2(look: Look) -> Option<Vec<String>> {
+    if !origins2_runs(look) { return None }
+    let mut all = vec![String::new(); 3];
+    for c in (0xCF66B..0xCFF00).map(look) {
+        let c = match c {
+            0xFF => { all.push(String::new()); continue }
+            0x00..=0x09 => c + b'0', 0x0A..=0x23 => c - 0x0A + b'A', 0x24..=0x3D => c - 0x24 + b'a', 0xF9 => b' ', 0x4C => b'\'', 0x46 => b'-', _ => continue,
+        };
+        all.last_mut()?.push(c as char);
+    }
+    all[1] = "Ring".into();
+    // À partir de là, ce ne sont plus des objets ; « Unarmed » veut dire les mains vides.
+    all.truncate(183);
+    all[48].clear();
+    Some(all)
+}
+pub fn origins2_grown(look: Look, at: u32) -> (u8, u16, u16) {
+    // 15 : la place est libre.
+    if look(at) & 0xF == 0xF { return (0, 0, 0) }
+    (0, word(look, at + 0xA) as u16, word(look, at + 0xC) as u16)
+}
+
 /// Tactics Ogre : l'endroit de chaque mot, compté depuis le début de la liste. Le jeu nomme ses objets d'un seul mot.
 pub fn ogre(look: Look) -> Option<Vec<String>> {
     let letter = |c: u8| match c { 0x14 => b'+', 0x20 => b' ', 0x21..=0x3A => c + 0x20, 0x3B..=0x54 => c + 0x26, _ => b'?' } as char;
@@ -509,7 +534,7 @@ mod tests {
     #[test]
     fn names_wait_until_the_game_has_loaded_them() {
         let empty = |_: u32| 0u8;
-        assert!(ff8(&empty).is_none() && ff9(&empty).is_none() && breath4(&empty).is_none() && legaia(&empty).is_none() && breath3(&empty).is_none() && cross(&empty).is_none() && suikoden2(&empty).is_none() && parasite(&empty).is_none() && parasite2(&empty).is_none() && ogre(&empty).is_none() && symphony(&empty).is_none() && dungeon2(&empty).is_none() && origins(&empty).is_none());
+        assert!(ff8(&empty).is_none() && ff9(&empty).is_none() && breath4(&empty).is_none() && legaia(&empty).is_none() && breath3(&empty).is_none() && cross(&empty).is_none() && suikoden2(&empty).is_none() && parasite(&empty).is_none() && parasite2(&empty).is_none() && ogre(&empty).is_none() && symphony(&empty).is_none() && dungeon2(&empty).is_none() && origins(&empty).is_none() && origins2(&empty).is_none());
     }
 
     #[test]
