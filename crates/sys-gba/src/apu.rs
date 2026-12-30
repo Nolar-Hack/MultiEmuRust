@@ -60,15 +60,15 @@ impl Voice {
             }
         }
     }
-    fn square(&mut self) {
-        if self.period > 0 {
-            self.period -= 1;
-            if self.period == 0 {
-                self.period = 2 * (2048 - self.freq);
-                self.phase = self.phase + 1 & 7;
-                self.signal = match self.duty { 0 => self.phase == 6, 1 => self.phase >= 6, 2 => self.phase >= 4, _ => self.phase <= 5 };
-            }
+    /// Avance de `n` pas d'un coup : rien n'écoute la voie entre deux échantillons.
+    fn square(&mut self, mut n: u32) {
+        while self.period > 0 && n >= self.period {
+            n -= self.period;
+            self.period = 2 * (2048 - self.freq);
+            self.phase = self.phase + 1 & 7;
+            self.signal = match self.duty { 0 => self.phase == 6, 1 => self.phase >= 6, 2 => self.phase >= 4, _ => self.phase <= 5 };
         }
+        self.period = self.period.saturating_sub(n);
         self.out = if self.on && self.signal { self.level } else { 0 };
     }
     fn run_sweep(&mut self, update: bool) {
@@ -100,17 +100,16 @@ impl Voice {
         let d = (self.noise & 7) as u32;
         (if d == 0 { 4 } else { d * 8 }) << (self.noise >> 4)
     }
-    fn run_noise(&mut self) {
-        if self.period > 0 {
-            self.period -= 1;
-            if self.period == 0 {
-                self.period = self.noise_period();
-                if self.noise >> 4 < 14 {
-                    let bit = (self.lfsr ^ self.lfsr >> 1) & 1;
-                    self.lfsr = self.lfsr >> 1 ^ bit << if self.noise & 8 != 0 { 6 } else { 14 };
-                }
+    fn run_noise(&mut self, mut n: u32) {
+        while self.period > 0 && n >= self.period {
+            n -= self.period;
+            self.period = self.noise_period();
+            if self.noise >> 4 < 14 {
+                let bit = (self.lfsr ^ self.lfsr >> 1) & 1;
+                self.lfsr = self.lfsr >> 1 ^ bit << if self.noise & 8 != 0 { 6 } else { 14 };
             }
         }
+        self.period = self.period.saturating_sub(n);
         self.out = if self.on && self.lfsr & 1 == 0 { self.level } else { 0 };
     }
 }
@@ -186,9 +185,12 @@ impl Apu {
 
     pub fn run(&mut self, now: u64) {
         while self.time + 8 <= now {
-            self.voices();
-            self.time += 8;
-            self.clock = self.clock.wrapping_add(1);
+            // D'un trait jusqu'au prochain échantillon, ou au prochain battement des durées.
+            let left = ((now - self.time) >> 3).min(8 - (self.clock & 7) as u64) as u32;
+            let n = left.min(4096 - self.base);
+            self.voices(n);
+            self.time += n as u64 * 8;
+            self.clock = self.clock.wrapping_add(n);
             if self.clock & 7 == 0 {
                 self.sample();
             }
@@ -196,7 +198,7 @@ impl Apu {
     }
 
     #[inline]
-    fn voices(&mut self) {
+    fn voices(&mut self, n: u32) {
         if self.base == 0 {
             if self.step & 1 == 0 {
                 for (i, v) in self.voices.iter_mut().enumerate() {
@@ -213,17 +215,18 @@ impl Apu {
             }
             self.step = self.step + 1 & 7;
         }
-        self.base = self.base + 1 & 4095;
-        let [a, b, w, n] = &mut self.voices;
+        self.base = self.base + n & 4095;
+        let [a, b, w, noise] = &mut self.voices;
         if a.on {
-            a.square();
+            a.square(n);
         }
         if b.on {
-            b.square();
+            b.square(n);
         }
         if w.on {
-            w.period = w.period.wrapping_sub(1);
-            if w.period == 0 {
+            let mut n = n;
+            while w.period > 0 && n >= w.period {
+                n -= w.period;
                 w.period = 2048 - w.freq;
                 let r = &mut self.wave;
                 r.sample = r.ram[r.playing << 5 | r.at];
@@ -232,10 +235,11 @@ impl Apu {
                     r.playing ^= r.double as usize;
                 }
             }
+            w.period = w.period.wrapping_sub(n);
             w.out = (self.wave.sample as u32 * [0, 4, 2, 1, 3, 3, 3, 3][self.wave.volume as usize] / 4) as u8;
         }
-        if n.on {
-            n.run_noise();
+        if noise.on {
+            noise.run_noise(n);
         }
     }
 

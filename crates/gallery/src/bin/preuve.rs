@@ -130,16 +130,19 @@ fn game(line: &str, codes: &str, bios: &str) -> String {
     let mut seen = vec![(0, 0, 9f32, 0f32, [0; 4]); list.len()];
     let mut at = 0;
     let mut robot = Robot::new(1, 1);
-    // `LISTE` : dit seulement où sont les valeurs, sans jouer.
     // Tout ce que chaque valeur a contenu en jouant, avec ses deux voisines : de quoi savoir comment elle s'écrit.
     let mut held = vec![(std::collections::BTreeSet::new(), 0u8, 0u8, 0u32, 0u8); list.len()];
-    let stops: &[usize] = if std::env::var("LISTE").is_ok() { &[] } else { &[1500, 2700, 3900, 5100, 6300, 7500] };
+    let mut played = 0;
+    // `LISTE` : dit seulement où sont les valeurs, sans jouer. `JOUE` : joue sans rien imposer, bien plus vite.
+    let watch = std::env::var("JOUE").is_ok();
+    let stops: &[usize] = if std::env::var("LISTE").is_ok() { &[] } else if watch { &[6300] } else { &[1500, 2700, 3900, 5100, 6300, 7500] };
     for &stop in stops {
         while at < stop {
             let i = robot.next(at, &mut *core, &f);
             core.run_frame(&i, &mut f);
             at += 1;
             if robot.playing {
+                played += 1;
                 for (x, h) in list.iter().zip(&mut held) {
                     let [low, v, high] = [-1i32, 0, 1].map(|d| companion::peek(&*core, x.1.wrapping_add_signed(d)).unwrap_or(0));
                     h.3 += (v != h.4) as u32;
@@ -149,6 +152,7 @@ fn game(line: &str, codes: &str, bios: &str) -> String {
                 }
             }
         }
+        if watch { continue }
         let s = core.save_state();
         if let Some(d) = &views {
             // De quoi relire l'image et la mémoire plus tard, sans rejouer.
@@ -186,7 +190,7 @@ fn game(line: &str, codes: &str, bios: &str) -> String {
     for (((label, a, how), r), h) in list.iter().zip(&seen).zip(&held) {
         // Valeurs différentes, plus petite, plus grande, chiffres au-delà de 9, changements, voisines au plus haut.
         let odd = h.0.iter().filter(|v| **v & 15 > 9 || **v >> 4 > 9).count();
-        let form = format!("{}/{}/{}/{odd}/{}/{}/{}", h.0.len(), h.0.first().unwrap_or(&0), h.0.last().unwrap_or(&0), h.3, h.1, h.2);
+        let form = format!("{}/{}/{}/{odd}/{}/{}/{}/{played}", h.0.len(), h.0.first().unwrap_or(&0), h.0.last().unwrap_or(&0), h.3, h.1, h.2);
         writeln!(out, "{sys}\t{name}\t{}\t{label}\t{a:X}\t{how}\t{}/{}\t{:.2}\t{:.2}\t{:?}\t{form}", if known { "fiche" } else { "code" }, r.0, r.1, r.2 * 100.0, r.3 * 100.0, r.4).unwrap();
     }
     out
@@ -199,7 +203,8 @@ fn main() {
     let lines: Vec<&str> = text.lines().filter(|l| a.get(3).is_none_or(|f| l.contains(f.as_str()))).collect();
     let (next, out) = (AtomicUsize::new(0), Mutex::new(vec![]));
     std::thread::scope(|s| for _ in 0..std::env::var("FILS").ok().and_then(|n| n.parse().ok()).unwrap_or(9) {
-        s.spawn(|| while let Some(l) = lines.get(next.fetch_add(1, Relaxed)) {
+        s.spawn(|| while let Some((n, l)) = Some(next.fetch_add(1, Relaxed)).and_then(|n| Some((n, lines.get(n)?))) {
+            if n % 100 == 99 { eprintln!("{n} sur {}", lines.len()) }
             let r = std::panic::catch_unwind(|| game(l, &a[1], &bios)).unwrap_or_else(|_| format!("{l}\tPLANTAGE\n"));
             out.lock().unwrap().push(r);
         });

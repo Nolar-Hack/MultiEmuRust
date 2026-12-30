@@ -533,13 +533,15 @@ impl Ppu {
         let show = self.on[0] & 16 != 0;
         let show_sprites = show && self.view.layers[4];
         let wide = (r[0x4D] & 15) as usize + 1;
+        // La deuxième couche ne sert que si deux couleurs peuvent se mélanger.
+        let want = if self.view.blending && (effect == 1 || show_sprites && sprites[..W].iter().any(|s| s.clear)) { 2 } else { 1 };
         let mut held = Dot::default();
         let blend = |a: u16, ea: u32, b: u16, eb: u32| {
             [0, 5, 10].iter().fold(0, |v, s| v | ((((a >> s & 31) as u32 * ea + (b >> s & 31) as u32 * eb) >> 4).min(31) as u16) << s)
         };
         for x in 0..W {
             let s = if show_sprites { sprites[x] } else { Dot::default() };
-            if x % wide == 0 || !held.mosaic || !s.mosaic || s.priority < held.priority {
+            if wide == 1 || x % wide == 0 || !held.mosaic || !s.mosaic || s.priority < held.priority {
                 held = s;
             }
             if x < from {
@@ -555,7 +557,7 @@ impl Ppu {
                     top[n] = (4, 256 + held.color as u16);
                     n += 1;
                     sprite = false;
-                    if n == 2 {
+                    if n == want {
                         break;
                     }
                 }
@@ -563,12 +565,12 @@ impl Ppu {
                 if c != HIDDEN && active >> i & 1 != 0 {
                     top[n] = (i, if self.direct && i == 2 { c | DIRECT << 1 } else { c });
                     n += 1;
-                    if n == 2 {
+                    if n == want {
                         break;
                     }
                 }
             }
-            if sprite && n < 2 {
+            if sprite && n < want {
                 top[n] = (4, 256 + held.color as u16);
             }
             let color = |c: u16| if c & 0x8000 != 0 { c & 0x7FFF } else { self.pram[c as usize] & 0x7FFF };

@@ -9,7 +9,6 @@
 use emu_core::cheat::{Patch, parse};
 use emu_core::{Core, Frame, Input, Media, Region, Settings};
 use std::collections::BTreeMap;
-use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -23,7 +22,8 @@ use robot::Robot;
 const PART: usize = 60;
 const LENGTH: usize = 6600;
 /// Assez pour juger un code.
-const ENOUGH: u32 = 5;
+const ENOUGH: u32 = 3;
+const TRIES: usize = 30;
 
 fn load(sys: &str, path: &str, bios: &str) -> Option<Box<dyn Core>> {
     let path = path.replacen("D:/", "/mnt/d/", 1);
@@ -100,9 +100,11 @@ fn address(core: &dyn Core, sys: &str, mut i: usize) -> Option<u32> {
     None
 }
 fn print(core: &dyn Core) -> u64 {
-    let mut h = std::hash::DefaultHasher::new();
-    PLACES.iter().for_each(|r| core.memory(*r).hash(&mut h));
-    h.finish()
+    PLACES.iter().flat_map(|r| core.memory(*r).chunks(8)).fold(0, |h: u64, c| {
+        let mut b = [0; 8];
+        b[..c.len()].copy_from_slice(c);
+        (h.rotate_left(5) ^ u64::from_le_bytes(b)).wrapping_mul(0x517C_C1B7_2722_0A95)
+    })
 }
 
 fn game(line: &str, bios: &str) -> String {
@@ -144,28 +146,35 @@ fn game(line: &str, bios: &str) -> String {
             print(&*core) != *end
         });
         for (k, (_, patches)) in list.iter().enumerate() {
-            for (state, tape, end) in &parts {
+            // Des bouts pris un peu partout : un code qui ne sert jamais ne doit pas coûter la nuit.
+            for j in 0..parts.len().min(TRIES) {
                 if events[k] >= ENOUGH { break }
+                let (state, tape, end) = &parts[if parts.len() % 37 == 0 { j } else { j * 37 % parts.len() }];
                 core.set_cheats(&[]);
                 if core.load_state(state).is_err() { break }
                 core.set_cheats(patches);
                 tape.iter().for_each(|i| core.run_frame(i, &mut f));
                 if print(&*core) == *end { continue }
                 // Image par image, jusqu'à la première différence.
-                let mut at = state.clone();
-                for i in tape {
-                    let mut run = |core: &mut dyn Core, p: &[Patch]| {
-                        core.set_cheats(&[]);
-                        core.load_state(&at).unwrap();
-                        let before = memory(core, sys);
-                        core.set_cheats(p);
-                        core.run_frame(i, &mut f);
-                        let s = core.save_state();
-                        (before, memory(core, sys), s)
-                    };
-                    let (before, plain, next) = run(&mut *core, &[]);
-                    let (_, held, _) = run(&mut *core, patches);
-                    if plain == held { at = next; continue }
+                let mut run = |core: &mut dyn Core, p: &[Patch], n: usize, see: &mut dyn FnMut(&dyn Core)| {
+                    core.set_cheats(&[]);
+                    core.load_state(state).unwrap();
+                    core.set_cheats(p);
+                    tape[..n].iter().for_each(|i| { core.run_frame(i, &mut f); see(core) });
+                };
+                let mut prints = vec![];
+                run(&mut *core, &[], PART, &mut |c| prints.push(print(c)));
+                let (mut n, mut first) = (0, None);
+                run(&mut *core, patches, PART, &mut |c| { if first.is_none() && prints[n] != print(c) { first = Some(n) } n += 1 });
+                if let Some(n) = first {
+                    core.set_cheats(&[]);
+                    core.load_state(state).unwrap();
+                    let mut before = memory(&*core, sys);
+                    let mut left = n;
+                    run(&mut *core, &[], n, &mut |c| { left -= 1; if left == 0 { before = memory(c, sys) } });
+                    let (mut plain, mut held) = (vec![], vec![]);
+                    run(&mut *core, &[], n + 1, &mut |c| plain = memory(c, sys));
+                    run(&mut *core, patches, n + 1, &mut |c| held = memory(c, sys));
                     events[k] += 1;
                     for b in 0..plain.len() {
                         if plain[b] == held[b] || held[b] != before[b] { continue }
@@ -178,7 +187,6 @@ fn game(line: &str, bios: &str) -> String {
                             (v.2, v.3) = (v.2.max(before[b]), v.3.max(before[b].abs_diff(plain[b])));
                         }
                     }
-                    break;
                 }
             }
         }
