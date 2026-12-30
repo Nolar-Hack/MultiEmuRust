@@ -73,6 +73,8 @@ pub struct Ps1 {
     pal: bool,
     dual: bool,
     always: bool,
+    /// Parasite Eve n'écoute plus la croix dès que la manette a des sticks : elle fait aussi le stick.
+    cross: bool,
     /// La finesse se règle toute seule.
     pace: Option<Pace>,
     trim: Trim,
@@ -93,9 +95,10 @@ impl Ps1 {
         let mut firmware = m.firmware;
         let bios = ids.iter().find_map(|id| firmware.remove(id)).filter(|b| b.len() == BIOS)
             .ok_or("il manque le bios de la PlayStation : un fichier comme scph5501.bin, de 512 Ko, à ouvrir avec « Ouvrir un jeu… »")?;
+        let cross = cd.file("SYSTEM.CNF").is_some_and(|t| [&b"SLUS_006.62"[..], b"SLUS_006.68", b"SLPS_012.30", b"SLPS_012.31"].iter().any(|n| t.windows(n.len()).any(|w| w == *n)));
         let mut c = Self {
             cpu: Cpu::default(), hw: Hw::new(bios, cd, region == 1), watch: true, logo: s.bool("ps1.logo"), pal: region == 1, program,
-            dual: true, always: false, codes: vec![], pace: None, steady: true, trim: Trim::default(),
+            dual: true, always: false, cross, codes: vec![], pace: None, steady: true, trim: Trim::default(),
         };
         c.configure(s);
         Ok(c)
@@ -152,6 +155,10 @@ impl Core for Ps1 {
             let keys = KEYS.iter().enumerate().fold(0, |k, (n, b)| k | (input.pads[i].pressed(*b) as u16) << n);
             let axis = |v: f32| (128.0 + v * 127.0).clamp(0.0, 255.0) as u8;
             let [x, y, u, v] = if i == 0 { [input.stick2[0], input.stick2[1], input.stick[0], input.stick[1]].map(axis) } else { [128; 4] };
+            let (u, v) = if self.cross && i == 0 && u.abs_diff(128).max(v.abs_diff(128)) < 40 {
+                let way = |less: Button, more: Button, rest: u8| match (input.pads[0].pressed(less), input.pads[0].pressed(more)) { (true, false) => 0, (false, true) => 255, _ => rest };
+                (way(Button::Left, Button::Right, u), way(Button::Up, Button::Down, v))
+            } else { (u, v) };
             self.hw.sio.hold(i, sio::Buttons { keys, sticks: [x, y, u, v] });
         }
         if self.always { self.hw.sio.analog(true) }
