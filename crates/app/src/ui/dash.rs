@@ -2457,7 +2457,8 @@ fn card(ui: &Ui, r: Rect, look: &Look, m: &Monster, images: &mut Images, name: &
         let s = s * (side * 0.94 / s.x.max(s.y));
         picture(&p, &t, Rect::from_center_size(pic.center(), s));
     }
-    let level = format!("N. {}", m.level);
+    // Un jeu sans niveaux laisse zéro.
+    let level = if m.level == 0 { String::new() } else { format!("N. {}", m.level) };
     let hero = m.hero.as_ref();
     if hero.is_some() && m.picture.is_none() {
         let first = m.name.chars().next().map_or(String::new(), |c| c.to_uppercase().collect());
