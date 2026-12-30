@@ -54,6 +54,7 @@ pub fn show(ui: &mut Ui, menu: &mut Menu, v: &View, images: &mut Images) -> Vec<
             out.extend(menu.lower_show(ui, v, images));
             return;
         }
+        if let Some((step, own)) = &f.step { return stair(ui, *step, own, &look) }
         match (f.def, f.slot) {
             (Some(d), _) => setting(ui, f, d, v, &look, &mut out),
             (_, Some(i)) => slot(ui, i, v, &look, images),
@@ -66,6 +67,26 @@ pub fn show(ui: &mut Ui, menu: &mut Menu, v: &View, images: &mut Images) -> Vec<
         }
     });
     out
+}
+
+/// Du plus général au plus précis : chaque marche suit celle d'avant, sauf pour ce qu'elle change.
+fn stair(ui: &mut Ui, step: usize, own: &[(String, String)], look: &Look) {
+    let list = [(icon::GLOBE, "Tous les jeux", "La règle générale."), (icon::CHIP, "Une console", "Suit la règle, sauf ce que vous changez pour elle."), (icon::PAD, "Un seul jeu", "Suit sa console, sauf ce que vous changez pour lui.")];
+    ui.spacing_mut().item_spacing.y = 5.0;
+    for (i, (ico, name, about)) in list.into_iter().enumerate() {
+        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::hover());
+        let b = q.with_min_x(q.left() + i as f32 * 26.0);
+        let p = ui.painter();
+        p.rect_filled(b, 14.0, if i == step { look.raised } else { look.card });
+        if i == step { p.rect_stroke(b, 14.0, Stroke::new(2.0, look.accent), StrokeKind::Inside); }
+        p.text(pos2(b.left() + 26.0, b.center().y), Align2::CENTER_CENTER, ico, icons(20.0), look.accent);
+        label(p, pos2(b.left() + 50.0, b.center().y - 9.0), Align2::LEFT_CENTER, name, bold(15.0), look.text, b.width() - 60.0);
+        label(p, pos2(b.left() + 50.0, b.center().y + 10.0), Align2::LEFT_CENTER, about, body(12.5), look.dim, b.width() - 60.0);
+    }
+    ui.spacing_mut().item_spacing.y = 8.0;
+    if own.is_empty() { return }
+    text(ui, if step == 0 { "Ce que vous avez changé" } else { "À part ici" }, 14.0, look.accent);
+    row(ui, look, &own.iter().map(|(n, x)| (n.clone(), x.clone(), false)).collect::<Vec<_>>());
 }
 
 fn header(ui: &mut Ui, f: &Focus, look: &Look) {
@@ -87,8 +108,7 @@ fn header(ui: &mut Ui, f: &Focus, look: &Look) {
 fn whom(s: Scope, v: &View) -> String {
     match s {
         Scope::Global => "pour tous les jeux".into(),
-        Scope::System => format!("pour tous les jeux {}", super::menu::scope_name(s, v)),
-        Scope::Folder => format!("pour les jeux du dossier « {} »", v.cfg.folder()),
+        Scope::System | Scope::Folder => format!("pour tous les jeux {}", super::menu::scope_name(s, v)),
         Scope::Game => "pour ce jeu seulement".into(),
     }
 }
@@ -112,24 +132,26 @@ fn setting(ui: &mut Ui, f: &Focus, d: &'static SettingDef, v: &View, look: &Look
         _ => {}
     }
     // Le niveau le plus précis qui dit quelque chose l'emporte.
-    let told: Vec<_> = Scope::ALL.into_iter().filter(|s| v.cfg.has_scope(*s) && v.cfg.is_set(*s, d.key)).collect();
+    let told: Vec<_> = v.cfg.levels().into_iter().filter(|s| v.cfg.is_set(*s, d.key)).collect();
     let wins = told.last().copied();
     let mine = told.contains(&f.scope);
     let line = match wins {
         _ if v.cfg.effective().0.get(d.key) != v.cfg.view(Scope::Game).0.get(d.key) => "En ce moment, votre profil ou Cocoon décide à la place de ce réglage.".into(),
-        None if f.scoped => format!("D'origine. Si vous changez, ce sera {}.", whom(f.scope, v)),
+        None if f.scoped => format!("D'origine. Si vous le changez, ce sera {}.", whom(f.scope, v)),
         None => "D'origine.".into(),
         Some(w) if w == f.scope && !f.scoped => "Changé par vous.".into(),
+        Some(w) if w == f.scope && f.scope != Scope::Global => format!("À part, {}.", whom(w, v)),
         Some(w) if w == f.scope => format!("Changé par vous, {}.", whom(w, v)),
         Some(w) if Scope::ALL.iter().position(|x| *x == w) > Scope::ALL.iter().position(|x| *x == f.scope) =>
             format!("Attention : votre réglage {} passe avant celui-ci.", whom(w, v)),
-        Some(w) => format!("Réglé {}. Si vous changez ici, ce sera {}.", whom(w, v), whom(f.scope, v)),
+        Some(Scope::Global) => format!("Suit la règle générale. Si vous le changez ici, ce sera à part, {}.", whom(f.scope, v)),
+        Some(w) => format!("Réglé {}. Si vous le changez ici, ce sera {}.", whom(w, v), whom(f.scope, v)),
     };
     text(ui, &line, 13.5, look.dim);
     if mine {
         let base = Settings([(d.key.to_string(), d.default())].into());
         // Au niveau d'au-dessus, une autre valeur peut encore s'appliquer.
-        let back = if told.len() > 1 { "Oublier ce changement".to_string() } else { format!("Remettre d'origine : {}", words::spell(d, &base)) };
+        let back = if let Some(up) = v.cfg.above(f.scope) { format!("{} : {}", if up == Scope::Global { "Suivre la règle générale" } else { "Suivre sa console" }, words::spell(d, &v.cfg.view(up))) } else { format!("Remettre d'origine : {}", words::spell(d, &base)) };
         let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
         let b = Rect::from_min_size(q.min, vec2(q.width().min(450.0), 42.0));
         if tile(ui, b, look, Tile { icon: icon::RESET, text: &back, on: false, enabled: true, hold: false }).clicked() {

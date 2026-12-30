@@ -25,8 +25,8 @@ pub static FOLDERS: Section = s(icon::FOLDER, "Dossiers", "Où MultiEmuRust rang
 /// Rubrique d'un nom gardé dans les rangements du joueur.
 pub fn tab(id: &str) -> Page {
     match id {
-        "mes" => Page::Mine, "image" => Page::Image, "son" => Page::Sound, "commandes" => Page::Controls, "vitesse" => Page::Speed,
-        "sauvegardes" => Page::States, "compagnon" => Page::Second, _ => Page::Core,
+        "mes" => Page::Mine, "image" => Page::Image, "son" => Page::Sound, "commandes" => Page::Controls, "partie" => Page::Party,
+        "compagnon" => Page::Second, _ => Page::Core,
     }
 }
 /// Bloc de l'accueil : icône, nom, à quoi il sert.
@@ -44,44 +44,38 @@ pub fn find(key: &str) -> Option<(&'static SettingDef, bool)> {
     crate::options::OPTIONS.iter().find(|d| d.key == key).map(|d| (d, false)).or_else(own)
 }
 
-/// Ce qu'une rubrique montre tout de suite, puis ce qu'elle range derrière une ligne.
-pub fn sections(p: Page) -> (&'static [&'static str], &'static [Section]) {
-    static IMAGE: [Section; 2] = [
-        s(icon::SUN, "Lumière et couleurs", "Pour une image plus claire, plus vive ou plus chaude, comme sur une télévision.", &["Couleurs"]),
-        s(icon::FOCUS, "Position et bords", "Déplacer, agrandir, tourner l'image, ou cacher ses bords.", &["Position", "Bords coupés"]),
-    ];
-    static CONTROLS: [Section; 6] = [
-        s(icon::PAD, "Boutons", "Quel bouton de votre manette joue quel bouton de la console.", &["Joueur 1, manette"]),
-        s(icon::BOLT, "Raccourcis", "Menu, avance rapide, retour en arrière… sans quitter le jeu.", &["Raccourcis, manette"]),
-        s(icon::FOCUS, "Stick et turbo", "Se diriger au stick, et la vitesse des boutons qui appuient tout seuls.", &["Manette"]),
-        s(icon::SOUND, "Vibrations", "Quand la manette vibre, et avec quelle force.", &["Vibrations"]),
-        s(icon::TABLET, "Écran tactile", "La manette dessinée sur le jeu.", &["Écran tactile"]),
-        s(icon::KEYS, "Clavier et souris", "Les touches des deux joueurs et les raccourcis, si vous jouez au clavier.", &["Joueur 1, clavier", "Joueur 2, clavier", "Raccourcis, clavier", "Souris"]),
-    ];
-    static COMPANION: [Section; 5] = [
-        s(icon::LIST, "Onglets", "Lesquels montrer. Un onglet sans rien à dire dans un jeu se cache déjà tout seul.", &["Onglets"]),
-        s(icon::MAP, "Carte", "Son style, et ce qu'on y voit : personnages, objets, chiffres de la partie.", &["Carte"]),
-        s(icon::SWORD, "Combats", "Ouvrir l'onglet Combat au bon moment, et donner des conseils.", &["Combats"]),
-        s(icon::INFO, "Aides", "Proposer la bonne action, et trouver les vies ou l'énergie.", &["Aides"]),
-        s(icon::BRUSH, "Présentation", "Taille du texte, luminosité, heure et couleurs du fond.", &["Allure"]),
-    ];
-    static GENERAL: [Section; 3] = [
-        s(icon::BRUSH, "Apparence", "Couleur, thème et taille du texte de tous les menus.", &["Apparence"]),
-        s(icon::HOME, "Accueil et liste des jeux", "Ce qui s'ouvre au lancement, et comment vos jeux sont présentés.", &["Accueil", "Mes jeux"]),
-        s(icon::PLAY, "Pendant le jeu", "Messages, pause automatique, compteur d'images.", &["Pendant le jeu"]),
-    ];
-    match p {
-        Page::Image => (&["Image"], &IMAGE),
-        Page::Sound => (&["Son", "Rendu du son"], &[]),
-        Page::Controls => (&[], &CONTROLS),
-        Page::Second => (&["Écran"], &COMPANION),
-        Page::Speed => (&["Vitesse", "Retour en arrière"], &[]),
-        Page::States => (&["Reprise", "Emplacements", "Moments", "Secours"], &[]),
-        Page::General => (&[], &GENERAL),
-        _ => (&[], &[]),
-    }
+/// Un onglet : l'utile d'abord, quelques pages à part, et tout le reste derrière une seule ligne.
+#[derive(Default)]
+pub struct Sheet {
+    /// Réglages montrés d'emblée, par leur nom.
+    pub front: &'static [&'static str],
+    pub links: &'static [Section],
+    /// Groupes rangés dans « Plus d'options » ; ce qui est déjà devant n'y revient pas.
+    pub rest: &'static [&'static str],
 }
 
+pub fn sheet(p: Page) -> Sheet {
+    static CONTROLS: [Section; 3] = [
+        s(icon::PAD, "Boutons du jeu", "Quel bouton de votre manette joue quel bouton de la console.", &["Joueur 1, manette"]),
+        s(icon::BOLT, "Boutons raccourcis", "Ouvrir le menu, accélérer, revenir en arrière… sans quitter le jeu.", &["Raccourcis, manette"]),
+        s(icon::KEYS, "Clavier et souris", "Les touches des deux joueurs et les raccourcis, si vous jouez au clavier.", &["Joueur 1, clavier", "Joueur 2, clavier", "Raccourcis, clavier", "Souris"]),
+    ];
+    static COMPANION: [Section; 3] = [
+        s(icon::LIST, "Onglets à montrer", "Un onglet sans rien à dire dans un jeu se cache déjà tout seul.", &["Onglets"]),
+        s(icon::MAP, "Carte", "Son style, et ce qu'on y voit : personnages, objets, chiffres de la partie.", &["Carte"]),
+        s(icon::SWORD, "Combats", "Ouvrir l'onglet Combat au bon moment, et donner des conseils.", &["Combats"]),
+    ];
+    match p {
+        Page::Image => Sheet { front: &["video.scale", "video.brightness"], rest: &["Image", "Couleurs", "Position", "Bords coupés"], ..Default::default() },
+        Page::Sound => Sheet { front: &["audio.volume", "audio.mute"], rest: &["Son", "Rendu du son"], ..Default::default() },
+        Page::Controls => Sheet { front: &["input.stick_dpad", "input.rumble_hit", "touch.controls"], links: &CONTROLS, rest: &["Manette", "Vibrations", "Écran tactile"] },
+        Page::Party => Sheet { front: &["emu.auto_state", "emu.moments", "emu.fast_speed", "emu.rewind"], rest: &["Reprise", "Moments", "Emplacements", "Secours", "Vitesse", "Retour en arrière"], ..Default::default() },
+        Page::Second => Sheet { front: &["second.where", "second.mode", "second.first"], links: &COMPANION, rest: &["Écran", "Aides", "Allure"] },
+        Page::Look => Sheet { front: &["ui.color", "ui.theme", "ui.scale", "ui.motion"], rest: &["Pendant le jeu"], ..Default::default() },
+        Page::Front => Sheet { front: &["home.start", "home.cards", "home.size", "home.names", "home.loved", "home.glow"], ..Default::default() },
+        _ => Sheet::default(),
+    }
+}
 /// Icône d'un groupe de réglages propre à une console.
 pub fn core_icon(group: &str) -> &'static str {
     match group {
@@ -114,21 +108,24 @@ pub fn place(d: &SettingDef, core: bool) -> String {
         return format!("Console › {}", super::words::group(d.group).0);
     }
     if d.group == "Shader" {
-        return "Image › Shader".into();
+        return "Image › Effet d'écran".into();
     }
     if BEZEL.groups.contains(&d.group) {
         return "Image › Bordure".into();
     }
     if FOLDERS.groups.contains(&d.group) {
-        return "Général › Dossiers".into();
+        return "Outils › Dossiers".into();
     }
     for (p, _, name) in super::menu::PAGES {
-        let (front, inside) = sections(p);
-        if front.contains(&d.group) {
-            return if d.group == name { name.into() } else { format!("{name} › {}", d.group) };
+        let t = sheet(p);
+        if t.front.contains(&d.key) {
+            return name.into();
         }
-        if let Some(s) = inside.iter().find(|s| s.groups.contains(&d.group)) {
+        if let Some(s) = t.links.iter().find(|s| s.groups.contains(&d.group)) {
             return format!("{name} › {}", s.name);
+        }
+        if t.rest.contains(&d.group) {
+            return format!("{name} › Plus d'options");
         }
     }
     d.group.into()
@@ -262,6 +259,14 @@ mod tests {
         for d in crate::options::OPTIONS {
             let p = place(d, false);
             assert!(p != d.group || super::super::menu::PAGES.iter().any(|x| x.2 == p), "{} n'est rangé nulle part", d.key);
+        }
+        // Et un nom mal écrit laisserait un trou.
+        for (p, _, name) in super::super::menu::PAGES {
+            let t = sheet(p);
+            for k in t.front { assert!(crate::options::OPTIONS.iter().any(|d| d.key == *k), "{k}") }
+            for g in t.rest.iter().chain(t.links.iter().flat_map(|s| s.groups)) { assert!(crate::options::OPTIONS.iter().any(|d| d.group == *g), "{g}") }
+            // Un onglet se lit d'un coup d'œil.
+            assert!(t.front.len() + t.links.len() <= 6, "{name}");
         }
     }
 

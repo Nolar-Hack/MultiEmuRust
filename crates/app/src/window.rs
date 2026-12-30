@@ -351,14 +351,19 @@ impl App {
         let level = launch.configure.as_deref().unwrap_or("game");
         self.cfg.forced.clear();
         self.cfg.open_game(system.info.id, if level == "game" { &name } else { "" }, folder.as_deref().filter(|_| level != "system"), system.info.settings)?;
+        self.lone(system.info.id);
         let scope = match level { "system" => Scope::System, "folder" if self.cfg.has_scope(Scope::Folder) => Scope::Folder, "folder" => return Err("Dossier de ce jeu inconnu".into()), _ => Scope::Game };
-        let title = match scope { Scope::Game => name, Scope::Folder => format!("Dossier {}", self.cfg.folder()), _ => "Tous ses jeux".into() };
+        let title = match scope { Scope::Game => name, Scope::Folder => format!("Dossier {}", self.cfg.folder()), _ => system.info.name.into() };
         self.target = Some((title, system));
         self.apply();
-        self.menu.opened();
         self.menu.aim(scope);
         self.show_menu(true);
         Ok(())
+    }
+
+    /// Dit si cette console n'a qu'un dossier de jeux.
+    fn lone(&mut self, system: &str) {
+        self.cfg.one = self.library.shelves.iter().filter(|s| s.system == system).count() < 2;
     }
 
     /// Prend ce que la bibliothèque et les jaquettes ont trouvé en fond.
@@ -393,6 +398,7 @@ impl App {
         let opened = guard(|| Game::open(&launch, &self.dirs, &mut self.cfg)).and_then(|r| r);
         match opened {
             Ok(mut g) => {
+                self.lone(g.system.info.id);
                 self.settings = self.cfg.effective();
                 let auto = launch.state.is_none() && self.settings.bool("emu.auto_state") && g.can_resume();
                 if launch.state.as_deref() == Some("none") && self.settings.bool("emu.auto_state") && g.can_resume() {
@@ -798,8 +804,9 @@ impl App {
                     Some(s) => self.cfg.open_game(s.info.id, "", dir.as_deref(), s.info.settings),
                     None => self.cfg.leave(),
                 };
+                if let Some(s) = system { self.lone(s.info.id) }
                 let scope = if dir.is_some() { Scope::Folder } else { Scope::System };
-                self.target = system.map(|s| (dir.map_or("Tous ses jeux".to_string(), |_| format!("Dossier {}", self.cfg.folder())), s));
+                self.target = system.map(|s| (s.info.name.to_string(), s));
                 self.check(r);
                 self.apply();
                 if id.is_some() && self.menu.page == ui::menu::Page::Game { self.menu.aim(scope) }
@@ -809,6 +816,13 @@ impl App {
                 if r.is_ok() { self.tell("Remis à zéro. « Annuler » reste possible tant que MultiEmuRust est ouvert.") }
                 self.check(r);
                 (self.shown, self.picked) = (None, None);
+                self.apply();
+            }
+            Action::Adopt(scope, from) => {
+                let r = self.cfg.adopt(scope, &from);
+                self.unsaved = Some(Instant::now());
+                if r.is_ok() { self.tell("Réglages copiés") }
+                self.check(r);
                 self.apply();
             }
             Action::Unwipe => {
@@ -940,7 +954,7 @@ impl App {
             Action::Set(scope, k, v) => self.set(scope, &k, v),
             Action::Tune(k, v) => {
                 // Au niveau le plus précis qui le règle déjà : ailleurs, le changement ne se verrait pas.
-                let usual = if k.starts_with("audio.") || !self.cfg.has_scope(Scope::System) { Scope::Global } else { Scope::System };
+                let usual = if k.starts_with("audio.") || !self.cfg.has_scope(Scope::System) { Scope::Global } else { self.cfg.console() };
                 let scope = [Scope::Game, Scope::Folder, Scope::System].into_iter().find(|s| self.cfg.is_set(*s, k)).unwrap_or(usual);
                 self.set(scope, k, Some(v));
             }

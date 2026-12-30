@@ -175,13 +175,16 @@ fn flatten(prefix: &str, t: &toml::Table, out: &mut BTreeMap<String, Value>) {
 
 /// Un niveau qui change quelque chose : son fichier, son nom, combien de réglages.
 #[derive(Clone)]
-pub struct Owned { pub scope: Scope, pub path: PathBuf, pub name: String, pub system: String, pub count: usize }
+pub struct Owned { pub scope: Scope, pub path: PathBuf, pub name: String, pub system: String, pub keys: Vec<String> }
 
 pub struct Config {
     dirs_root: PathBuf,
     layers: [Layer; 4],
     /// Nom du dossier du jeu en cours.
     folder: String,
+    /// La console n'a qu'un dossier de jeux : pour le joueur, c'est la même chose.
+    /// Leurs deux fichiers se lisent et se changent comme un seul niveau.
+    pub one: bool,
     /// Shader habituel de la console en cours.
     usual: Option<&'static str>,
     /// Profil choisi au lancement ou dans le menu : passe avant les autres niveaux.
@@ -202,6 +205,7 @@ impl Config {
             dirs_root: dirs.root.clone(),
             layers: [Layer::load(dirs.root.join("config.toml"), &mut warnings)?, Layer::default(), Layer::default(), Layer::default()],
             folder: String::new(),
+            one: false,
             usual: None,
             profile: None,
             forced: BTreeMap::new(),
@@ -251,6 +255,47 @@ impl Config {
         !self.layers[s as usize].path.as_os_str().is_empty()
     }
 
+    /// Le niveau « console » du menu : le dossier de ses jeux, si on le connaît.
+    pub fn console(&self) -> Scope {
+        if self.has_scope(Scope::Folder) { Scope::Folder } else { Scope::System }
+    }
+    /// Niveaux ouverts, du plus général au plus précis. Une console et son seul dossier n'en font qu'un.
+    pub fn levels(&self) -> Vec<Scope> {
+        Scope::ALL.into_iter().filter(|s| self.has_scope(*s) && !(*s == Scope::System && self.one && self.has_scope(Scope::Folder))).collect()
+    }
+    /// Celui qu'un niveau suit quand il ne dit rien.
+    pub fn above(&self, s: Scope) -> Option<Scope> {
+        self.levels().into_iter().rfind(|x| (*x as usize) < s as usize)
+    }
+    /// Fichier d'un niveau ouvert.
+    pub fn path(&self, s: Scope) -> &Path {
+        &self.layers[s as usize].path
+    }
+    /// Les niveaux que recouvre celui-ci.
+    fn inside(&self, s: Scope) -> &[Layer] {
+        &self.layers[if s == Scope::Folder && self.one { 1 } else { s as usize }..=s as usize]
+    }
+    /// Fichiers à effacer pour qu'un niveau ne change plus rien.
+    #[cfg(test)]
+    pub fn files(&self, s: Scope) -> Vec<PathBuf> {
+        self.inside(s).iter().filter(|l| !l.values.is_empty()).map(|l| l.path.clone()).collect()
+    }
+    /// Donne à un niveau les réglages d'autres fichiers, à la place des siens. Ce qui
+    /// n'existe que sur une console reste tel quel.
+    pub fn adopt(&mut self, scope: Scope, from: &[PathBuf]) -> Result<(), String> {
+        let shared = |k: &str| k.starts_with(SHADER_PARAM) || crate::options::OPTIONS.iter().any(|d| d.key == k);
+        let mut new = BTreeMap::new();
+        for p in from {
+            let l = Layer::load(p.clone(), &mut self.warnings)?;
+            if l.values.contains_key("shader.preset") { new.retain(|k: &String, _| !k.starts_with(SHADER_PARAM)) }
+            new.extend(l.values.into_iter().filter(|(k, _)| shared(k)));
+        }
+        let old: Vec<String> = self.inside(scope).iter().flat_map(|l| l.values.keys()).filter(|k| shared(k)).cloned().collect();
+        old.iter().try_for_each(|k| self.set(scope, k, None))?;
+        // Choisir un shader oublie ses réglages : il passe donc avant eux.
+        new.remove_entry("shader.preset").into_iter().chain(new).try_for_each(|(k, v)| self.set(scope, &k, Some(v)))
+    }
+
     /// Valeurs vues depuis un niveau : les niveaux plus précis sont ignorés.
     pub fn view(&self, scope: Scope) -> Settings {
         let mut out = Settings(self.defs.iter().map(|d| (d.key.to_string(), d.default())).collect());
@@ -293,7 +338,7 @@ impl Config {
     }
 
     pub fn is_set(&self, scope: Scope, key: &str) -> bool {
-        self.layers[scope as usize].values.get(key).is_some_and(|v| self.differs(scope, key, v))
+        self.inside(scope).iter().any(|l| l.values.get(key).is_some_and(|v| self.differs(scope, key, v)))
     }
 
     fn profile_path(&self, name: &str) -> Result<PathBuf, String> {
@@ -365,6 +410,14 @@ impl Config {
         if !self.has_scope(scope) {
             return Ok(());
         }
+        let mut scope = scope;
+        if scope == Scope::Folder && self.one {
+            // Un seul des deux fichiers garde le choix : celui de la console.
+            let l = &mut self.layers[2];
+            if key == "shader.preset" { l.values.retain(|k, _| !k.starts_with(SHADER_PARAM)) }
+            l.changed |= l.values.remove(key).is_some();
+            scope = Scope::System;
+        }
         let l = &mut self.layers[scope as usize];
         if key == "shader.preset" {
             l.values.retain(|k, _| !k.starts_with(SHADER_PARAM));
@@ -379,7 +432,7 @@ impl Config {
 
     /// Nombre de réglages gardés à ce niveau.
     pub fn count(&self, scope: Scope) -> usize {
-        self.layers[scope as usize].values.iter().filter(|(k, v)| self.differs(scope, k, v)).count()
+        self.inside(scope).iter().flat_map(|l| &l.values).filter(|(k, v)| self.differs(scope, k, v)).map(|x| x.0).collect::<std::collections::BTreeSet<_>>().len()
     }
 
     /// Fichier des réglages d'un dossier de jeux.
@@ -410,13 +463,13 @@ impl Config {
         }
         all.sort_by_key(|a| a.0 as usize);
         all.into_iter().filter(|a| a.1.extension().is_some_and(|e| e == "toml")).filter_map(|(scope, path, system)| {
-            let count = match self.layers.iter().find(|l| l.path == path) {
-                Some(l) => l.values.iter().filter(|(k, v)| self.differs(scope, k, v)).count(),
-                None => Layer::load(path.clone(), &mut vec![]).map_or(0, |l| l.values.len()),
+            let keys: Vec<String> = match self.layers.iter().find(|l| l.path == path) {
+                Some(l) => l.values.iter().filter(|(k, v)| self.differs(scope, k, v)).map(|x| x.0.clone()).collect(),
+                None => Layer::load(path.clone(), &mut vec![]).map_or(vec![], |l| l.values.into_keys().collect()),
             };
             let stem = path.file_stem()?.to_string_lossy().into_owned();
             let name = if scope == Scope::Folder { stem.rsplit_once('-').map_or(stem.clone(), |x| x.0.into()) } else { stem.clone() };
-            (count > 0).then(|| Owned { scope, system: if scope == Scope::System { stem } else { system }, name, path, count })
+            (!keys.is_empty()).then(|| Owned { scope, system: if scope == Scope::System { stem } else { system }, name, path, keys })
         }).collect()
     }
 
@@ -526,7 +579,7 @@ mod tests {
             c.set(s, "audio.volume", Some(Value::Int(10 + i as i64))).unwrap();
         }
         let all = c.owned();
-        assert_eq!(all.iter().map(|o| (o.scope, o.name.as_str(), o.count)).collect::<Vec<_>>(),
+        assert_eq!(all.iter().map(|o| (o.scope, o.name.as_str(), o.keys.len())).collect::<Vec<_>>(),
             [(Scope::Global, "config", 1), (Scope::System, "gb", 1), (Scope::Folder, "Game-Boy", 1), (Scope::Game, "Jeu", 1)]);
         c.set(Scope::Global, "video.fps", Some(Value::Bool(false))).unwrap();
         assert_eq!((c.count(Scope::Global), c.is_set(Scope::Global, "video.fps")), (1, false));
@@ -563,6 +616,45 @@ mod tests {
         let e = open().effective();
         assert_eq!((e.int("audio.volume"), e.0.contains_key("shader.param.X")), (50, false));
         assert!(c.force("gb.palette=rien").is_err() && c.force("gb.palette=grey").is_ok());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Une console et son seul dossier de jeux ne font qu'un pour le joueur.
+    #[test]
+    fn a_console_and_its_only_folder_are_one_level() {
+        let root = std::env::temp_dir().join(format!("multiemurust-seul-{}", std::process::id()));
+        let dirs = Dirs { root: root.clone() };
+        let core = systems::all().next().unwrap().info.settings;
+        let mut c = Config::load(&dirs).unwrap();
+        c.open_game("gb", "", Some(Path::new("/jeux/gb")), core).unwrap();
+        c.set(Scope::System, "audio.volume", Some(Value::Int(20))).unwrap();
+        c.set(Scope::System, "video.gamma", Some(Value::Int(75))).unwrap();
+        c.set(Scope::Folder, "audio.volume", Some(Value::Int(30))).unwrap();
+        c.set(Scope::Folder, "video.contrast", Some(Value::Int(149))).unwrap();
+        c.one = true;
+        assert_eq!(c.console(), Scope::Folder);
+        assert!(["audio.volume", "video.gamma", "video.contrast"].iter().all(|k| c.is_set(Scope::Folder, k)));
+        assert_eq!((c.count(Scope::Folder), c.view(Scope::Folder).int("audio.volume")), (3, 30));
+        // Changer, puis retirer : l'ancien choix de l'autre fichier ne revient pas.
+        c.set(Scope::Folder, "audio.volume", Some(Value::Int(50))).unwrap();
+        assert_eq!((c.count(Scope::Folder), c.view(Scope::Folder).int("audio.volume")), (3, 50));
+        c.set(Scope::Folder, "audio.volume", None).unwrap();
+        assert_eq!((c.count(Scope::Folder), c.view(Scope::Folder).int("audio.volume")), (2, 100));
+        c.flush().unwrap();
+        // Une autre console prend les mêmes, sauf ce qui n'existe que sur la première.
+        c.set(Scope::Folder, "gb.palette", Some(Value::Text("custom".into()))).unwrap();
+        c.flush().unwrap();
+        let from = c.files(Scope::Folder);
+        let mut d = Config::load(&dirs).unwrap();
+        let nes = systems::all().find(|s| s.info.id == "nes").unwrap().info;
+        d.open_game("nes", "", Some(Path::new("/jeux/nes")), nes.settings).unwrap();
+        d.one = true;
+        d.set(Scope::Folder, "audio.mono", Some(Value::Bool(true))).unwrap();
+        d.adopt(Scope::Folder, &from).unwrap();
+        assert!(d.count(Scope::Folder) == 2 && !d.view(Scope::Folder).bool("audio.mono"));
+        assert_eq!((d.view(Scope::Folder).int("video.gamma"), d.view(Scope::Folder).int("video.contrast")), (75, 149));
+        c.wipe(&from).unwrap();
+        assert_eq!(c.count(Scope::Folder), 0);
         std::fs::remove_dir_all(root).unwrap();
     }
 

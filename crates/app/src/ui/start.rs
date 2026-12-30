@@ -957,12 +957,11 @@ impl Start {
         let Some(c) = self.choice(v.library, v.recents) else { return self.pop = None };
         let place = self.aimed();
         let loved = place.is_some_and(|a| v.library.loves(a));
-        let folder = format!("Régler tout le dossier « {} »", c.shelf);
+        let console = if c.shelf.is_empty() { "Régler toute la console".into() } else { format!("Régler tous les jeux {}", c.shelf) };
         let mut rows: Vec<(&str, &str, u8)> = vec![(icon::PLAY, "Jouer", 0), (icon::RESET, "Jouer depuis le début", 1)];
         if c.rank.is_none() { rows.push((icon::STAR, if loved { "Retirer des favoris" } else { "Ajouter aux favoris" }, 2)) }
         rows.push((icon::SLIDERS, "Régler ce jeu", 3));
-        rows.push((icon::FOLDER, if c.rank.is_none() { &folder } else { "Régler tout son dossier" }, 4));
-        rows.push((icon::CHIP, "Régler toute la console", 5));
+        rows.push((icon::CHIP, &console, 4));
         if c.rank.is_some() { rows.push((icon::TRASH, "Retirer de la liste", 6)) }
         let mut cur = self.pop.unwrap_or(0);
         let (mut done, mut close) = (None, false);
@@ -1001,7 +1000,6 @@ impl Start {
                 2 => match place { Some(a) => Action::Love(a), None => return self.pop = None },
                 3 => set("configure", "game"),
                 4 => set("configure", "folder"),
-                5 => set("configure", "system"),
                 _ => Action::Recent(at, false),
             });
             close = true;

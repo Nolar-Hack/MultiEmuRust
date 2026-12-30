@@ -19,10 +19,10 @@ pub enum Do {
     Reset(List),
 }
 
-/// Rubriques et blocs, dans l'ordre de départ.
-pub const TABS: [&str; 8] = ["mes", "image", "son", "commandes", "vitesse", "sauvegardes", "compagnon", "console"];
+/// Onglets et blocs, dans l'ordre de départ.
+pub const TABS: [&str; 7] = ["mes", "image", "son", "commandes", "partie", "compagnon", "console"];
 pub const HOME: [&str; 4] = ["reprendre", "recents", "consoles", "favoris"];
-const PINS: [&str; 6] = ["video.scale", "bezel.mode", "audio.volume", "emu.fast_speed", "emu.rewind", "ui.color"];
+const PINS: [&str; 6] = ["video.scale", "bezel.mode", "audio.volume", "emu.auto_state", "emu.fast_speed", "emu.rewind"];
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item { pub id: String, pub on: bool }

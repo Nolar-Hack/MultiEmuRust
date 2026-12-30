@@ -2016,7 +2016,7 @@ impl Dash {
         scroll().id_salt(("image", self.pic as u8, self.family, &self.folder)).show(&mut child, |ui| match self.pic {
             Pic::Home => self.look_home(ui, v, out),
             Pic::Style => {
-                if back(ui, &look, "Style tout prêt") {
+                if back(ui, &look, "Style de l'image") {
                     self.pic = Pic::Home;
                 }
                 let style = presets::style_now(v.now).map(|s| s.1);
@@ -2080,8 +2080,8 @@ impl Dash {
             _ => None,
         });
         for (ico, name, now, to) in [
-            (icon::WAND, "Style tout prêt", presets::style_now(v.now).map_or("À ma façon", |s| s.1), Pic::Style),
-            (icon::BRUSH, "Shader", shader, Pic::Shader),
+            (icon::WAND, "Style de l'image", presets::style_now(v.now).map_or("À ma façon", |s| s.1), Pic::Style),
+            (icon::BRUSH, "Effet d'écran", shader, Pic::Shader),
             (icon::FRAME, "Bordure", frame.unwrap_or(""), Pic::Frame),
         ] {
             let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
@@ -2104,7 +2104,7 @@ impl Dash {
     fn look_shader(&mut self, ui: &mut Ui, v: &View, out: &mut Vec<Action>) {
         let look = v.look;
         const LOVED: usize = usize::MAX;
-        if back(ui, &look, "Shader") {
+        if back(ui, &look, "Effet d'écran") {
             self.pic = Pic::Home;
         }
         // D'abord l'écran d'époque de cette console.
@@ -2625,7 +2625,7 @@ fn next(ui: &mut Ui, r: Rect, v: &View, images: &mut Images, out: &mut Vec<Actio
         let mut tiles = vec![];
         if game.resumes { tiles.push((icon::RESET, "Depuis le début", to("state", "none"))) }
         tiles.push((icon::SLIDERS, "Régler ce jeu", to("configure", "game")));
-        tiles.push((icon::FOLDER, "Régler son dossier", to("configure", "folder")));
+        tiles.push((icon::CHIP, "Régler sa console", to("configure", "folder")));
         buttons(ui, look, tiles, out);
         if !v.moments.is_empty() {
             head(ui, look, "Repartir d'un moment");
@@ -2672,10 +2672,8 @@ fn console(ui: &mut Ui, look: &Look, s: &crate::library::Shelf, last: Option<&cr
         ("Quand".into(), last.and_then(|r| r.age).map_or("Jamais".into(), super::ago), false),
     ]);
     note(ui, look, &format!("Rangés dans {}", s.dir));
-    head(ui, look, "Régler sans lancer de jeu");
     buttons(ui, look, vec![
-        (icon::CHIP, "Toute la console", Action::Aim(Some(s.system), None)),
-        (icon::FOLDER, "Ce dossier seulement", Action::Aim(Some(s.system), Some(s.dir.clone()))),
+        (icon::SLIDERS, "Régler cette console", Action::Aim(Some(s.system), Some(s.dir.clone()))),
     ], out);
 }
 

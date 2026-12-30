@@ -21,8 +21,12 @@ Tout se fait à la manette comme au doigt. Dans les listes de jeux, un appui lon
 et L2 / R2 sautent d'une lettre à l'autre. Dans les menus, l'écran ne se redessine que si quelque chose change,
 et Android peut le mettre en veille : la batterie dure plus longtemps.
 
-Chacun range les réglages à sa façon : R2, ou un appui long, garde un réglage dans la rubrique « Mes réglages » ;
-« Général » change l'ordre des rubriques et celui des blocs de l'accueil, ou en cache. Ces choix sont dans `a-ma-facon.txt`.
+Dans les réglages, on choisit d'abord **pour qui**, à gauche : tous les jeux (la règle générale), une console, ou un
+seul jeu. Puis **quoi**, dans les onglets : L'essentiel, Image, Son, Boutons, Aides, Compagnon, Console. Ce qu'on ne
+touche pas suit la règle ; ce qui est à part porte une flèche, à toucher pour suivre de nouveau. Une console peut
+reprendre d'un coup les réglages d'une autre. L1 / R1 changent d'onglet, L2 / R2 changent « pour qui ».
+Y, ou un appui long, met un réglage dans « L'essentiel » ; « Application » change l'ordre des onglets et celui des
+blocs de l'accueil, ou en cache. Ces choix sont dans `a-ma-facon.txt`.
 
 ## Bordures
 
@@ -85,7 +89,7 @@ les moments du jeu choisi ; en toucher un relance le jeu à cet instant.
 
 Un **profil** est un ensemble complet de réglages, enregistré depuis la page
 « Profils » du menu, qui montre aussi la commande de lancement du jeu en cours.
-Du moins au plus prioritaire : tous les jeux, console, dossier du jeu, jeu, profil, options de lancement.
+Du moins au plus prioritaire : tous les jeux, console (et son dossier de jeux), jeu, profil, options de lancement.
 
 | Option | Effet |
 |---|---|

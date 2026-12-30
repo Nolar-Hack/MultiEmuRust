@@ -19,7 +19,8 @@ use std::sync::{Arc, mpsc::{Receiver, Sender, channel}};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum TextFor { Game, Profile, Search, Setting, Cheat, Code }
+pub enum TextFor { Game, Profile, Search, Setting, Cheat, Code, /// Jeu à régler à part.
+    Pick }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum BrowseFor { Game, /// Modification à appliquer au jeu en cours.
@@ -70,6 +71,8 @@ pub enum Action {
     /// Remet des niveaux de réglages comme à l'origine, puis les retrouve.
     Wipe(Vec<std::path::PathBuf>),
     Unwipe,
+    /// Donne à ce niveau les réglages de ces fichiers.
+    Adopt(crate::config::Scope, Vec<std::path::PathBuf>),
     /// Console d'un dossier dont le nom ne suffit pas.
     Tell(String, &'static str),
     /// Sauvegarde là où le joueur l'a choisi dans ses réglages.

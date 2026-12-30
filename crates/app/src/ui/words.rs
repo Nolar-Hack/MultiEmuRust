@@ -87,6 +87,7 @@ pub fn help(d: &SettingDef) -> String {
 /// Les mots techniques qu'on pourrait chercher, pour les habitués d'autres émulateurs.
 pub fn also(key: &str) -> &'static str {
     match key {
+        "shader.enabled" | "shader.preset" | "shader.area" => "shader filtre crt lcd scanline",
         "video.scale" => "mise à l'échelle échelle entière integer scale zoom",
         "video.aspect" => "proportions ratio aspect 4/3 16/9",
         "video.filter" => "filtrage filtre lissage bilinéaire",
@@ -140,9 +141,9 @@ pub fn choice(key: &str, id: &str) -> &'static str {
         ("video.filter", "linear") => "Une image adoucie, un peu floue.",
         ("video.surround", "blur") => "L'image du jeu, agrandie et floue, éclaire les bords.",
         ("video.surround", "color") => "Une seule couleur autour de l'image.",
-        ("shader.area", "auto") => "MultiEmuRust choisit selon le shader.",
-        ("shader.area", "image") => "Le shader ne touche que le jeu.",
-        ("shader.area", "screen") => "Pour les shaders qui dessinent une télévision entière.",
+        ("shader.area", "auto") => "MultiEmuRust choisit selon l'effet.",
+        ("shader.area", "image") => "L'effet ne touche que le jeu.",
+        ("shader.area", "screen") => "Pour les effets qui dessinent une télévision entière.",
         ("shader.area", "4:3") => "Dans un cadre de la forme d'une vieille télévision.",
         ("bezel.mode", "auto") => "Votre image si le dossier « bezels » en contient une pour ce jeu ou sa console, sinon une bordure dessinée.",
         ("bezel.mode", "builtin") => "Une bordure dessinée par MultiEmuRust, à régler plus bas.",
