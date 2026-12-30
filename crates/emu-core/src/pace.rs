@@ -28,6 +28,9 @@ const LOOK: u32 = 75;
 impl Pace {
     pub fn new(level: u32, most: u32) -> Self { Self { level, most, load: 0.6, since: 0, patience: CALM, firm: LOOK, before: None } }
 
+    /// Part de l'image d'origine et monte vite : pour une ouverture lourde, comme celle de la PlayStation.
+    pub fn rising(most: u32) -> Self { Self { patience: 100, ..Self::new(1, most) } }
+
     /// Une image a pris `spent` sur les `room` disponibles. Vrai si la finesse vient de changer.
     pub fn told(&mut self, spent: Duration, room: Duration) -> bool {
         // Un arrêt isolé (chargement, veille) ne doit pas compter pour cent images.
@@ -75,6 +78,12 @@ fn finds_the_finest_level_that_holds() {
     // Entre deux crans, elle ne fait pas la navette.
     let mut p = Pace::new(1, 4);
     assert!(play(&mut p, 20_000, &|l| l * 10) < 8);
+    // Une ouverture lourde reste simple, puis le jeu monte aussitôt.
+    let mut p = Pace::rising(4);
+    play(&mut p, 900, &|l| 12 + l * 3);
+    assert_eq!(p.level, 1);
+    play(&mut p, 600, &|l| l * 2);
+    assert_eq!(p.level, 4);
     // Une longue pause ne la trouble pas.
     let mut p = Pace::new(2, 2);
     play(&mut p, 500, &|_| 9);

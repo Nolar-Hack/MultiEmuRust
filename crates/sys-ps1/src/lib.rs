@@ -192,7 +192,7 @@ impl Core for Ps1 {
         self.always = s.text("ps1.sticks") == "on";
         let scale = match s.text("ps1.scale").parse() {
             Ok(n) => { self.pace = None; 4.min(n).max(1) }
-            _ => self.pace.get_or_insert_with(|| Pace::new(2, 4)).level,
+            _ => self.pace.get_or_insert_with(|| if self.watch && self.logo { Pace::rising(4) } else { Pace::new(2, 4) }).level,
         };
         self.trim.on = s.bool("ps1.trim");
         self.steady = s.bool("ps1.steady");
