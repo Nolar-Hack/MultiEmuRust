@@ -232,7 +232,7 @@ const EVERMORE: Sheet = Sheet {
 };
 const LUFIA2: Sheet = Sheet {
     system: "snes", mark: &[(0x7FC0, b"LUFIA II"), (0xF5DD3, b"No equip")],
-    letters: ASCII, names: Names::Even(0xF5DD3, 12, 12), tales: None, own: &[], money: None,
+    letters: ASCII, names: Names::Even(0xF5DD3, 12, 12), tales: None, own: &[], money: Some((0x7E0A8A, 3)),
     team: Some(Team {
         who: Who::Pointed(0x7E0A80, 4), seats: 4, called: Called::Inside(0, 5),
         level: 0xE, hp: (0x11, 0x25), mp: Some((0x13, 0x27)), wide: true, worn: &[("Arme", 0x66), ("Corps", 0x68), ("Bouclier", 0x6A), ("Tête", 0x6C), ("Bague", 0x6E), ("Pierre", 0x70)], ..TEAM
@@ -291,7 +291,7 @@ const LOST_AGE: Sheet = Sheet {
 const KNIGHTS: Team = Team { at: 0x2006078, step: 0x48, seats: 12, who: Who::Listed(0x2006066, 5, 0), called: Called::Beside(0x20063D8, 8, 8), level: 0xB, hp: (0, 2), mp: Some((4, 6)), worn: &[("Main droite", 0x24), ("Main gauche", 0x28), ("Tête", 0x2C), ("Corps", 0x2E), ("Bras", 0x30)], wide: true, ..TEAM };
 const FF4_GBA: Sheet = Sheet {
     system: "gba", mark: &[(0xA0, b"FF4ADVANCE\0\0BZ4P")],
-    letters: PIXEL, names: Names::Bank(Bank { at: 0x2EA45C, first: 1985, line: false, accents: 102, odd: &[(2, ' '), (0x1E, '\''), (0x32, '-'), (0x60, '+')], speeches: 5, speech: 0x2006072 }), tales: None, own: &[], money: None,
+    letters: PIXEL, names: Names::Bank(Bank { at: 0x2EA45C, first: 1985, line: false, accents: 102, odd: &[(2, ' '), (0x1E, '\''), (0x32, '-'), (0x60, '+')], speeches: 5, speech: 0x2006072 }), tales: None, own: &[], money: Some((0x200693C, 4)),
     team: Some(KNIGHTS),
     bags: &[Bag::Wide(0x2006564, 168)],
     shelves: &[(1, "Armes", Ammo), (0x61, "Boucliers", Shield), (0x6D, "Coiffes", Shield), (0x81, "Tenues", Shield), (0x9C, "Bras", Ring), (0xB0, "Objets", Flask), (0xFE, "Armes", Ammo), (0x106, "Bras", Ring), (0x10D, "Objets", Flask), (0x116, "Tenues", Shield), (0x120, "Armes", Ammo)],
@@ -454,6 +454,7 @@ pub static SHEETS: &[Sheet] = &[
         letters: Letters { runs: &[(0xA3, 'A', 26), (0xBD, 'a', 26)], odd: &[] },
         team: Some(Team { at: 0x20069F8, who: Who::Listed(0x20069E6, 5, 0), called: Called::Beside(0x2006D58, 8, 8), ..KNIGHTS }),
         bags: &[Bag::Wide(0x2006EE4, 168)],
+        money: Some((0x20072BC, 4)),
         ..FF4_GBA
     },
     FF5_GBA,

@@ -678,7 +678,10 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
     }
     // L'adresse de l'argent dépend de l'édition, que la fiche reconnaît à la cartouche.
     if let Some((at, n)) = rpg.as_ref().and_then(|r| r.money()) {
-        match list.iter_mut().find(|x| x.label == "Argent" || x.label == "Pièces") {
+        // Une seule bourse : l'autre nombre deviné compte autre chose, comme les jetons d'un casino.
+        let one = list.iter().position(|x| x.label == "Argent").or(list.iter().position(|x| x.label == "Pièces")).map(|i| list[i].label);
+        list.retain(|x| !matches!(x.label, "Argent" | "Pièces") || Some(x.label) == one);
+        match list.iter_mut().find(|x| Some(x.label) == one) {
             Some(x) => *x = w(x.icon, x.label, at, Num(n.into())),
             None => list.push(w(Money, "Argent", at, Num(n.into()))),
         }
