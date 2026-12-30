@@ -213,13 +213,18 @@ impl N64 {
         }
         let mut addr = (vi[1] & 0xFF_FFFF).wrapping_add((vi[13] >> 16 & 0xFFF) / 1024 * pitch * bytes);
         let mut w = w.min(pitch).min(640);
+        // La console masque les huit premiers points de chaque ligne et les sept derniers : certains jeux y laissent des saletés.
+        let first = if self.pal { 128 } else { 108 };
+        let hidden = |n: u32, yes: bool| if yes && w > 200 { (n * (vi[12] & 0xFFF)).div_ceil(1024) } else { 0 };
+        let (left, right) = (hidden(8, h0 >= first), hidden(7, h1 <= first + 640));
+        let wide = (h1 - h0) * w.saturating_sub(left + right) / w;
         // Entrelacé : une image sur deux commence une ligne plus bas ; on montre toujours la même.
         if vi[0] & 0x40 != 0 && h <= 300 && w > 320 && pitch >= w * 2 { h *= 2; if addr % (pitch * bytes) >= pitch * bytes / 2 { addr -= pitch * bytes / 2 } h = h.min(480 + 96 * self.pal as u32); w = w.min(pitch / 2);
-            let s = self.hw.duo.get().rdp.show(addr, pitch / 2, bytes, w, h, &mut out.pixels);
-            return self.sized(out, w, h, s, h1 - h0, v1 - v0);
+            let s = self.hw.duo.get().rdp.show(addr + left * bytes, pitch / 2, bytes, w - left - right, h, &mut out.pixels);
+            return self.sized(out, w - left - right, h, s, wide, v1 - v0);
         }
-        let s = self.hw.duo.get().rdp.show(addr, pitch, bytes, w, h, &mut out.pixels);
-        self.sized(out, w, h, s, h1 - h0, v1 - v0);
+        let s = self.hw.duo.get().rdp.show(addr + left * bytes, pitch, bytes, w - left - right, h, &mut out.pixels);
+        self.sized(out, w - left - right, h, s, wide, v1 - v0);
     }
     fn sized(&mut self, out: &mut Frame, w: u32, h: u32, s: u32, wide: u32, tall: u32) {
         (out.width, out.height) = ((w * s) as usize, (h * s) as usize);
