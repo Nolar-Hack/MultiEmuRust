@@ -318,3 +318,18 @@ gba|Golden Sun - The Lost Age|Niveau|2000A5F n1
 gba|Golden Sun - The Lost Age|Pièces|2000250 n4
 gba|Golden Sun - The Lost Age|Argent|-
 gb|Tom and Jerry - Frantic Antics!|Vies|-
+gb|Castlevania - The Adventure|Temps|C436 b1
+gb|Dexterity|Temps|C98E b1
+gb|King of Fighters, The - Heat of Battle|Temps|C16A b1
+gb|Nettou Real Bout Garou Densetsu Special|Temps|C2C3 b1
+gbc|Tony Hawk's Pro Skater 3|Temps|1DACA b2
+gg|Coca-Cola Kid|Temps|D2C1 b1
+gg|Global Gladiators|Temps|D4EA b1
+gg|Sonic The Hedgehog 2|Anneaux|D299 b1
+sms|Sonic The Hedgehog 2|Anneaux|D299 b1
+snes|Looney Tunes - Road Runner|Temps|7E1F84 b1
+snes|Super Goal!|Temps|7E1DA7 b2
+snes|Whizz|Temps|7E03A4 b1
+snes|X-Kaliber 2097|Temps|7E0A21 b1
+snes|Donkey Kong Country|Énergie|-
+snes|Wario's Woods|Vies|-

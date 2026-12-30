@@ -224,7 +224,6 @@ snes|Chrono Trigger - Crimson Echoes 2009-02-16|Argent|7E2C53 n3
 snes|Chrono Trigger - Prophets Guile|Argent|7E2C53 n3
 snes|Donkey Kong Country|Temps|7E0047 n1
 snes|Donkey Kong Country - Competition Cartridge|Fruits|7E052C d2
-snes|Donkey Kong Country - Competition Cartridge|Énergie|7E0579 g1
 snes|Earth Defense Force|Vies|7E0181 n1
 snes|Garry Kitchen's Super Battletank|Munitions|7E049E n1
 snes|Genocide 2|Énergie|7E8CDD g1
