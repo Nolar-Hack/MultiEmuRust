@@ -382,7 +382,7 @@ impl Ge {
         let mut push = |t: [Vert; 3]| {
             let a = (t[1].p[0] - t[0].p[0]) * (t[2].p[1] - t[0].p[1]) - (t[2].p[0] - t[0].p[0]) * (t[1].p[1] - t[0].p[1]);
             if a == 0.0 || !a.is_finite() { return }
-            if !through && self.reg[0x1D] & 1 != 0 && self.reg[0xD3] & 1 == 0 && ((a > 0.0) != turn) == (self.reg[0x9B] & 1 != 0) { return }
+            if !through && self.reg[0x1D] & 1 != 0 && self.reg[0xD3] & 1 == 0 && ((a > 0.0) != turn) != (self.reg[0x9B] & 1 != 0) { return }
             out.push(if a > 0.0 { t } else { [t[0], t[2], t[1]] });
         };
         if through { return push(t) }
