@@ -271,6 +271,16 @@ static SHEETS: &[Sheet] = &[
         w(Ammo, "Super missiles", 0x300153A, Num(1)).max(0x3001534).limit(99), w(Bomb, "Super bombes", 0x300153B, Num(1)).max(0x3001535).limit(99),
         w(Place, "Lieu", 0x3000054, Name(&["Brinstar", "Kraid", "Norfair", "Ridley", "Tourian", "Crateria", "Chozodia"])),
     ] },
+    Sheet { system: &["n64"], title: &["legendofzeldaocarinaoftime", "legendofzeldaocarinaoftimemasterquest"], items: &[], list: &[
+        w(Heart, "Cœurs", OCARINA + 0x30, Part(16)).max(OCARINA + 0x2E).limit(320), w(Money, "Rubis", OCARINA + 0x34, Num(2)).limit(999),
+        w(Energy, "Magie", OCARINA + 0x33, Num(1)).limit(96), w(Bomb, "Bombes", OCARINA + 0x8E, Num(1)).limit(50), w(Ammo, "Flèches", OCARINA + 0x8F, Num(1)).limit(50),
+        w(Ammo, "Graines", OCARINA + 0x92, Num(1)).limit(50), w(Ammo, "Noix Mojo", OCARINA + 0x8D, Num(1)).limit(50), w(Ammo, "Bâtons Mojo", OCARINA + 0x8C, Num(1)).limit(50),
+    ] },
+    Sheet { system: &["n64"], title: &["legendofzeldamajorasmask"], items: &[], list: &[
+        w(Heart, "Cœurs", MAJORA + 0x36, Part(16)).max(MAJORA + 0x34).limit(320), w(Money, "Rubis", MAJORA + 0x3A, Num(2)).limit(999),
+        w(Energy, "Magie", MAJORA + 0x39, Num(1)).limit(96), w(Bomb, "Bombes", MAJORA + 0xA6, Num(1)).limit(50), w(Ammo, "Flèches", MAJORA + 0xA1, Num(1)).limit(50),
+        w(Ammo, "Noix Mojo", MAJORA + 0xA9, Num(1)).limit(50), w(Ammo, "Bâtons Mojo", MAJORA + 0xA8, Num(1)).limit(50),
+    ] },
     Sheet { system: &["gba"], title: &["goldensun"], items: &[], list: &[w(Money, "Pièces", 0x2000250, Num(4)).limit(9_999_999)] },
 ];
 
@@ -344,6 +354,8 @@ fn byte(core: &dyn Core, a: u32) -> Option<u8> {
         "sms" | "gg" => (Region::Ram, a.checked_sub(0xC000)? & 0x1FFF),
         "md" => (Region::Ram, a & 0xFFFF),
         "psx" => (Region::Ram, a & 0x1F_FFFF),
+        // Dans la partie d'un Zelda, où qu'elle soit.
+        "n64" if a >> 24 != 0 => (Region::Ram, legend(core.memory(Region::Ram), a)? ^ 3),
         // Rangée par mots de quatre octets, dans l'ordre de nos processeurs.
         "n64" => (Region::Ram, a & 0x7F_FFFF ^ 3),
         // Mémoire de la cartouche, où les jeux à puce SA-1 rangent tout.
@@ -356,6 +368,23 @@ fn byte(core: &dyn Core, a: u32) -> Option<u8> {
     core.memory(region).get(i as usize).copied()
 }
 
+/// Où commence la partie de ces deux jeux.
+pub(crate) const OCARINA: u32 = 0x100_0000;
+pub(crate) const MAJORA: u32 = 0x200_0000;
+
+/// Les Zelda de Nintendo 64 rangent leur partie ailleurs dans chaque édition, mais toujours pareil,
+/// avec un mot écrit dedans dès qu'elle est ouverte.
+fn legend(ram: &[u8], a: u32) -> Option<u32> {
+    let (word, places): (&[u8; 6], &[u32]) = match a >> 24 {
+        1 => (b"ZELDAZ", &[0x11_83D0, 0x11_8410, 0x11_A5D0, 0x11_A790, 0x11_AC80, 0x11_8958, 0x11_8938]),
+        2 => (b"ZELDA3", &[0x1E_6B50, 0x1E_6EF0, 0x1E_F670, 0x1E_D830, 0x1E_5480]),
+        _ => return None,
+    };
+    let at = if a >> 24 == 1 { 0x1C } else { 0x24 };
+    let base = places.iter().find(|p| (0..6).all(|i| ram.get((*p + at + i ^ 3) as usize) == Some(&word[i as usize])))?;
+    Some(base + (a & 0xFFFF))
+}
+
 /// Consoles qui rangent l'octet fort d'abord.
 fn big(system: &str) -> bool {
     matches!(system, "md" | "n64")
@@ -366,6 +395,7 @@ fn number(core: &dyn Core, at: u32, how: As) -> Option<u32> {
     let get = |n: u32| (0..n).try_fold(0u32, |v, i| Some(v << 8 | byte(core, at + if big { i } else { n - 1 - i })? as u32));
     Some(match how {
         Num(n) | Gauge(n) => get(n)?,
+        Part(16) => get(2)?,
         Part(_) | Name(_) => get(1)?,
         Hearts => get(1)?,
         Bcd(n) => {
@@ -902,7 +932,9 @@ impl Guide for Known {
         }
         // Deux fois par seconde suffisent.
         if self.tick % 8 == 0 {
-            let mut all = stock::fill(self.gear, read);
+            // Tant que la partie d'un Zelda n'est pas ouverte, il n'y a rien à lire.
+            let closed = core.info().id == "n64" && byte(core, OCARINA).or(byte(core, MAJORA)).is_none();
+            let mut all = stock::fill(if closed { &[] } else { self.gear }, read);
             if let Some(r) = self.rpg.as_ref().filter(|_| !self.status.team.is_empty()) {
                 all.extend(r.shelves(&read));
             }
@@ -1107,6 +1139,16 @@ pub fn sources(core: &dyn Core, name: &str, hints: &[Hint]) -> (bool, Vec<(&'sta
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zelda_is_found_wherever_it_sits() {
+        for (word, game, at, base) in [(b"ZELDAZ", OCARINA, 0x1C, 0x11_A5D0u32), (b"ZELDAZ", OCARINA, 0x1C, 0x11_8958), (b"ZELDA3", MAJORA, 0x24, 0x1E_6B50)] {
+            let mut ram = vec![0u8; 0x80_0000];
+            assert_eq!(legend(&ram, game + 0x30), None);
+            for (i, c) in word.iter().enumerate() { ram[(base + at + i as u32 ^ 3) as usize] = *c }
+            assert_eq!(legend(&ram, game + 0x30), Some(base + 0x30));
+        }
+    }
 
     #[test]
     fn lists_follow_the_country() {

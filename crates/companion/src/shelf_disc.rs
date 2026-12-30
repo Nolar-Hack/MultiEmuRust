@@ -173,3 +173,37 @@ pub fn legaia(look: Look) -> Option<Vec<String>> {
     }).collect();
     (all[119] == "Healing Leaf").then_some(all)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_wait_until_the_game_has_loaded_them() {
+        let empty = |_: u32| 0u8;
+        assert!(ff8(&empty).is_none() && ff9(&empty).is_none() && breath4(&empty).is_none() && legaia(&empty).is_none());
+    }
+
+    #[test]
+    fn final_fantasy_nine_names_follow_each_other() {
+        let mut m = vec![0xFFu8; 0x1000];
+        let text = [0x17, 0x30, 0x3C, 0x3C, 0x34, 0x41, 0xFF, 0x13, 0x30, 0x36, 0x36, 0x34, 0x41, 0xFF, 0x17, 0x38, 0x0B, 0x1F, 0xFF];
+        m[..text.len()].copy_from_slice(&text);
+        let l = ff9(&|a| m.get(a.wrapping_sub(0x6A218) as usize).copied().unwrap_or(0xFF)).unwrap();
+        assert_eq!((l[0].as_str(), l[1].as_str(), l[2].as_str(), l.len()), ("Hammer", "Dagger", "Hi-P", 255));
+    }
+
+    #[test]
+    fn final_fantasy_eight_works_out_life() {
+        // Squall au départ : 6500 points d'expérience, formule 44, 255, 179, 0.
+        let mut m = vec![0u8; 0x8_0000];
+        let hero = 0x77808;
+        m[hero + 4..hero + 8].copy_from_slice(&6500u32.to_le_bytes());
+        m[KERNEL as usize + 4 + 24] = 0x40;
+        m[KERNEL as usize + 0x48..][..4].copy_from_slice(&[44, 255, 179, 0]);
+        let look = |a: u32| m.get(a as usize).copied().unwrap_or(0);
+        assert_eq!(ff8_grown(&look, hero as u32), (7, 486));
+        m[hero + 0x54] = 39;
+        assert_eq!(ff8_grown(&|a| m.get(a as usize).copied().unwrap_or(0), hero as u32), (7, 583));
+    }
+}

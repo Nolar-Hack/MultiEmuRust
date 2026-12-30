@@ -305,3 +305,55 @@ impl Core for N64 {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Une cartouche minuscule : elle compte sans fin dans la mémoire.
+    fn cartridge() -> Vec<u8> {
+        let mut rom = vec![0u8; 0x2000];
+        rom[..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+        rom[0x3B..0x3F].copy_from_slice(b"NXXE");
+        // lui t0,0xA010 ; addiu t1,t1,1 ; sw t1,0(t0) ; b -3 ; nop
+        for (i, w) in [0x3C08_A010u32, 0x2529_0001, 0xAD09_0000, 0x1000_FFFD, 0].into_iter().enumerate() {
+            rom[0x40 + i * 4..][..4].copy_from_slice(&w.to_be_bytes());
+        }
+        rom
+    }
+    fn console(rom: Vec<u8>, name: &str) -> N64 {
+        N64::new(Media { rom, name: name.into(), ..Default::default() }, &Settings::default()).unwrap()
+    }
+
+    #[test]
+    fn three_copies_of_one_cartridge_agree() {
+        let good = cartridge();
+        let (mut pairs, mut words) = (good.clone(), good.clone());
+        pairs.chunks_exact_mut(2).for_each(|b| b.reverse());
+        words.chunks_exact_mut(4).for_each(|b| b.reverse());
+        for mut r in [good.clone(), pairs, words] { straighten(&mut r).unwrap(); assert!(r == good) }
+        assert!(straighten(&mut vec![0; 0x2000]).is_err());
+    }
+
+    #[test]
+    fn the_country_comes_from_the_cartridge_or_its_name() {
+        let with = |c: u8, name: &str| { let mut r = cartridge(); r[0x3E] = c; console(r, name).pal };
+        assert_eq!([with(b'E', "a"), with(b'P', "a"), with(b'J', "a"), with(0, "a (Europe)"), with(0, "a (USA)")], [false, true, false, true, false]);
+    }
+
+    #[test]
+    fn a_saved_game_goes_on_the_same() {
+        let mut c = console(cartridge(), "a");
+        let (i, mut f) = (Input::default(), Frame::default());
+        for _ in 0..3 { c.run_frame(&i, &mut f) }
+        let counted = c.hw.ram.r32(0x10_0000);
+        assert!(counted > 10_000, "{counted}");
+        let saved = c.save_state();
+        for _ in 0..3 { c.run_frame(&i, &mut f) }
+        let after = c.hw.ram.r32(0x10_0000);
+        c.load_state(&saved).unwrap();
+        assert_eq!(c.hw.ram.r32(0x10_0000), counted);
+        for _ in 0..3 { c.run_frame(&i, &mut f) }
+        assert_eq!(c.hw.ram.r32(0x10_0000), after);
+    }
+}

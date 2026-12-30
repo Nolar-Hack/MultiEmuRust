@@ -90,7 +90,7 @@ fn named(code: &str) -> Option<(String, bool, bool)> {
     let bare: String = code.replace("&amp;", "&").replace("&quot;", "").chars().filter(|c| {
         match c { '(' | '[' => deep += 1, ')' | ']' => { deep -= 1; return false }, _ => {} }
         deep <= 0
-    }).collect();
+    }).collect::<String>().replace('\\', " \\ ").replace('>', " > ");
     let low = code.to_lowercase();
     if ["p2", "p3", "p4", "player 2", "player 3", "player 4", "not ", "p1 &"].iter().any(|t| low.contains(t)) {
         return None;
@@ -104,6 +104,8 @@ fn named(code: &str) -> Option<(String, bool, bool)> {
         _ => return None,
     };
     words.remove(0);
+    // « Weapons> Shotgun » : la rubrique ne fait pas partie du nom.
+    if let Some(i) = words.iter().rposition(|w| matches!(*w, "\\" | ">")) { words.drain(..=i); }
     let mut many = many;
     while let Some(w) = words.first().map(|w| w.to_lowercase()) {
         if w.bytes().all(|b| b.is_ascii_digit()) { many = true } else if !matches!(w.as_str(), "the" | "a" | "an" | "some" | "of" | "infinite" | "x") { break }
@@ -129,7 +131,7 @@ impl Bag {
         for h in hints {
             let (Some((name, many, open)), [p]) = (named(&h.name), &h.patches[..]) else { continue };
             let bytes = p.value.to_le_bytes();
-            let md = system == "md";
+            let md = matches!(system, "md" | "n64");
             // Un mot : l'octet qui porte la valeur.
             let (at, v) = match (p.wide, bytes) {
                 (false, [v, _]) => (p.addr, v),
@@ -214,6 +216,13 @@ pub fn listing(system: &str, hints: &[Hint]) -> Vec<String> {
 mod tests {
     use super::*;
     use emu_core::cheat::Patch;
+
+    #[test]
+    fn headings_are_not_part_of_a_name() {
+        for (code, name) in [("Unlock Weapons> Far Sight", "Far Sight"), ("Have\\Magic Beans", "Magic Beans"), ("Have Options\\Rose Brooch", "Rose Brooch")] {
+            assert_eq!(named(code).map(|n| n.0).as_deref(), Some(name), "{code}");
+        }
+    }
 
     #[test]
     fn known_codes_become_an_inventory() {

@@ -12,6 +12,8 @@ shaders et bordures pour toutes les consoles.
 | Super Nintendo, Super Famicom | jouable, puces d'extension comprises ; manquent ST018, l'horloge de cartouche et MSU-1 |
 | Master System, Game Gear | jouable, avec son FM, pistolet et molette |
 | Mega Drive | jouable, jusqu'à 4 joueurs (Team Player et 4 Way Play branchées selon le jeu) ; puce SVP de Virtua Racing comprise ; manquent la J-Cart et la cartouche de Pier Solar |
+| PlayStation | jouable, image 1 à 4 fois plus fine ; demande un bios (`scph5501.bin` par exemple) ; jeux en `.chd` ou `.cue`, changement de disque en jeu |
+| Nintendo 64 | jouable, image 1 à 4 fois plus fine, sans bios ; quelques jeux très lourds ralentissent sur une console de poche |
 
 Les bios ne sont pas fournis. Ils se placent dans `bios/`, ou s'ouvrent comme un jeu.
 
@@ -38,12 +40,24 @@ Une bordure en image, ou venue de RetroArch, reste possible.
 
 Les boutons tactiles, eux, ne s'affichent que sur un appareil sans vrais boutons ni manette branchée.
 
+## PlayStation et Nintendo 64
+
+La page « Console » des réglages, et le compagnon pendant le jeu, proposent la **finesse de l'image** : d'origine, 2, 3 ou
+4 fois plus fine, ou « Automatique », qui prend la plus belle image sans ralentir le jeu. On y trouve aussi :
+
+- pour les deux : enlever les bandes noires autour de l'image ;
+- PlayStation : formes stables, sols et murs droits, dégradés lisses, surfaces adoucies, image élargie ;
+- Nintendo 64 : surfaces d'origine, plus douces ou en carrés nets, puissance de la console, mémoire en plus,
+  accessoire au dos de la manette, rôle de la croix, force du stick.
+
 ## Second écran
 
 Sur une console à deux écrans, le compagnon occupe celui du bas : carte qui se dessine
 en jouant, actions rapides, réglages d'image. Pour des centaines de jeux il lit aussi les vies,
 l'énergie, l'argent ou les munitions ; Zelda, Metroid et d'autres grands classiques ont leur propre
-fiche. Les Pokémon de Game Boy, Game Boy Color et
+fiche. Sur PlayStation, Final Fantasy VII, VIII et IX, Breath of Fire IV,
+Legend of Legaia et Xenogears (versions américaines) montrent l'équipe et, sauf le dernier, l'équipement et le sac. Sur Nintendo 64, les deux Zelda ont leur
+fiche : cœurs, rubis, objets, masques, mélodies, médaillons. Les Pokémon de Game Boy, Game Boy Color et
 Game Boy Advance ont en plus leur carte complète, l'équipe, le sac et les commandes de combat.
 Les valeurs affichées ont été comparées à l'image dans les jeux de la collection de test ; il peut en rester de fausses.
 La carte garde les lieux visités et accepte des repères (trésor, porte fermée, danger…).

@@ -140,3 +140,44 @@ impl Flash {
         0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_card_passes_its_own_checks() {
+        let m = blank_card();
+        for at in [0x20, 0x60, 0x80, 0xC0] {
+            let w = |k: usize| u16::from_be_bytes([m[at + k * 2], m[at + k * 2 + 1]]);
+            let sum = (0..14).fold(0u16, |s, k| s.wrapping_add(w(k)));
+            assert_eq!((w(14), w(15)), (sum, 0xFFF2 - sum));
+        }
+        let free = (5..128).filter(|k| m[0x100 + k * 2..][..2] == [0, 3]).count();
+        assert_eq!((free, m[0x101], &m[0x100..0x200] == &m[0x200..0x300]), (123, 0x71, true));
+    }
+
+    #[test]
+    fn what_is_packed_comes_back() {
+        for kind in ["-", "E", "F", "S", "T", "L"] {
+            let mut a = Save::new(kind);
+            a.eeprom.iter_mut().chain(&mut a.sram).chain(&mut a.card).enumerate().for_each(|(i, b)| *b = (i * 7) as u8);
+            let mut b = Save::new(kind);
+            b.unpack(&a.pack());
+            assert!(a.eeprom == b.eeprom && a.sram == b.sram && a.card == b.card, "{kind}");
+        }
+    }
+
+    #[test]
+    fn flash_erases_then_writes() {
+        let (mut s, mut f) = (Save::new("L"), Flash::default());
+        s.sram.fill(0);
+        for v in [0x4B00_0080, 0x7800_0000] { f.command(&mut s, 0x1_0000, v); }
+        assert_eq!((s.sram[0x3FFF], s.sram[0x4000], s.sram[0x7FFF], s.sram[0x8000]), (0, 0xFF, 0xFF, 0));
+        f.page = [0x5A; 128];
+        f.command(&mut s, 0x1_0000, 0xA500_0081);
+        assert_eq!((s.sram[0x407F], s.sram[0x4080], s.sram[0x40FF], s.sram[0x4100]), (0xFF, 0x5A, 0x5A, 0xFF));
+        f.command(&mut s, 0x1_0000, 0xF000_0000);
+        assert_eq!(f.word(&s, 0x4080), 0x5A5A_5A5A);
+    }
+}

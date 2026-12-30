@@ -1,6 +1,6 @@
 //! Équipement des jeux connus : ce qu'on possède, et ce qui reste à trouver.
 
-use crate::{Icon, Shelf, Thing};
+use crate::{Icon, Shelf, Thing, facts::{MAJORA, OCARINA}};
 
 /// Une chose qu'on peut avoir, et comment elle se lit.
 pub enum Own {
@@ -10,6 +10,12 @@ pub enum Own {
     Level(&'static [&'static str], u32),
     /// Bits comptés ensemble : nom, adresse, masque, total.
     Ones(&'static str, u32, u8, u32),
+    /// Case qui garde un numéro d'objet : ses noms, son adresse, le numéro du premier.
+    Slot(&'static [&'static str], u32, u8),
+    /// Case vide à 255, pleine sinon.
+    Held(&'static str, u32),
+    /// Niveau rangé dans quelques bits : décalage, masque.
+    Bits(&'static [&'static str], u32, u8, u8),
     /// Nombre simple, puis total s'il est connu.
     Count(&'static str, u32, u32),
 }
@@ -105,6 +111,28 @@ pub static GEARS: &[Gear] = &[
         ]),
         ("Quête", Icon::Star, &[Ones("Flacons", 0x2002B39, 0x55, 4)]),
     ] },
+    Gear { system: &["n64"], title: &["legendofzeldaocarinaoftime", "legendofzeldaocarinaoftimemasterquest"], shelves: &[
+        ("Équipement", Icon::Shield, &[
+            Bit("Épée Kokiri", OCARINA + 0x9D, 1), Bit("Épée de Légende", OCARINA + 0x9D, 2), Bit("Épée de Biggoron", OCARINA + 0x9D, 4),
+            Bit("Bouclier Mojo", OCARINA + 0x9D, 0x10), Bit("Bouclier Hylien", OCARINA + 0x9D, 0x20), Bit("Bouclier Miroir", OCARINA + 0x9D, 0x40),
+            Bit("Tunique Goron", OCARINA + 0x9C, 2), Bit("Tunique Zora", OCARINA + 0x9C, 4), Bit("Bottes de plomb", OCARINA + 0x9C, 0x20), Bit("Bottes de vol", OCARINA + 0x9C, 0x40),
+            Bits(&["Bracelet Goron", "Gantelets d'argent", "Gantelets d'or"], OCARINA + 0xA3, 6, 3), Bits(&["Écaille d'argent", "Écaille d'or"], OCARINA + 0xA2, 1, 7),
+        ]),
+        ("Objets", Icon::Bag, &[Slot(&["Bâtons Mojo"], OCARINA + 0x74, 0), Slot(&["Noix Mojo"], OCARINA + 0x75, 1), Slot(&["Bombes"], OCARINA + 0x76, 2), Slot(&["Arc"], OCARINA + 0x77, 3), Slot(&["Lance-pierre"], OCARINA + 0x7A, 6), Slot(&["Ocarina des fées", "Ocarina du Temps"], OCARINA + 0x7B, 7), Slot(&["Grappin", "Super grappin"], OCARINA + 0x7D, 0xA), Slot(&["Missiles Teigneux"], OCARINA + 0x7C, 9), Slot(&["Boomerang"], OCARINA + 0x80, 14), Slot(&["Monocle de Vérité"], OCARINA + 0x81, 15), Slot(&["Haricots magiques"], OCARINA + 0x82, 16), Slot(&["Masse des Titans"], OCARINA + 0x83, 17)]),
+        ("Magie", Icon::Star, &[Slot(&["Flèches de feu"], OCARINA + 0x78, 4), Slot(&["Flèches de glace"], OCARINA + 0x7E, 12), Slot(&["Flèches de lumière"], OCARINA + 0x84, 18), Slot(&["Feu de Din"], OCARINA + 0x79, 5), Slot(&["Vent de Farore"], OCARINA + 0x7F, 13), Slot(&["Amour de Nayru"], OCARINA + 0x85, 19)]),
+        ("Mélodies", Icon::Book, &[Bit("Berceuse de Zelda", OCARINA + 0xA6, 0x10), Bit("Chant d'Epona", OCARINA + 0xA6, 0x20), Bit("Chant de Saria", OCARINA + 0xA6, 0x40), Bit("Chant du Soleil", OCARINA + 0xA6, 0x80), Bit("Chant du Temps", OCARINA + 0xA5, 0x1), Bit("Chant des Tempêtes", OCARINA + 0xA5, 0x2), Bit("Menuet des bois", OCARINA + 0xA7, 0x40), Bit("Boléro du feu", OCARINA + 0xA7, 0x80), Bit("Sérénade de l'eau", OCARINA + 0xA6, 0x1), Bit("Requiem des esprits", OCARINA + 0xA6, 0x2), Bit("Nocturne de l'ombre", OCARINA + 0xA6, 0x4), Bit("Prélude de la lumière", OCARINA + 0xA6, 0x8)]),
+        ("Quête", Icon::Star, &[
+            Bit("Émeraude Kokiri", OCARINA + 0xA5, 4), Bit("Rubis Goron", OCARINA + 0xA5, 8), Bit("Saphir Zora", OCARINA + 0xA5, 0x10),
+            Bit("Médaillon de la forêt", OCARINA + 0xA7, 1), Bit("Médaillon du feu", OCARINA + 0xA7, 2), Bit("Médaillon de l'eau", OCARINA + 0xA7, 4),
+            Bit("Médaillon de l'esprit", OCARINA + 0xA7, 8), Bit("Médaillon de l'ombre", OCARINA + 0xA7, 0x10), Bit("Médaillon de la lumière", OCARINA + 0xA7, 0x20),
+            Bit("Pierre de souffrance", OCARINA + 0xA5, 0x20), Bit("Carte Gerudo", OCARINA + 0xA5, 0x40), Count("Skulltulas d'or", OCARINA + 0xD1, 100),
+        ]),
+    ] },
+    Gear { system: &["n64"], title: &["legendofzeldamajorasmask"], shelves: &[
+        ("Objets", Icon::Bag, &[Held("Ocarina du Temps", MAJORA + 0x70), Held("Arc", MAJORA + 0x71), Held("Flèches de feu", MAJORA + 0x72), Held("Flèches de glace", MAJORA + 0x73), Held("Flèches de lumière", MAJORA + 0x74), Held("Bombes", MAJORA + 0x76), Held("Missiles Teigneux", MAJORA + 0x77), Held("Bâtons Mojo", MAJORA + 0x78), Held("Noix Mojo", MAJORA + 0x79), Held("Haricots magiques", MAJORA + 0x7A), Held("Baril de poudre", MAJORA + 0x7C), Held("Boîte à images", MAJORA + 0x7D), Held("Monocle de Vérité", MAJORA + 0x7E), Held("Grappin", MAJORA + 0x7F), Held("Épée de la Grande Fée", MAJORA + 0x80)]),
+        ("Masques", Icon::Star, &[Held("Masque du Facteur", MAJORA + 0x88), Held("Masque de Nuit", MAJORA + 0x89), Held("Masque d'Explosion", MAJORA + 0x8A), Held("Masque de Pierre", MAJORA + 0x8B), Held("Masque de la Grande Fée", MAJORA + 0x8C), Held("Masque Mojo", MAJORA + 0x8D), Held("Masque du Renard", MAJORA + 0x8E), Held("Masque de Parade", MAJORA + 0x8F), Held("Masque de Lapin", MAJORA + 0x90), Held("Masque de Don Gero", MAJORA + 0x91), Held("Masque des Senteurs", MAJORA + 0x92), Held("Masque Goron", MAJORA + 0x93), Held("Masque de Romani", MAJORA + 0x94), Held("Masque du Chef de Troupe", MAJORA + 0x95), Held("Masque de Kafei", MAJORA + 0x96), Held("Masque des Amoureux", MAJORA + 0x97), Held("Masque de Vérité", MAJORA + 0x98), Held("Masque Zora", MAJORA + 0x99), Held("Masque de Kamaro", MAJORA + 0x9A), Held("Masque Gibdo", MAJORA + 0x9B), Held("Masque de Garo", MAJORA + 0x9C), Held("Masque du Capitaine", MAJORA + 0x9D), Held("Masque du Géant", MAJORA + 0x9E), Held("Masque de la Divinité", MAJORA + 0x9F)]),
+        ("Quête", Icon::Star, &[Ones("Vestiges des monstres", MAJORA + 0xBF, 0xF, 4)]),
+    ] },
 ];
 
 /// Remplit les rayons d'un jeu ; rien tant que rien n'est trouvé.
@@ -113,6 +141,15 @@ pub fn fill(shelves: &'static [(&'static str, Icon, &'static [Own])], read: impl
         Bit(name, at, mask) => Thing::found(name, read(at) & mask != 0),
         Level(names, at) => {
             let v = read(at) as usize;
+            Thing::found(names.get(v.wrapping_sub(1)).unwrap_or(&names[0]), (1..=names.len()).contains(&v))
+        }
+        Slot(names, at, first) => {
+            let i = read(at).wrapping_sub(first) as usize;
+            Thing::found(names.get(i).unwrap_or(&names[0]), i < names.len())
+        }
+        Held(name, at) => Thing::found(name, read(at) != 0xFF),
+        Bits(names, at, by, mask) => {
+            let v = (read(at) >> by & mask) as usize;
             Thing::found(names.get(v.wrapping_sub(1)).unwrap_or(&names[0]), (1..=names.len()).contains(&v))
         }
         Ones(name, at, mask, total) => tally(name, (read(at) & mask).count_ones(), total),
