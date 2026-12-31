@@ -117,6 +117,8 @@ fn main() {
             "code" => { core.set_cheats(&emu_core::cheat::parse(&id, v).unwrap_or_default()); 0 }
             "save" => { std::fs::write(v, core.save_state()).unwrap(); 0 }
             "load" => { core.load_state(&std::fs::read(v).unwrap()).unwrap(); guide.jumped(); 0 }
+            // Une sauvegarde de cartouche ou une carte mémoire, à donner avant le premier `run`.
+            "carte" => { core.load_save_ram(&std::fs::read(v).unwrap()); 0 }
             "lire" => { println!("{v} : {:?}", core.file(v).map(|d| (d.len(), String::from_utf8_lossy(&d[..d.len().min(80)]).into_owned()))); 0 }
             "shot" => { shots.push((tick, f.width, f.height, f.pixels.clone())); 0 }
             "etat" => {

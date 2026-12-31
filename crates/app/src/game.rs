@@ -326,7 +326,8 @@ impl Game {
         let save_path = place("dir.saves", "saves").join(id).join(format!("{name}.srm"));
         match std::fs::read(&save_path) {
             Ok(d) => core.load_save_ram(&d),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            // Première partie ici : une sauvegarde d'un autre émulateur, posée à côté du jeu, sert de départ.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => if let Some(d) = beside(path) { core.load_save_ram(&d) },
             // Continuer écraserait plus tard une sauvegarde existante mais illisible.
             Err(e) => return Err(format!("sauvegarde illisible, {} : {e}", save_path.display())),
         }
@@ -696,6 +697,11 @@ pub fn unpack(d: &[u8]) -> Option<Vec<u8>> {
     let mut v = vec![];
     flate2::read::DeflateDecoder::new(d).take(256 << 20).read_to_end(&mut v).ok()?;
     Some(v)
+}
+
+/// La sauvegarde d'un autre émulateur à côté du jeu, sous le même nom. Elle n'est jamais modifiée.
+fn beside(rom: &Path) -> Option<Vec<u8>> {
+    ["srm", "sav", "eep", "sra", "fla", "mcd", "mcr"].iter().map(|x| rom.with_extension(x)).find(|p| std::fs::metadata(p).is_ok_and(|m| m.len() < 4 << 20)).and_then(|p| std::fs::read(p).ok()).filter(|d| !d.is_empty())
 }
 
 #[cfg(test)]

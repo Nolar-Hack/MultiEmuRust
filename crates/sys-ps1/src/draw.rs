@@ -13,6 +13,9 @@ use std::sync::atomic::{AtomicU16, AtomicU32, Ordering::Relaxed};
 pub const W: usize = 1024;
 pub const SIZE: usize = W * 512;
 
+/// Dans la copie fine : effacé, et pas redessiné depuis.
+pub const BARE: u32 = 1 << 25;
+
 pub const TEX: u32 = 1;
 pub const SHADE: u32 = 2;
 pub const SEMI: u32 = 4;
@@ -70,7 +73,7 @@ pub struct Vram {
 }
 
 #[inline(always)]
-fn expand(p: u16) -> u32 {
+pub fn expand(p: u16) -> u32 {
     let c = |v: u16| { let v = (v & 31) as u32; v << 3 | v >> 2 };
     c(p) | c(p >> 5) << 8 | c(p >> 10) << 16 | (p as u32 >> 15) << 24
 }
@@ -151,7 +154,7 @@ impl Vram {
                 if self.scale > 1 { pick!(*flags, self.fine_line(b, *a, *z, look, k, n), 0 2 4 6 16 18 20 22) }
             }
             Order::Fill { x, y, w, h, color, skip } => {
-                let c = expand(*color);
+                let c = expand(*color) | BARE;
                 for row in (*y..y + h).filter(|r| *skip != Some(*r as i32 & 1) && mine(*r as i32, k, n)) {
                     let row = (row & 511) as usize;
                     for i in *x..x + w { self.set(row * W + (i & 1023) as usize, *color) }
@@ -394,7 +397,7 @@ impl Vram {
     #[inline(always)]
     fn direct(&self, b: &Brush, u: i32, v: i32, i: usize, r: usize) -> u32 {
         let s = self.scale;
-        self.fine_row(((v & 255) + b.page[1]) as usize % 512 * s + r)[((u & 255) + b.page[0]) as usize % W * s + i].load(Relaxed)
+        self.fine_row(((v & 255) + b.page[1]) as usize % 512 * s + r)[((u & 255) + b.page[0]) as usize % W * s + i].load(Relaxed) & !BARE
     }
 
     /// `c` : couleur de la texture sur 0..255 ; `tint` : celle du sommet.
@@ -411,7 +414,7 @@ impl Vram {
         }
         let p = &line[x];
         let old = if semi || b.check != 0 { p.load(Relaxed) } else { 0 };
-        if b.check != 0 && old >> 24 != 0 { return }
+        if b.check != 0 && old >> 24 & 1 != 0 { return }
         let out = if look.smooth_colors {
             if semi {
                 let d = split(old);

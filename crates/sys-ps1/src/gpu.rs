@@ -1,7 +1,7 @@
 //! Puce graphique : reçoit des ordres de dessin, les trace dans sa mémoire,
 //! et en montre une partie à l'écran.
 
-use crate::draw::{Brush, DITHER, Exact, Look, Painter, RAW, SEMI, SHADE, TEX, Vertex, W};
+use crate::draw::{BARE, Brush, DITHER, Exact, Look, Painter, RAW, SEMI, SHADE, TEX, Vertex, W};
 use emu_core::persist;
 
 /// Horloge de la puce, en NTSC et en PAL.
@@ -481,7 +481,10 @@ impl Gpu {
                         let n = (16 - x % 16).min(from.end - sx);
                         let d = &mut dst[(sx - from.start) * s..][..n * s];
                         if fine >> (x / 16) & 1 != 0 {
-                            for (d, p) in d.iter_mut().zip(&line[x * s..][..n * s]) { *d = (p | 0xFF00_0000).to_le_bytes() }
+                            let from = &line[x * s..][..n * s];
+                            for (d, p) in d.iter_mut().zip(from) { *d = (p | 0xFF00_0000).to_le_bytes() }
+                            let bare = from.iter().map(|p| p & BARE).sum::<u32>();
+                            if bare != 0 { mend(mem, &self.art.fine, x * s, row * s + r, s, bare as usize == BARE as usize * from.len(), d) }
                         } else {
                             for (k, d) in d.chunks_exact_mut(s).enumerate() { let p = mem.get(row * W + x + k); d.fill([c5(p), c5(p >> 5), c5(p >> 10), 255]) }
                         }
@@ -491,6 +494,34 @@ impl Gpu {
             }
         }
         (w * s, h * s, aspect)
+    }
+}
+
+/// En plus fin, deux morceaux de décor qui se touchaient peuvent laisser un trou entre eux, plus
+/// mince qu'un point d'origine. La couleur d'à côté le bouche.
+fn mend(mem: &crate::draw::Vram, fine: &[u64; 32], x: usize, y: usize, s: usize, empty: bool, out: &mut [[u8; 4]]) {
+    let at = |x: usize, y: usize| -> u32 {
+        let y = y % (512 * s);
+        let x = x % (crate::draw::W * s);
+        if fine[y / s / 16] >> (x / s / 16) & 1 == 0 { BARE } else { mem.still_row(y)[x] }
+    };
+    let (w, h) = (crate::draw::W * s, 512 * s);
+    // Tout ce morceau est vide : le plus souvent parce qu'il n'y a rien là, et un seul point le dit.
+    let mid = x + out.len() / 2;
+    if empty && !(1..s + 2).any(|k| at(mid, y + k) & BARE == 0) && !(1..s + 2).any(|k| at(mid, y + h - k) & BARE == 0) { return }
+    for (i, d) in out.iter_mut().enumerate() {
+        let x = x + i;
+        let own = at(x, y);
+        if own & BARE == 0 { continue }
+        // Dessiné de part et d'autre, à moins d'un point d'origine ? Un peu plus si l'image d'origine, elle, est peinte là.
+        let painted = crate::draw::expand(mem.get(y % h / s * crate::draw::W + x / s % crate::draw::W)) & 0xFF_FFFF != own & 0xFF_FFFF;
+        let s = if painted { s + 2 } else { s };
+        let near = |step: &dyn Fn(usize, bool) -> u32| {
+            let a = (1..s).find(|k| step(*k, false) & BARE == 0)?;
+            (1..=s - a).any(|k| step(k, true) & BARE == 0).then(|| step(a, false))
+        };
+        let c = near(&|k, more| at(x, if more { y + k } else { y + h - k })).or_else(|| near(&|k, more| at(if more { x + k } else { x + w - k }, y)));
+        if let Some(c) = c { *d = (c | 0xFF00_0000).to_le_bytes() }
     }
 }
 
@@ -504,6 +535,19 @@ mod tests {
         g
     }
     fn count(g: &mut Gpu, c: u16) -> usize { g.art.dump().iter().filter(|p| **p == c).count() }
+
+    #[test]
+    fn thin_holes_are_mended() {
+        let mut g = Gpu::new(false);
+        g.art.restyle(Look { scale: 2, ..PLAIN });
+        for v in [0xE300_0000, 0xE407_FFFF, 0x0200_0000, 0, 16 << 16 | 64] { g.gp0(v) }
+        // Deux bandes séparées d'un demi-point, puis d'un point entier : seule la première fente est un défaut.
+        g.art.wait();
+        let v = &g.art.mem;
+        for (y, x) in (0..32).flat_map(|y| (0..64).map(move |x| (y, x))) { if ![7, 20, 21].contains(&y) { v.fine_row(y)[x].store(0xFF, std::sync::atomic::Ordering::Relaxed) } }
+        let look = |y: usize| { let mut o = [[0u8; 4]; 32]; mend(v, &g.art.fine, 0, y, 2, true, &mut o); o[5][0] };
+        assert_eq!([look(7), look(20), look(21)], [255, 0, 0]);
+    }
 
     #[test]
     fn two_triangles_share_their_edge() {

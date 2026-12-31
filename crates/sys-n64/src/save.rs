@@ -68,13 +68,36 @@ impl Save {
     pub fn pack(&self) -> Vec<u8> { [&self.eeprom[..], &self.sram, &self.card].concat() }
     pub fn unpack(&mut self, d: &[u8]) {
         // Une sauvegarde d'avant, où il n'y avait que les cartes mémoire.
-        if d.len() == self.card.len() { self.card.copy_from_slice(d); return }
+        if d.len() == self.card.len() && d[0] == 0x81 { self.card.copy_from_slice(d); return }
+        if self.foreign(d) { return }
         let mut at = 0;
         for part in [&mut self.eeprom, &mut self.sram, &mut self.card] {
             let n = part.len();
             if let Some(v) = d.get(at..at + n) { part.copy_from_slice(v) }
             at += n;
         }
+    }
+
+    /// Celle d'un autre émulateur : un fichier par sorte de mémoire (.eep, .sra, .fla), ou tout
+    /// à la suite (.srm de RetroArch) : 2 Ko, quatre cartes, 32 Ko, 128 Ko.
+    fn foreign(&mut self, d: &[u8]) -> bool {
+        // Ces programmes rangent les octets quatre par quatre à l'envers.
+        fn turned(to: &mut [u8], d: &[u8]) { for (t, d) in to.as_chunks_mut::<4>().0.iter_mut().zip(d.as_chunks::<4>().0) { *t = [d[3], d[2], d[1], d[0]] } }
+        let own = self.eeprom.len() + self.sram.len() + self.card.len();
+        match d.len() {
+            n if n == own => return false,
+            0x4_8800 => {
+                let n = self.eeprom.len();
+                self.eeprom.copy_from_slice(&d[..n]);
+                self.card.copy_from_slice(&d[0x800..0x2_0800]);
+                turned(&mut self.sram, &d[if self.flash { 0x2_8800 } else { 0x2_0800 }..]);
+            }
+            0x200 | 0x800 if !self.eeprom.is_empty() => { let n = self.eeprom.len().min(d.len()); self.eeprom[..n].copy_from_slice(&d[..n]) }
+            0x8000 | 0x1_8000 if !self.sram.is_empty() && !self.flash => turned(&mut self.sram, d),
+            n if self.flash && n <= 0x2_0000 && n % 4 == 0 => turned(&mut self.sram, d),
+            _ => return false,
+        }
+        true
     }
 
     /// Les morceaux de 32 Ko sont espacés de 256 Ko dans les adresses.
@@ -188,6 +211,15 @@ mod tests {
             b.unpack(&a.pack());
             assert!(a.eeprom == b.eeprom && a.sram == b.sram && a.card == b.card, "{kind}");
         }
+    }
+
+    #[test]
+    fn saves_from_other_programs() {
+        let mut all = vec![0u8; 0x4_8800];
+        (all[0], all[0x800], all[0x2_0803], all[0x2_8803]) = (1, 2, 3, 4);
+        let take = |kind: &str, d: &[u8]| { let mut s = Save::new(kind); s.unpack(d); (s.eeprom.first().copied(), s.sram.first().copied(), s.card[0]) };
+        assert_eq!((take("E", &all), take("S", &all), take("L", &all)), ((Some(1), None, 2), (None, Some(3), 2), (None, Some(4), 2)));
+        assert_eq!((take("F", &all[..512]).0, take("S", &all[0x2_0800..0x2_8800]).1, take("L", &all[0x2_8800..]).1), (Some(1), Some(3), Some(4)));
     }
 
     #[test]
