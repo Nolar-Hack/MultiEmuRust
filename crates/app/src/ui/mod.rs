@@ -51,6 +51,8 @@ pub enum Action {
     LoadBackup(usize),
     /// Fabrique une image à partager.
     Postcard,
+    /// Coche ou décoche un boss battu.
+    Beaten(u16),
     /// Vide le journal d'aventure.
     NewStory,
     /// Garde un moment ici, à la demande.

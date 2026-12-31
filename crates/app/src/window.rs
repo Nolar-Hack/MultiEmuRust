@@ -1035,6 +1035,7 @@ impl App {
                 }
             }
             Action::Postcard => self.postcard = true,
+            Action::Beaten(n) => if let Some(g) = &mut self.game { g.journal.beaten(n) },
             Action::NewStory => if let Some(g) = &mut self.game { g.journal.story.restart() },
             Action::ForgetMap => {
                 if let Some(g) = &mut self.game {

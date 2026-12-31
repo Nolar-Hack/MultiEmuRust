@@ -19,7 +19,7 @@ fn two(b: &[u8], a: usize) -> Option<usize> {
 }
 
 /// Lettres de Final Fantasy VII : celles de l'ASCII décalées de 32, puis les accents des vieux Mac.
-fn seven(b: &[u8], at: usize) -> String {
+pub(crate) fn seven(b: &[u8], at: usize) -> String {
     const ACCENTS: &str = "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü♥°¢£ß";
     let (mut raw, mut i) = (vec![], at);
     while let Some(&c) = b.get(i).filter(|c| **c != 0xFF && raw.len() < 200) {
@@ -35,7 +35,7 @@ fn seven(b: &[u8], at: usize) -> String {
             i += if c >= 0xF8 { 2 } else { 1 };
         }
     }
-    raw.iter().filter_map(|c| match c { 0..=0x5F => Some((c + 32) as char), 0x60.. => ACCENTS.chars().nth(*c as usize - 0x60) }).collect::<String>().trim().into()
+    raw.iter().filter_map(|c| match c { 0..=0x5F => Some((c + 32) as char), 0xC1 => Some('-'), 0x60.. => ACCENTS.chars().nth(*c as usize - 0x60) }).collect::<String>().trim().into()
 }
 
 /// Final Fantasy VII : objets, armes, protections et accessoires à la suite, puis les matérias.
@@ -120,6 +120,17 @@ pub fn ff8_grown(look: Look, at: u32) -> (u8, u16, u16) {
 }
 
 /// Final Fantasy IX : les noms des objets se suivent en mémoire, chacun fini par 255.
+pub(crate) fn nine(c: u8) -> Option<char> {
+    Some(match c {
+        0..=9 => (c + b'0') as char,
+        0x0B => '-',
+        0x0F => ' ',
+        0x10..=0x29 => (c - 0x10 + b'A') as char,
+        0x30..=0x49 => (c - 0x30 + b'a') as char,
+        0x7E => '\'',
+        _ => return None,
+    })
+}
 pub fn ff9(look: Look) -> Option<Vec<String>> {
     // « Hammer », le tout premier : tant qu'il n'est pas là, le jeu n'a rien chargé.
     const FIRST: u32 = 0x6A218;
@@ -130,16 +141,8 @@ pub fn ff9(look: Look) -> Option<Vec<String>> {
         loop {
             let c = look(at);
             at += 1;
-            match c {
-                0xFF => break,
-                0..=9 => t.push((c + b'0') as char),
-                0x0B => t.push('-'),
-                0x0F => t.push(' '),
-                0x10..=0x29 => t.push((c - 0x10 + b'A') as char),
-                0x30..=0x49 => t.push((c - 0x30 + b'a') as char),
-                0x7E => t.push('\''),
-                _ => {}
-            }
+            if c == 0xFF { break }
+            t.extend(nine(c));
             if t.len() > 40 { return None }
         }
         all.push(t);

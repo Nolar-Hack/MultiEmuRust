@@ -106,6 +106,8 @@ const ACCENTS: [char; 41] = [
 /// Tables de la cartouche.
 #[derive(Default, Clone, Copy)]
 struct Tables { species: u32, moves: u32, move_data: u32, stats: u32, items: u32, effects: u32, fronts: u32, palettes: u32, places: u32,
+    /// Fiches des dresseurs ; 0 : introuvables.
+    trainers: u32,
 /// Numéro national de chaque espèce, évolutions, rencontres sauvages.
     national: u32,
     evolutions: u32,
@@ -116,7 +118,7 @@ struct Tables { species: u32, moves: u32, move_data: u32, stats: u32, items: u32
 }
 
 fn encode(s: &str) -> Vec<u8> {
-    s.bytes().map(|c| match c { b' ' => 0, b'\'' => 0xB4, b'-' => 0xAE, c => 0xBB + c - b'A' }).chain([0xFF]).collect()
+    s.bytes().map(|c| match c { b' ' => 0, b'\'' => 0xB4, b'-' => 0xAE, c => (c - b'A').wrapping_add(0xBB) }).chain([0xFF]).collect()
 }
 fn find(rom: &[u8], what: &[u8]) -> Option<usize> {
     // Le premier octet seul élimine presque tout.
@@ -209,6 +211,14 @@ impl Tables {
                 let p = (1..5).map(|k| word(i + k * 4)).find(|p| *p != 0).unwrap_or(0) as usize & 0x1FF_FFFF;
                 p + 8 <= rom.len() && rom[p] <= 100 && rom[p + 1..p + 4] == [0; 3] && word(p + 4) >> 24 == 8
             }
+        }).map_or(0, |i| base + i as u32);
+        // Dresseurs : une fiche vide, puis des fiches de quarante octets ; les champions se suivent, tous du même rang.
+        let team = |i: usize| i + 40 <= rom.len() && (2..=6).contains(&word(i + 32)) && word(i + 36) >> 24 == 8;
+        let boss = if first { 265 } else { 414 };
+        t.trainers = (0..rom.len() - 40 * 450).step_by(4).find(|i| {
+            let a = i + boss * 40;
+            team(a) && word(i + 32) == 0 && word(i + 36) == 0 && word(i + 72) != 0
+                && (1..7).all(|k| team(a + k * 40) && rom[a + k * 40 + 1] == rom[a + 1]) && rom[a - 39] != rom[a + 1]
         }).map_or(0, |i| base + i as u32);
         // Mitra-Poing, Dracogriffe, Vibraqua, Plénitude : les quatre premières capsules.
         let first: Vec<u8> = [264u16, 337, 352, 347].iter().flat_map(|v| v.to_le_bytes()).collect();
@@ -303,6 +313,9 @@ pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
     if core.info().id != "gba" {
         return None;
     }
+    Some(Box::new(open(core)?))
+}
+fn open(core: &dyn Core) -> Option<Pokemon> {
     let m = Mem::new(core);
     let mut game = match m.rom.get(0xAC..0xAF)? {
         b"BPE" => EMERALD,
@@ -316,9 +329,9 @@ pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
         game.shift(by);
     }
     let tables = Tables::new(m.rom, game.hoenn)?;
-    Some(Box::new(Pokemon {
-        texts: relief::Texts::new(m.rom), atlas: None, groves: vec![], far: vec![], game, tables, status: Status::default(), auto: Automap::default(), tiles: HashMap::new(), pictures: HashMap::new(), key: 0, calm: 0, corner: (0, 0), waits: HashMap::new(), chooses: false, pilot: None, go: None, walk: None, flags: vec![], groups: None, wild_at: None, world: None, seen: None, icons: HashMap::new(), ticks: 0,
-    }))
+    Some(Pokemon {
+        texts: relief::Texts::new(m.rom), atlas: None, groves: vec![], far: vec![], won: 0, game, tables, status: Status::default(), auto: Automap::default(), tiles: HashMap::new(), pictures: HashMap::new(), key: 0, calm: 0, corner: (0, 0), waits: HashMap::new(), chooses: false, pilot: None, go: None, walk: None, flags: vec![], groups: None, wild_at: None, world: None, seen: None, icons: HashMap::new(), ticks: 0,
+    })
 }
 
 struct Pilot { order: Order, held: u8, rest: u8, button: Button, left: u16, done: bool, target: Option<u32>, opened: bool,
@@ -327,6 +340,8 @@ struct Pilot { order: Order, held: u8, rest: u8, button: Button, left: u16, done
 
 struct Pokemon {
     game: Game,
+    /// Badges de la dernière lecture.
+    won: u8,
     tables: Tables,
     status: Status,
     /// Carte du défilement, tant que le jeu n'a pas chargé de lieu.
@@ -372,6 +387,26 @@ impl Pokemon {
     }
     fn species_name(&self, m: Mem, id: u16) -> String {
         m.text(self.tables.species + id as u32 * 11, 11)
+    }
+    /// Les champions et la Ligue, avec leur équipe. `won` : un bit par badge.
+    fn leaders(&self, m: Mem, won: u8) -> Vec<crate::Leader> {
+        if self.tables.trainers == 0 { return vec![] }
+        let ids: &[(u32, Option<u32>)] = if self.game.hoenn {
+            &[(265, Some(0)), (266, Some(1)), (267, Some(2)), (268, Some(3)), (269, Some(4)), (270, Some(5)), (271, Some(6)), (272, Some(7)), (261, None), (262, None), (263, None), (264, None), (335, None)]
+        } else {
+            &[(414, Some(0)), (415, Some(1)), (416, Some(2)), (417, Some(3)), (418, Some(4)), (420, Some(5)), (419, Some(6)), (350, Some(7)), (410, None), (411, None), (412, None), (413, None)]
+        };
+        ids.iter().map(|(id, badge)| {
+            let r = self.tables.trainers + id * 40;
+            let step = if m.b(r) & 1 != 0 { 16 } else { 8 };
+            let team = (0..m.w(r + 32).min(6)).map(|k| {
+                let p = m.w(r + 36) + k * step;
+                let (own, level, id) = (m.h(p) as u32 * 31 / 255, m.b(p + 2), m.h(p + 4));
+                let hp = (2 * m.b(self.tables.stats + id as u32 * 28) as u32 + own) * level as u32 / 100 + level as u32 + 10;
+                crate::Rival { number: self.number(m, id), name: nice(&self.species_name(m, id)), level, hp: hp as u16, weak: self.weak(m, self.types(m, id)) }
+            }).collect();
+            crate::Leader { name: nice(&m.text(r + 4, 12)), beaten: badge.map(|b| won >> b & 1 != 0), team }
+        }).collect()
     }
     fn types(&self, m: Mem, species: u16) -> [u8; 2] {
         let s = self.tables.stats + species as u32 * 28;
@@ -899,10 +934,15 @@ impl Pokemon {
         let g = &self.game;
         let [one, two] = self.saves(m);
         let key = if g.key != 0 { m.w(two + g.key) } else { 0 };
-        let badges = (0..8).filter(|i| {
+        let won = (0..8).map(|i| {
             let bit = g.badges + i;
-            m.b(one + bit / 8) >> (bit % 8) & 1 != 0
-        }).count();
+            (m.b(one + bit / 8) >> (bit % 8) & 1) << i
+        }).sum::<u8>();
+        let badges = won.count_ones();
+        if self.status.leaders.is_empty() || won != self.won {
+            self.status.leaders = Arc::new(self.leaders(m, won));
+            self.won = won;
+        }
         let caught: u32 = (0..52).map(|i| m.b(two + 0x28 + i).count_ones()).sum();
         let fact = |icon, label, value: String| Fact { icon, label, value };
         self.status.facts = vec![
@@ -1103,4 +1143,33 @@ fn trim(p: Picture) -> (Picture, (usize, usize)) {
     if same(0..w, h - edge..h) { b = h - edge + KEEP }
     let rgba = (t..b).flat_map(|y| p.rgba[(y * w + l) * 4..(y * w + r) * 4].iter().copied()).collect();
     (Picture { width: r - l, height: b - t, rgba }, (l, t))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct Cart(Vec<u8>);
+    impl Core for Cart {
+        fn info(&self) -> &'static emu_core::SystemInfo { unimplemented!() }
+        fn run_frame(&mut self, _: &emu_core::Input, _: &mut Frame) {}
+        fn reset(&mut self) {}
+        fn configure(&mut self, _: &emu_core::Settings) {}
+        fn save_state(&mut self) -> Vec<u8> { vec![] }
+        fn load_state(&mut self, _: &[u8]) -> Result<(), String> { Ok(()) }
+        fn memory(&self, r: Region) -> &[u8] { if r == Region::Rom { &self.0 } else { &[] } }
+    }
+
+    /// CHAMPIONS=dossier de cartouches : les champions de chacune.
+    #[test]
+    #[ignore = "demande de vraies cartouches"]
+    fn shows_the_leaders_of_real_cartridges() {
+        for f in std::fs::read_dir(std::env::var("CHAMPIONS").unwrap()).unwrap().flatten() {
+            let core = Cart(std::fs::read(f.path()).unwrap());
+            let p = open(&core).unwrap();
+            let all = p.leaders(Mem::new(&core), 1);
+            println!("== {:?}", f.file_name());
+            for l in &all { println!("  {} {:?} {}", l.name, l.beaten, l.team.iter().map(|r| format!("{}:{} N{} {}PV {}", r.number, r.name, r.level, r.hp, r.weak.len())).collect::<Vec<_>>().join(", ")) }
+            assert!(all.len() > 10 && all.iter().all(|l| l.team.len() > 1));
+        }
+    }
 }

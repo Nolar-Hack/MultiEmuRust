@@ -102,13 +102,48 @@ impl Pokemon {
     }
 
     fn team_of(&self, gb: Gb, class: u8, n: u8) -> (String, String) {
+        let (kind, name, team) = self.roster(gb, class, n);
+        let team: Vec<_> = team.into_iter().map(|(level, id)| format!("{} N.{level}", nice(&self.species_name(gb, id)))).collect();
+        (if name.is_empty() { kind } else { format!("{kind} {name}") }, team.join(", "))
+    }
+
+    /// Les champions et leur équipe. `badges` : les deux octets des badges.
+    pub(super) fn leaders(&self, gb: Gb, badges: [u8; 2]) -> Vec<crate::Leader> {
+        // Classe du dresseur, rang de son équipe, et son badge : octet et bit.
+        const KANTO: [(u8, u8, Option<(usize, u8)>); 12] = [
+            (34, 1, Some((0, 0))), (35, 1, Some((0, 1))), (36, 1, Some((0, 2))), (37, 1, Some((0, 3))), (38, 1, Some((0, 4))), (40, 1, Some((0, 5))), (39, 1, Some((0, 6))), (29, 3, Some((0, 7))),
+            (44, 1, None), (33, 1, None), (46, 1, None), (47, 1, None),
+        ];
+        const JOHTO: [(u8, u8, Option<(usize, u8)>); 22] = [
+            (1, 1, Some((0, 0))), (3, 1, Some((0, 1))), (2, 1, Some((0, 2))), (4, 1, Some((0, 3))), (7, 1, Some((0, 5))), (6, 1, Some((0, 4))), (5, 1, Some((0, 6))), (8, 1, Some((0, 7))),
+            (11, 1, None), (15, 1, None), (13, 1, None), (14, 1, None), (16, 1, None),
+            (17, 1, Some((1, 0))), (18, 1, Some((1, 1))), (19, 1, Some((1, 2))), (21, 1, Some((1, 3))), (26, 1, Some((1, 4))), (35, 1, Some((1, 5))), (46, 1, Some((1, 6))), (64, 1, Some((1, 7))),
+            (63, 1, None),
+        ];
+        let list: &[_] = if self.game.second { &JOHTO } else { &KANTO };
+        list.iter().map(|(class, n, badge)| {
+            let (kind, name, team) = self.roster(gb, *class, *n);
+            let team = team.into_iter().map(|(level, id)| {
+                let (bank, at) = self.stats(gb, id);
+                // Première génération : tous les dresseurs ont les mêmes valeurs cachées, sans entraînement.
+                let hp = if self.game.second { 0 } else { ((gb.rom(bank, at + 1) as u32 + 8) * 2 * level as u32 / 100) as u16 + level as u16 + 10 };
+                let kinds = if self.game.second { at + 7 } else { at + 6 };
+                let types = [gb.rom(bank, kinds), gb.rom(bank, kinds + 1)];
+                crate::Rival { number: self.number(gb, id), name: nice(&self.species_name(gb, id)), level, hp, weak: self.weak(gb, types) }
+            }).collect();
+            crate::Leader { name: if name.is_empty() { kind } else { name }, beaten: badge.map(|(k, bit)| badges[k] >> bit & 1 != 0), team }
+        }).collect()
+    }
+
+    /// Le genre du dresseur, son nom s'il en a un, et son équipe : niveaux et espèces.
+    fn roster(&self, gb: Gb, class: u8, n: u8) -> (String, String, Vec<(u8, u8)>) {
         let x = &self.game.extra;
         let kind = nice(&listed(self.game.french, gb, x.classes, class.max(1) - 1));
         let (bank, table) = x.trainers;
         let mut p = gb.rom16(bank, table + (class.max(1) as u16 - 1) * 2);
         let b = |p: u16| gb.rom(bank, p);
         let mut team = vec![];
-        let mut add = |level: u8, id: u8| if self.valid(gb, id, level) { team.push(format!("{} N.{level}", nice(&self.species_name(gb, id)))) };
+        let mut add = |level: u8, id: u8| if self.valid(gb, id, level) { team.push((level, id)) };
         let end = if self.game.second { 0xFF } else { 0 };
         for _ in 1..n.max(1) {
             while b(p) != end && p < 0x7FF0 { p += 1 }
@@ -121,7 +156,7 @@ impl Pokemon {
                 if b(p) == 0 { break }
                 if first == 0xFF { add(b(p), b(p + 1)); p += 2 } else { add(first, b(p)); p += 1 }
             }
-            return (kind, team.join(", "));
+            return (kind, String::new(), team);
         }
         let name = nice(&text(self.game.french, |i| b(p.wrapping_add(i)), 12));
         while b(p) != 0x50 && p < 0x7FF0 { p += 1 }
@@ -132,7 +167,7 @@ impl Pokemon {
             add(b(p), b(p + 1));
             p += step;
         }
-        (format!("{kind} {name}"), team.join(", "))
+        (kind, name, team)
     }
 
     fn survey_first(&self, gb: Gb) -> Vec<Find> {

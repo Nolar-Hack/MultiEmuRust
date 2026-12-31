@@ -231,6 +231,7 @@ Faiblesses de l'adversaire, meilleures attaques, chances de capture.|Opponent's 
 Onglets|Tabs
 Combat|Battle
 Pokédex|Pokédex
+Pokédex, bestiaire|Pokédex, bestiary
 Les sauvegardes automatiques, avec leur image.|Automatic saves, with their picture.
 Les défis de RetroAchievements pour ce jeu. Demande un compte gratuit.|RetroAchievements challenges for this game. Needs a free account.
 Avance rapide, codes de triche, captures d'écran.|Fast-forward, cheat codes, screenshots.
@@ -2174,3 +2175,24 @@ Image créée : {}|Picture created: {}
 Image gardée dans {} : {}|Picture kept in {}: {}
 Aucune application pour partager|No app to share with
 Le jeu n'a encore rien affiché|The game has not shown anything yet
+Bestiaire|Bestiary
+Déjà rencontrés|Already met
+Boss|Bosses
+Les ennemis de vos combats s'ajouteront ici.|The enemies you fight will be added here.
+Prochain boss|Next boss
+Battu|Beaten
+Battu {} fois|Beaten {} times
+Faible contre|Weak to
+Se soigne avec|Healed by
+Aucun point faible|No weak point
+À voler|Steal
+Laisse|Drops
+{} PV|{} HP
+Vent|Wind
+Sacré|Holy
+Déjà battu avant ? Touchez-le pour le cocher.|Beaten earlier? Tap it to tick it off.
+Ombre|Shadow
+Champions|Leaders
+Prochain champion|Next leader
+Ligue|League
+Gravité|Gravity

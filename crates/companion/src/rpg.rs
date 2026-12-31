@@ -7,10 +7,10 @@ use std::cell::OnceCell;
 use Icon::{Ammo, Book, Flask, Key, Leaf, Ring, Shield, Star};
 
 /// Comment le jeu écrit ses lettres : premier code, première lettre, nombre ; puis les cas à part.
-pub struct Letters { runs: &'static [(u8, char, u8)], odd: &'static [(u8, &'static str)] }
+pub struct Letters { pub(crate) runs: &'static [(u8, char, u8)], pub(crate) odd: &'static [(u8, &'static str)] }
 
 impl Letters {
-    fn read(&self, b: &[u8]) -> String {
+    pub(crate) fn read(&self, b: &[u8]) -> String {
         let mut t = String::new();
         for b in b {
             if let Some((_, s)) = self.odd.iter().find(|o| o.0 == *b) {
@@ -223,8 +223,9 @@ pub(crate) const OWN: usize = 512;
 const NO_LEVEL: u32 = u32::MAX;
 
 const FF6_SHELVES: &[(usize, &str, Icon)] = &[(0, "Armes", Ammo), (90, "Boucliers", Shield), (105, "Coiffes", Shield), (132, "Tenues", Shield), (163, "Outils", Star), (176, "Reliques", Ring), (231, "Objets", Flask)];
-const FF6: Letters = Letters { runs: &[(0x80, 'A', 26), (0x9A, 'a', 26), (0xB4, '0', 10)], odd: &[(0xBE, "!"), (0xBF, "?"), (0xC0, "/"), (0xC3, "'"), (0xC4, "-"), (0xC5, "."), (0xFE, " "), (0xFF, " ")] };
-const ASCII: Letters = Letters { runs: &[(0x20, ' ', 95)], odd: &[] };
+pub(crate) const CHRONO: Letters = Letters { runs: &[(0xA0, 'A', 26), (0xBA, 'a', 26), (0xD4, '0', 10)], odd: &[(0xDE, "!"), (0xDF, "?"), (0xE3, "'"), (0xE4, "."), (0xEA, "-"), (0xFF, " ")] };
+pub(crate) const FF6: Letters = Letters { runs: &[(0x80, 'A', 26), (0x9A, 'a', 26), (0xB4, '0', 10)], odd: &[(0xBE, "!"), (0xBF, "?"), (0xC0, "/"), (0xC3, "'"), (0xC4, "-"), (0xC5, "."), (0xFE, " "), (0xFF, " ")] };
+pub(crate) const ASCII: Letters = Letters { runs: &[(0x20, ' ', 95)], odd: &[] };
 /// Les noms des héros dans les Final Fantasy IV et V de la Game Boy Advance.
 const PIXEL: Letters = Letters { runs: &[(0, 'A', 26), (0x1A, 'a', 26)], odd: &[(0x3F, "?")] };
 const FF4: Letters = Letters { runs: &[(0x42, 'A', 26), (0x5C, 'a', 26), (0x80, '0', 10)], odd: &[(0xC0, "'"), (0xC1, "."), (0xC2, "-"), (0xFF, " ")] };
@@ -595,7 +596,7 @@ const EMBLEM8: Sheet = Sheet {
 pub static SHEETS: &[Sheet] = &[
     Sheet {
         system: "snes", mark: &[(0xFFC0, b"CHRONO TRIGGER")],
-        letters: Letters { runs: &[(0xA0, 'A', 26), (0xBA, 'a', 26), (0xD4, '0', 10)], odd: &[(0xDE, "!"), (0xDF, "?"), (0xE3, "'"), (0xE4, "."), (0xEA, "-"), (0xFF, " ")] },
+        letters: CHRONO,
         names: Names::Even(0xC0B5E, 11, 11),
         tales: None, own: &[], money: None,
         team: Some(Team {
@@ -797,6 +798,20 @@ pub static SHEETS: &[Sheet] = &[
 
 /// Fiche et mémoire d'un jeu de rôle connu.
 pub struct Rpg { sheet: &'static Sheet, names: Vec<String>, tales: Vec<String>, people: Vec<String>, classes: Vec<String>, kinds: Vec<u8>, live: OnceCell<Vec<String>>, twin: Option<Box<Rpg>> }
+
+/// Les textes d'une cartouche à banque, à partir d'un certain numéro : une liste par langue. Et où le jeu note la langue.
+pub(crate) fn texts(system: &str, rom: &[u8], first: usize) -> Option<(Vec<Vec<String>>, u32)> {
+    let sheet = SHEETS.iter().find(|s| s.system == system && s.mark.iter().all(|(at, what)| rom.get(*at..).is_some_and(|r| r.starts_with(what))))?;
+    let Names::Bank(b) = sheet.names else { return None };
+    Some((bank(rom, Bank { first, ..b })?.chunks(OWN).map(<[_]>::to_vec).collect(), if b.speeches > 1 { b.speech } else { 0 }))
+}
+
+/// Les textes de Golden Sun, de `first` à `first + n`.
+pub(crate) fn branches(rom: &[u8], first: usize, n: usize) -> Option<Vec<String>> {
+    let sheet = SHEETS.iter().find(|s| s.system == "gba" && s.mark.iter().all(|(at, what)| rom.get(*at..).is_some_and(|r| r.starts_with(what))))?;
+    let Names::Trees(trees, blocks, _) = sheet.names else { return None };
+    Some((first..first + n).map(|n| camelot(rom, trees, blocks, n).unwrap_or_default()).collect())
+}
 
 pub(crate) type Read<'a> = &'a dyn Fn(u32) -> u8;
 

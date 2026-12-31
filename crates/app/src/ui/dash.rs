@@ -28,7 +28,7 @@ pub enum Tab { Home, Map, Team, Battle, Bag, Dex, Actions, Picture, Moments, Awa
 enum Over { Team, Bag, Info }
 
 /// Pokémon montrés dans le Pokédex.
-const SORTS: [&str; 4] = ["Tous", "Capturés", "Vus", "Manquants"];
+const SORTS: [&str; 5] = ["Tous", "Capturés", "Vus", "Manquants", "Champions"];
 
 /// Sous-menu de l'onglet Image.
 #[derive(Clone, Copy, PartialEq)]
@@ -82,6 +82,8 @@ pub struct Dash {
     over: Option<Over>,
     /// Point touché où le joueur se rend, et quand.
     goal: Option<(Pos2, f64)>,
+    /// Liste ouverte dans le bestiaire.
+    hunt: usize,
     sort: usize,
     /// Fiche ouverte dans le Pokédex.
     sheet: Option<(u16, Species)>,
@@ -202,6 +204,75 @@ fn rgb(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
 }
 
+/// Un combat est en cours, lu d'une façon ou d'une autre.
+fn fighting(s: &Status) -> bool { s.battle.is_some() || s.foes.iter().any(|f| f.hp > 0) }
+
+/// Hauteur d'une fiche d'ennemi : une seule ligne quand le jeu ne dit rien d'autre que la vie.
+fn tall(all: &[companion::Beast]) -> f32 { if detailed(all) { 96.0 } else { 52.0 } }
+/// On sait ce que craignent les ennemis de ce jeu, ou ce qu'ils laissent.
+fn detailed(all: &[companion::Beast]) -> bool { all.iter().any(|b| !b.weak.is_empty() || !b.drop.is_empty()) }
+
+/// Une fiche d'ennemi : vie, points faibles, objets. `foe` : sa vie du moment.
+fn beast(ui: &mut Ui, look: &Look, b: &companion::Beast, foe: Option<&companion::Foe>, state: &str, high: f32) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::click());
+    let p = ui.painter();
+    let gone = foe.is_some_and(|f| f.hp == 0) || state.starts_with("Battu") && b.boss.is_some();
+    let first = state == "Prochain boss";
+    p.rect_filled(r, 14.0, if first { mix(look.card, look.accent, 0.2) } else { look.card });
+    if first { p.rect_stroke(r, 14.0, Stroke::new(1.5, look.accent), StrokeKind::Inside); }
+    let (left, right, w) = (r.left() + 14.0, r.right() - 14.0, r.width() - 28.0);
+    let hp = foe.map_or(grouped(&b.hp.to_string()), |f| format!("{} / {}", grouped(&f.hp.to_string()), grouped(&f.hp_max.to_string())));
+    let side = label(p, pos2(right, r.top() + 17.0), Align2::RIGHT_CENTER, &format!("{hp} PV"), bold(17.0), if gone { look.dim } else { look.text }, w * 0.5);
+    let n = label(p, pos2(left, r.top() + 17.0), Align2::LEFT_CENTER, &crate::lang::quote(&b.name), bold(17.0), if gone { look.dim } else { look.text }, w - side - 90.0);
+    if b.level > 0 { label(p, pos2(left + n + 10.0, r.top() + 18.0), Align2::LEFT_CENTER, &format!("N. {}", b.level), bold(12.5), look.dim, 70.0); }
+    let mut y = r.top() + 40.0;
+    if let Some(f) = foe {
+        let k = f.hp as f32 / f.hp_max.max(1) as f32;
+        bar(p, Rect::from_min_size(pos2(left, r.top() + 29.0), vec2(w, 5.0)), k, mix(look.card, Color32::BLACK, 0.35), life(k));
+        y += 5.0;
+    }
+    if high < 90.0 {
+        label(p, pos2(right, r.bottom() - 13.0), Align2::RIGHT_CENTER, state, bold(12.5), if first { look.accent } else { GOOD }, 105.0);
+        return resp;
+    }
+    let mut x = left;
+    for (what, list, ink) in [("Faible contre", &b.weak, GOOD), ("Se soigne avec", &b.absorbs, BAD)] {
+        if list.is_empty() { continue }
+        x += label(p, pos2(x, y + 6.0), Align2::LEFT_CENTER, what, body(12.5), look.dim, 120.0) + 7.0;
+        for e in list {
+            let g = p.say_line(crate::lang::tr(e).into_owned(), bold(12.5), ink);
+            let q = Rect::from_min_size(pos2(x, y - 3.0), g.size() + vec2(12.0, 3.0));
+            if q.right() > right { break }
+            p.rect_filled(q, 8.0, ink.gamma_multiply(0.18));
+            p.galley(q.center() - g.size() / 2.0, g, ink);
+            x = q.right() + 5.0;
+        }
+        x += 9.0;
+    }
+    if x == left { label(p, pos2(left, y + 6.0), Align2::LEFT_CENTER, "Aucun point faible", body(12.5), look.dim, w); }
+    let room = if state.is_empty() { w } else { w - 110.0 };
+    let mut x = left;
+    for (what, list) in [("À voler", &b.steal), ("Laisse", &b.drop)] {
+        if list.is_empty() || left + room - x < 60.0 { continue }
+        x += label(p, pos2(x, r.bottom() - 17.0), Align2::LEFT_CENTER, what, body(12.5), look.dim, 80.0) + 7.0;
+        x += label(p, pos2(x, r.bottom() - 17.0), Align2::LEFT_CENTER, &crate::lang::quote(&list.join(", ")), bold(13.0), look.text, left + room - x) + 14.0;
+    }
+    label(p, pos2(right, r.bottom() - 17.0), Align2::RIGHT_CENTER, state, bold(12.5), if first { look.accent } else { GOOD }, 105.0);
+    resp
+}
+
+/// Le combat en cours : une fiche par ennemi.
+fn foes(ui: &mut Ui, r: Rect, v: &View) {
+    let Some(s) = v.status else { return };
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(10.0)).id_salt("ennemis"));
+    child.spacing_mut().item_spacing.y = 7.0;
+    scroll().id_salt("combat").show(&mut child, |ui| for f in &s.foes {
+        if let Some(b) = s.beasts.iter().find(|b| b.number == f.number) {
+            beast(ui, &v.look, b, Some(f), if f.hp == 0 { "Battu" } else if b.boss.is_some() { "Boss" } else { "" }, tall(&s.beasts));
+        }
+    });
+}
+
 fn life(v: f32) -> Color32 {
     if v > 0.5 { GOOD } else if v > 0.2 { WARN } else { BAD }
 }
@@ -221,7 +292,7 @@ fn times(q: u8) -> &'static str {
 
 impl Default for Dash {
     fn default() -> Self {
-        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, strode: -9.0, last_aim: Pos2::ZERO, drift: Vec2::ZERO, chart: Chart::default(), stage: Stage::default(), seen: HashMap::new(), hurt: -9.0, shelf: None, missing: true, found: None, told: false, tale: false, hunting: false, zone: (false, String::new()), page: Page::Moves, stored: vec![], own: None, awarded: 0, thing: None, low: None, used: 0, armed: ("", -9.0), act: Act::Home, sort_codes: 0, folder: String::new() }
+        Self { hunt: 0, tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, strode: -9.0, last_aim: Pos2::ZERO, drift: Vec2::ZERO, chart: Chart::default(), stage: Stage::default(), seen: HashMap::new(), hurt: -9.0, shelf: None, missing: true, found: None, told: false, tale: false, hunting: false, zone: (false, String::new()), page: Page::Moves, stored: vec![], own: None, awarded: 0, thing: None, low: None, used: 0, armed: ("", -9.0), act: Act::Home, sort_codes: 0, folder: String::new() }
     }
 }
 
@@ -250,7 +321,7 @@ impl Dash {
         }
         if v.game.is_some() {
             t.push((Tab::Home, icon::PAD, "Jeu"));
-            if s.is_some_and(|s| s.battle.is_some()) {
+            if s.is_some_and(fighting) {
                 t.push((Tab::Battle, icon::SWORD, "Combat"));
             }
             if !flat_less(v) { t.push((Tab::Map, icon::MAP, "Carte")) }
@@ -262,6 +333,8 @@ impl Dash {
             }
             if s.is_some_and(|s| !s.dex.is_empty()) {
                 t.push((Tab::Dex, icon::BOOK, "Pokédex"));
+            } else if s.is_some_and(|s| !s.beasts.is_empty()) {
+                t.push((Tab::Dex, icon::BOOK, "Bestiaire"));
             }
         }
         if v.game.is_some() {
@@ -292,7 +365,7 @@ impl Dash {
         }
         self.budget = 3;
         let mut held = (self.kept, 0);
-        let battle = v.status.is_some_and(|s| s.battle.is_some());
+        let battle = v.status.is_some_and(fighting);
         if battle && self.before.is_none() {
             self.before = Some(self.tab);
             if v.now.bool("second.battle") {
@@ -315,8 +388,10 @@ impl Dash {
             Tab::Team => self.team(&mut child, page, v, images),
             Tab::Home if v.game.is_none() => next(&mut child, page, v, images, &mut out),
             Tab::Home => self.home(&mut child, page, v, images, &mut held, &mut out),
+            Tab::Battle if v.status.is_some_and(|s| s.battle.is_none()) => foes(&mut child, page, v),
             Tab::Battle => self.battle(&mut child, page, v, images, &mut held, &mut out),
             Tab::Bag => self.bag(&mut child, page, v, images, &mut out),
+            Tab::Dex if v.status.is_some_and(|s| s.dex.is_empty()) => self.beasts(&mut child, page, v, &mut out),
             Tab::Dex => self.dex(&mut child, page, v, images),
             Tab::Moments => self.moments(&mut child, page, v, images, &mut out),
             Tab::Awards => self.awards(&mut child, page, v, images, &mut out),
@@ -1326,6 +1401,71 @@ impl Dash {
         ui.painter().image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
     }
 
+    /// Les ennemis du jeu : le prochain boss d'abord, puis la liste.
+    fn beasts(&mut self, ui: &mut Ui, r: Rect, v: &View, out: &mut Vec<Action>) {
+        let look = v.look;
+        let (Some(s), Some(j)) = (v.status, v.journal) else { return };
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(10.0)).id_salt("bestiaire"));
+        let ui = &mut child;
+        // Sans boss connus, ou sans combats lisibles, ces listes resteraient vides.
+        let bosses = s.beasts.iter().any(|b| b.boss.is_some());
+        let names: Vec<_> = [("Boss", 0, bosses), ("Déjà rencontrés", 1, s.live || !j.beasts.is_empty()), ("Tous", 2, true)].into_iter().filter(|n| n.2).collect();
+        if !names.iter().any(|n| n.1 == self.hunt) { self.hunt = names[0].1 }
+        if names.len() > 1 && let Some(i) = chips(ui, &look, "ennemis", &names.iter().map(|n| (n.0, n.1 == self.hunt)).collect::<Vec<_>>()) { self.hunt = names[i].1 }
+        let next = j.next(&s.beasts).map(|b| b.number);
+        let mut list: Vec<_> = s.beasts.iter().filter(|b| match self.hunt { 0 => b.boss.is_some(), 1 => j.beasts.contains_key(&b.number), _ => true }).collect();
+        // Un même ennemi peut avoir plusieurs fiches, une par scène.
+        let mut seen = std::collections::HashSet::new();
+        list.retain(|b| b.boss.is_some() || j.beasts.contains_key(&b.number) || seen.insert((&b.name, b.hp)));
+        if self.hunt == 0 {
+            // Le prochain en tête, les battus à la fin.
+            list.sort_by_key(|b| (Some(b.number) != next, j.beasts.get(&b.number).is_some_and(|n| *n > 0), b.boss));
+        }
+        if self.hunt == 0 { note(ui, &look, "Déjà battu avant ? Touchez-le pour le cocher.") }
+        if list.is_empty() { return note(ui, &look, "Les ennemis de vos combats s'ajouteront ici.") }
+        ui.spacing_mut().item_spacing.y = 7.0;
+        scroll().id_salt(("ennemis", self.hunt)).show_rows(ui, tall(&s.beasts), list.len(), |ui, rows| for b in &list[rows] {
+            let count = j.beasts.get(&b.number).copied().unwrap_or(0);
+            let state = if self.hunt == 0 && Some(b.number) == next { "Prochain boss".into() } else if count > 0 { if b.boss.is_some() { "Battu".into() } else { format!("Battu {count} fois") } } else { String::new() };
+            if beast(ui, &look, b, None, &state, tall(&s.beasts)).clicked() && b.boss.is_some() { out.push(Action::Beaten(b.number)) }
+        });
+    }
+
+    /// Les champions et leur équipe : le prochain en tête, les battus à la fin.
+    fn leaders(&mut self, ui: &mut Ui, v: &View, s: &Status, images: &mut Images) {
+        let look = v.look;
+        let next = s.leaders.iter().position(|l| l.beaten == Some(false));
+        let mut list: Vec<_> = s.leaders.iter().enumerate().collect();
+        list.sort_by_key(|(i, l)| (l.beaten == Some(true), *i));
+        ui.spacing_mut().item_spacing.y = 7.0;
+        scroll().id_salt("champions").show(ui, |ui| for (i, l) in list {
+            const ROW: f32 = 46.0;
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0 + ROW * l.team.len() as f32 + 4.0), Sense::hover());
+            if !ui.is_rect_visible(r) { continue }
+            let (first, won) = (Some(i) == next, l.beaten == Some(true));
+            let p = ui.painter();
+            p.rect_filled(r, 14.0, if first { mix(look.card, look.accent, 0.2) } else { look.card });
+            if first { p.rect_stroke(r, 14.0, Stroke::new(1.5, look.accent), StrokeKind::Inside); }
+            label(p, pos2(r.left() + 14.0, r.top() + 20.0), Align2::LEFT_CENTER, &crate::lang::quote(&l.name), bold(17.0), if won { look.dim } else { look.text }, r.width() * 0.6);
+            label(p, pos2(r.right() - 14.0, r.top() + 20.0), Align2::RIGHT_CENTER, if won { "Battu" } else if first { "Prochain champion" } else if l.beaten.is_none() { "Ligue" } else { "" }, bold(12.5), if won { GOOD } else if first { look.accent } else { look.dim }, 150.0);
+            for (k, m) in l.team.iter().enumerate() {
+                let q = Rect::from_min_size(pos2(r.left() + 8.0, r.top() + 36.0 + ROW * k as f32), vec2(r.width() - 16.0, ROW - 4.0));
+                self.portrait(ui, Rect::from_min_size(q.min, Vec2::splat(ROW - 4.0)), v, images, m.number, false);
+                let p = ui.painter();
+                let hp = if m.hp > 0 { format!("N. {}  ·  {} PV", m.level, m.hp) } else { format!("N. {}", m.level) };
+                label(p, pos2(q.left() + 52.0, q.center().y - 8.0), Align2::LEFT_CENTER, &crate::lang::quote(&m.name), bold(14.0), look.text, 150.0);
+                label(p, pos2(q.left() + 52.0, q.center().y + 10.0), Align2::LEFT_CENTER, &hp, body(12.0), look.dim, 150.0);
+                // Les types à envoyer contre lui, les plus forts d'abord.
+                let mut x = q.left() + 210.0;
+                for (t, k) in &m.weak {
+                    if x > q.right() - 90.0 { break }
+                    x += badge(p, pos2(x, q.center().y - 9.0), t, 11.0) + 3.0;
+                    if *k == 16 { x += label(p, pos2(x, q.center().y), Align2::LEFT_CENTER, "×4", bold(11.0), GOOD, 24.0) + 5.0 }
+                }
+            }
+        });
+    }
+
     fn dex(&mut self, ui: &mut Ui, r: Rect, v: &View, images: &mut Images) {
         let look = v.look;
         let Some(s) = v.status else { return };
@@ -1343,9 +1483,10 @@ impl Dash {
         label(p, q.right_center() - vec2(4.0, 6.0), Align2::RIGHT_CENTER, &format!("{seen} vu{} sur {}", if seen > 1 { "s" } else { "" }, s.dex.len()), bold(14.0), look.dim, 200.0);
         bar(p, Rect::from_min_max(pos2(q.left(), q.bottom() - 7.0), q.right_bottom()), caught as f32 / s.dex.len().max(1) as f32, look.raised, look.accent);
         ui.add_space(4.0);
-        if let Some(i) = chips(ui, &look, "tri", &SORTS.iter().enumerate().map(|(i, n)| (*n, i == self.sort)).collect::<Vec<_>>()) {
+        if let Some(i) = chips(ui, &look, "tri", &SORTS.iter().take(if s.leaders.is_empty() { 4 } else { 5 }).enumerate().map(|(i, n)| (*n, i == self.sort)).collect::<Vec<_>>()) {
             self.sort = i;
         }
+        if self.sort == 4 { return self.leaders(ui, v, s, images) }
         let list: Vec<_> = s.dex.iter().filter(|e| match self.sort { 1 => e.caught, 2 => e.seen, 3 => !e.caught, _ => true }).collect();
         if list.is_empty() {
             return note(ui, &look, if self.sort == 3 { "Vous les avez tous !" } else { if self.sort == 1 { "Aucun capturé pour l'instant. Touchez « Tous » pour voir les autres." } else { "Aucun pour l'instant." } });

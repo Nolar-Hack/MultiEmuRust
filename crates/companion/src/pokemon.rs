@@ -181,7 +181,7 @@ pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
     }
     let game = [RED, YELLOW, CRYSTAL, GOLD, RED_FR, YELLOW_FR, CRYSTAL_FR, GOLD_FR].into_iter()
         .find(|g| g.proof.1.iter().enumerate().all(|(i, b)| gb.rom(g.proof.0.0, g.proof.0.1 + i as u16) == *b))?;
-    Some(Box::new(Pokemon { game, status: Status::default(), corner: (0, 0), map_key: 0, map_base: 0, moved: (0, 0), settled: 0, calm: (0, 0), place: (0, 0), since: 0, pictures: HashMap::new(), pilot: None, go: None, walk: None, flags: vec![], wild_at: (0, 0), regions: [None, None], seen: None, ticks: 0, atlas: None, groves: vec![], marked: 0 }))
+    Some(Box::new(Pokemon { game, status: Status::default(), corner: (0, 0), map_key: 0, map_base: 0, moved: (0, 0), settled: 0, calm: (0, 0), place: (0, 0), since: 0, pictures: HashMap::new(), pilot: None, go: None, walk: None, flags: vec![], wild_at: (0, 0), regions: [None, None], seen: None, ticks: 0, atlas: None, groves: vec![], marked: 0, won: [0; 2] }))
 }
 
 struct Pilot {
@@ -199,6 +199,8 @@ struct Hunt { up: bool, steps: u8, last: String, pockets: u8 }
 
 pub struct Pokemon {
     game: Game,
+    /// Badges de la dernière lecture.
+    won: [u8; 2],
     status: Status,
     /// Bordure vide retirée à gauche et en haut de la carte.
     corner: (usize, usize),
@@ -1128,6 +1130,12 @@ impl Pokemon {
             fact(Icon::Book, "Pokédex", format!("{caught} / {total}")),
             fact(Icon::Time, "Temps de jeu", format!("{hours} h {minutes:02}")),
         ];
+        let won = [gb.ram(g.badges.0), if g.badges.1 != 0 { gb.ram(g.badges.1) } else { 0 }];
+        if self.status.leaders.is_empty() || won != self.won {
+            self.won = won;
+            self.status.leaders = Arc::new(self.leaders(gb, won));
+        }
+        let g = &self.game;
         let coins = if g.second { gb.big(g.keep[3]) as u32 } else { gb.bcd(g.keep[3], 2) };
         if (1..=9999).contains(&coins) {
             self.status.facts.push(fact(Icon::Coin, "Jetons", coins.to_string()));

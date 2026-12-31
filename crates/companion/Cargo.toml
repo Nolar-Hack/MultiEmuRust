@@ -6,3 +6,6 @@ edition.workspace = true
 [dependencies]
 emu-core.workspace = true
 flate2 = "1"
+
+[dev-dependencies]
+disc.workspace = true

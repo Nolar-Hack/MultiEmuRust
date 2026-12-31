@@ -105,7 +105,16 @@ impl Disc {
         Some(out)
     }
     /// Un fichier du disque, dossiers séparés par `/`. Rien s'il manque ou dépasse seize mégaoctets.
+    /// Certains jeux n'ont qu'un immense fichier, ou aucun : `NOM@secteur+taille` en lit un morceau, `@secteur+taille` compte depuis le début du disque.
     pub fn file(&mut self, path: &str) -> Option<Vec<u8>> {
+        let (path, piece) = match path.split_once('@') {
+            Some((p, w)) => {
+                let (from, size) = w.split_once('+')?;
+                (p, Some((from.parse::<i32>().ok()?, size.parse::<usize>().ok().filter(|s| *s <= 16 << 20)?)))
+            }
+            None => (path, None),
+        };
+        if let (true, Some((from, size))) = (path.is_empty(), piece) { return self.bytes(from, size) }
         let place = |r: &[u8]| Some((u32::from_le_bytes(r.get(2..6)?.try_into().ok()?) as i32, u32::from_le_bytes(r.get(10..14)?.try_into().ok()?) as usize));
         let (mut lba, mut size) = place(self.bytes(16, 2048)?.get(156..190)?)?;
         for part in path.split('/') {
@@ -121,6 +130,7 @@ impl Disc {
                 at += n;
             };
         }
+        if let Some((from, size)) = piece { return self.bytes(lba + from, size) }
         if size > 16 << 20 { return None }
         self.bytes(lba, size)
     }

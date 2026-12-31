@@ -4,6 +4,8 @@
 //! elle-même : rien n'est distribué avec l'application.
 
 mod atlas;
+mod beasts;
+pub use beasts::{Beast, Foe};
 mod chests;
 mod automap;
 mod crowd;
@@ -15,6 +17,7 @@ mod pokemon3;
 mod pokemon_gfx;
 mod region;
 mod rpg;
+mod sheets;
 mod shelf_disc;
 mod stock;
 pub mod loot;
@@ -187,6 +190,25 @@ pub struct Battle {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Entry { pub number: u16, pub name: String, pub seen: bool, pub caught: bool }
 
+/// Un champion et son équipe, lus dans la cartouche.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Leader {
+    pub name: String,
+    /// Son badge est gagné ; rien pour la Ligue, qui n'en donne pas.
+    pub beaten: Option<bool>,
+    pub team: Vec<Rival>,
+}
+#[derive(Clone, PartialEq, Debug)]
+pub struct Rival {
+    pub number: u16,
+    pub name: String,
+    pub level: u8,
+    /// Zéro quand la cartouche ne permet pas de la calculer juste.
+    pub hp: u16,
+    /// Types qui lui font mal, avec leur effet en quarts.
+    pub weak: Vec<(Type, u8)>,
+}
+
 /// Un Pokémon sauvage d'un lieu.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Wild {
@@ -307,6 +329,13 @@ pub struct Status {
     /// Tout ce qui se ramasse dans le jeu, lieu par lieu.
     pub zones: Arc<Vec<Zone>>,
     pub dex: Arc<Vec<Entry>>,
+    /// Les champions d'arène et la Ligue, dans l'ordre où on les affronte.
+    pub leaders: Arc<Vec<Leader>>,
+    /// Tous les ennemis du jeu, et ceux du combat en cours.
+    pub beasts: Arc<Vec<Beast>>,
+    pub foes: Vec<Foe>,
+    /// La vie des ennemis se lit pendant les combats de ce jeu.
+    pub live: bool,
     /// Pokémon sauvages du lieu où l'on est.
     pub wild: Vec<Wild>,
     /// Ce qu'on peut prendre en main, et les boutons possibles.

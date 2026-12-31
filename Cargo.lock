@@ -614,6 +614,7 @@ dependencies = [
 name = "companion"
 version = "0.1.0"
 dependencies = [
+ "disc",
  "emu-core",
  "flate2",
 ]

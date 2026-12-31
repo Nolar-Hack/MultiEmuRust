@@ -724,6 +724,7 @@ pub struct Known {
     arsenal: Option<&'static Arsenal>,
     /// Équipe et sac d'un jeu de rôle connu.
     rpg: Option<Rpg>,
+    beasts: Option<crate::beasts::Beasts>,
     /// Intitulés vérifiés en jeu : montrés tels quels.
     sure: Vec<&'static str>,
     /// Chrono deviné, à vérifier avant de le montrer.
@@ -768,10 +769,11 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
     // Ce qui a déjà sa jauge n'est pas répété.
     bag.forget(|at| list.iter().any(|w| w.at & !1 == at & !1));
     let dazes = if name.contains(" + ") { vec![] } else { dazes(id, hints, core.memory(Region::Rom)) };
-    if list.is_empty() && gear.is_empty() && bag.is_empty() && dazes.is_empty() && rpg.is_none() {
+    let beasts = if name.contains(" + ") { None } else { crate::beasts::Beasts::new(id, core.memory(Region::Rom), &|n| core.file(n)) };
+    if list.is_empty() && gear.is_empty() && bag.is_empty() && dazes.is_empty() && rpg.is_none() && beasts.is_none() {
         return inner;
     }
-    Box::new(Known { rpg, dazes, dazed: 0, sore: 0, bag, sure, clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], coded: list.iter().map(|w| (Coded::default(), w.how)).collect(), last: vec![None; list.len()], purse: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
+    Box::new(Known { beasts, rpg, dazes, dazed: 0, sore: 0, bag, sure, clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], coded: list.iter().map(|w| (Coded::default(), w.how)).collect(), last: vec![None; list.len()], purse: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
         arsenal: ARSENALS.iter().find(|a| a.system == id && a.title.contains(&title.as_str())) })
 }
 
@@ -945,6 +947,13 @@ impl Guide for Known {
         let read = |a| byte(core, a).unwrap_or(0);
         if let Some(r) = &self.rpg {
             self.status.team = r.team(&read);
+        }
+        // La liste est là dès le démarrage ; les ennemis présents, seulement quand une partie est ouverte.
+        let open = self.rpg.is_none() || !self.status.team.is_empty();
+        if let Some(b) = &self.beasts {
+            self.status.foes = if open { b.foes(&read) } else { vec![] };
+            self.status.live = b.live();
+            self.status.beasts = b.list(&read).clone();
         }
         // Deux fois par seconde suffisent.
         if self.tick % 8 == 0 {

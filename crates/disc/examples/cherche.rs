@@ -1,5 +1,5 @@
 //! Où un disque range un texte : `cherche JEU texte…` dit le fichier et la place dedans.
-//! `=FICHIER:SORTIE` à la place d'un texte sort ce fichier du disque.
+//! `=FICHIER:SORTIE` à la place d'un texte sort ce fichier du disque, `=tout:SORTIE` le disque entier.
 
 use disc::{Disc, SECTOR};
 use emu_core::Source;
@@ -38,6 +38,12 @@ fn main() {
     let words: Vec<_> = args[1..].iter().filter(|w| !w.starts_with('=')).collect();
     for w in args[1..].iter().filter_map(|w| w.strip_prefix('=')) {
         let (from, to) = w.split_once(':').unwrap();
+        if from == "tout" {
+            use std::io::Write;
+            let mut out = std::io::BufWriter::new(std::fs::File::create(to).unwrap());
+            for lba in 0..d.tracks[0].end { out.write_all(&sector(&mut d, lba).unwrap_or_else(|| vec![0; 2048])).unwrap() }
+            continue;
+        }
         std::fs::write(to, d.file(from).expect("fichier absent")).unwrap();
     }
     if args.len() == 1 { for (l, z, n) in &all { println!("{l:7} {z:9} {n}") } }

@@ -125,7 +125,7 @@ pub static OPTIONS: &[SettingDef] = &[
     yes("tab.bag", "Onglets", "Inventaire", "", true),
     yes("tab.team", "Onglets", "Équipe", "", true),
     yes("tab.battle", "Onglets", "Combat", "", true),
-    yes("tab.dex", "Onglets", "Pokédex", "", true),
+    yes("tab.dex", "Onglets", "Pokédex, bestiaire", "", true),
     yes("tab.moments", "Onglets", "Moments", "Les sauvegardes automatiques, avec leur image.", true),
     yes("tab.cheevos", "Onglets", "Succès", "Les défis de RetroAchievements pour ce jeu. Demande un compte gratuit.", true),
     yes("tab.actions", "Onglets", "Actions", "Avance rapide, codes de triche, captures d'écran.", true),
