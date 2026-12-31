@@ -270,6 +270,8 @@ pub struct Thing {
     pub note: String,
     /// Ce qu'en dit le jeu.
     pub about: String,
+    /// Nom et description lus dans le jeu : ils restent dans sa langue.
+    pub quoted: bool,
     pub picture: Option<Arc<Picture>>,
 }
 impl Thing {

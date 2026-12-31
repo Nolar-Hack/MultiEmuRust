@@ -33,7 +33,52 @@ Made for dual-screen Android handhelds, and it also runs on any Android device a
 |---|---|
 | ![Final Fantasy III](docs/images/ff3.png) | ![Party with levels and equipment](docs/images/ff3-team.png) |
 
-### 3D consoles
+| Final Fantasy IX: party and equipment | Its inventory, sorted by kind |
+|---|---|
+| ![Party of Final Fantasy IX](docs/images/ff9-team.png) | ![Inventory of Final Fantasy IX](docs/images/ff9-inventory.png) |
+
+### Home consoles on an old TV
+
+The scanlines and the glow of a CRT screen, in a wooden bezel.
+
+**Super Nintendo**
+
+<img src="docs/images/tv-donkey-kong.jpg" width="32%" alt="Donkey Kong Country on a CRT screen">
+<img src="docs/images/tv-super-metroid.jpg" width="32%" alt="Super Metroid on a CRT screen">
+<img src="docs/images/tv-super-metroid-2.jpg" width="32%" alt="Super Metroid, landing on a CRT screen">
+<img src="docs/images/tv-yoshi.jpg" width="32%" alt="Yoshi's Island on a CRT screen">
+<img src="docs/images/tv-chrono-trigger.jpg" width="32%" alt="Chrono Trigger on a CRT screen">
+
+**Mega Drive / Genesis**
+
+<img src="docs/images/tv-sonic-2.jpg" width="32%" alt="Sonic 2 on a CRT screen">
+<img src="docs/images/tv-streets-of-rage-2.jpg" width="32%" alt="Streets of Rage 2 on a CRT screen">
+<img src="docs/images/tv-phantasy-star-4.jpg" width="32%" alt="Phantasy Star IV on a CRT screen">
+
+**NES and Master System**
+
+<img src="docs/images/tv-kirby.jpg" width="32%" alt="Kirby's Adventure on a CRT screen">
+<img src="docs/images/tv-zelda-nes.jpg" width="32%" alt="The Legend of Zelda on a CRT screen">
+<img src="docs/images/tv-alex-kidd.jpg" width="32%" alt="Alex Kidd on a CRT screen">
+<img src="docs/images/tv-phantasy-star.jpg" width="32%" alt="Phantasy Star on a CRT screen">
+
+**PlayStation**
+
+<img src="docs/images/tv-spyro.jpg" width="32%" alt="Spyro the Dragon on a CRT screen">
+<img src="docs/images/tv-klonoa.jpg" width="32%" alt="Klonoa on a CRT screen">
+<img src="docs/images/tv-crash.jpg" width="32%" alt="Crash Bandicoot: Warped on a CRT screen">
+<img src="docs/images/tv-castlevania.jpg" width="32%" alt="Symphony of the Night on a CRT screen">
+<img src="docs/images/tv-ff7.jpg" width="32%" alt="Final Fantasy VII on a CRT screen">
+
+**Nintendo 64**
+
+<img src="docs/images/tv-mario-64.jpg" width="32%" alt="Super Mario 64 on a CRT screen">
+<img src="docs/images/tv-mario-kart-64.jpg" width="32%" alt="Mario Kart 64 on a CRT screen">
+<img src="docs/images/tv-banjo.jpg" width="32%" alt="Banjo-Kazooie on a CRT screen">
+<img src="docs/images/tv-ocarina.jpg" width="32%" alt="Ocarina of Time on a CRT screen">
+<img src="docs/images/tv-f-zero-x.jpg" width="32%" alt="F-Zero X on a CRT screen">
+
+### 3D consoles, sharp
 
 | Nintendo 64 | PlayStation |
 |---|---|
@@ -49,7 +94,7 @@ Made for dual-screen Android handhelds, and it also runs on any Android device a
 |---|---|
 | ![Actions](docs/images/actions.png) | ![Picture settings](docs/images/picture.png) |
 
-<sub>Zelda and Pokémon Gold are shown with saves prepared for these screenshots.</sub>
+<sub>Zelda, Pokémon Gold and Final Fantasy IX are shown with saves prepared for these screenshots.</sub>
 
 ## Consoles
 
@@ -100,10 +145,10 @@ The companion never writes into the game: it presses the buttons, and lets go as
 
 ## Get it
 
-Every push builds an APK: open the [Actions](../../actions) page, pick the latest run, and download `multiemurust-apk` at the bottom
-(a GitHub account is needed). Tagged versions are on the [Releases](../../releases) page.
+Download `multiemurust.apk` (Android) or `multiemurust.exe` (Windows) from the [Releases](../../releases) page. "Latest build" is remade
+at every change.
 
-These APKs do not contain the shader collection or the Turnip driver. The APK is signed with a test key that may change: if an update is
+These downloads do not contain the shader collection or the Turnip driver. The APK is signed with a test key that may change: if an update is
 refused, uninstall first. Uninstalling erases the saves kept in the app's folder.
 
 ## Playing

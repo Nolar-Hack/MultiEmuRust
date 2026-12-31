@@ -765,7 +765,7 @@ impl Pokemon {
         ] {
             let things = (0..n).map(|i| one + at + i * 4).map(|p| (m.h(p) as u32, (m.h(p + 2) ^ key) as u32)).filter(|(id, _)| (1..=376).contains(id)).map(|(id, count)| {
                 let about = m.text(m.w(items + id * 44 + 20), 120);
-                let mut t = Thing { name: m.text(items + id * 44, 14), have: true, count: if icon == Icon::Key { 1 } else { count }, note: String::new(), about, picture: self.icon(m, id) };
+                let mut t = Thing { name: m.text(items + id * 44, 14), have: true, count: if icon == Icon::Key { 1 } else { count }, note: String::new(), about, quoted: true, picture: self.icon(m, id) };
                 if (289..=346).contains(&id) && discs != 0 {
                     t.note = if id > 338 { format!("CS{:02}", id - 338) } else { format!("CT{:02}", id - 288) };
                     t.name = m.text(names + m.h(discs + (id - 289) * 2) as u32 * 13, 13);

@@ -1,5 +1,6 @@
-# Builds the Android APK on every push, and publishes a release for every tag such as v0.1.0.
-name: APK
+# Builds the Android APK and the Windows program on every push.
+# A push to main refreshes the "latest" pre-release; a tag such as v0.1.0 gets its own release.
+name: Build
 on:
   push:
     branches: [main]
@@ -51,16 +52,54 @@ jobs:
           name: multiemurust-apk
           path: dist/multiemurust.apk
 
+  windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --target x86_64-pc-windows-gnu
+          rustup default "$RUST"
+          sudo apt-get update -q && sudo apt-get install -qy gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ hashFiles('Cargo.lock') }}
+      - name: Build
+        env:
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_DEBUG: 'false'
+        run: |
+          cargo build --release --locked --target x86_64-pc-windows-gnu -p multiemurust
+          x86_64-w64-mingw32-strip target/x86_64-pc-windows-gnu/release/multiemurust.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: multiemurust-windows
+          path: target/x86_64-pc-windows-gnu/release/multiemurust.exe
+
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: apk
+    if: github.event_name == 'push'
+    needs: [apk, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    concurrency: release
     steps:
       - uses: actions/download-artifact@v4
-        with: { name: multiemurust-apk }
-      - env:
+        with: { merge-multiple: true }
+      - name: Publish
+        env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" multiemurust.apk --repo "$GITHUB_REPOSITORY" --title "MultiEmuRust $TAG" --generate-notes
+          GH_REPO: ${{ github.repository }}
+        run: |
+          printf '%s\n' '- **Android**: `multiemurust.apk` (64-bit ARM, Android 9 or later)' '- **Windows**: `multiemurust.exe`' '' \
+            'No game and no BIOS is provided. Which console needs which file: see the [README](https://github.com/'"$GH_REPO"'#consoles).' > notes.md
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            gh release create "$GITHUB_REF_NAME" multiemurust.apk multiemurust.exe --title "MultiEmuRust $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
+          else
+            gh release delete latest --cleanup-tag --yes || true
+            gh release create latest multiemurust.apk multiemurust.exe --target "$GITHUB_SHA" --prerelease --title "MultiEmuRust, latest build" --notes-file notes.md
+          fi

@@ -23,7 +23,7 @@ cargo build --release --target "$RUST" -p multiemurust-android
 
 rm -rf "$OUT"; mkdir -p "$OUT/lib/$ABI" "$OUT/assets" "$OUT/classes" "$OUT/gen"
 "$NDK/bin/llvm-strip" -o "$OUT/lib/$ABI/libmultiemurust.so" "$TARGET/$RUST/release/libmultiemurust.so"
-cp "$NDK/sysroot/usr/lib/$RUST/libc++_shared.so" "$OUT/lib/$ABI/"
+"$NDK/bin/llvm-strip" -o "$OUT/lib/$ABI/libc++_shared.so" "$NDK/sysroot/usr/lib/$RUST/libc++_shared.so"
 # Le pilote Turnip, s'il a été déposé là (voir THIRD-PARTY.md), et de quoi le charger depuis une application.
 if [ "$ABI" = arm64-v8a ] && [ -f dist/turnip/libvulkan_freedreno.so ]; then
     cp dist/turnip/libvulkan_freedreno.so "$OUT/lib/$ABI/"
@@ -34,7 +34,7 @@ if [ -d dist/shaders ]; then
     python3 - dist/shaders "$OUT/assets/shaders.zip" <<'PY'
 import os, sys, zipfile
 src, out = sys.argv[1:]
-with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     for d, _, files in os.walk(src):
         for f in sorted(files):
             p = os.path.join(d, f)

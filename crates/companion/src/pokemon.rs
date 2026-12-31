@@ -704,13 +704,13 @@ impl Pokemon {
             let (hidden, m) = (i >= 50, gb.rom(g.discs.0, g.discs.1 + i as u16));
             Thing {
                 name: listed(g.french, gb, g.move_names, m.max(1) - 1), have: true, count: if hidden { 1 } else { n as u32 }, about: about(g.texts[1], m.max(1) - 1),
-                note: if hidden { format!("CS{:02}", i - 49) } else { format!("CT{:02}", i + 1) }, picture: None,
+                note: if hidden { format!("CS{:02}", i - 49) } else { format!("CT{:02}", i + 1) }, quoted: true, picture: None,
             }
         };
         let thing = |id: u8, n: u8| match id {
             0xC4..=0xC8 if !g.second => disc(id - 0xC4 + 50, n),
             0xC9..=0xFA if !g.second => disc(id - 0xC9, n),
-            _ => Thing { name: listed(g.french, gb, g.item_names, id - 1), have: true, count: n as u32, about: about(g.texts[0], id - 1), ..Thing::default() },
+            _ => Thing { name: listed(g.french, gb, g.item_names, id - 1), have: true, count: n as u32, about: about(g.texts[0], id - 1), quoted: true, ..Thing::default() },
         };
         let pairs = |at: u16, max: u8| -> Vec<(u8, u8)> {
             let n = gb.ram(at);

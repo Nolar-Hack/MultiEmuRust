@@ -34,8 +34,13 @@ static MISSING: LazyLock<Option<std::path::PathBuf>> = LazyLock::new(|| std::env
 
 thread_local!(static SEEN: RefCell<HashMap<String, Rc<str>>> = RefCell::default());
 
+/// Devant un texte lu dans le jeu : « Excalibur » n'y est pas notre nom français de la Master Sword.
+const QUOTE: char = '\u{2060}';
+pub fn quote(text: &str) -> String { format!("{QUOTE}{text}") }
+
 /// Le texte dans la langue choisie. Un texte inconnu, comme un nom de jeu, reste tel quel.
 pub fn tr(text: &str) -> Cow<'_, str> {
+    if let Some(t) = text.strip_prefix(QUOTE) { return t.into() }
     if !english() || !text.chars().any(char::is_alphabetic) { return text.into() }
     if let Some(t) = SEEN.with_borrow(|s| s.get(text).cloned()) { return t.to_string().into() }
     let out = find(text, 0).unwrap_or_else(|| text.into());
@@ -141,6 +146,8 @@ mod tests {
             ("Autrement pour Zelda et Mario", "Different for Zelda and Mario"),
             ("Joué il y a 5 min", "Played 5 min ago"), ("Super Metroid", "Super Metroid"), ("Astérix et Obélix", "Astérix et Obélix"),
         ] { assert_eq!(en(f), e, "{f}") }
+        // Le même mot, chez nous puis dans le texte d'un jeu.
+        assert_eq!((&*en("Excalibur"), &*tr(&quote("Excalibur"))), ("Master Sword", "Excalibur"));
     }
 
     /// Autant de trous des deux côtés, et rien d'écrit deux fois.

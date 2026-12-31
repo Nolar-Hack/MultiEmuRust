@@ -1040,7 +1040,7 @@ impl Dash {
                         p.rect_filled(b, 14.0, mix(look.card, look.accent, 0.14));
                         p.text(pos2(b.left() + 22.0, b.center().y), Align2::CENTER_CENTER, fact_icon(f.icon), icons(22.0), look.accent);
                         label(p, pos2(b.left() + 42.0, b.center().y - 9.0), Align2::LEFT_CENTER, f.label, body(12.0), look.dim, w - 50.0);
-                        label(p, pos2(b.left() + 42.0, b.center().y + 9.0), Align2::LEFT_CENTER, &f.value, bold(15.0), look.text, w - 50.0);
+                        label(p, pos2(b.left() + 42.0, b.center().y + 9.0), Align2::LEFT_CENTER, &grouped(&f.value), bold(15.0), look.text, w - 50.0);
                     }
                 }
                 self.picks(ui, &look, v, s, out);
@@ -1071,6 +1071,7 @@ impl Dash {
                     // La description s'ouvre sous la rangée touchée.
                     if let Some((_, t)) = row.iter().find(|(n, _)| self.thing == Some((x.title, *n))) {
                         let text = if t.about.trim().is_empty() { "Le jeu n'en dit pas plus.".to_string() } else { t.about.split_whitespace().collect::<Vec<_>>().join(" ") };
+                        let text = if t.quoted && !t.about.trim().is_empty() { crate::lang::quote(&text) } else { text };
                         let g = ui.painter().say(text, body(14.5), look.text, ui.available_width() - 28.0);
                         let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y + 26.0), Sense::hover());
                         let q = Rect::from_min_max(q.min, q.max - vec2(0.0, 6.0));
@@ -1106,15 +1107,17 @@ impl Dash {
         match pic {
             Some(pic) => picture(p, &pic, Rect::from_center_size(c, vec2(36.0, 36.0))),
             None if x.icon == Icon::Ball => ball(p, c, 10.0, look, true),
-            None => { p.text(c, Align2::CENTER_CENTER, fact_icon(x.icon), icons(21.0), if t.have { look.accent } else { look.dim }); }
+            // Les armes d'un jeu de rôle : la fusée des munitions n'irait pas à une épée.
+            None => { p.text(c, Align2::CENTER_CENTER, if t.quoted && x.title == "Armes" { icon::SWORD } else { fact_icon(x.icon) }, icons(21.0), if t.have { look.accent } else { look.dim }); }
         }
         let count = if t.count > 1 { format!("×{}", t.count) } else { String::new() };
         let room = b.width() - 58.0 - if count.is_empty() { 0.0 } else { 38.0 };
         let ink = if t.have { look.text } else { look.dim };
+        let name = if t.quoted { crate::lang::quote(&nice(&t.name)) } else { nice(&t.name) };
         if t.note.is_empty() {
-            label(p, pos2(b.left() + 48.0, b.center().y), Align2::LEFT_CENTER, &nice(&t.name), bold(14.0), ink, room);
+            label(p, pos2(b.left() + 48.0, b.center().y), Align2::LEFT_CENTER, &name, bold(14.0), ink, room);
         } else {
-            label(p, pos2(b.left() + 48.0, b.center().y - 9.0), Align2::LEFT_CENTER, &nice(&t.name), bold(14.0), ink, room);
+            label(p, pos2(b.left() + 48.0, b.center().y - 9.0), Align2::LEFT_CENTER, &name, bold(14.0), ink, room);
             label(p, pos2(b.left() + 48.0, b.center().y + 9.0), Align2::LEFT_CENTER, &t.note, body(12.0), look.dim, room);
         }
         if !count.is_empty() {
@@ -2487,7 +2490,7 @@ fn heroes(ui: &mut Ui, r: Rect, look: &Look, team: &[Monster], images: &mut Imag
         for (k, (place, name)) in worn.iter().enumerate() {
             let at = pos2(right.left() + 12.0 + (k / rows) as f32 * w, right.top() + 6.0 + ((k % rows) as f32 + 0.5) * h);
             label(&p, at - vec2(0.0, 8.0), Align2::LEFT_CENTER, place, body(11.5), look.dim, w - 8.0);
-            label(&p, at + vec2(0.0, 7.0), Align2::LEFT_CENTER, &nice(name), bold(13.5), look.text, w - 8.0);
+            label(&p, at + vec2(0.0, 7.0), Align2::LEFT_CENTER, &crate::lang::quote(&nice(name)), bold(13.5), look.text, w - 8.0);
         }
     });
 }
@@ -2518,7 +2521,7 @@ fn card(ui: &Ui, r: Rect, look: &Look, m: &Monster, images: &mut Images, name: &
     let (x, w) = if wide { (pic.right() + 12.0, r.right() - pic.right() - 26.0) } else { (r.left() + 12.0, r.width() - 24.0) };
     let mut y = if wide { r.center().y - 36.0 } else { r.bottom() - 62.0 };
     let lw = label(&p, pos2(x + w, y), Align2::RIGHT_CENTER, &level, bold(13.5), look.dim, 60.0);
-    label(&p, pos2(x, y), Align2::LEFT_CENTER, &nice(&m.name), bold(if wide { 18.0 } else { 15.0 }), look.text, w - lw - 8.0);
+    label(&p, pos2(x, y), Align2::LEFT_CENTER, &crate::lang::quote(&nice(&m.name)), bold(if wide { 18.0 } else { 15.0 }), look.text, w - lw - 8.0);
     y += if wide { 24.0 } else { 18.0 };
     bar(&p, Rect::from_min_size(pos2(x, y - 4.0), vec2(w, 8.0)), k, mix(look.card, Color32::BLACK, 0.35), life(k));
     y += if wide { 17.0 } else { 15.0 };

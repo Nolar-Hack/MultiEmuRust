@@ -958,7 +958,7 @@ impl Rpg {
             // Un rayon sans nom : ce que le jeu range là sans que ce soient des objets.
             if title.is_empty() { return None }
             let end = s.get(k + 1).map_or(usize::MAX, |n| n.0);
-            let things: Vec<Thing> = have.iter().filter(|h| (*first..end).contains(&h.0)).map(|(i, n)| Thing { count: *n, about: self.tales.get(*i).cloned().unwrap_or_default(), ..Thing::found(self.name(*i, read), true) }).collect();
+            let things: Vec<Thing> = have.iter().filter(|h| (*first..end).contains(&h.0)).map(|(i, n)| Thing { count: *n, about: self.tales.get(*i).cloned().unwrap_or_default(), quoted: *i < OWN || self.sheet.own.is_empty(), ..Thing::found(self.name(*i, read), true) }).collect();
             (!things.is_empty()).then_some(Shelf { title, icon: *icon, things })
         }).collect()
     }
