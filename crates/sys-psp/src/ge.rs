@@ -65,12 +65,12 @@ pub struct Ge {
     pub due: Vec<[u64; 5]>,
     world: [f32; 12], view: [f32; 12], proj: [f32; 16], tgen: [f32; 12], bones: [f32; 96], at: [u32; 5],
     clut: Vec<u32>, clut_sum: u64, vaddr: u32, iaddr: u32,
-    cache: HashMap<(u32, u32, u32, u32, u64), Kept>, epoch: u32, turn: u32, target: (u32, u32),
+    cache: HashMap<(u32, u32, u32, u32, u64), Kept>, epoch: u32, turn: u32,
     crew: Option<Crew<Draw>>, pub drawn: u32, loud: bool,
     /// Le tracé en cours, que les suivants complètent tant que `changed` est faux.
     open: Option<Draw>, changed: bool, spare: Vec<Vert>, mem: Option<Arc<Mem>>, told: u32,
-    /// Pour chaque image en mémoire, le dernier tracé qui la touche.
-    marks: Vec<(u32, u64)>,
+    /// Les zones de la mémoire vidéo où l'équipe dessine : début, fin, pas d'une ligne, et le dernier tracé qui les touche.
+    marks: Vec<(u32, u32, u32, u64)>,
     pub fine: Option<Arc<Fine>>,
 }
 impl Persist for Ge {
@@ -93,13 +93,20 @@ impl Ge {
         (reg[0x9D], reg[0x9F], reg[0xD5], reg[0x16]) = (512, 512, 479 | 271 << 10, 479 | 271 << 10);
         Self {
             reg, lists: vec![], calls: vec![], due: vec![], world: [0.0; 12], view: [0.0; 12], proj: [0.0; 16], tgen: [0.0; 12], bones: [0.0; 96], at: [0; 5],
-            clut: vec![0; 512], clut_sum: 0, vaddr: 0, iaddr: 0, cache: HashMap::new(), epoch: 0, turn: 0, target: (0, 0), crew: None, drawn: 0, open: None, changed: true, spare: vec![], mem: None, told: 0, marks: vec![], fine: None, loud: std::env::var("PSP_GE").is_ok(),
+            clut: vec![0; 512], clut_sum: 0, vaddr: 0, iaddr: 0, cache: HashMap::new(), epoch: 0, turn: 0, crew: None, drawn: 0, open: None, changed: true, spare: vec![], mem: None, told: 0, marks: vec![], fine: None, loud: std::env::var("PSP_GE").is_ok(),
         }
     }
     /// Attend que l'image montrée soit complète ; la suivante peut continuer pendant ce temps.
-    pub fn ready(&mut self, at: u32) {
+    pub fn ready(&mut self, at: u32, bytes: u32) {
+        self.settle(at, bytes);
+    }
+    /// Attend les tracés qui touchent à cette zone de la mémoire vidéo, et eux seuls.
+    fn settle(&mut self, at: u32, bytes: u32) {
         self.close();
-        match (self.marks.iter().find(|k| k.0 == at & 0x1F_FFFF), &mut self.crew) { (Some(k), Some(c)) => c.wait_for(k.1), _ => self.finish() }
+        let (lo, hi) = (at & 0x1F_FFC0, ((at & 0x1F_FFFF) + bytes + 63) & !63);
+        // Une zone qui déborde revient au début.
+        let near = |k: &&(u32, u32, u32, u64)| k.0 < hi && lo < k.1 || k.0 + 0x20_0000 < hi || lo + 0x20_0000 < k.1;
+        if let (Some(mark), Some(c)) = (self.marks.iter().filter(near).map(|k| k.3).max(), &mut self.crew) && !c.done(mark) { c.wait_for(mark) }
     }
     pub fn finish(&mut self) { self.close(); if let Some(c) = &mut self.crew { c.wait() } }
     pub fn forget(&mut self, m: &Mem) {
@@ -189,11 +196,12 @@ impl Ge {
     }
 
     fn transfer(&mut self, m: &Mem, wide: u32) {
-        self.finish();
+        self.close();
         let r = &self.reg;
         let (src, dst) = (r[0xB2] & 0xFF_FFF0 | r[0xB3] << 8 & 0xFF00_0000, r[0xB4] & 0xFF_FFF0 | r[0xB5] << 8 & 0xFF00_0000);
         let (sw, dw, b) = (r[0xB3] & 0x7F8, r[0xB5] & 0x7F8, if wide & 1 != 0 { 4 } else { 2 });
         let ((sx, sy), (dx, dy), (w, h)) = ((r[0xEB] & 1023, r[0xEB] >> 10 & 1023), (r[0xEC] & 1023, r[0xEC] >> 10 & 1023), ((r[0xEE] & 1023) + 1, (r[0xEE] >> 10 & 1023) + 1));
+        for (at, stride, y) in [(src, sw, sy), (dst, dw, dy)] { if place_vram(at) { self.settle(at, (y + h + 1) * stride * b) } }
         let both = self.fine.as_ref().filter(|_| place_vram(src) && place_vram(dst));
         if let Some(f) = both { f.catch_up(m, (src & 0x1F_FFFF) as usize, ((sy + h) * sw * b) as usize) }
         for y in 0..h {
@@ -204,7 +212,7 @@ impl Ge {
     }
     fn load_clut(&mut self, m: &Mem, n: u32) {
         let at = self.reg[0xB0] & 0xFF_FFF0 | self.reg[0xB1] << 8 & 0xFF00_0000;
-        if place_vram(at) { self.finish() }
+        if place_vram(at) { self.settle(at, 2048) }
         let mut h = 0u64;
         for i in 0..((n & 0x3F) * 8).min(512) { let v = m.r32(at + i * 4); self.clut[i as usize] = v; h = (h ^ v as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(23) }
         self.changed |= self.clut_sum != h;
@@ -224,10 +232,11 @@ impl Ge {
         let h = if short { TOP } else { 1u32 << (r[0xB8] >> 8 & 15).min(9) };
         if at == 0 { return None }
         let vram = place_vram(at);
-        if vram { self.finish() }
         let bits = match format { 0..=2 | 6 => 16, 3 | 7 => 32, 4 => 4, _ => 8 };
         let paletted = (4..8).contains(&format);
         let bytes = match format { 8 => pitch * h / 2, 9 | 10 => pitch * h, _ => pitch * h * bits / 8 };
+        if vram { self.settle(at, bytes + 16) }
+        let r = &self.reg;
         let key = (at, format | (swizzled as u32) << 4 | (short as u32) << 5 | pitch << 8, self.reg[0xB8], if paletted { self.reg[0xC5] } else { 0 }, if paletted { self.clut_sum } else { 0 });
         // Tout est vérifié une fois par image ; entre deux, quelques points répartis suffisent.
         let quick = || { let step = (bytes / 32).max(8) & !7; (0..bytes / step).fold(0u64, |q, i| (q ^ m.r64(at + i * step)).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29)) };
@@ -482,13 +491,22 @@ impl Ge {
     /// Confie le tracé en cours à l'équipe.
     fn close(&mut self) {
         let (Some(d), Some(m)) = (self.open.take(), &self.mem) else { return };
-        let target = (d.r[0x9C] | d.r[0x9D] << 24, d.r[0x9E] ^ d.r[0x9D] >> 16 << 24 ^ d.r[0xD2] << 28);
-        let apart = std::mem::replace(&mut self.target, target) != target;
+        // Où ce tracé écrit : ses couleurs, et sa profondeur s'il s'en sert.
+        let r = &d.r;
+        let corner = |a: usize, b: usize, k: u32| (r[a] >> k & 1023).min(r[b] >> k & 1023) + 1;
+        let (right, low) = (corner(0xD5, 0x16, 0), corner(0xD5, 0x16, 10));
+        let zone = |at: u32, line: u32, size: u32| { let (lo, line) = (at & 0x1F_FFF0, (line & 0x7FC).max(4) * size); (lo, lo + (low - 1) * line + right.max(line / size) * size, line) };
+        let deep = if r[0xD3] & 1 != 0 { r[0xD3] >> 10 & 1 != 0 } else { r[0x23] & 1 != 0 };
+        let zones = [Some(zone(r[0x9C], r[0x9D], if r[0xD2] & 3 == 3 { 4 } else { 2 })), deep.then(|| zone(r[0x9E], r[0x9F], 2))];
         let crew = self.crew.get_or_insert_with(|| { let m = m.clone(); Crew::new(hands(6), Arc::new(move |k, n, d: &Draw| paint(&m, d, k as i32, n as i32))) });
-        let to = d.r[0x9C] & 0x1F_FFFF;
+        // Deux tracés rangés de la même façon se partagent les mêmes lignes et se suivent tout seuls ; les autres doivent s'attendre.
+        let apart = zones.iter().flatten().any(|z| self.marks.iter().any(|k| (k.0, k.2) != (z.0, z.2) && (k.0 < z.1 && z.0 < k.1 || k.0 + 0x20_0000 < z.1 || z.0 + 0x20_0000 < k.1) && !crew.done(k.3)));
         crew.push(d, apart);
         let mark = crew.mark();
-        match self.marks.iter_mut().find(|k| k.0 == to) { Some(k) => k.1 = mark, None => self.marks.push((to, mark)) }
+        if self.marks.len() > 24 { self.marks.retain(|k| !crew.done(k.3)) }
+        for z in zones.into_iter().flatten() { match self.marks.iter_mut().find(|k| (k.0, k.2) == (z.0, z.2)) { Some(k) => (k.1, k.3) = (if crew.done(k.3) { z.1 } else { k.1.max(z.1) }, mark), None => self.marks.push((z.0, z.1, z.2, mark)) } }
+        // Assez de travail pour occuper l'équipe : elle commence sans attendre la fin de la liste.
+        if self.drawn.wrapping_sub(self.told) > 24_000 { crew.send(); self.told = self.drawn }
     }
     fn screen(&self, mut v: Vert) -> Vert {
         let r = &self.reg;

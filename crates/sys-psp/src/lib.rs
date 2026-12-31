@@ -107,7 +107,7 @@ impl Core for Portable {
             if c.compare.is_some_and(|v| v != p.mem.r8(a) as u16) { continue }
             if c.wide { p.mem.w16(a, c.value) } else { p.mem.w8(a, c.value as u8) }
         }
-        p.ge.ready(p.screen[0]);
+        p.ge.ready(p.screen[0], p.screen[1] * 272 * if p.screen[2] == 3 { 4 } else { 2 });
         let [at, pitch, format, _] = p.screen;
         let size = if format == 3 { 4 } else { 2 };
         let fine = p.ge.fine.clone();
