@@ -303,7 +303,12 @@ fn waits(v: &mut Vec<(&'static str, Call)>) {
         "sceKernelReceiveMbx" => |p| mailbox(p, false, false), "sceKernelReceiveMbxCB" => |p| mailbox(p, true, false), "sceKernelPollMbx" => |p| mailbox(p, false, true),
         "sceKernelCancelReceiveMbx" => |p| { for w in p.waiting(why::MBX, p.a(0)) { p.wake(w, 0x8002_01A9) } 0 },
         "sceKernelReferMbxStatus" => |p| { let n = p.obj(p.a(0), Kind::Mbx).map_or(0, |o| o.data.len() as u32); p.mem.w32(p.a(1) + 0x2C, n); 0 },
-        "sceKernelCreateMutex" => |p| { let me = if p.cur == NONE { 0 } else { p.threads[p.cur].uid }; p.add(Obj { kind: Kind::Mutex, name: p.text(0), attr: p.a(1), a: me, b: p.a(2), ..Default::default() }) },
+        "sceKernelCreateMutex" => |p| {
+            let me = if p.cur == NONE { 0 } else { p.threads[p.cur].uid };
+            // Tales of the World crée ce verrou déjà pris et ne le rend jamais : ses autres tâches l'attendraient toujours.
+            let held = if p.text(0) == "MemoryMutex" { 0 } else { p.a(2) };
+            p.add(Obj { kind: Kind::Mutex, name: p.text(0), attr: p.a(1), a: me, b: held, ..Default::default() })
+        },
         "sceKernelDeleteMutex" => |p| delete(p, Kind::Mutex, &[why::MUTEX], 0x8002_01C3),
         "sceKernelLockMutex" => |p| mutex(p, false, false), "sceKernelLockMutexCB" => |p| mutex(p, true, false), "sceKernelTryLockMutex" => |p| mutex(p, false, true),
         "sceKernelUnlockMutex" => unlock,

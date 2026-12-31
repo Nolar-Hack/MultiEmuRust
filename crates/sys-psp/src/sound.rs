@@ -160,6 +160,8 @@ fn output(p: &mut Psp, c: usize, at: u32, vol: [u32; 2], wait: bool) -> u32 {
     if c >= 9 || !p.snd.ch[c].used { return 0x8026_0003 }
     let t = Sound::now(p.now);
     if !wait && p.snd.ch[c].end > t { return 0x8026_0002 }
+    // Sans son à jouer : le jeu attend juste que le précédent se termine.
+    if at == 0 { let end = p.snd.ch[c].end; if wait && end > t { p.sleep((end - t) * 1_000_000 / RATE + 1, false); } return p.snd.ch[c].samples }
     let (n, start) = (p.snd.ch[c].samples, p.snd.play(&p.mem, p.now, c, at, vol));
     if wait && start > t { p.sleep((start - t) * 1_000_000 / RATE + 1, false); }
     n

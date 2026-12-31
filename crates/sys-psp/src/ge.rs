@@ -610,9 +610,11 @@ fn paint(m: &Mem, d: &Draw, k: i32, n: i32) {
     };
     // Les tracés les plus courants ont leur version, sans les questions dont la réponse est connue.
     let bare = l.tex.is_none();
-    let plain = (if bare { !l.double } else { l.func == 0 && l.tex_alpha }) && (l.stencil.is_none() || l.ops[0] == 0 && (l.ops[1] == 0 || l.ztest == 1)) && l.ctest.is_none() && !l.dither && l.keep == 0 && !clear
+    if l.keep == !0 && !l.zwrite && !clear { return }
+    let plain = (bare || l.func == 0) && l.stencil.is_none_or(|s| (l.ops[0] == 0 || s[0] == 1) && (l.ops[1] == 0 || l.ztest == 1)) && l.ctest.is_none() && !clear && !(l.dither && l.stencil.is_some())
+        && (l.keep == 0 || l.keep == !0 || l.keep == 0xFF00_0000 && l.stencil.is_none())
         && d.tris.iter().all(|t| t.iter().all(|v| v.spec == [0.0; 3] && (bare || v.uv[2] == 1.0))) && d.rects.iter().all(|t| t[1].spec == [0.0; 3]);
-    let kind = if plain { SOME | if bare { BARE } else if l.linear { SOFT } else { 0 } | if l.stencil.is_some() { MARK } else { 0 } | if l.blend.is_some() { MIX } else { 0 } | if l.fog.is_some() { FOG } else { 0 } | if l.ff == 3 { WIDE } else { 0 } | if l.double { TWICE } else { 0 } } else { 0 };
+    let kind = if plain { SOME | if bare { BARE } else if l.linear { SOFT } else { 0 } | if l.stencil.is_some() { MARK } else { 0 } | if l.blend.is_some() { MIX } else { 0 } | if l.fog.is_some() { FOG } else { 0 } | if l.ff == 3 { WIDE } else { 0 } | if l.double && !bare { TWICE } else { 0 } } else { 0 };
     macro_rules! pick { ($($k:literal)*) => { match kind { $($k => fill::<$k>(m, d, l, k, n),)* _ => fill::<0>(m, d, l, k, n) } } }
     pick!(1 3 5 7 9 11 13 15 17 19 21 23 25 27 29 31 33 35 37 39 41 43 45 47 49 51 53 55 57 59 61 63 65 69 73 77 81 85 89 93 129 131 133 135 137 139 141 143 145 147 149 151 153 155 157 159 161 163 165 167 169 171 173 175 177 179 181 183 185 187 189 191 193 197 201 205 209 213 217 221)
 }
@@ -828,11 +830,17 @@ impl Look<'_> {
         let col = |x: i32| if wx { x & (tw - 1) } else { x.clamp(0, tw - 1) };
         let row = |y: i32| (if wy { y & (th - 1) } else { y.clamp(0, th - 1) }) * tw;
         // Largeurs et hauteurs sont des puissances de deux : la place est toujours dans l'image.
-        let texel = |x: i32, y: i32| unsafe { *px.get_unchecked((y + x) as usize) };
-        let two = |a: i32, b: i32, y: i32| if b == a + 1 { unsafe { u64::from_le((px.as_ptr().add((y + a) as usize) as *const u64).read_unaligned()) } } else { texel(a, y) as u64 | (texel(b, y) as u64) << 32 };
+        // Une image dont la transparence ne compte pas se lit comme si elle était pleine.
+        let solid = if self.tex_alpha { 0 } else { 0xFF00_0000u32 };
+        let texel = |x: i32, y: i32| unsafe { *px.get_unchecked((y + x) as usize) } | solid;
+        let two = |a: i32, b: i32, y: i32| if b == a + 1 { (unsafe { u64::from_le((px.as_ptr().add((y + a) as usize) as *const u64).read_unaligned()) }) | (solid as u64) << 32 | solid as u64 } else { texel(a, y) as u64 | (texel(b, y) as u64) << 32 };
         let ff = if K & WIDE != 0 { 3 } else { self.ff };
         let (za, at) = (self.zb + y as u32 * self.zw * 2, self.fb + y as u32 * self.fw * if ff == 3 { 4 } else { 2 });
         let (c0, dc) = (F4::new([v[5], v[6], v[7], v[8]]), F4::new([dx[5], dx[6], dx[7], dx[8]]));
+        let (c0, dc) = if K & BARE != 0 && self.double { let k = F4::new([2.0, 2.0, 2.0, 1.0]); (c0 * k, dc * k) } else { (c0, dc) };
+        let (mute, grain) = (self.keep == !0, self.dither);
+        // Le tramage : un petit écart, propre à chaque point, pour cacher le manque de couleurs.
+        let speck: [i32; 4] = std::array::from_fn(|x| { let k = (self.r[0xE2 + (y & 3) as usize] >> (x * 4) & 15) as i32; if k > 7 { k - 16 } else { k } });
         let tone = if K & TWICE != 0 { F4::new([2.0 / 255.0, 2.0 / 255.0, 2.0 / 255.0, 1.0 / 255.0]) } else { F4::all(1.0 / 255.0) };
         let (low, one, top, bit) = (F4::all(0.0), F4::all(1.0), F4::all(255.0), F4::all(0.25));
         let plain = K & (SOFT | TWICE | FOG | BARE) == 0 && self.atest.is_none() && v[5..9] == [255.0; 4] && dx[5..9] == [0.0; 4];
@@ -844,7 +852,7 @@ impl Look<'_> {
         // Posé point pour point : il n'y a qu'à recopier, sauf les points à demi transparents.
         // Adouci mais au milieu exact des points de l'image, c'est encore une copie.
         let mid = |v: f32| (v - v.floor() - 0.5).abs() < 0.002;
-        let flat = K & (FOG | BARE | TWICE) == 0 && (K & SOFT == 0 || mid(v[2]) && mid(v[3])) && through && usual | (K & MIX == 0) && (dx[2] == 1.0 && dx[3] == 0.0 || K & SOFT != 0 && (dx[2] - 1.0).abs() < 1e-5 && dx[3].abs() < 1e-5) && (dx[0] == 0.0 || deep == 7 && !self.zwrite) && v[5..9] == [255.0; 4] && dx[5..9] == [0.0; 4];
+        let flat = K & (FOG | BARE | TWICE) == 0 && !mute && !grain && (K & SOFT == 0 || mid(v[2]) && mid(v[3])) && through && usual | (K & MIX == 0) && (dx[2] == 1.0 && dx[3] == 0.0 || K & SOFT != 0 && (dx[2] - 1.0).abs() < 1e-5 && dx[3].abs() < 1e-5) && (dx[0] == 0.0 || deep == 7 && !self.zwrite) && v[5..9] == [255.0; 4] && dx[5..9] == [0.0; 4];
         if flat {
             let (z, u, ty) = (v[0].max(0.0) as u32 & 0xFFFF, down(v[2]) - x0, row(down(v[3])));
             for x in x0..x1 {
@@ -909,7 +917,10 @@ impl Look<'_> {
                     if !passes(f, v & k, st & k) { continue }
                     st = mark(self.ops[2], v, st);
                 }
-                let put = |c: u32| if K & MARK == 0 { self.put(ff, at, px, c) } else {
+                let put = |c: u32| if mute {} else if K & MARK == 0 {
+                    let c = if grain { let k = speck[(px & 3) as usize]; [0, 8, 16].iter().fold(0, |o, s| o | (((c >> s & 255) as i32 + k).clamp(0, 255) as u32) << s) } else { c };
+                    self.put(ff, at, px, c)
+                } else {
                     let c = c & 0xFF_FFFF | st << 24;
                     if ff == 3 { self.m.w32(at + px * 4, c) } else { self.m.w16(at + px * 2, small(c, ff) as u16) }
                 };
@@ -920,7 +931,7 @@ impl Look<'_> {
                     c = c * F4::blend(two(a, b, c0), two(a, b, c1), fu[i] as u32 & 511, fv[i] as u32 & 511) * tone;
                 } else if K & BARE == 0 {
                     let s = texel(col(tx), row(ty));
-                    if K & MIX != 0 && K & MARK == 0 && s >> 24 == 0 && usual {
+                    if K & MIX != 0 && K & MARK == 0 && s >> 24 == 0 && usual && !grain {
                         if self.zwrite && self.atest.is_none_or(|[f, v, k]| passes(f, 0, v & k)) { self.m.w16(za + px * 2, z[i] as u16) }
                         continue;
                     }

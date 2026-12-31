@@ -320,6 +320,7 @@ impl Psp {
             self.now += (before - left) as u64;
             match stop { Stop::Call(n) => self.call(n), Stop::Bad(op) => self.bad(op), Stop::Slice => {} }
         }
+        if left <= 0 && self.loud { eprintln!("réponse sans fin {at:X}, vers {:X} appelé de {:X} : {:X?}", self.cpu.pc, self.cpu.r[31], self.cpu.r) }
         self.nested -= 1;
         self.returned = was;
         let v = self.cpu.r[2];

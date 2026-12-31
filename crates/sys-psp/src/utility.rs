@@ -121,6 +121,16 @@ fn savedata(p: &mut Psp, at: u32) -> u32 {
 }
 
 fn big(p: &Psp, a: u32) -> u32 { p.mem.r32(a).swap_bytes() }
+/// Films : la fiche de l'image dit où se trouve la liste des points de départ, dix octets chacun.
+fn starts(p: &Psp) -> (u32, u32) { let h = p.ui.movie[6]; if h == 0 { (0, 0) } else { (h + big(p, h + 0x86), big(p, h + 0x8A)) } }
+fn start(p: &mut Psp, n: u32, out: u32) -> u32 {
+    let (at, len) = starts(p);
+    if n >= len { return 0x8061_5025 }
+    let e = at + n * 10;
+    for (k, v) in [big(p, e + 2), big(p, e + 6), p.mem.r8(e) as u32, p.mem.r8(e + 1) as u32].into_iter().enumerate() { p.mem.w32(out + 4 * k as u32, v) }
+    0
+}
+fn start_before(p: &Psp, time: u32) -> u32 { let (at, len) = starts(p); (0..len).take_while(|n| big(p, at + n * 10 + 2) <= time).last().unwrap_or(!0) }
 
 pub fn table(v: &mut Vec<(&'static str, Call)>) {
     add!(v:
@@ -164,7 +174,7 @@ pub fn table(v: &mut Vec<(&'static str, Call)>) {
         "sceMpegGetAvcAu" => |p| film::unit(p, false), "sceMpegGetAtracAu" => |p| film::unit(p, true),
         "sceMpegAvcDecode" => film::decode, "sceMpegAvcDecodeYCbCr" => film::decode_raw,
         "sceMpegAvcDecodeStop" => |p| { p.mem.w32(p.a(3), 0); 0 }, "sceMpegAvcDecodeStopYCbCr" => |p| { p.mem.w32(p.a(2), 0); 0 }, "sceMpegAvcDecodeFlush" => |_| 0, "sceMpegAvcDecodeMode" => |p| { let k = p.mem.r32(p.a(1) + 4); if k < 4 { p.film.format = k } 0 }, "sceMpegAvcCsc" => film::convert, "sceMpegAvcInitYCbCr" => |_| 0,
-        "sceMpegAvcDecodeDetail" => |p| { p.mem.fill(p.a(1), 0, 48); 0 },
+        "sceMpegAvcDecodeDetail" => film::detail,
         "sceMpegAvcQueryYCbCrSize" => |p| { p.mem.w32(p.a(4), p.a(2) * p.a(3) * 3 / 2 + 128); 0 },
         "sceMpegAtracDecode" => film::hear,
         "scePsmfSetPsmf" => |p| { p.ui.movie[6] = p.a(1); p.ui.movie[7] = 0; 0 }, "scePsmfVerifyPsmf" => |_| 0, "scePsmfGetNumberOfStreams" => |_| 2, "scePsmfGetNumberOfSpecificStreams" => |_| 1,
@@ -172,7 +182,13 @@ pub fn table(v: &mut Vec<(&'static str, Call)>) {
         "scePsmfGetCurrentStreamType" => |p| { p.mem.w32(p.a(1), p.ui.movie[7]); p.mem.w32(p.a(2), 0); 0 }, "scePsmfGetCurrentStreamNumber" => |p| p.ui.movie[7],
         "scePsmfQueryStreamOffset" => |p| { let v = big(p, p.a(0) + 8); p.mem.w32(p.a(1), v); 0 }, "scePsmfQueryStreamSize" => |p| { let v = big(p, p.a(0) + 12); p.mem.w32(p.a(1), v); 0 },
         "scePsmfGetPresentationStartTime" => |p| { let v = big(p, p.ui.movie[6] + 0x56); p.mem.w32(p.a(1), v); 0 }, "scePsmfGetPresentationEndTime" => |p| { let v = big(p, p.ui.movie[6] + 0x5C); p.mem.w32(p.a(1), v); 0 },
-        "scePsmfGetVideoInfo" => |p| { p.mem.w32(p.a(1), 480); p.mem.w32(p.a(1) + 4, 272); 0 }, "scePsmfGetAudioInfo" => |p| { p.mem.w32(p.a(1), 2); p.mem.w32(p.a(1) + 4, 2); 0 }, "scePsmfGetNumberOfEPentries" => |_| 0,
+        "scePsmfGetVideoInfo" => |p| {
+            let h = p.ui.movie[6];
+            let [w, t] = [0x8E, 0x8F].map(|k| p.mem.r8(h + k) as u32 * 16);
+            p.mem.w32(p.a(1), if w == 0 { 480 } else { w }); p.mem.w32(p.a(1) + 4, if t == 0 { 272 } else { t }); 0
+        }, "scePsmfGetAudioInfo" => |p| { p.mem.w32(p.a(1), 2); p.mem.w32(p.a(1) + 4, 2); 0 }, "scePsmfGetNumberOfEPentries" => |p| starts(p).1,
+        "scePsmfCheckEPmap" => |p| if starts(p).1 == 0 { 0x8061_5025 } else { 0 }, "scePsmfGetEPWithId" => |p| start(p, p.a(1), p.a(2)),
+        "scePsmfGetEPWithTimestamp" => |p| { let n = start_before(p, p.a(1)); start(p, n, p.a(2)) }, "scePsmfGetEPidWithTimestamp" => |p| start_before(p, p.a(1)),
         "scePsmfPlayerCreate" => |p| { p.ui.player = 1; p.mem.w32(p.a(0), 1); 0 }, "scePsmfPlayerDelete" => |p| { p.ui.player = 0; 0 }, "scePsmfPlayerSetPsmf" => |p| { p.ui.player = 2; 0 }, "scePsmfPlayerSetPsmfCB" => |p| { p.ui.player = 2; 0 },
         "scePsmfPlayerReleasePsmf" => |p| { p.ui.player = 1; 0 }, "scePsmfPlayerStart" => |p| { p.ui.player = 0x200; 0 }, "scePsmfPlayerStop" => |p| { p.ui.player = 2; 0 }, "scePsmfPlayerUpdate" => |_| 0, "scePsmfPlayerBreak" => |_| 0, "scePsmfPlayerConfigPlayer" => |_| 0,
         "scePsmfPlayerGetCurrentStatus" => |p| p.ui.player, "scePsmfPlayerGetVideoData" => |_| 0x8061_600C, "scePsmfPlayerGetAudioData" => |p| { p.mem.fill(p.a(1), 0, 8192); 0x8061_600C }, "scePsmfPlayerGetAudioOutSize" => |_| 2048, "scePsmfPlayerGetPsmfInfo" => |_| 0,

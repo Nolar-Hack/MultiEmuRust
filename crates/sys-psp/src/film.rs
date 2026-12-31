@@ -192,6 +192,13 @@ pub fn decode_raw(p: &mut Psp) -> u32 {
     p.mem.w32(done, 1);
     p.sleep(3000, false)
 }
+/// Compte rendu de la dernière image : réussite, sa taille, ses bords, et si elle est prête à montrer.
+pub fn detail(p: &mut Psp) -> u32 {
+    let (to, c) = (p.a(1), &p.film.pic);
+    let ready = !c.planes.is_empty() as u32;
+    for (i, v) in [ready, ready, c.wide as u32, c.high as u32, 0, 0, 0, 0, ready].into_iter().enumerate() { p.mem.w32(to + i as u32 * 4, v) }
+    0
+}
 pub fn convert(p: &mut Psp) -> u32 {
     let (from, zone, line, to) = (p.a(1), p.a(2), p.a(3), p.a(4));
     let [seal, wide, high] = [0, 4, 8].map(|o| p.mem.r32(from + o));
