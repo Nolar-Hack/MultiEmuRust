@@ -472,10 +472,16 @@ impl Gpu {
             if let Some(c) = &mut self.art.chip {
                 let at = (from.start as i32 - shift) as usize * s;
                 let first = (top << twice) * s as i32;
-                c.take(since, |y, src| {
-                    let y = y as i32 + first;
-                    if (0..(h * s) as i32).contains(&y) && !from.is_empty() { out[y as usize * w * s + at..][..from.len() * s].copy_from_slice(&src[from.start * s..from.end * s]) }
-                });
+                if let Some(post) = c.take(since, view) {
+                    // Le plus souvent l'image remplit l'écran, et se prend telle quelle.
+                    if at == 0 && first == 0 && from == (0..w) && (wide, lines as usize) == (w, h) { post.give(out) }
+                    else {
+                        for (y, src) in post.lines().enumerate() {
+                            let y = y as i32 + first;
+                            if (0..(h * s) as i32).contains(&y) && !from.is_empty() { out[y as usize * w * s + at..][..from.len() * s].copy_from_slice(&src[from.start * s..from.end * s]) }
+                        }
+                    }
+                }
             }
             return (w * s, h * s, aspect);
         }

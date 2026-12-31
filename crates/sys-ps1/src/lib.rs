@@ -21,7 +21,7 @@ use hw::Hw;
 static SETTINGS: [SettingDef; 11] = [
     SettingDef { key: "ps1.scale", group: "Finesse", label: "Résolution de l'image", help: "Si le jeu ralentit, baissez.",
         kind: Kind::Choice(&[("auto", "Automatique"), ("1", "×1, comme la vraie console"), ("2", "×2"), ("3", "×3"), ("4", "×4")]), restart: false },
-    SettingDef { key: "ps1.chip", group: "Finesse", label: "Dessiner avec la puce graphique", help: "À l'essai. Soulage le processeur en ×2 et plus. À désactiver si l'image saccade ou a un défaut.", kind: Kind::Bool(false), restart: false },
+    SettingDef { key: "ps1.chip", group: "Finesse", label: "Dessiner avec la puce graphique", help: "Soulage le processeur en ×2 et plus. À désactiver si l'image saccade ou a un défaut.", kind: Kind::Bool(true), restart: false },
     SettingDef { key: "ps1.steady", group: "Finesse", label: "Empêcher le décor de trembler", help: "Les jeux 3D de cette console tremblaient un peu.", kind: Kind::Bool(true), restart: false },
     SettingDef { key: "ps1.straight", group: "Finesse", label: "Empêcher les sols et murs de se tordre", help: "Demande aussi « Empêcher le décor de trembler ».", kind: Kind::Bool(true), restart: false },
     SettingDef { key: "ps1.colors", group: "Finesse", label: "Dégradés de couleurs lisses", help: "", kind: Kind::Bool(true), restart: false },

@@ -55,6 +55,12 @@ Les dépendances et leurs licences sont listées par `cargo tree -f "{p} {l}"`.
 exécute les shaders, est sous MPL-2.0 ou GPL-3.0 au choix.
 Une copie modifiée se trouve dans `vendor/`.
 
+## Pilote Turnip
+
+`dist/turnip/libvulkan_freedreno.so` n'est pas dans ce dépôt. C'est [TurnipZ 0.5.0](https://github.com/AlexSanz0902/turnip-sd865-z),
+une version de Turnip ([Mesa](https://www.mesa3d.org)) pour les puces Adreno, sous licence MIT, copyright 2026 Charlie Sánz et les auteurs
+de Mesa. Quand il est là, avec sa `LICENSE`, `android/build.sh` le met dans l'application.
+
 ## Shaders libretro
 
 Le dossier `shaders/` n'est pas dans ce dépôt. Il vient de

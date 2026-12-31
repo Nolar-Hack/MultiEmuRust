@@ -558,7 +558,7 @@ fn system(v: &mut Vec<(&'static str, Call)>) {
         "sceCtrlGetSamplingMode" => |p| { p.mem.w32(p.a(0), 1); 0 },
         // Écran.
         "sceDisplaySetMode" => nil, "sceDisplayGetMode" => |p| { for (i, v) in [0, 480, 272].into_iter().enumerate() { if p.a(i) != 0 { p.mem.w32(p.a(i), v) } } 0 },
-        "sceDisplaySetFrameBuf" => |p| { p.screen = [p.a(0), p.a(1), p.a(2), 0]; 0 },
+        "sceDisplaySetFrameBuf" => |p| { p.screen = [p.a(0), p.a(1), p.a(2), 0]; p.ge.guess(p.screen); 0 },
         "sceDisplayGetFrameBuf" => |p| { for i in 0..3 { if p.a(i) != 0 { p.mem.w32(p.a(i), p.screen[i]) } } 0 },
         "sceDisplayGetFramePerSec" => |p| { p.cpu.f[0] = 59.940_06; 0 },
         "sceDisplayGetVcount" => |p| p.vcount,

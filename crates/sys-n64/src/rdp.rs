@@ -3,6 +3,7 @@
 //! Comportement d'après ares et parallel-rdp (voir THIRD-PARTY.md). Le décodage se fait ici ; les
 //! pixels sont fabriqués par une équipe de fils d'exécution, chacun tenant ses lignes.
 
+use crate::chip::{Fine, Patch};
 use crate::pixel::{self, *};
 use crate::ram::{Ram, persist_list};
 use emu_core::crew::{Crew, hands};
@@ -12,7 +13,7 @@ use std::sync::Arc;
 
 /// Finesse de l'image et goûts de chacun.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Look { pub scale: u32, pub smooth: bool, pub blocky: bool }
+pub struct Look { pub scale: u32, pub smooth: bool, pub blocky: bool, pub chip: bool }
 
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Tile { format: u8, size: u8, line: u32, tmem: u32, palette: u32, mask: [i32; 2], shift: [i32; 2], mirror: [bool; 2], clamp: [bool; 2], low: [i32; 2], high: [i32; 2] }
@@ -23,7 +24,7 @@ struct Edge { x: i32, dx: i32 }
 
 enum Order {
     /// Reprend ce que le jeu a écrit lui-même dans l'image.
-    Refresh(Arc<Target>, u32),
+    Refresh(Arc<Target>, u32, Option<Arc<Patch>>),
     /// Aplat : bornes en pixels, droite et bas exclus.
     Fill { t: Arc<Target>, value: u32, x: [i32; 2], y: [i32; 2], field: Option<u32> },
     Triangle { st: Arc<Style>, sh: Shape, y: [i32; 3], major: Edge, minor: [Edge; 2], left: bool, seed: u32 },
@@ -36,7 +37,7 @@ const BAND: i32 = 4;
 fn draw(ram: &Ram, k: usize, n: usize, o: &Order) {
     let mine = |y: i32| (y / BAND) as usize % n == k;
     match o {
-        Order::Refresh(t, rows) => for y in 0..*rows { if mine(y as i32) { t.refresh(ram, y) } },
+        Order::Refresh(t, rows, patch) => for y in 0..*rows { if mine(y as i32) { t.refresh(ram, y, patch.as_deref()) } },
         Order::Fill { t, value, x, y, field } => for y in y[0]..y[1] {
             if !mine(y) || field.is_some_and(|f| y as u32 & 1 != f) { continue }
             fill(t, ram, *value, y, x[0], x[1]);
@@ -49,7 +50,7 @@ fn draw(ram: &Ram, k: usize, n: usize, o: &Order) {
                 if !mine(line) || st.field.is_some_and(|f| line as u32 & 1 != f) { continue }
                 let reg = reg.get_or_insert_with(|| st.table());
                 span::<false>(st, sh, reg, ram, line, x[0].max(cx0) >> 2, ((x[1].min(cx1) + 3) >> 2).min(st.color.pitch as i32), *seed);
-                if st.color.scale > 0 && (line as u32) < st.color.rows {
+                if st.color.own() > 0 && (line as u32) < st.color.rows {
                     let s = st.color.scale as i32;
                     for j in 0..s {
                         let y = line * s + j;
@@ -80,7 +81,7 @@ fn draw(ram: &Ram, k: usize, n: usize, o: &Order) {
                 if !mine(line) || st.field.is_some_and(|f| line as u32 & 1 != f) { continue }
                 let reg = reg.get_or_insert_with(|| st.table());
                 one(reg, false, line, 1);
-                let s = st.color.scale as i32;
+                let s = st.color.own() as i32;
                 if s > 0 && (line as u32) < st.color.rows { for j in 0..s { one(reg, true, line * s + j, s) } }
             }
         }
@@ -93,7 +94,7 @@ fn fill(t: &Target, ram: &Ram, value: u32, y: i32, x0: i32, x1: i32) {
         let i = row + x as u32;
         let v = match t.bytes { 1 => value >> ((3 - (i & 3)) * 8) & 255, 2 => if (t.addr / 2 + i) & 1 == 0 { value >> 16 } else { value & 0xFFFF }, _ => value };
         store(t, ram, i, v);
-        if t.scale > 0 && i < t.pitch * t.rows {
+        if t.own() > 0 && i < t.pitch * t.rows {
             let s = t.scale;
             let f = if t.depth { unpack_z(v as i32) << 4 | ((v & 3) << 2) as i32 } else { (full(v, t.bytes) | 0xFF00_0000) as i32 } as u32;
             for j in 0..s { for k in 0..s { t.fine.set32((((y as u32 * s + j) * t.pitch + x as u32) * s + k) as usize * 4, f) } }
@@ -136,6 +137,9 @@ pub struct Rdp {
     ram: Arc<Ram>,
     look: Look,
     seed: u32,
+    /// La puce graphique, si elle se charge de la copie fine ; et jusqu'où l'équipe doit avoir fini avant de lui envoyer la suite.
+    chip: Option<Box<Fine>>,
+    due: u64,
     #[cfg(all(target_arch = "aarch64", target_os = "android"))]
     pens: Option<crate::jit_pixel::Pens>,
 }
@@ -174,7 +178,7 @@ impl Rdp {
             start: 0, end: 0, cur: 0, start_valid: false, xbus: false, freeze: false, part: vec![], tmem: Box::new([0; 0x1000]), tiles: [Tile::default(); 8],
             modes: 0, combine: 0, fill_color: 0, fog: 0, blend: 0, prim: 0, env: 0, prim_lod: 0, min_level: 0, prim_z: 0, key: [0; 6], convert: [0; 6],
             scissor: [0; 4], field: None, source: [0; 4], color: [0; 4], depth: 0, sync: false, work: 0, crew: Self::team(&ram), targets: vec![], current: None, style: None,
-            fresh: vec![], pending: vec![], textures: HashMap::new(), edits: 0, lately: Default::default(), ram, look, seed: 1,
+            fresh: vec![], pending: vec![], textures: HashMap::new(), edits: 0, lately: Default::default(), ram, look, seed: 1, chip: Self::chip(look), due: 0,
             #[cfg(all(target_arch = "aarch64", target_os = "android"))]
             pens: crate::jit_pixel::Pens::new(),
         }
@@ -183,10 +187,33 @@ impl Rdp {
         let ram = ram.clone();
         Crew::new(hands(4), Arc::new(move |k, n, o| draw(&ram, k, n, o)))
     }
+    fn chip(look: Look) -> Option<Box<Fine>> { if look.chip && look.scale > 1 && !cfg!(test) { Fine::new(look.scale).map(Box::new) } else { None } }
+    /// Donne à la puce tout ce qui attend.
+    fn ship(&mut self) {
+        let Some(c) = &mut self.chip else { return };
+        self.crew.wait_for(self.due);
+        c.flush();
+    }
+    /// Une forme pour la puce. Ses planches de textures sont parfois pleines : on les vide et on recommence.
+    fn also(&mut self, f: impl Fn(&mut Fine) -> bool) {
+        let Some(c) = &mut self.chip else { return };
+        if !c.full() && f(c) { return }
+        self.ship();
+        if let Some(c) = &mut self.chip && !f(c) { c.empty(); f(c); }
+    }
+    /// La puce a lâché : le processeur reprend tout.
+    fn rescue(&mut self) {
+        if !self.chip.as_ref().is_some_and(|c| c.dead()) { return }
+        self.crew.wait();
+        self.chip = None;
+        self.targets.clear();
+        self.leave();
+    }
     pub fn look(&self) -> Look { self.look }
     pub fn restyle(&mut self, look: Look) {
         if look == self.look { return }
         self.crew.wait();
+        if (look.scale, look.chip) != (self.look.scale, self.look.chip) { self.chip = None; self.chip = Self::chip(look) }
         self.look = look;
         self.targets.clear();
         self.textures.clear();
@@ -260,7 +287,14 @@ impl Rdp {
             0x08..=0x0F => self.triangle(op, c),
             0x24 | 0x25 => self.rectangle(op == 0x25, w, Some(c[1])),
             0x36 => if self.modes >> 52 & 3 == 3 { self.flat(w) } else { self.rectangle(false, w, None) },
-            0x29 => self.sync = true,
+            0x29 => {
+                self.sync = true;
+                // L'image est finie : la puce peut la préparer, si l'équipe ne la retient pas.
+                if self.chip.is_some() && self.crew.done(self.due) {
+                    self.ship();
+                    if let (Some(c), Some((t, _))) = (&mut self.chip, &self.current) { c.guess(t) }
+                }
+            }
             0x2A => { for k in 0..2 { self.key[k + 1] = f(24 - 8 * k as u32 * 2, 8) as i32; self.key[k + 4] = f(16 - 16 * k as u32, 8) as i32 } self.style = None }
             0x2B => { (self.key[0], self.key[3]) = (f(8, 8) as i32, f(0, 8) as i32); self.style = None }
             0x2C => {
@@ -307,16 +341,19 @@ impl Rdp {
 
     // --- Images où l'on dessine ---
 
-    fn target(&mut self, addr: u32, pitch: u32, bytes: u32, depth: bool) -> Arc<Target> {
+    fn target(&mut self, addr: u32, pitch: u32, bytes: u32, depth: bool, least: u32) -> Arc<Target> {
         let s = if self.look.scale > 1 || self.look.smooth { self.look.scale } else { 0 };
-        let rows = ((self.scissor[3] + 3) >> 2).clamp(240, 1024) as u32;
+        let rows = (((self.scissor[3] + 3) >> 2) as u32).max(least).clamp(240, 1024);
+        // Pour la puce, l'image et ses profondeurs ont la même taille.
+        let apart = self.chip.is_some();
+        let rows = if apart { [288, 576, 1024].into_iter().find(|n| *n >= rows).unwrap_or(1024) } else { rows };
         let same = |t: &Arc<Target>| t.addr == addr && t.pitch == pitch && t.bytes == bytes && t.depth == depth;
         let i = match self.targets.iter().position(|t| same(t) && t.rows >= rows) {
             Some(i) => i,
             None => {
                 self.targets.retain(|t| !same(t));
                 if self.targets.len() > 11 { self.targets.remove(0); }
-                self.targets.push(Arc::new(Target::new(addr, pitch, bytes, rows, s, depth)));
+                self.targets.push(Arc::new(Target::new(addr, pitch, bytes, rows, s, depth, apart)));
                 self.targets.len() - 1
             }
         };
@@ -335,6 +372,12 @@ impl Rdp {
         self.pending.push((a, t.addr + t.pitch * t.bytes * t.rows.max(((self.scissor[3] + 3) >> 2) as u32), u64::MAX));
         clash
     }
+    fn renew(&mut self, t: &Arc<Target>, rows: u32, apart: bool) {
+        if t.scale == 0 { return }
+        let patch = t.apart.then(|| Arc::new(Patch::default()));
+        self.crew.push(Order::Refresh(t.clone(), rows, patch.clone()), apart);
+        if let (Some(c), Some(p)) = (&mut self.chip, patch) { c.patch(t, p); self.due = self.crew.mark() }
+    }
     fn screens(&mut self) -> (Arc<Target>, Option<Arc<Target>>) {
         let with_z = self.modes >> 4 & 3 != 0 && self.modes >> 52 & 3 < 2;
         if let Some((c, z)) = &self.current && (z.is_some() || !with_z) { return (c.clone(), z.clone()) }
@@ -342,15 +385,17 @@ impl Rdp {
         let bytes = [1, 1, 2, 4][size as usize];
         let rows = ((self.scissor[3] + 3) >> 2) as u32;
         let c = match &self.current { Some((c, _)) => c.clone(), None => {
-            let c = self.target(addr, pitch, bytes, bytes == 2 && addr == self.depth);
+            // Les profondeurs sont parfois déjà là, dans une taille plus grande.
+            let least = if self.chip.is_some() { self.targets.iter().filter(|t| t.depth && (t.addr, t.pitch) == (self.depth, pitch)).map(|t| t.rows).max().unwrap_or(0) } else { 0 };
+            let c = self.target(addr, pitch, bytes, bytes == 2 && addr == self.depth, least);
             let apart = self.touch(&c);
-            if c.scale > 0 { self.crew.push(Order::Refresh(c.clone(), rows), apart) }
+            self.renew(&c, rows, apart);
             c
         } };
         let z = with_z.then(|| {
-            let z = self.target(self.depth, pitch, 2, true);
+            let z = self.target(self.depth, pitch, 2, true, if c.apart { c.rows } else { 0 });
             let apart = self.touch(&z);
-            if z.scale > 0 { self.crew.push(Order::Refresh(z.clone(), rows), apart) }
+            self.renew(&z, rows, apart);
             z
         });
         self.current = Some((c.clone(), z.clone()));
@@ -669,7 +714,9 @@ impl Rdp {
         self.work += wide * ((y[2] - y[0]).max(0) as u64 / 8) + 30;
         let seed = if st.uses.noise { self.seed() } else { 0 };
         self.prepare(&st, textured, false);
-        self.crew.push(Order::Triangle { st, sh: Shape { planes, textured, exact: false, dz }, y, major, minor: [mid, low], left, seed }, false);
+        let sh = Shape { planes, textured, exact: false, dz };
+        if self.chip.is_some() { self.also(|c| c.triangle(&st, &sh, y, [major.x, major.dx], [[mid.x, mid.dx], [low.x, low.dx]], left, seed)) }
+        self.crew.push(Order::Triangle { st, sh, y, major, minor: [mid, low], left, seed }, false);
     }
 
     /// Écrit d'avance le code qui peindra ces formes.
@@ -682,7 +729,7 @@ impl Rdp {
             let mut kit = |lod: Option<crate::jit_pixel::Lod>| {
                 let tiles = lod.map_or([0, 1], |l| l.tiles(st.levels));
                 let tex = [(st.uses.tex0, tiles[0]), (st.uses.tex1, tiles[1])].map(|(yes, k)| if yes && textured { st.tex.get((st.tile + k) & 7).and_then(|t| t.as_ref()) } else { None });
-                let codes = [p.find(st, textured, exact, false, lod), if st.color.scale > 0 { p.find(st, textured, exact, true, lod) } else { None }];
+                let codes = [p.find(st, textured, exact, false, lod), if st.color.own() > 0 { p.find(st, textured, exact, true, lod) } else { None }];
                 Kit { tiles, codes, bank: Box::new(crate::jit_pixel::bank(st, tex)) }
             };
             if textured && st.lod { let _ = st.lods.set((0..st.levels + 2).map(|k| kit(Some(crate::jit_pixel::Lod::of(st, k)))).collect()); }
@@ -721,16 +768,20 @@ impl Rdp {
         self.work += (((x[1] - x[0]) / 4).clamp(0, 640) * ((y[1] - y[0]) / 4).clamp(0, 480)) as u64 / if kind == 2 { 4 } else { 1 } + 30;
         let seed = if st.uses.noise { self.seed() } else { 0 };
         self.prepare(&st, tex.is_some(), exact);
-        self.crew.push(Order::Rectangle { st, sh: Shape { planes, textured: tex.is_some(), exact, dz: 0 }, x, y, seed }, false);
+        let sh = Shape { planes, textured: tex.is_some(), exact, dz: 0 };
+        if self.chip.is_some() { self.also(|c| c.rectangle(&st, &sh, x, y, seed)) }
+        self.crew.push(Order::Rectangle { st, sh, x, y, seed }, false);
     }
 
     fn flat(&mut self, w: u64) {
         let f = |at: u32| (w >> at) as i32 & 0xFFF;
-        let (t, _) = self.screens();
+        let (t, z) = self.screens();
         let [x0, y0, x1, y1] = self.scissor;
         let x = [(f(12).max(x0)) >> 2, ((f(44) >> 2) + 1).min((x1 + 3) >> 2).min(t.pitch as i32)];
         let y = [(f(0).max(y0)) >> 2, ((f(32) >> 2) + 1).min((y1 + 3) >> 2)];
         self.work += ((x[1] - x[0]).max(0) * (y[1] - y[0]).max(0)) as u64 / 4 + 30;
+        let value = self.fill_color;
+        if self.chip.is_some() { self.also(|c| { c.fill(&t, z.as_ref(), value, x, y); true }) }
         self.crew.push(Order::Fill { t, value: self.fill_color, x, y, field: self.field }, false);
     }
 
@@ -738,7 +789,9 @@ impl Rdp {
 
     /// Copie vers l'écran `w` x `h` points de la console, à partir de l'adresse donnée. Rend la
     /// finesse obtenue.
-    pub fn show(&mut self, addr: u32, pitch: u32, bytes: u32, w: u32, h: u32, out: &mut Vec<[u8; 4]>) -> u32 {
+    pub fn show(&mut self, addr: u32, pitch: u32, bytes: u32, w: u32, h: u32, since: std::time::Instant, out: &mut Vec<[u8; 4]>) -> u32 {
+        self.rescue();
+        self.ship();
         self.wait_at(addr, addr + pitch * bytes * h);
         let ram = &self.ram;
         let from = self.targets.iter().rev().find_map(|t| {
@@ -748,6 +801,27 @@ impl Rdp {
             (y < 64.min(t.rows) && (pitch == t.pitch || pitch == t.pitch * 2)).then_some((t, x, y))
         });
         let s = from.map_or(1, |f| f.0.scale);
+        if let (Some((t, x0, y0)), Some(c)) = (from.filter(|f| f.0.apart), &mut self.chip) {
+            let step = pitch / t.pitch;
+            let rows = (h * step).min(t.rows - y0);
+            let left = std::time::Duration::from_millis(14).saturating_sub(since.elapsed()).min(std::time::Duration::from_millis(3));
+            let wide = (w * s) as usize;
+            let there = x0 + w <= t.pitch && c.ask(t, [x0, y0, w, rows]) && c.take(left, [w * s, rows * s], out);
+            // Une ligne sur deux seulement.
+            if there && step > 1 { for y in 1..(rows / step * s) as usize { let from = (y / s as usize * step as usize * s as usize + y % s as usize) * wide; out.copy_within(from..from + wide, y * wide) } }
+            out.resize(wide * (h * s) as usize, [0, 0, 0, 255]);
+            // Ce que le jeu a écrit lui-même depuis, ou ce que la puce n'a pas.
+            for y in 0..h {
+                let (line, ty) = (addr + y * pitch * bytes, y0 + y * step);
+                for x in 0..w {
+                    let v = match bytes { 2 => ram.r16(line + x * 2) as u32, _ => ram.r32(line + x * 4) };
+                    if there && ty < t.rows && t.seen.get32(((ty * t.pitch + x0 + x) * 4) as usize) == !v { continue }
+                    let c = (pixel::full(v, bytes) | 0xFF00_0000).to_le_bytes();
+                    for j in 0..s { out[((y * s + j) * w * s + x * s) as usize..][..s as usize].fill(c) }
+                }
+            }
+            return s;
+        }
         out.clear();
         out.reserve((w * h * s * s) as usize);
         for y in 0..h {

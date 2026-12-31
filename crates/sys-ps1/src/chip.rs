@@ -5,7 +5,7 @@
 //! toile de la taille de la zone touchée : la mémoire vidéo entière serait bien trop lourde à manier.
 
 use crate::draw::{Brush, DITHER, Exact, Look, RAW, SEMI, SHADE, TEX, Vertex, Vram, W};
-use gpu::{Chip, bytemuck, wgpu};
+use gpu::{Chip, Post, bytemuck, wgpu};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -104,15 +104,6 @@ impl Tools {
     }
 }
 
-struct Asked {
-    view: [u32; 4],
-    tiles: Mask,
-    /// Rien n'a changé là depuis la demande.
-    good: bool,
-    sent: wgpu::SubmissionIndex,
-    back: wgpu::Buffer,
-    ready: Arc<AtomicBool>,
-}
 /// Au-delà, l'écran garde l'image d'avant : le jeu ne ralentit pas parce que la puce tarde.
 const PATIENCE: Duration = Duration::from_millis(3);
 /// Une image de console tient en 16,7 ms : après ce temps de calcul, il n'y a plus rien à attendre.
@@ -129,8 +120,6 @@ pub struct Fine {
     bind: wgpu::BindGroup,
     points: Option<wgpu::Buffer>,
     tiles: Vec<u16>,
-    /// Tampons libres pour rapporter les images.
-    back: Vec<wgpu::Buffer>,
     /// Toiles déjà faites, par taille.
     canvas: Vec<wgpu::Texture>,
     /// L'exemplaire du reflet en cours, et ses cases dépassées par l'image d'origine.
@@ -143,9 +132,10 @@ pub struct Fine {
     writes: Mask,
     list: Vec<Point>,
     runs: Vec<Run>,
-    /// Images demandées à la puce, dans l'ordre, et la dernière reçue.
-    asked: Vec<Asked>,
-    held: Option<Asked>,
+    /// Les images demandées : leur place, et l'état de la mémoire à cet endroit ; et les cases que montre la dernière.
+    post: Post<([u32; 4], u64)>,
+    turn: u64,
+    shown: Mask,
 }
 
 fn meet(a: &Mask, b: &Mask) -> bool { a.iter().zip(b).any(|(a, b)| a & b != 0) }
@@ -163,7 +153,7 @@ impl Fine {
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&mirror.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })) },
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&sheet.create_view(&Default::default())) },
         ] });
-        Some(Self { s: scale, mirror, sheet, frame, bind, points: None, tiles: vec![], back: vec![], canvas: vec![], layer: 0, stale: [!0; 32], known: [0; 32], copy: vec![0; W * 512].into(), reads: [0; 32], writes: [0; 32], list: vec![], runs: vec![], asked: vec![], held: None, tools })
+        Some(Self { s: scale, mirror, sheet, frame, bind, points: None, tiles: vec![], canvas: vec![], layer: 0, stale: [!0; 32], known: [0; 32], copy: vec![0; W * 512].into(), reads: [0; 32], writes: [0; 32], list: vec![], runs: vec![], post: Post::new(&tools.chip), turn: 0, shown: [0; 32], tools })
     }
     pub fn dead(&self) -> bool { self.tools.dead.load(Relaxed) }
 
@@ -414,7 +404,7 @@ impl Fine {
 
     /// Ces cases changent : une image demandée d'avance n'est plus la bonne si elle les montre.
     pub fn touch(&mut self, tiles: &Mask) {
-        for a in self.asked.iter_mut().chain(&mut self.held) { a.good = a.good && !meet(&a.tiles, tiles) }
+        if meet(&self.shown, tiles) { self.turn += 1 }
     }
 
     /// Demande la partie montrée, trous bouchés. `fine` : cases où l'image fine fait foi.
@@ -430,10 +420,6 @@ impl Fine {
         for (r, m) in fine.iter().enumerate() { (bits[r * 2], bits[r * 2 + 1]) = (*m as u32, (*m >> 32) as u32) }
         let frame = Frame { origin: [(x * s) as f32, (y * s) as f32], size: [wide as f32, high as f32], scale: s, layer: self.layer, pad: [0; 2], view: [x * s, y * s, wide, high], fine: bits };
         c.queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
-        let row = (wide * 4).next_multiple_of(256);
-        let size = row as u64 * high as u64;
-        self.back.retain(|b| b.size() == size);
-        let back = self.back.pop().unwrap_or_else(|| c.device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false }));
         let mut enc = c.device.create_command_encoder(&Default::default());
         {
             let view = self.canvas[k].create_view(&Default::default());
@@ -443,42 +429,22 @@ impl Fine {
             pass.set_bind_group(0, &self.bind, &[]);
             pass.draw(0..3, 0..1);
         }
-        enc.copy_texture_to_buffer(self.canvas[k].as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &back, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None } },
-            wgpu::Extent3d { width: wide, height: high, depth_or_array_layers: 1 });
-        let sent = c.queue.submit([enc.finish()]);
-        let ready = Arc::new(AtomicBool::new(false));
-        let r = ready.clone();
-        back.slice(..).map_async(wgpu::MapMode::Read, move |e| r.store(e.is_ok(), Relaxed));
-        self.asked.push(Asked { view, tiles: *tiles, good: true, sent, back, ready });
+        self.shown = *tiles;
+        self.post.ask(c, enc, &self.canvas[k], [0, 0, wide, high], (view, self.turn));
     }
     /// L'image est déjà demandée, ou déjà là : bien des jeux gardent la même deux fois de suite.
-    pub fn asked(&self, view: [u32; 4]) -> bool { self.asked.last().or(self.held.as_ref()).is_some_and(|a| a.good && a.view == view) }
+    pub fn asked(&self, view: [u32; 4]) -> bool { self.post.asked(&(view, self.turn)) }
 
-    /// Attend un peu l'image demandée, et donne la plus récente ligne par ligne.
-    /// `since` : début du calcul de cette image, dont le retard raccourcit l'attente.
-    pub fn take(&mut self, since: Instant, mut line: impl FnMut(usize, &[[u8; 4]])) {
+    /// L'image demandée, ou la précédente si la puce tarde. `since` : début du calcul de cette image, dont le
+    /// retard raccourcit l'attente. Rend sa taille.
+    pub fn take(&mut self, since: Instant, view: [u32; 4]) -> Option<&mut Post<([u32; 4], u64)>> {
         // La puce commence la suite pendant ce temps.
         self.flush();
-        if let Some(last) = self.asked.last() {
-            let same = self.held.as_ref().is_some_and(|h| h.view[2..] == last.view[2..]);
-            // Trois images d'avance, ou rien à montrer en attendant : là, il faut patienter.
-            let must = !same || self.asked.len() > 2 || *EXACT;
-            let _ = self.tools.chip.device.poll(wgpu::PollType::Wait { submission_index: Some(last.sent.clone()), timeout: (!must).then(|| DUE.saturating_sub(since.elapsed()).min(PATIENCE)) });
-            if let Some(k) = self.asked.iter().rposition(|a| a.ready.load(Relaxed)) {
-                for old in self.held.replace(self.asked.remove(k)).into_iter().chain(self.asked.drain(..k)) {
-                    old.back.unmap();
-                    self.back.push(old.back);
-                }
-            } else if must {
-                self.tools.dead.store(true, Relaxed);
-            }
-        }
-        let Some(h) = &self.held else { return };
-        let wide = (h.view[2] * self.s as u32) as usize * 4;
-        if let Ok(data) = h.back.slice(..).get_mapped_range() {
-            data.chunks(wide.next_multiple_of(256)).enumerate().for_each(|(y, r)| line(y, bytemuck::cast_slice(&r[..wide])));
-        }
+        let size = Some([view[2] * self.s as u32, view[3] * self.s as u32]);
+        let mut got = self.post.wait(DUE.saturating_sub(since.elapsed()).min(PATIENCE));
+        // Une image de l'ancienne taille ne vaut rien : on attend la nouvelle.
+        if got.is_some() && got != size { got = self.post.wait(Duration::from_millis(200)) }
+        if got.is_none() { self.tools.dead.store(true, Relaxed) }
+        (got == size).then_some(&mut self.post)
     }
 }
-/// `MER_PUCE=2` : toujours attendre, pour comparer des images.
-static EXACT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("MER_PUCE").is_ok_and(|v| v == "2"));

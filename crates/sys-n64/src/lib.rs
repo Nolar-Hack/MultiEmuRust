@@ -1,5 +1,6 @@
 //! Nintendo 64, d'après ares et la documentation publique de la console.
 
+mod chip;
 mod cpu;
 mod duo;
 mod fpu;
@@ -22,11 +23,12 @@ use hw::Hw;
 use rdp::Look;
 use save::Save;
 
-static SETTINGS: [SettingDef; 8] = [
+static SETTINGS: [SettingDef; 9] = [
     SettingDef { key: "n64.scale", group: "Finesse", label: "Résolution de l'image", help: "Si le jeu ralentit, baissez.",
         kind: Kind::Choice(&[("auto", "Automatique"), ("1", "×1, comme la vraie console"), ("2", "×2"), ("3", "×3"), ("4", "×4")]), restart: false },
     SettingDef { key: "n64.surface", group: "Finesse", label: "Textures vues de près", help: "",
         kind: Kind::Choice(&[("origin", "D'origine"), ("smooth", "Lisses"), ("blocky", "Gros pixels nets")]), restart: false },
+    SettingDef { key: "n64.chip", group: "Finesse", label: "Dessiner avec la puce graphique", help: "Soulage le processeur en ×2 et plus. À désactiver si l'image saccade ou a un défaut.", kind: Kind::Bool(true), restart: false },
     SettingDef { key: "n64.trim", group: "Finesse", label: "Enlever les bandes noires", help: "", kind: Kind::Bool(true), restart: false },
     SettingDef { key: "n64.power", group: "Console", label: "Puissance de la console", help: "",
         kind: Kind::Choice(&[("origin", "D'origine"), ("strong", "Plus puissante"), ("light", "Allégée")]), restart: false },
@@ -150,7 +152,7 @@ impl N64 {
         // Quelques essais jamais vendus n'ont pas de région : le nom du fichier la dit.
         let pal = match rom[0x3E] { 0 => m.name.contains("(Europe"), r => b"DFHILPSUWXYZ".contains(&r) };
         let traits = save::traits(&rom[0x3B..0x40]);
-        let (cpu, hw) = Self::start(rom, Save::new(traits), pal, s.bool("n64.memory"), Look { scale: 1, smooth: false, blocky: false });
+        let (cpu, hw) = Self::start(rom, Save::new(traits), pal, s.bool("n64.memory"), Look { scale: 1, smooth: false, blocky: false, chip: false });
         let mut c = Self { cpu, hw, pal, traits, range: 1.0, pace: None, trim: Trim::default(), more: s.bool("n64.memory"), cross: None, moved: false, codes: vec![], owed: 0.0 };
         c.configure(s);
         Ok(c)
@@ -203,7 +205,7 @@ impl N64 {
         }
     }
 
-    fn picture(&mut self, out: &mut Frame) {
+    fn picture(&mut self, since: std::time::Instant, out: &mut Frame) {
         let vi = self.hw.vi;
         let bytes = match vi[0] & 3 { 2 => 2, 3 => 4, _ => 0 };
         let pitch = vi[2] & 0xFFF;
@@ -226,10 +228,10 @@ impl N64 {
         let wide = (h1 - h0) * w.saturating_sub(left + right) / w;
         // Entrelacé : une image sur deux commence une ligne plus bas ; on montre toujours la même.
         if vi[0] & 0x40 != 0 && h <= 300 && w > 320 && pitch >= w * 2 { h *= 2; if addr % (pitch * bytes) >= pitch * bytes / 2 { addr -= pitch * bytes / 2 } h = h.min(480 + 96 * self.pal as u32); w = w.min(pitch / 2);
-            let s = self.hw.duo.get().rdp.show(addr + left * bytes, pitch / 2, bytes, w - left - right, h, &mut out.pixels);
+            let s = self.hw.duo.get().rdp.show(addr + left * bytes, pitch / 2, bytes, w - left - right, h, since, &mut out.pixels);
             return self.sized(out, w - left - right, h, s, wide, v1 - v0);
         }
-        let s = self.hw.duo.get().rdp.show(addr + left * bytes, pitch, bytes, w - left - right, h, &mut out.pixels);
+        let s = self.hw.duo.get().rdp.show(addr + left * bytes, pitch, bytes, w - left - right, h, since, &mut out.pixels);
         self.sized(out, w - left - right, h, s, wide, v1 - v0);
     }
     fn sized(&mut self, out: &mut Frame, w: u32, h: u32, s: u32, wide: u32, tall: u32) {
@@ -260,7 +262,7 @@ impl Core for N64 {
             if p.compare.is_some_and(|c| c != self.hw.ram.r8(a) as u16) { continue }
             if p.wide { self.hw.ram.w16(a, p.value) } else { self.hw.ram.w8(a, p.value as u8) }
         }
-        self.picture(out);
+        self.picture(since, out);
         out.audio.clear();
         self.owed += (self.hw.now - from) as f64 * 44_100.0 / hw::CLOCK as f64;
         let n = self.owed as usize;
@@ -290,7 +292,7 @@ impl Core for N64 {
         self.trim.on = s.bool("n64.trim");
         self.cpu.pace = match s.text("n64.power") { "strong" => 1, "light" => 3, _ => cpu::PACE };
         let kind = s.text("n64.surface");
-        self.hw.duo.get().rdp.restyle(Look { scale, smooth: kind == "smooth", blocky: kind == "blocky" });
+        self.hw.duo.get().rdp.restyle(Look { scale, smooth: kind == "smooth", blocky: kind == "blocky", chip: s.bool("n64.chip") });
         self.range = s.int("n64.stick") as f32 / 100.0;
         self.cross = match s.text("n64.cross") { "stick" => Some(true), "cross" => Some(false), _ => None };
         // Un jeu qui garde ses parties dans la cartouche n'a pas besoin de la carte.

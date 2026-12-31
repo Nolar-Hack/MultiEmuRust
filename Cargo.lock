@@ -1496,7 +1496,9 @@ dependencies = [
 name = "gpu"
 version = "0.1.0"
 dependencies = [
+ "ash",
  "bytemuck",
+ "libc",
  "pollster",
  "wgpu",
 ]
@@ -3777,6 +3779,7 @@ name = "sys-n64"
 version = "0.1.0"
 dependencies = [
  "emu-core",
+ "gpu",
 ]
 
 [[package]]
@@ -3803,6 +3806,7 @@ version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "emu-core",
+ "gpu",
  "libatrac",
  "openh264",
 ]

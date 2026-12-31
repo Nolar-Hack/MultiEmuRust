@@ -111,6 +111,19 @@ impl Fine {
             e.copy_from_slice(o);
         }
     }
+    /// Montre chaque bloc de 64 octets que le jeu a changé lui-même, avant et après, et en prend note.
+    pub fn changes(&self, m: &Mem, at: usize, n: usize, mut show: impl FnMut(u32, &[u8; BLOCK], &[u8; BLOCK])) {
+        let from = at.min(VRAM) & !(BLOCK - 1);
+        let n = (at + n).next_multiple_of(BLOCK).min(VRAM) - from;
+        let echo = self.line(home(self.scale), from, n);
+        for (i, (o, e)) in m.vram()[from..from + n].as_chunks::<BLOCK>().0.iter().zip(echo.as_chunks_mut::<BLOCK>().0).enumerate() {
+            if o != e { show((from + i * BLOCK) as u32, e, o); *e = *o }
+        }
+    }
+    /// Ces octets sont connus : ils ne viennent pas du jeu.
+    pub fn settle(&self, m: &Mem, at: usize, n: usize) {
+        if at + n <= VRAM { self.line(home(self.scale), at, n).copy_from_slice(&m.vram()[at..at + n]) }
+    }
     /// Copie d'un endroit à l'autre de la mémoire d'image, déjà faite chez le jeu.
     pub fn copy(&self, m: &Mem, to: usize, from: usize, n: usize) {
         if to.max(from) + n > VRAM { return }

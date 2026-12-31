@@ -8,3 +8,4 @@ emu-core.workspace = true
 ab_glyph = "0.2.33"
 openh264 = { version = "0.9", default-features = false, features = ["source"] }
 libatrac = "0.1.1"
+gpu = { path = "../gpu" }

@@ -1,6 +1,7 @@
 //! PlayStation Portable, écrite d'après la documentation publique de la console. Le système de Sony
 //! est entièrement refait : il ne faut aucun fichier en plus du jeu.
 
+mod chip;
 mod cpu;
 mod film;
 mod fine;
@@ -23,9 +24,10 @@ mod vfpu;
 use emu_core::{Button, Core, Frame, Input, Kind, Media, Region, SettingDef, Settings, StateIo, System, SystemInfo, cheat::Patch, pace::Pace};
 use kernel::Psp;
 
-static SETTINGS: [SettingDef; 2] = [
+static SETTINGS: [SettingDef; 3] = [
     SettingDef { key: "psp.scale", group: "Finesse", label: "Résolution de l'image", help: "Si le jeu ralentit, baissez.",
         kind: Kind::Choice(&[("auto", "Automatique"), ("1", "×1, comme la vraie console"), ("2", "×2"), ("3", "×3"), ("4", "×4")]), restart: false },
+    SettingDef { key: "psp.chip", group: "Finesse", label: "Dessiner avec la puce graphique", help: "Soulage le processeur en ×2 et plus. À désactiver si l'image saccade ou a un défaut.", kind: Kind::Bool(true), restart: false },
     SettingDef { key: "psp.lang", group: "Console", label: "Langue des jeux", help: "Seulement si le jeu contient cette langue.",
         kind: Kind::Choice(&[("fr", "Français"), ("en", "Anglais"), ("ja", "Japonais"), ("es", "Espagnol"), ("de", "Allemand"), ("it", "Italien")]), restart: true },
 ];
@@ -110,15 +112,16 @@ impl Core for Portable {
         p.ge.ready(p.screen[0], p.screen[1] * 272 * if p.screen[2] == 3 { 4 } else { 2 });
         let [at, pitch, format, _] = p.screen;
         let size = if format == 3 { 4 } else { 2 };
-        let fine = p.ge.fine.clone();
-        let n = fine.as_ref().map_or(1, |f| f.scale);
+        let shown = p.ge.show(&p.mem, p.screen, since, &mut out.pixels);
+        let n = p.ge.scale();
+        let fine = p.ge.fine.clone().filter(|f| f.scale == n);
         (out.width, out.height, out.pixel_aspect) = (480 * n, 272 * n, 1.0);
         let vram = at & 0x0F80_0000 == 0x0400_0000;
         if let Some(f) = fine.as_ref().filter(|_| vram) { f.catch_up(&p.mem, (at & 0x1F_FFFF) as usize, (pitch * size * 272) as usize) }
         out.pixels.resize(480 * n * 272 * n, [0, 0, 0, 255]);
         // Par morceaux de 64 octets : là où tous les exemplaires se valent, un seul est lu.
         let fine = fine.as_ref().filter(|_| vram).map(|f| (f, (0..n * n).map(|k| f.sheet(k, &p.mem)).collect::<Vec<_>>()));
-        if at == 0 { out.pixels.fill([0, 0, 0, 255]) } else {
+        if at == 0 { out.pixels.fill([0, 0, 0, 255]) } else if !shown {
             let step = (64 / size) as usize;
             for (y, rows) in out.pixels.chunks_exact_mut(480 * n * n).enumerate() {
                 for x0 in (0..480).step_by(step) {
@@ -142,22 +145,22 @@ impl Core for Portable {
         out.audio.clear();
         p.snd.listen(p.now, &mut out.audio);
         let room = std::time::Duration::from_micros(16_683);
-        if let Some(q) = &mut self.pace && q.told(since.elapsed(), room) { let n = q.level as usize; p.ge.refine(n, &p.mem) }
+        if let Some(q) = &mut self.pace && q.told(since.elapsed(), room) { let n = q.level as usize; p.ge.refine(n, p.ge.chip(), &p.mem) }
     }
 
     fn reset(&mut self) {
         let p = &mut self.psp;
         let empty = iso::Iso::open(Box::new(vec![0u8; 32])).unwrap();
         let (iso, card) = (std::mem::replace(&mut p.iso, empty), std::mem::take(&mut p.io.card));
-        let scale = p.ge.fine.as_ref().map_or(1, |f| f.scale);
-        if let Ok(mut n) = build(iso, p.lang) { n.io.card = card; n.ge.refine(scale, &n.mem); *p = n }
+        let (scale, chip) = (p.ge.scale(), p.ge.chip());
+        if let Ok(mut n) = build(iso, p.lang) { n.io.card = card; n.ge.refine(scale, chip, &n.mem); *p = n }
     }
     fn configure(&mut self, s: &Settings) {
         let scale = match s.text("psp.scale").parse::<u32>() {
             Ok(n) => { self.pace = None; n.clamp(1, 4) }
             _ => self.pace.get_or_insert_with(|| Pace::rising(4)).level,
         };
-        self.psp.ge.refine(scale as usize, &self.psp.mem);
+        self.psp.ge.refine(scale as usize, s.bool("psp.chip"), &self.psp.mem);
     }
 
     fn save_ram(&self) -> Option<Vec<u8>> { Some(self.psp.io.pack()) }

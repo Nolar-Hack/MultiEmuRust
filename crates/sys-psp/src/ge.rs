@@ -1,6 +1,7 @@
 //! La carte graphique : lit les listes d'ordres, place les triangles, et les confie à une équipe qui
 //! colorie, chacun ses lignes.
 
+use crate::chip::{Fine as Chip, Place};
 use crate::kernel::list;
 use crate::four::F4;
 use crate::fine::{Fine, Sheet, home};
@@ -49,15 +50,15 @@ fn small(c: u32, format: u32) -> u32 {
 /// Lignes gardées d'une image haute dont seul le haut sert.
 const TOP: u32 = 288;
 
-pub struct Tex { w: u32, h: u32, px: Vec<u32> }
+pub struct Tex { pub w: u32, pub h: u32, pub px: Vec<u32> }
 struct Kept { tex: Arc<Tex>, sum: u64, quick: u64, turn: u32, age: u32 }
 
 #[derive(Clone, Copy, Default)]
-struct Vert { p: [f32; 4], uv: [f32; 3], c: [f32; 4], spec: [f32; 3], fog: f32, n: [f32; 3], world: [f32; 3] }
+pub struct Vert { pub p: [f32; 4], pub uv: [f32; 3], pub c: [f32; 4], pub spec: [f32; 3], pub fog: f32, n: [f32; 3], world: [f32; 3] }
 
 /// Tout ce qui ne change pas pendant un tracé.
-/// `texs` : quand l'image posée vient de l'écran, une par exemplaire fin.
-struct Draw { r: [u32; 256], short: bool, tex: Option<Arc<Tex>>, texs: Vec<Tex>, fine: Option<Arc<Fine>>, tris: Vec<[Vert; 3]>, rects: Vec<[Vert; 2]>, through: bool }
+/// `texs` : quand l'image posée vient de l'écran, une par exemplaire fin ; `from` : ou la planche de la puce qui la contient, et où.
+pub struct Draw { r: [u32; 256], short: bool, pub tex: Option<Arc<Tex>>, texs: Vec<Tex>, pub from: Option<(u32, [u32; 2])>, fine: Option<Arc<Fine>>, pub tris: Vec<[Vert; 3]>, pub rects: Vec<[Vert; 2]>, pub through: bool }
 
 pub struct Ge {
     pub reg: [u32; 256], pub lists: Vec<List>, pub calls: Vec<[u32; 5]>,
@@ -72,6 +73,8 @@ pub struct Ge {
     /// Les zones de la mémoire vidéo où l'équipe dessine : début, fin, pas d'une ligne, et le dernier tracé qui les touche.
     marks: Vec<(u32, u32, u32, u64)>,
     pub fine: Option<Arc<Fine>>,
+    /// La puce graphique, si elle se charge de l'image fine ; `fine` ne garde alors que l'écho.
+    chip: Option<Box<Chip>>, wish: bool,
 }
 impl Persist for Ge {
     fn persist(&mut self, s: &mut StateIo) {
@@ -93,7 +96,7 @@ impl Ge {
         (reg[0x9D], reg[0x9F], reg[0xD5], reg[0x16]) = (512, 512, 479 | 271 << 10, 479 | 271 << 10);
         Self {
             reg, lists: vec![], calls: vec![], due: vec![], world: [0.0; 12], view: [0.0; 12], proj: [0.0; 16], tgen: [0.0; 12], bones: [0.0; 96], at: [0; 5],
-            clut: vec![0; 512], clut_sum: 0, vaddr: 0, iaddr: 0, cache: HashMap::new(), epoch: 0, turn: 0, crew: None, drawn: 0, open: None, changed: true, spare: vec![], mem: None, told: 0, marks: vec![], fine: None, loud: std::env::var("PSP_GE").is_ok(),
+            clut: vec![0; 512], clut_sum: 0, vaddr: 0, iaddr: 0, cache: HashMap::new(), epoch: 0, turn: 0, crew: None, drawn: 0, open: None, changed: true, spare: vec![], mem: None, told: 0, marks: vec![], fine: None, chip: None, wish: false, loud: std::env::var("PSP_GE").is_ok(),
         }
     }
     /// Attend que l'image montrée soit complète ; la suivante peut continuer pendant ce temps.
@@ -112,14 +115,34 @@ impl Ge {
     pub fn forget(&mut self, m: &Mem) {
         self.cache.clear();
         self.changed = true;
-        if let Some(f) = self.fine.take() { let n = f.scale; drop(f); self.refine(n, m) }
+        let n = self.scale();
+        (self.fine, self.chip) = (None, None);
+        self.refine(n, self.wish, m)
+    }
+    pub fn scale(&self) -> usize { self.chip.as_ref().map(|c| c.scale as usize).or(self.fine.as_ref().map(|f| f.scale)).unwrap_or(1) }
+    pub fn chip(&self) -> bool { self.wish }
+    /// L'image montrée, si la puce l'a. `since` : début du calcul de cette image, dont le retard raccourcit l'attente.
+    pub fn show(&mut self, m: &Mem, [at, pitch, format, _]: [u32; 4], since: std::time::Instant, out: &mut Vec<[u8; 4]>) -> bool {
+        if self.chip.as_ref().is_some_and(|c| c.dead()) { let n = self.scale(); self.finish(); (self.fine, self.chip, self.wish) = (None, None, false); self.refine(n, false, m) }
+        let Some(c) = &mut self.chip else { return false };
+        let left = std::time::Duration::from_millis(14).saturating_sub(since.elapsed()).min(std::time::Duration::from_millis(3));
+        place_vram(at) && c.ask(Some(m), Place { at: at & 0x1F_FFFF, pitch, format, rows: 272 }) && c.take(left, out)
+    }
+    /// Le jeu vient de choisir l'image à montrer : autant la demander tout de suite.
+    pub fn guess(&mut self, [at, pitch, format, _]: [u32; 4]) {
+        self.close();
+        if let Some(c) = &mut self.chip && place_vram(at) { c.ask(None, Place { at: at & 0x1F_FFFF, pitch, format, rows: 272 }); }
     }
     /// Dessine avec `n` fois plus de points dans chaque sens.
-    pub fn refine(&mut self, n: usize, m: &Mem) {
-        if self.fine.as_ref().map_or(1, |f| f.scale) == n { return }
+    /// `wish` : par la puce graphique, si elle sait faire.
+    pub fn refine(&mut self, n: usize, wish: bool, m: &Mem) {
+        if self.scale() == n && self.wish == wish { return }
         self.finish();
         self.changed = true;
-        self.fine = (n > 1).then(|| Arc::new(Fine::new(n, m)));
+        self.wish = wish;
+        self.chip = None;
+        self.chip = if wish && n > 1 { Chip::new(n as u32, m).map(Box::new) } else { None };
+        self.fine = match &self.chip { Some(c) => Some(c.echo.clone()), None => (n > 1).then(|| Arc::new(Fine::new(n, m))) };
     }
 
     /// Avance dans les listes prêtes ; rend le temps que cela prend.
@@ -127,7 +150,7 @@ impl Ge {
         self.turn = self.turn.wrapping_add(1);
         self.changed = true;
         let e = (now / (crate::kernel::MHZ * 16_683)) as u32;
-        if e != self.epoch { self.epoch = e; if e % 64 == 0 { self.cache.retain(|_, k| e.abs_diff(k.age) < 120) } }
+        if e != self.epoch { self.epoch = e; if let Some(c) = &mut self.chip { c.tick(e) } if e % 64 == 0 { self.cache.retain(|_, k| e.abs_diff(k.age) < 120) } }
         let before = self.drawn;
         while !self.lists.is_empty() {
             let mut l = self.lists[0].clone();
@@ -137,6 +160,7 @@ impl Ge {
         self.close();
         // La liste attend la suite, qui vient souvent aussitôt : réveiller l'équipe pour si peu coûte plus que le dessin.
         if (self.lists.is_empty() || self.drawn.wrapping_sub(self.told) > 30_000) && let Some(c) = &mut self.crew { c.send(); self.told = self.drawn }
+        if self.lists.is_empty() && let Some(c) = &mut self.chip && c.busy() { c.flush() }
         200 + (self.drawn - before) as u64 / 8
     }
     fn follow(&mut self, m: &Arc<Mem>, l: &mut List, now: u64) -> bool {
@@ -202,12 +226,16 @@ impl Ge {
         let (sw, dw, b) = (r[0xB3] & 0x7F8, r[0xB5] & 0x7F8, if wide & 1 != 0 { 4 } else { 2 });
         let ((sx, sy), (dx, dy), (w, h)) = ((r[0xEB] & 1023, r[0xEB] >> 10 & 1023), (r[0xEC] & 1023, r[0xEC] >> 10 & 1023), ((r[0xEE] & 1023) + 1, (r[0xEE] >> 10 & 1023) + 1));
         for (at, stride, y) in [(src, sw, sy), (dst, dw, dy)] { if place_vram(at) { self.settle(at, (y + h + 1) * stride * b) } }
-        let both = self.fine.as_ref().filter(|_| place_vram(src) && place_vram(dst));
+        let both = self.fine.as_ref().filter(|_| place_vram(src) && place_vram(dst) && self.chip.is_none());
         if let Some(f) = both { f.catch_up(m, (src & 0x1F_FFFF) as usize, ((sy + h) * sw * b) as usize) }
         for y in 0..h {
             let (to, from, n) = (dst + ((dy + y) * dw + dx) * b, src + ((sy + y) * sw + sx) * b, (w * b) as usize);
             m.copy(to, from, n);
             if let Some(f) = both { f.copy(m, (to & 0x1F_FFFF) as usize, (from & 0x1F_FFFF) as usize, n) }
+        }
+        if let Some(c) = &mut self.chip && place_vram(src) && place_vram(dst) {
+            let place = |at: u32, pitch: u32, y: u32, format: u32| Place { at: at & 0x1F_FFFF, pitch, format, rows: y + h };
+            for format in if b == 4 { 3..4 } else { 0..3 } { if c.copy(m, place(src, sw, sy, format), place(dst, dw, dy, format), [sx, sy], [dx, dy], [w, h]) { break } }
         }
     }
     fn load_clut(&mut self, m: &Mem, n: u32) {
@@ -236,7 +264,6 @@ impl Ge {
         let paletted = (4..8).contains(&format);
         let bytes = match format { 8 => pitch * h / 2, 9 | 10 => pitch * h, _ => pitch * h * bits / 8 };
         if vram { self.settle(at, bytes + 16) }
-        let r = &self.reg;
         let key = (at, format | (swizzled as u32) << 4 | (short as u32) << 5 | pitch << 8, self.reg[0xB8], if paletted { self.reg[0xC5] } else { 0 }, if paletted { self.clut_sum } else { 0 });
         // Tout est vérifié une fois par image ; entre deux, quelques points répartis suffisent.
         let quick = || { let step = (bytes / 32).max(8) & !7; (0..bytes / step).fold(0u64, |q, i| (q ^ m.r64(at + i * step)).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29)) };
@@ -478,10 +505,16 @@ impl Ge {
         let tex = if self.reg[0x1E] & 1 != 0 && self.reg[0xD3] & 1 == 0 { self.texture(m, short) } else { None };
         // Un écran recopié point pour point garde sa finesse.
         let plain = tex.as_ref().is_some_and(|t| match (tris.first(), rects.first()) { (Some(t3), _) => level(&slopes(t3, t, through)), (_, Some(q)) => { let [w, h] = [0, 1].map(|i| (q[1].p[i] - q[0].p[i]).abs()); let k = |v: &Vert, i: usize| if through { v.uv[i] } else { v.uv[i] / v.uv[2] * [t.w, t.h][i] as f32 }; near((k(&q[1], 0) - k(&q[0], 0)).abs() / w, 1.0) && near((k(&q[1], 1) - k(&q[0], 1)).abs() / h, 1.0) } _ => false });
-        let texs = if plain { self.textures(m) } else { vec![] };
+        let texs = if plain && self.chip.is_none() { self.textures(m) } else { vec![] };
+        let r = &self.reg;
+        let at = (r[0xA0] & 0xFF_FFF0 | r[0xA8] << 8 & 0x0F00_0000) & 0x0FFF_FFFF;
+        let from = match &mut self.chip {
+            Some(c) if tex.is_some() && place_vram(at) && r[0xC3] & 15 < 4 && r[0xC2] & 1 == 0 => c.source(m, Place { at: at & 0x1F_FFFF, pitch: (r[0xA8] & 0x7FF).max(1), format: r[0xC3] & 3, rows: 1 << (r[0xB8] >> 8 & 15).min(9) }),
+            _ => None,
+        };
         let mut r = self.reg;
         if self.alone() { r[0xC9] &= !7 }
-        let d = Draw { r, short, tex, texs, fine: self.fine.clone(), tris, rects, through };
+        let d = Draw { r, short, tex, texs, from, fine: self.fine.clone(), tris, rects, through };
         if self.loud { eprintln!("regs {:X?}", [0x20usize, 0x21, 0x22, 0x23, 0x24, 0x27, 0xDB, 0xDE, 0xDC, 0xE0, 0xE1, 0xE8, 0xE9, 0xC9, 0xC5, 0xD8, 0xD4, 0xD5, 0x15, 0x16].map(|i| (i, d.r[i]))); eprintln!("trace {kind} {} tri {} rect, sommets {:06X}, image {:?} {:X} {}x{} pas {} sorte {} mode {:X}, vers {:X} f{} z{:X}, mélange {:X} clair {:X}, {:?}", d.tris.len(), d.rects.len(), d.r[0x12], d.r[0xA0], d.r[0xA8], 1 << (d.r[0xB8] & 15), 1 << (d.r[0xB8] >> 8 & 15), d.r[0xA8] & 0x7FF, d.r[0xC3], d.r[0xC2], d.r[0x9C], d.r[0xD2], d.r[0x9E], d.r[0xDF], d.r[0xD3], d.rects.first().map(|r| r.map(|v| (v.p, v.uv, v.c))).or(d.tris.first().map(|r| [r[0], r[1]].map(|v| (v.p, v.uv, v.c))))) }
         // Une image prise dans l'écran peut changer d'un tracé à l'autre : on la relit chaque fois.
         self.changed = d.tex.is_some() && place_vram((self.reg[0xA0] & 0xFF_FFF0 | self.reg[0xA8] << 8 & 0x0F00_0000) & 0x0FFF_FFFF);
@@ -490,7 +523,17 @@ impl Ge {
     }
     /// Confie le tracé en cours à l'équipe.
     fn close(&mut self) {
-        let (Some(d), Some(m)) = (self.open.take(), &self.mem) else { return };
+        let (Some(d), Some(m)) = (self.open.take(), self.mem.clone()) else { return };
+        if self.chip.is_some() {
+            let l = look(Sheet::own(&m), &d);
+            // La puce repart de ce que montre la mémoire du jeu : l'équipe doit y avoir fini.
+            if self.chip.as_mut().is_some_and(|c| c.waits(&l)) {
+                let (rows, size) = (l.y[1].max(1) as u32, if l.ff == 3 { 4 } else { 2 });
+                self.settle(l.fb, rows * l.fw * size);
+                self.settle(l.zb, rows * l.zw * 2);
+            }
+            if let Some(c) = &mut self.chip { c.add(&m, &d, &l) }
+        }
         // Où ce tracé écrit : ses couleurs, et sa profondeur s'il s'en sert.
         let r = &d.r;
         let corner = |a: usize, b: usize, k: u32| (r[a] >> k & 1023).min(r[b] >> k & 1023) + 1;
@@ -601,21 +644,21 @@ fn dxt(d: &[u8], pitch: u32, x: u32, y: u32, format: u32) -> u32 {
 
 /// Ce qu'il faut savoir pour colorier, tiré des registres.
 #[derive(Clone, Copy)]
-struct Look<'a> {
-    m: Sheet, r: &'a [u32; 256], tex: Option<&'a Tex>, fb: u32, fw: u32, ff: u32, zb: u32, zw: u32, x: [i32; 2], y: [i32; 2],
-    clear: bool, ztest: u32, zwrite: bool, linear: bool, wrap: [bool; 2], func: u32, tex_alpha: bool, double: bool, env: [f32; 3],
-    atest: Option<[u32; 3]>, blend: Option<[u32; 3]>, fix: [[f32; 3]; 2], fog: Option<[f32; 3]>, stencil: Option<[u32; 3]>, ops: [u32; 3], keep: u32, ctest: Option<[u32; 3]>, dither: bool,
+pub struct Look<'a> {
+    m: Sheet, r: &'a [u32; 256], tex: Option<&'a Tex>, pub fb: u32, pub fw: u32, pub ff: u32, pub zb: u32, pub zw: u32, pub x: [i32; 2], pub y: [i32; 2],
+    pub clear: bool, pub ztest: u32, pub zwrite: bool, pub linear: bool, pub wrap: [bool; 2], pub func: u32, pub tex_alpha: bool, pub double: bool, pub env: [f32; 3],
+    pub atest: Option<[u32; 3]>, pub blend: Option<[u32; 3]>, pub fix: [[f32; 3]; 2], pub fog: Option<[f32; 3]>, pub stencil: Option<[u32; 3]>, pub ops: [u32; 3], pub keep: u32, pub ctest: Option<[u32; 3]>, dither: bool,
 }
 const ROWS: i32 = 8;
 
-fn paint(m: &Mem, d: &Draw, k: i32, n: i32) {
+fn look(m: Sheet, d: &Draw) -> Look<'_> {
     let r = &d.r;
     let on = |i: usize| r[i] & 1 != 0;
     let clear = on(0xD3);
     let xy = |v: u32| [(v & 1023) as i32, (v >> 10 & 1023) as i32];
     let (s0, s1, r0, r1) = (xy(r[0xD4]), xy(r[0xD5]), xy(r[0x15]), xy(r[0x16]));
-    let l = Look {
-        m: Sheet::own(m), r, tex: d.tex.as_deref(), fb: 0x0400_0000 | r[0x9C] & 0x1F_FFF0, fw: (r[0x9D] & 0x7FC).max(4), ff: r[0xD2] & 3, zb: 0x0400_0000 | r[0x9E] & 0x1F_FFF0, zw: (r[0x9F] & 0x7FC).max(4),
+    Look {
+        m, r, tex: d.tex.as_deref(), fb: 0x0400_0000 | r[0x9C] & 0x1F_FFF0, fw: (r[0x9D] & 0x7FC).max(4), ff: r[0xD2] & 3, zb: 0x0400_0000 | r[0x9E] & 0x1F_FFF0, zw: (r[0x9F] & 0x7FC).max(4),
         x: [s0[0].max(r0[0]), s1[0].min(r1[0]) + 1], y: [s0[1].max(r0[1]), s1[1].min(r1[1]) + 1], clear,
         ztest: if clear { 1 } else if on(0x23) { r[0xDE] & 7 } else { 1 }, zwrite: if clear { r[0xD3] >> 10 & 1 != 0 } else { on(0x23) && !on(0xE7) },
         linear: r[0xC6] >> 8 & 1 != 0, wrap: [r[0xC7] & 1 == 0, r[0xC7] >> 8 & 1 == 0], func: r[0xC9] & 7, tex_alpha: r[0xC9] >> 8 & 1 != 0, double: r[0xC9] >> 16 & 1 != 0, env: rgb(r[0xCA]),
@@ -625,7 +668,11 @@ fn paint(m: &Mem, d: &Draw, k: i32, n: i32) {
         stencil: (on(0x24) && !clear).then(|| [r[0xDC] & 7, r[0xDC] >> 8 & 255, r[0xDC] >> 16 & 255]), ops: [r[0xDD] & 7, r[0xDD] >> 8 & 7, r[0xDD] >> 16 & 7],
         keep: if clear { (if r[0xD3] >> 8 & 1 != 0 { 0 } else { 0xFF_FFFF }) | if r[0xD3] >> 9 & 1 != 0 { 0 } else { 0xFF00_0000 } } else { r[0xE8] & 0xFF_FFFF | r[0xE9] << 24 },
         ctest: (on(0x27) && !clear).then(|| [r[0xD8] & 3, r[0xD9], r[0xDA]]), dither: on(0x20) && r[0xD2] & 3 != 3,
-    };
+    }
+}
+fn paint(m: &Mem, d: &Draw, k: i32, n: i32) {
+    let l = look(Sheet::own(m), d);
+    let clear = l.clear;
     // Les tracés les plus courants ont leur version, sans les questions dont la réponse est connue.
     let bare = l.tex.is_none();
     if l.keep == !0 && !l.zwrite && !clear { return }
@@ -779,9 +826,9 @@ fn fill<'a, const K: u32>(m: &Mem, d: &'a Draw, mut l: Look<'a>, k: i32, n: i32)
     }
 }
 
-fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.01 * b.abs().max(1.0) }
+pub fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.01 * b.abs().max(1.0) }
 /// De combien l'image posée avance d'un point de l'écran au suivant, en x puis en y.
-fn slopes(t: &[Vert; 3], x: &Tex, through: bool) -> [f32; 4] {
+pub fn slopes(t: &[Vert; 3], x: &Tex, through: bool) -> [f32; 4] {
     if !through && !(near(t[0].p[3] / t[1].p[3], 1.0) && near(t[0].p[3] / t[2].p[3], 1.0)) { return [0.0; 4] }
     let k = |v: &Vert| if through { [v.uv[0], v.uv[1]] } else { [v.uv[0] / v.uv[2] * x.w as f32, v.uv[1] / v.uv[2] * x.h as f32] };
     let (o, [e, f], p) = (k(&t[0]), [k(&t[1]), k(&t[2])], t.map(|v| v.p));
@@ -792,7 +839,7 @@ fn slopes(t: &[Vert; 3], x: &Tex, through: bool) -> [f32; 4] {
     [u[0], u[1], v[0], v[1]]
 }
 /// Posée point pour point, sans agrandir ni tourner.
-fn level(s: &[f32; 4]) -> bool { near(s[0].abs(), 1.0) && near(s[3].abs(), 1.0) && s[1].abs() < 0.01 && s[2].abs() < 0.01 }
+pub fn level(s: &[f32; 4]) -> bool { near(s[0].abs(), 1.0) && near(s[3].abs(), 1.0) && s[1].abs() < 0.01 && s[2].abs() < 0.01 }
 
 /// L'entier juste en dessous.
 #[inline(always)]
@@ -800,7 +847,7 @@ fn down(v: f32) -> i32 { let i = v as i32; i - (v < i as f32) as i32 }
 
 /// Ce que devient la marque du pochoir.
 fn mark(op: u32, v: u32, st: u32) -> u32 { match op { 1 => 0, 2 => v, 3 => !st & 255, 4 => (st + 1).min(255), 5 => st.saturating_sub(1), _ => st } }
-fn passes(test: u32, a: u32, b: u32) -> bool { match test { 0 => false, 1 => true, 2 => a == b, 3 => a != b, 4 => a < b, 5 => a <= b, 6 => a > b, _ => a >= b } }
+pub fn passes(test: u32, a: u32, b: u32) -> bool { match test { 0 => false, 1 => true, 2 => a == b, 3 => a != b, 4 => a < b, 5 => a <= b, 6 => a > b, _ => a >= b } }
 
 impl Look<'_> {
     #[inline(always)]

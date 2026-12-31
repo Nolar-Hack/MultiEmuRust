@@ -2,6 +2,7 @@
 //!
 //! Comportement d'après ares et parallel-rdp (voir THIRD-PARTY.md).
 
+use crate::chip::Patch;
 use crate::ram::{Block, Ram};
 use std::sync::Arc;
 
@@ -26,23 +27,29 @@ pub struct Target {
     pub fine: Block,
     /// Une image de profondeurs plutôt que de couleurs.
     pub depth: bool,
+    /// La copie fine est chez la puce graphique.
+    pub apart: bool,
 }
 
 impl Target {
-    pub fn new(addr: u32, pitch: u32, bytes: u32, rows: u32, scale: u32, depth: bool) -> Self {
+    pub fn new(addr: u32, pitch: u32, bytes: u32, rows: u32, scale: u32, depth: bool, apart: bool) -> Self {
         let n = (pitch * rows) as usize;
         let size = |n: usize| (n * 4).next_power_of_two().max(64);
-        Self { addr, pitch, bytes, rows, scale, depth, seen: Block::new(size(n)), fine: Block::new(size(n * (scale * scale) as usize)) }
+        Self { addr, pitch, bytes, rows, scale, depth, apart, seen: Block::new(size(n)), fine: Block::new(size(if apart { 0 } else { n * (scale * scale) as usize })) }
     }
     #[inline(always)]
     pub fn raw(&self, ram: &Ram, i: u32) -> u32 {
         let a = self.addr + i * self.bytes;
         match self.bytes { 1 => ram.r8(a) as u32, 2 => ram.r16(a) as u32, _ => ram.r32(a) }
     }
-    /// Reprend dans la copie fine ce que le jeu a écrit lui-même sur cette ligne.
-    pub fn refresh(&self, ram: &Ram, y: u32) {
+    /// Finesse de la copie que le processeur tient lui-même.
+    #[inline(always)]
+    pub fn own(&self) -> u32 { if self.apart { 0 } else { self.scale } }
+    /// Reprend dans la copie fine ce que le jeu a écrit lui-même sur cette ligne ; `patch` : pour la puce.
+    pub fn refresh(&self, ram: &Ram, y: u32, patch: Option<&Patch>) {
         if y >= self.rows { return }
         let s = self.scale;
+        let mut runs: Vec<(u32, Vec<u32>)> = vec![];
         for x in 0..self.pitch {
             let i = y * self.pitch + x;
             let v = self.raw(ram, i);
@@ -50,11 +57,17 @@ impl Target {
             if self.seen.get32(i as usize * 4) == !v { continue }
             self.seen.set32(i as usize * 4, !v);
             let f = if self.depth { unpack_z(v as i32) << 4 | ((v & 3) << 2) as i32 } else { (full(v, self.bytes) | 0xFF00_0000) as i32 } as u32;
+            if patch.is_some() {
+                let v = if self.depth { unpack_z(v as i32) as u32 } else { f };
+                match runs.last_mut() { Some(r) if r.0 + r.1.len() as u32 == i => r.1.push(v), _ => runs.push((i, vec![v])) }
+                continue
+            }
             for j in 0..s {
                 let row = (y * s + j) * self.pitch * s + x * s;
                 for k in 0..s { self.fine.set32((row + k) as usize * 4, f) }
             }
         }
+        if let Some(p) = patch && !runs.is_empty() { p.0.lock().unwrap_or_else(|e| e.into_inner()).append(&mut runs) }
     }
 }
 

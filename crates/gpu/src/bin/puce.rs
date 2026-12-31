@@ -23,9 +23,9 @@ struct O { @location(0) @blend_src(0) c: vec4f, @location(0) @blend_src(1) f: ve
 }";
 
 fn main() {
-    let instance = wgpu::Instance::default();
+    let instance = gpu::instance();
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).unwrap();
-    println!("{:?}", adapter.get_info().name);
+    println!("{:?}", adapter.get_info());
     let dual = wgpu::Features::DUAL_SOURCE_BLENDING;
     println!("transparences en une passe : {}", adapter.features().contains(dual));
     if !adapter.features().contains(dual) { return }
