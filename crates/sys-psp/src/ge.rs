@@ -843,7 +843,7 @@ impl Look<'_> {
         let speck: [i32; 4] = std::array::from_fn(|x| { let k = (self.r[0xE2 + (y & 3) as usize] >> (x * 4) & 15) as i32; if k > 7 { k - 16 } else { k } });
         let tone = if K & TWICE != 0 { F4::new([2.0 / 255.0, 2.0 / 255.0, 2.0 / 255.0, 1.0 / 255.0]) } else { F4::all(1.0 / 255.0) };
         let (low, one, top, bit) = (F4::all(0.0), F4::all(1.0), F4::all(255.0), F4::all(0.25));
-        let plain = K & (SOFT | TWICE | FOG | BARE) == 0 && self.atest.is_none() && v[5..9] == [255.0; 4] && dx[5..9] == [0.0; 4];
+        let plain = K & (TWICE | FOG | BARE) == 0 && self.atest.is_none() && v[5..9] == [255.0; 4] && dx[5..9] == [0.0; 4];
         let mist = self.fog.map_or(low, |f| F4::new([f[0], f[1], f[2], 0.0]));
         let usual = self.blend == Some([2, 3, 0]);
         let hues = F4::new([1.0, 1.0, 1.0, 0.0]);
@@ -881,6 +881,36 @@ impl Look<'_> {
             }
             return;
         }
+        // Une couleur unie : calculée une fois pour toute la ligne.
+        if K & (BARE | FOG) == BARE && dx[5..9] == [0.0; 4] && dx[1] == 0.0 && dx[0] == 0.0 && (K & MIX == 0 || usual) && !grain && !mute {
+            let z = v[0].max(0.0) as i32 as u32 & 0xFFFF;
+            let c = (c0 * if through { one } else { one / F4::all(v[1]) } + bit).max(low).min(top);
+            let p = c.to_color();
+            if let Some([f, v, k]) = self.atest && !passes(f, p >> 24 & k, v & k) { return }
+            let full_on = K & MIX == 0 || p >> 24 == 255;
+            let a = F4::all(c.floats()[3] * (1.0 / 255.0));
+            let (ca, rest) = (c * a, one - a);
+            for px in x0 as u32..x1 as u32 {
+                if deep != 7 {
+                    let old = self.m.r16(za + px * 2) as u32;
+                    if deep >> (1 + (z > old) as u32 - (z < old) as u32) & 1 == 0 { continue }
+                }
+                let old = if ff == 3 { self.m.r32(at + px * 4) } else { full(self.m.r16(at + px * 2) as u32, ff) };
+                let mut st = old >> 24;
+                if K & MARK != 0 && let Some([f, v, k]) = self.stencil {
+                    if !passes(f, v & k, st & k) { continue }
+                    st = mark(self.ops[2], v, st);
+                }
+                if self.zwrite { self.m.w16(za + px * 2, z as u16) }
+                let p = if full_on { p } else { (ca + F4::color(old) * rest + bit).min(top).to_color() };
+                let p = p & 0xFF_FFFF | st << 24;
+                if ff == 3 { self.m.w32(at + px * 4, p) } else { self.m.w16(at + px * 2, small(p, ff) as u16) }
+            }
+            return;
+        }
+        // Un mélange à dose fixe, courant dans les films et les lumières.
+        let dose = |f: &[f32; 3]| F4::new([f[0], f[1], f[2], 0.0]) * F4::all(1.0 / 255.0);
+        let fixed = match self.blend { Some([s @ (2 | 10), d, 0]) if d >= 10 => Some((if s == 2 { None } else { Some(dose(&self.fix[0])) }, dose(&self.fix[1]))), _ => None };
         let mut x = x0;
         while x < x1 {
             let n = (x1 - x).min(4) as usize;
@@ -928,7 +958,21 @@ impl Look<'_> {
                 let mut c = (c0 + dc * F4::all(far + i as f32)) * F4::all(k[i]);
                 if K & SOFT != 0 {
                     let (a, b, c0, c1) = (col(tx), col(tx.wrapping_add(1)), row(ty), row(ty.wrapping_add(1)));
-                    c = c * F4::blend(two(a, b, c0), two(a, b, c1), fu[i] as u32 & 511, fv[i] as u32 & 511) * tone;
+                    let (q0, q1) = (two(a, b, c0), two(a, b, c1));
+                    let s = q0 as u32;
+                    // Quatre points voisins de la même couleur : rien à adoucir.
+                    if q0 == q1 && (q0 >> 32) as u32 == s {
+                        if K & MIX != 0 && K & MARK == 0 && s >> 24 == 0 && usual && !grain {
+                            if self.zwrite && self.atest.is_none_or(|[f, v, k]| passes(f, 0, v & k)) { self.m.w16(za + px * 2, z[i] as u16) }
+                            continue;
+                        }
+                        if plain && (K & MIX == 0 || s >> 24 == 255 && usual) {
+                            if self.zwrite { self.m.w16(za + px * 2, z[i] as u16) }
+                            put(s);
+                            continue;
+                        }
+                        c = c * F4::color(s) * tone;
+                    } else { c = c * F4::blend(q0, q1, fu[i] as u32 & 511, fv[i] as u32 & 511) * tone }
                 } else if K & BARE == 0 {
                     let s = texel(col(tx), row(ty));
                     if K & MIX != 0 && K & MARK == 0 && s >> 24 == 0 && usual && !grain {
@@ -953,6 +997,9 @@ impl Look<'_> {
                     if usual {
                         let a = F4::all(c.floats()[3] * (1.0 / 255.0));
                         p = (c * a + o * (one - a) + bit).min(top).to_color();
+                    } else if let Some((s, d)) = fixed {
+                        let s = s.unwrap_or_else(|| F4::all(c.floats()[3] / 255.0));
+                        p = (c * s + o * d + bit).max(low).min(top).to_color();
                     } else if let Some(b) = self.blend {
                         p = (self.mingle(b, c, o, (old >> 24) as f32) + bit).max(low).min(top).to_color();
                     }
