@@ -182,9 +182,31 @@ and that what the companion shows is true.
 The code and its comments are written in French. The interface is translated when it is drawn, from
 [`crates/app/assets/en.txt`](crates/app/assets/en.txt): one line per text, easy to correct.
 
+## How the emulators were made
+
+No ready-made emulator is hidden inside: every console is Rust code in this repository, and all of them share the same menus, saves and screens.
+
+| Console | Where its emulator comes from |
+|---|---|
+| Game Boy, Color, Advance, NES, Super Nintendo, Master System, Game Gear, Mega Drive | rewritten in Rust from [ares](https://ares-emu.net), an open-source C++ emulator known for its accuracy |
+| PlayStation | from ares and the public documentation of the console |
+| Nintendo 64 | from ares, [parallel-rdp](https://github.com/Themaister/parallel-rdp) for the picture chip, and the public documentation |
+| PSP | written from the public documentation. Sony's system is redone from scratch, so no system file is needed |
+
+What was added on top:
+
+- **Speed.** On Android, PlayStation, Nintendo 64 and PSP games are translated on the fly into the device's own instructions (ARM 64-bit), with the
+  timing kept.
+- **Sharper 3D.** These three consoles can draw with the graphics chip, up to 4× the original size.
+- **The companion.** It reads the game's memory while you play. Where to look comes from disassembly projects, cheat code lists and automatic
+  play-throughs that compare the memory with the screen. Games it does not know still get a map and what it can find by itself.
+- **Checks.** A test bench plays whole folders of games by itself and compares picture, sound and memory from one version to the next.
+
+**Written with an AI.** The code was written with Claude (Anthropic), directed and tested on a real handheld by the author of the project.
+
 ## Credits
 
-Emulation is partly adapted from [ares](https://ares-emu.net). Achievements use [rcheevos](https://github.com/RetroAchievements/rcheevos), shaders use
+Emulation is largely adapted from [ares](https://ares-emu.net). Achievements use [rcheevos](https://github.com/RetroAchievements/rcheevos), shaders use
 [librashader](https://github.com/SnowflakePowered/librashader), cheat codes come from [libretro-database](https://github.com/libretro/libretro-database).
 Full list and licences: [THIRD-PARTY.md](THIRD-PARTY.md).
 
