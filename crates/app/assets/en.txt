@@ -2157,3 +2157,4 @@ Combat  ·  {} %|Fighting  ·  {} %
 ÉCRAN À POINTS, SON STÉRÉO|DOT MATRIX WITH STEREO SOUND
 CARTOUCHE|CARTRIDGE
 CARTE|CARD
+coffre|chest

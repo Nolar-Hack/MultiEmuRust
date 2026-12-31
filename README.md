@@ -7,14 +7,49 @@ Made for dual-screen Android handhelds, and it also runs on any Android device a
 
 ![Home screen](docs/images/home.png)
 
-| Top screen | Bottom screen |
+### Zelda: the whole island on the second screen
+
+| The game | The map, drawn room by room as you explore |
 |---|---|
-| ![Zelda](docs/images/zelda.png) | ![Map of the house, with people and objects](docs/images/zelda-companion.png) |
-| ![Pokémon battle](docs/images/pokemon.png) | ![Battle help: weaknesses, moves, catch rate](docs/images/pokemon-companion.png) |
+| ![Zelda](docs/images/zelda.png) | ![Map of the whole island](docs/images/zelda-companion.png) |
+
+| Your equipment, and its next upgrade | Everything left to find |
+|---|---|
+| ![Equipment](docs/images/zelda-equipment.png) | ![Chests left to find](docs/images/zelda-to-find.png) |
+
+### Pokémon: map, team, bag and Pokédex
+
+| Town map | Region | Team |
+|---|---|---|
+| ![Town map](docs/images/gold-map.png) | ![Region map](docs/images/gold-region.png) | ![Team](docs/images/gold-team.png) |
+
+| Inventory | Pokédex | Battle help |
+|---|---|---|
+| ![Inventory](docs/images/gold-inventory.png) | ![Pokédex](docs/images/gold-pokedex.png) | ![Battle help: weaknesses, moves, catch rate](docs/images/pokemon-companion.png) |
+
+### RPGs: party, levels and equipment
+
+| Final Fantasy III | Its party |
+|---|---|
+| ![Final Fantasy III](docs/images/ff3.png) | ![Party with levels and equipment](docs/images/ff3-team.png) |
+
+### 3D consoles
+
+| Nintendo 64 | PlayStation |
+|---|---|
+| ![Ocarina of Time](docs/images/n64.png) | ![Spyro the Dragon](docs/images/psx.png) |
+
+### Menus
 
 | My games | Themes |
 |---|---|
 | ![Console tiles and game list](docs/images/games.png) | ![Themes](docs/images/themes.png) |
+
+| Actions while playing | Picture settings while playing |
+|---|---|
+| ![Actions](docs/images/actions.png) | ![Picture settings](docs/images/picture.png) |
+
+<sub>Zelda and Pokémon Gold are shown with saves prepared for these screenshots.</sub>
 
 ## Consoles
 
