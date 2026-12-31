@@ -10,7 +10,7 @@
 
 use crate::cpu::{Cpu, STATUS};
 use crate::ram::Ram;
-use crate::zone::Zone;
+use emu_core::zone::Zone;
 use std::collections::HashMap as Map;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::mem::offset_of;

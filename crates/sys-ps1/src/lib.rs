@@ -6,6 +6,8 @@ mod draw;
 mod gpu;
 mod gte;
 mod hw;
+#[cfg(all(target_arch = "aarch64", target_os = "android"))]
+mod jit;
 mod mdec;
 mod sio;
 mod spu;
@@ -81,6 +83,8 @@ pub struct Ps1 {
     /// Formes stables demandées.
     steady: bool,
     codes: Vec<Patch>,
+    #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+    jit: Option<Box<jit::Jit>>,
 }
 persist!(Ps1 { cpu, hw, watch });
 
@@ -99,6 +103,8 @@ impl Ps1 {
         let mut c = Self {
             cpu: Cpu::default(), hw: Hw::new(bios, cd, region == 1), watch: true, logo: s.bool("ps1.logo"), pal: region == 1, program,
             dual: true, always: false, cross, codes: vec![], pace: None, steady: true, trim: Trim::default(),
+            #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+            jit: jit::Jit::new(),
         };
         c.configure(s);
         Ok(c)
@@ -129,7 +135,35 @@ impl Ps1 {
         (self.hw.gpu.exact.on, self.cpu.gte.precise) = (steady, steady);
     }
 
+    /// Le programme traduit ; l'interprète ne fait que ce qui sort de l'ordinaire.
+    #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+    fn translated(&mut self, j: &mut jit::Jit) {
+        use jit::Stop;
+        let (cpu, hw) = (&mut self.cpu, &mut self.hw);
+        // Un programme changé sans prévenir est revu à chaque image.
+        j.doubt();
+        loop {
+            if std::mem::take(&mut cpu.flushed) { j.doubt() }
+            let why = if cpu.ordinary(hw.irq) { j.go(cpu, hw) } else { Stop::Step };
+            match why {
+                Stop::Seek => {}
+                Stop::Step => cpu.step(hw),
+                Stop::Late => while hw.now < hw.next { cpu.step(hw) },
+            }
+            if hw.now >= hw.next {
+                hw.events();
+                if std::mem::take(&mut hw.frame_done) { break }
+            }
+        }
+    }
+
     fn run<const WATCH: bool>(&mut self) {
+        #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+        if !self.watch && let Some(mut j) = self.jit.take() {
+            self.translated(&mut j);
+            self.jit = Some(j);
+            return;
+        }
         loop {
             if WATCH && self.watch && self.cpu.pc == SHELL { self.at_shell() }
             self.cpu.step(&mut self.hw);

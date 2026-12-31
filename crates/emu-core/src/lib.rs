@@ -11,6 +11,8 @@ pub mod eeprom;
 pub mod i2c;
 pub mod settings;
 pub mod state;
+#[cfg(all(target_arch = "aarch64", target_os = "android"))]
+pub mod zone;
 
 pub use settings::{Kind, SettingDef, Settings, Value};
 pub use state::{Persist, StateIo};

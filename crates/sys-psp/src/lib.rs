@@ -11,6 +11,8 @@ mod hle;
 mod inflate;
 mod io;
 mod iso;
+#[cfg(all(target_arch = "aarch64", target_os = "android"))]
+mod jit;
 mod kernel;
 mod mem;
 mod music;
@@ -52,6 +54,8 @@ fn build(mut iso: iso::Iso, lang: u32) -> Result<Psp, String> {
     let names = hle::table();
     let nids = names.iter().enumerate().map(|(i, n)| (kernel::nid(n.0), i as u32)).chain(hle::ALIASES.iter().filter_map(|(k, n)| Some((*k, names.iter().position(|x| x.0 == *n)? as u32)))).collect();
     let mut p = Psp {
+        #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+        jit: jit::Jit::new(),
         cpu: Default::default(), mem: std::sync::Arc::new(mem::Mem::new()), iso, now: 0, vblank: kernel::MHZ * 16_683, vcount: 0, frame: false,
         threads: vec![], cur: kernel::NONE, turns: 0, next_uid: 0x100, objs: vec![], blocks: vec![], exports: vec![], wanted: vec![], gp: 0, stack: 0x4_0000, intr: vec![],
         nested: 0, returned: false, ge: ge::Ge::new(), io: Default::default(), snd: Default::default(), ui: Default::default(), film: Default::default(), tunes: vec![],

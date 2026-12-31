@@ -16,15 +16,15 @@ const OVERFLOW: u32 = 12;
 pub struct Cpu {
     pub r: [u32; 32],
     pub pc: u32,
-    next: u32,
+    pub next: u32,
     /// Instruction en cours, et si elle suit un saut.
     at: u32,
     slot: bool,
-    jumped: bool,
-    hi: u32,
-    lo: u32,
+    pub jumped: bool,
+    pub hi: u32,
+    pub lo: u32,
     /// Une lecture n'arrive dans le registre qu'après l'instruction suivante.
-    load: [u32; 2],
+    pub load: [u32; 2],
     wrote: u32,
     pub sr: u32,
     cause: u32,
@@ -34,11 +34,13 @@ pub struct Cpu {
     debug: [u32; 5],
     pub gte: Gte,
     /// Fin du calcul en cours des multiplications et du coprocesseur.
-    math: u64,
+    pub math: u64,
     geo: u64,
     /// Étiquettes du cache d'instructions, et ligne où l'on se trouve.
-    tags: [u32; 256],
+    pub tags: [u32; 256],
     line: u32,
+    /// Le cache vient d'être vidé : le programme a peut-être changé.
+    pub flushed: bool,
 }
 persist!(Cpu { r, pc, next, at, slot, jumped, hi, lo, load, wrote, sr, cause, epc, badv, target, debug, gte, math, geo, tags, line });
 
@@ -46,7 +48,7 @@ impl Default for Cpu {
     fn default() -> Self {
         Self {
             r: [0; 32], pc: 0xBFC0_0000, next: 0xBFC0_0004, at: 0, slot: false, jumped: false, hi: 0, lo: 0, load: [0; 2], wrote: 0,
-            sr: 0x0040_0000, cause: 0, epc: 0, badv: 0, target: 0, debug: [0; 5], gte: Gte::default(), math: 0, geo: 0, tags: [1; 256], line: 1,
+            sr: 0x0040_0000, cause: 0, epc: 0, badv: 0, target: 0, debug: [0; 5], gte: Gte::default(), math: 0, geo: 0, tags: [1; 256], line: 1, flushed: false,
         }
     }
 }
@@ -54,6 +56,34 @@ impl Default for Cpu {
 impl Cpu {
     pub fn jump(&mut self, pc: u32) {
         (self.pc, self.next, self.slot, self.jumped, self.line) = (pc, pc.wrapping_add(4), false, false, 1);
+    }
+
+    /// Rien de particulier en cours : ni saut, ni lecture qui arrive, ni interruption, ni cache isolé.
+    #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+    #[inline(always)]
+    pub fn ordinary(&self, irq: bool) -> bool {
+        !self.jumped && self.load[0] == 0 && self.pc & 3 == 0 && crate::jit::covers(self.pc) && self.sr >> 16 & 1 == 0 && !(irq && self.sr & 0x401 == 0x401)
+    }
+    /// Reprend après le code traduit, qui ne tient à jour que l'adresse.
+    #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+    pub fn resume(&mut self) {
+        if !self.jumped { self.next = self.pc.wrapping_add(4) }
+        self.line = 1;
+    }
+    /// Un ordre au coprocesseur de géométrie, venu du code traduit. Rend la valeur lue.
+    #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+    pub fn geometry(&mut self, h: &mut Hw, i: u32) -> u32 {
+        let (rs, rt, rd) = (i >> 21 & 31, i >> 16 & 31, i >> 11 & 31);
+        if i >> 26 == 18 {
+            // La lecture en attente est au code traduit.
+            let wait = self.load;
+            self.cop2(h, i, rs, rt, rd, self.r[rt as usize], 0);
+            return std::mem::replace(&mut self.load, wait)[1];
+        }
+        let a = self.r[rs as usize].wrapping_add(i as i16 as i32 as u32);
+        self.wait_geo(h);
+        if i >> 26 == 50 { let v = h.read32(a); self.gte.write(rt, v) } else { h.write32(a, self.gte.read(rt)) }
+        0
     }
 
     fn raise(&mut self, code: u32, cop: u32) {
@@ -215,6 +245,7 @@ impl Cpu {
             // Cache isolé : le bios s'en sert pour le vider.
             self.tags[(a >> 4 & 0xFF) as usize] = 1;
             self.line = 1;
+            self.flushed = true;
         }
     }
 

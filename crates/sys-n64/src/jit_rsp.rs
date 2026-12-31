@@ -7,7 +7,7 @@
 use crate::ram::Ram;
 use crate::rdp::Rdp;
 use crate::rsp::{MOVES, Rsp};
-use crate::zone::Zone;
+use emu_core::zone::Zone;
 use std::mem::offset_of;
 
 const SIZE: usize = 16 << 20;

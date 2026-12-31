@@ -37,3 +37,16 @@ impl Drop for Zone {
     // SAFETY : la zone réservée par `new`.
     fn drop(&mut self) { unsafe { munmap(self.code.cast(), self.size); } }
 }
+
+/// Range les blocs par adresse, sans les précautions d'une table ordinaire : personne ne choisit ces clés pour nuire.
+#[derive(Default, Clone, Copy)]
+pub struct Quick(u64);
+impl std::hash::BuildHasher for Quick {
+    type Hasher = Self;
+    fn build_hasher(&self) -> Self { Self(0) }
+}
+impl std::hash::Hasher for Quick {
+    fn finish(&self) -> u64 { self.0 }
+    fn write(&mut self, b: &[u8]) { for b in b { self.write_u32(*b as u32) } }
+    fn write_u32(&mut self, v: u32) { self.0 = (self.0 ^ v as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29) }
+}

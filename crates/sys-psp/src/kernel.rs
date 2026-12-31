@@ -80,6 +80,8 @@ pub struct Export { pub lib: String, pub nid: u32, pub at: u32 }
 impl Persist for Export { fn persist(&mut self, s: &mut StateIo) { word(&mut self.lib, s); self.nid.persist(s); self.at.persist(s) } }
 
 pub struct Psp {
+    #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+    pub jit: Option<Box<crate::jit::Jit>>,
     pub cpu: Box<Regs>, pub mem: std::sync::Arc<Mem>, pub iso: Iso,
     pub now: u64, pub vblank: u64, pub vcount: u32, pub frame: bool,
     pub threads: Vec<Thread>, pub cur: usize, pub turns: u64, pub next_uid: u32,
@@ -314,7 +316,7 @@ impl Psp {
         let mut left = 40_000_000i64;
         while !self.returned && left > 0 {
             let before = left;
-            let stop = self.cpu.run(&self.mem, &mut left);
+            let stop = self.play(&mut left);
             self.now += (before - left) as u64;
             match stop { Stop::Call(n) => self.call(n), Stop::Bad(op) => self.bad(op), Stop::Slice => {} }
         }
@@ -323,6 +325,28 @@ impl Psp {
         let v = self.cpu.r[2];
         self.cpu = kept;
         v
+    }
+    /// Fait tourner le programme : traduit si l'appareil le permet, sinon par l'interprète.
+    fn play(&mut self, left: &mut i64) -> Stop {
+        #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+        if let Some(j) = &mut self.jit {
+            use crate::jit::{Stop as Why, covers};
+            while *left > 0 {
+                if self.cpu.npc == self.cpu.pc.wrapping_add(4) && covers(self.cpu.pc) {
+                    match j.go(&mut self.cpu, &self.mem, left) { Why::Seek => continue, Why::Late => break, Why::Step => {} }
+                    if *left <= 0 { break }
+                }
+                let mut one = 1;
+                *left -= 1;
+                match self.cpu.run(&self.mem, &mut one) { Stop::Slice => {} s => return s }
+            }
+        }
+        self.cpu.run(&self.mem, left)
+    }
+    /// Le programme a peut-être changé en mémoire.
+    pub fn doubt(&mut self) {
+        #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+        if let Some(j) = &mut self.jit { j.doubt() }
     }
     fn bad(&mut self, op: u32) { if self.loud { eprintln!("instruction inconnue {op:08X} vers {:08X}", self.cpu.pc) } }
 
@@ -393,6 +417,8 @@ impl Psp {
     /// Jusqu'à la prochaine image.
     pub fn run_frame(&mut self) {
         self.frame = false;
+        // Un programme changé sans prévenir est revu à chaque image.
+        self.doubt();
         while !self.frame {
             self.choose();
             let next = self.next_event();
@@ -400,7 +426,7 @@ impl Psp {
             else if self.now < next {
                 let mut left = (next - self.now) as i64;
                 let full = left;
-                let stop = self.cpu.run(&self.mem, &mut left);
+                let stop = self.play(&mut left);
                 self.now += (full - left) as u64;
                 match stop { Stop::Call(n) => self.call(n), Stop::Bad(op) => self.bad(op), Stop::Slice => {} }
             }
@@ -422,6 +448,7 @@ impl Psp {
                 let (cur, args, from) = (self.cur, [self.a(0), self.a(1), self.a(2), self.a(3)], self.cpu.r[31]);
                 let turn = if cur == NONE { 0 } else { self.threads[cur].turn };
                 let v = f(self);
+                if name.starts_with("sceIo") || name.contains("Icache") || name.contains("Module") { self.doubt() }
                 if self.loud && !matches!(name, "sceKernelCpuSuspendIntr" | "sceKernelCpuResumeIntr" | "sceDisplayGetVcount" | "sceKernelGetSystemTimeLow" | "sceKernelGetSystemTimeWide") {
                     eprintln!("{} {} {name}({:X}, {:X}, {:X}, {:X}) = {v:X} @{from:X}", self.vcount, if cur == NONE { "-" } else { self.threads.get(cur).map_or("?", |t| &t.name) }, args[0], args[1], args[2], args[3]);
                 }

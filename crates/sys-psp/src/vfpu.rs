@@ -6,14 +6,14 @@ use std::f32::consts::*;
 
 type V = [f32; 4];
 
-fn cells(r: u32, n: usize) -> [usize; 4] {
+pub fn cells(r: u32, n: usize) -> [usize; 4] {
     let (m, c) = ((r >> 2 & 7) as usize * 4, (r & 3) as usize);
     let across = r >> 5 & 1 != 0 && n > 1;
     let row = match n { 1 => r >> 5 & 3, 3 => r >> 6 & 1, _ => r >> 5 & 2 } as usize;
     std::array::from_fn(|i| if across { m + (row + i & 3) + c * 32 } else { m + c + (row + i & 3) * 32 })
 }
 /// Case de la colonne `a`, élément `b` d'une matrice.
-fn cell(r: u32, n: usize, a: usize, b: usize) -> usize {
+pub fn cell(r: u32, n: usize, a: usize, b: usize) -> usize {
     let (m, c) = ((r >> 2 & 7) as usize * 4, (r & 3) as usize);
     let row = if n == 3 { r >> 6 & 1 } else { r >> 5 & 2 } as usize;
     if r >> 5 & 1 != 0 { m + (row + b & 3) + (c + a & 3) * 32 } else { m + (c + a & 3) + (row + b & 3) * 32 }
@@ -38,6 +38,9 @@ fn to_half(v: f32) -> u32 {
 
 static CONST: [f32; 32] = [0.0, f32::MAX, SQRT_2, FRAC_1_SQRT_2, FRAC_2_SQRT_PI, FRAC_2_PI, FRAC_1_PI, FRAC_PI_4, FRAC_PI_2, PI, E, LOG2_E, LOG10_E, LN_2, LN_10, TAU, FRAC_PI_6, LOG10_2, LOG2_10, 0.866_025_4, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
 
+/// Constantes que désigne un préfixe.
+pub static CASES: [f32; 8] = [0.0, 1.0, 2.0, 0.5, 3.0, 1.0 / 3.0, 0.25, 1.0 / 6.0];
+
 impl Regs {
     fn raw(&self, r: u32, n: usize) -> V { let c = cells(r, n); std::array::from_fn(|i| if i < n { self.v[c[i]] } else { 0.0 }) }
     fn src(&self, r: u32, n: usize, p: u32) -> V {
@@ -45,7 +48,7 @@ impl Regs {
         if p == 0xE4 { return v }
         std::array::from_fn(|i| {
             let (k, abs) = ((p >> (i * 2) & 3) as usize, p >> (8 + i) & 1 != 0);
-            let x = if p >> (12 + i) & 1 != 0 { [0.0, 1.0, 2.0, 0.5, 3.0, 1.0 / 3.0, 0.25, 1.0 / 6.0][k + abs as usize * 4] } else if abs { v[k].abs() } else { v[k] };
+            let x = if p >> (12 + i) & 1 != 0 { CASES[k + abs as usize * 4] } else if abs { v[k].abs() } else { v[k] };
             if p >> (16 + i) & 1 != 0 { -x } else { x }
         })
     }
