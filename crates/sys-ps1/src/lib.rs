@@ -79,6 +79,11 @@ pub struct Ps1 {
     cross: bool,
     /// La finesse se règle toute seule.
     pace: Option<Pace>,
+    /// La finesse choisie, si elle ne se règle pas toute seule.
+    scale: u32,
+    /// Le jeu affiche deux fois plus de lignes, et depuis combien d'images il a changé d'avis.
+    tall: bool,
+    turning: u32,
     trim: Trim,
     /// Formes stables demandées.
     steady: bool,
@@ -102,7 +107,7 @@ impl Ps1 {
         let cross = cd.file("SYSTEM.CNF").is_some_and(|t| [&b"SLUS_006.62"[..], b"SLUS_006.68", b"SLPS_012.30", b"SLPS_012.31"].iter().any(|n| t.windows(n.len()).any(|w| w == *n)));
         let mut c = Self {
             cpu: Cpu::default(), hw: Hw::new(bios, cd, region == 1), watch: true, logo: s.bool("ps1.logo"), pal: region == 1, program,
-            dual: true, always: false, cross, codes: vec![], pace: None, steady: true, trim: Trim::default(),
+            dual: true, always: false, cross, codes: vec![], pace: None, scale: 1, tall: false, turning: 0, steady: true, trim: Trim::default(),
             #[cfg(all(target_arch = "aarch64", target_os = "android"))]
             jit: jit::Jit::new(),
         };
@@ -129,6 +134,11 @@ impl Ps1 {
         }
     }
 
+    /// La finesse à suivre maintenant.
+    fn level(&mut self) -> u32 {
+        let most = if self.tall { 2 } else { 4 };
+        if let Some(p) = &mut self.pace { p.cap(most); p.level } else { self.scale.min(most) }
+    }
     fn refine(&mut self, look: draw::Look) {
         let steady = look.scale > 1 && self.steady;
         self.hw.gpu.art.restyle(look);
@@ -208,6 +218,13 @@ impl Core for Ps1 {
         out.audio.clear();
         out.audio.append(&mut self.hw.spu.out);
         let room = std::time::Duration::from_secs_f64(1.0 / self.fps());
+        // Un jeu qui a déjà 480 lignes en montre 960 à ×2 : au-delà, l'écran n'a plus la place, et le jeu ralentit.
+        self.turning = if self.hw.gpu.interlaced() != self.tall { self.turning + 1 } else { 0 };
+        if self.turning > 20 {
+            (self.tall, self.turning) = (!self.tall, 0);
+            let scale = self.level() as i32;
+            if scale != self.hw.gpu.art.look().scale { self.refine(draw::Look { scale, ..self.hw.gpu.art.look() }) }
+        }
         // Pas de changement pendant l'ouverture, lourde et sans rien à affiner.
         if !self.watch && let Some(p) = &mut self.pace && p.told(since.elapsed(), room) {
             let look = draw::Look { scale: p.level as i32, ..self.hw.gpu.art.look() };
@@ -232,10 +249,11 @@ impl Core for Ps1 {
     fn configure(&mut self, s: &Settings) {
         self.dual = s.text("ps1.pad") != "digital";
         self.always = s.text("ps1.sticks") == "on";
-        let scale = match s.text("ps1.scale").parse() {
-            Ok(n) => { self.pace = None; 4.min(n).max(1) }
-            _ => self.pace.get_or_insert_with(|| if self.watch && self.logo { Pace::rising(4) } else { Pace::new(2, 4) }).level,
-        };
+        match s.text("ps1.scale").parse() {
+            Ok(n) => (self.pace, self.scale) = (None, 4.min(n).max(1)),
+            _ => { self.pace.get_or_insert_with(|| if self.watch && self.logo { Pace::rising(4) } else { Pace::new(2, 4) }); }
+        }
+        let scale = self.level();
         self.trim.on = s.bool("ps1.trim");
         self.steady = s.bool("ps1.steady");
         self.refine(draw::Look { scale: scale as i32, smooth_colors: s.bool("ps1.colors"), smooth_textures: s.bool("ps1.smooth"), straight: s.bool("ps1.straight") });

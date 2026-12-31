@@ -31,6 +31,12 @@ impl Pace {
     /// Part de l'image d'origine et monte vite : pour une ouverture lourde, comme celle de la PlayStation.
     pub fn rising(most: u32) -> Self { Self { patience: 100, ..Self::new(1, most) } }
 
+    /// Le cran le plus fin qui serve encore à quelque chose.
+    pub fn cap(&mut self, most: u32) {
+        self.most = most;
+        self.level = self.level.min(most);
+    }
+
     /// Une image a pris `spent` sur les `room` disponibles. Vrai si la finesse vient de changer.
     pub fn told(&mut self, spent: Duration, room: Duration) -> bool {
         let spent = spent + Duration::from_micros(BESIDE.load(Relaxed) as u64);
