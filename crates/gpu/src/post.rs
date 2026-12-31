@@ -58,14 +58,9 @@ impl<K: PartialEq> Post<K> {
     /// L'image est déjà demandée, ou déjà là : bien des jeux gardent la même plusieurs fois de suite.
     pub fn asked(&self, tag: &K) -> bool { self.asked.last().or(self.held.as_ref().map(|h| &h.0)).is_some_and(|k| k == tag) }
 
-    /// À faire par le fil d'envoi, dans l'ordre des demandes.
+    /// À faire par le fil d'envoi, dans l'ordre des demandes. Tout ce qui touche la file de la puce passe par là :
+    /// une texture envoyée d'ailleurs pendant un envoi peut bloquer les deux fils pour de bon.
     pub fn run(&self, job: impl FnOnce() + Send + 'static) { if let Some(d) = &self.desk { let _ = d.send(Box::new(move |_| job())); } }
-    /// Attend que tout ce qui a été confié soit parti vers la puce.
-    pub fn settle(&self) {
-        let (to, from) = channel();
-        self.run(move || { let _ = to.send(()); });
-        let _ = from.recv();
-    }
     /// Demande cette partie d'une image. `draw` : ce qu'il faut peindre juste avant.
     pub fn ask(&mut self, c: &Chip, draw: impl FnOnce(&mut wgpu::CommandEncoder) + Send + 'static, from: &wgpu::Texture, [x, y, w, h]: [u32; 4], tag: K) {
         let row = (w * 4).next_multiple_of(256);

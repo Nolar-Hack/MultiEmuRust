@@ -275,9 +275,10 @@ impl Fine {
         if t.data.is_empty() || w > SIDE || h > SIDE || t.data.len() < (w * h) as usize { return -1 }
         let at = match self.atlas.known.get(&id) { Some(k) => k.1, None => {
             let Some(at) = self.atlas.room(w, h) else { return -2 };
-            self.tools.chip.queue.write_texture(
-                wgpu::TexelCopyTextureInfo { texture: &self.board, mip_level: 0, origin: wgpu::Origin3d { x: at[0] as u32, y: at[1] as u32, z: at[2] as u32 }, aspect: wgpu::TextureAspect::All },
-                bytemuck::cast_slice(&t.data[..(w * h) as usize]), wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None }, wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
+            let (tools, board, data) = (self.tools.clone(), self.board.clone(), t.data.clone());
+            self.post.run(move || tools.chip.queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &board, mip_level: 0, origin: wgpu::Origin3d { x: at[0] as u32, y: at[1] as u32, z: at[2] as u32 }, aspect: wgpu::TextureAspect::All },
+                bytemuck::cast_slice(&data[..(w * h) as usize]), wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None }, wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }));
             // Gardée ici, son adresse ne servira à aucune autre.
             self.atlas.known.insert(id, (t.data.clone(), at));
             at
@@ -418,7 +419,7 @@ impl Fine {
     // --- Envoi ---
 
     /// Les planches de textures repartent de zéro. À n'appeler qu'après un envoi.
-    pub fn empty(&mut self) { self.post.settle(); self.atlas = Atlas::default(); self.last = None }
+    pub fn empty(&mut self) { self.atlas = Atlas::default(); self.last = None }
 
     /// Envoie tout ce qui attend. L'équipe a fini l'image d'origine : les morceaux écrits par le jeu sont connus.
     pub fn flush(&mut self) {

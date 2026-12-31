@@ -8,6 +8,22 @@ struct Style {
     atest: vec4u, ctest: vec4u, // question, valeur, masque, posée ou non
     how: vec4u,     // calcul de couleur, facteurs de mélange, transparence écrite
 }
+// Version sur mesure : ces réglages sont alors connus d'avance, et le reste du programme disparaît.
+override FIT: bool = false;
+override BITS: i32 = 0;
+override KIND: i32 = 0;
+override FUNC: u32 = 0u;
+override SRC: u32 = 0u;
+override DST: u32 = 0u;
+override TEST: u32 = 0u; // question sur la transparence (0 à 7, ou 8 : aucune), puis pareil pour la couleur
+fn bits(i: u32) -> i32 { if FIT { return BITS; } return styles[i].size.w; }
+fn sort(i: u32) -> i32 { if FIT { return KIND; } return styles[i].at.w; }
+fn func(i: u32) -> u32 { if FIT { return FUNC; } return styles[i].how.x; }
+fn atest(i: u32) -> u32 { if FIT { return TEST & 15u; } return select(8u, styles[i].atest.x, styles[i].atest.w != 0u); }
+fn ctest(i: u32) -> u32 { if FIT { return TEST >> 4u; } return select(8u, styles[i].ctest.x, styles[i].ctest.w != 0u); }
+fn src(i: u32) -> u32 { if FIT { return SRC; } return styles[i].how.y; }
+fn dst(i: u32) -> u32 { if FIT { return DST; } return styles[i].how.z; }
+
 @group(0) @binding(0) var<uniform> frame: vec4u;
 @group(0) @binding(1) var<storage, read> styles: array<Style>;
 @group(0) @binding(2) var<storage, read> extra: array<u32>;
@@ -29,10 +45,10 @@ fn passes(t: u32, a: u32, b: u32) -> bool {
 }
 /// `k` : cases par point d'origine ; `sub` : décalage dans le point, quand il n'y en a qu'une.
 fn texel(i: u32, p: vec2i, k: i32, sub: vec2i) -> vec4f {
-    let how = styles[i].size.w;
+    let how = bits(i);
     let n = styles[i].size.xy * k;
     let q = select(clamp(p, vec2i(0), n - 1), ((p % n) + n) % n, vec2<bool>((how & WRAP_X) != 0, (how & WRAP_Y) != 0));
-    if styles[i].at.w == 1 { return textureLoad(atlas, styles[i].at.xy + q, styles[i].at.z, 0) * 255.0; }
+    if sort(i) == 1 { return textureLoad(atlas, styles[i].at.xy + q, styles[i].at.z, 0) * 255.0; }
     let s = i32(frame.x);
     let f = styles[i].start;
     var c = textureLoad(screen, min(f.xy * s + q * (s / k) + sub, f.zw * s - 1), 0) * 255.0;
@@ -46,9 +62,9 @@ fn ink(d: Dot) -> Ink {
     var uv = d.uv.xy / d.uv.z;
     let far = dpdx(uv);
     let low = dpdy(uv);
-    let how = styles[i].size.w;
+    let how = bits(i);
     var c = d.c * 255.0;
-    let kind = styles[i].at.w;
+    let kind = sort(i);
     if kind != 0 {
         let s = i32(frame.x);
         var k = 1;
@@ -70,7 +86,7 @@ fn ink(d: Dot) -> Ink {
         }
         let has = (how & ALPHA) != 0;
         let a = select(1.0, t.a / 255.0, has);
-        switch styles[i].how.x {
+        switch func(i) {
             case 0u { c = vec4f(c.rgb * t.rgb / 255.0, c.a * a); }
             case 1u { c = vec4f(mix(c.rgb, t.rgb, a), c.a); }
             case 2u { c = vec4f(c.rgb * (1.0 - t.rgb / 255.0) + styles[i].env.rgb * t.rgb / 255.0, c.a * a); }
@@ -83,27 +99,27 @@ fn ink(d: Dot) -> Ink {
     if (how & FOG) != 0 { c = vec4f(mix(styles[i].fog.rgb, min(c.rgb, vec3f(255.0)), d.spec.a), c.a); }
     c = clamp(c + 0.25, vec4f(0.0), vec4f(255.0));
     let whole = vec4u(c);
-    let at = styles[i].atest;
-    if at.w != 0u && !passes(at.x, whole.a & at.z, at.y & at.z) { discard; }
-    let ct = styles[i].ctest;
-    if ct.w != 0u && !passes(ct.x, (whole.r | whole.g << 8u | whole.b << 16u) & ct.z, ct.y & ct.z) { discard; }
+    let ta = atest(i);
+    if ta < 8u { let at = styles[i].atest; if !passes(ta, whole.a & at.z, at.y & at.z) { discard; } }
+    let tc = ctest(i);
+    if tc < 8u { let ct = styles[i].ctest; if !passes(tc, (whole.r | whole.g << 8u | whole.b << 16u) & ct.z, ct.y & ct.z) { discard; } }
     var o = Ink(vec4f(floor(c.rgb) / 255.0, f32(styles[i].how.w) / 255.0), vec3f(0.0));
     if (how & CLEAR) != 0 { o.c.a = f32(whole.a) / 255.0; }
     if (how & BLEND) != 0 {
         let a = c.a / 255.0;
-        o.c = vec4f(c.rgb / 255.0 * factor(styles[i].how.y, a, vec3f(1.0), styles[i].fix_a.rgb), o.c.a);
-        o.keep = factor(styles[i].how.z, a, c.rgb / 255.0, styles[i].fix_b.rgb);
+        o.c = vec4f(c.rgb / 255.0 * factor(src(i), a, vec3f(1.0), i, false), o.c.a);
+        o.keep = factor(dst(i), a, c.rgb / 255.0, i, true);
     }
     return o;
 }
 /// Les facteurs qui regardent l'image déjà là sont appliqués par la puce elle-même.
-fn factor(k: u32, a: f32, other: vec3f, fixed_: vec3f) -> vec3f {
+fn factor(k: u32, a: f32, other: vec3f, i: u32, second: bool) -> vec3f {
     switch k {
         case 0u { return other; } case 1u { return select(1.0 - other, vec3f(1.0), all(other == vec3f(1.0))); }
         case 2u { return vec3f(a); } case 3u { return vec3f(1.0 - a); }
         case 4u, 5u, 9u { return vec3f(1.0); } case 8u { return vec3f(2.0); }
         case 6u { return vec3f(a * 2.0); } case 7u { return vec3f(1.0 - min(a * 2.0, 1.0)); }
-        default { return fixed_ / 255.0; }
+        default { if second { return styles[i].fix_b.rgb / 255.0; } return styles[i].fix_a.rgb / 255.0; }
     }
 }
 

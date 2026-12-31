@@ -35,12 +35,15 @@ enum Sort { Draw, Patch, Relief }
 /// Le pochoir : question, réponses (raté, caché, peint), bits lus, bits écrits.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Mark { test: u32, ops: [u32; 3], read: u32, write: u32 }
+/// Les réglages du calcul des couleurs, pour une version sur mesure.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct Fit { bits: i32, kind: i32, func: u32, src: u32, dst: u32, test: u32 }
 /// Une façon de peindre. `blend` : facteurs et calcul ; `alpha` : ce que devient la transparence gardée.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-struct Pen { sort: Sort, blend: Option<[u32; 3]>, inks: u32, alpha: u32, test: u32, write: bool, mark: Option<Mark>, deep: bool }
+struct Pen { fit: Option<Fit>, sort: Sort, blend: Option<[u32; 3]>, inks: u32, alpha: u32, test: u32, write: bool, mark: Option<Mark>, deep: bool }
 
 /// Ce qu'on relit pendant un dessin : une autre planche, ou la copie de celle qu'on peint.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Source { None, Sheet(u32), Snap }
 struct Step { pen: Pen, clip: [u32; 4], value: u32, source: Source, from: u32, to: u32 }
 enum Pass { Draw { color: Option<u32>, depth: Option<u32>, steps: Vec<Step> }, Snap(u32), Copy { from: u32, to: u32, at: [u32; 2], into: [u32; 2], size: [u32; 2] } }
@@ -54,7 +57,7 @@ impl Sheet {
 
 /// Les façons de peindre que presque tous les jeux emploient.
 fn usual() -> Vec<Pen> {
-    let base = Pen { sort: Sort::Draw, blend: None, inks: 7, alpha: 0, test: 1, write: false, mark: None, deep: true };
+    let base = Pen { fit: None, sort: Sort::Draw, blend: None, inks: 7, alpha: 0, test: 1, write: false, mark: None, deep: true };
     let mut v = vec![Pen { inks: 15, alpha: 2, write: true, mark: Some(Mark { test: 1, ops: [0, 0, 2], read: 0, write: 255 }), ..base }, Pen { sort: Sort::Relief, inks: 0, alpha: 2, write: true, ..base }];
     v.extend([true, false].map(|deep| Pen { sort: Sort::Patch, inks: 15, alpha: 2, deep, ..base }));
     for blend in [None, Some([2, 3, 0]), Some([2, 10, 0]), Some([6, 7, 0]), Some([6, 10, 0]), Some([2, 10, 2]), Some([2, 3, 2])] {
@@ -68,7 +71,7 @@ static LOUD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::v
 /// Ce que le fil d'envoi a besoin de savoir d'une planche.
 struct Shown { id: u32, tex: wgpu::Texture, view: wgpu::TextureView }
 
-struct Tools { chip: Chip, layout: wgpu::BindGroupLayout, whole: wgpu::PipelineLayout, module: wgpu::ShaderModule, dead: Arc<AtomicBool>, /** Les façons de peindre déjà prêtes. */ pens: Mutex<HashMap<Pen, wgpu::RenderPipeline>> }
+struct Tools { chip: Chip, layout: wgpu::BindGroupLayout, whole: wgpu::PipelineLayout, module: wgpu::ShaderModule, dead: Arc<AtomicBool>, /** Les façons de peindre déjà prêtes. */ pens: Mutex<HashMap<Pen, wgpu::RenderPipeline>>, /** Versions sur mesure à préparer. */ wish: Mutex<(Option<std::sync::mpsc::Sender<Pen>>, std::collections::HashSet<Pen>)> }
 
 impl Tools {
     fn get() -> Option<Arc<Self>> {
@@ -79,7 +82,11 @@ impl Tools {
             let t = Arc::new(Self::new()?);
             // Chacune prend le temps d'une image : les plus courantes se préparent d'avance, à côté du jeu.
             let k = t.clone();
-            let _ = std::thread::Builder::new().name("puce".into()).spawn(move || usual().into_iter().for_each(|p| { k.pen(p); }));
+            let _ = std::thread::Builder::new().name("puce".into()).spawn(move || {
+                let (to, from) = std::sync::mpsc::channel();
+                k.wish.lock().unwrap_or_else(|e| e.into_inner()).0 = Some(to);
+                usual().into_iter().chain(from).for_each(|p| { k.pen(p); });
+            });
             Some(t)
         }).clone()
     }
@@ -101,7 +108,7 @@ impl Tools {
             entry(3, image(wgpu::TextureViewDimension::D2Array)), entry(4, image(wgpu::TextureViewDimension::D2)),
         ] });
         let whole = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        Some(Self { layout, whole, module, dead, chip, pens: Mutex::default() })
+        Some(Self { layout, whole, module, dead, chip, pens: Mutex::default(), wish: Mutex::default() })
     }
     fn pen(&self, p: Pen) -> wgpu::RenderPipeline {
         let known = || self.pens.lock().unwrap_or_else(|e| e.into_inner());
@@ -110,6 +117,15 @@ impl Tools {
         let k = self.make(p);
         known().insert(p, k.clone());
         k
+    }
+    /// La version sur mesure si elle est prête ; sinon la générale, en attendant.
+    fn best(&self, p: Pen) -> wgpu::RenderPipeline {
+        if p.fit.is_none() { return self.pen(p) }
+        if let Some(k) = self.pens.lock().unwrap_or_else(|e| e.into_inner()).get(&p) { return k.clone() }
+        let mut w = self.wish.lock().unwrap_or_else(|e| e.into_inner());
+        if let (Some(to), true) = (w.0.clone(), w.1.insert(p)) { let _ = to.send(p); }
+        drop(w);
+        self.pen(Pen { fit: None, ..p })
     }
     fn make(&self, p: Pen) -> wgpu::RenderPipeline {
         use wgpu::{BlendFactor as F, BlendOperation as O, CompareFunction as C, StencilOperation as S};
@@ -127,10 +143,11 @@ impl Tools {
         let compare = |k: u32| match k { 0 => C::Never, 1 => C::Always, 2 => C::Equal, 3 => C::NotEqual, 4 => C::Less, 5 => C::LessEqual, 6 => C::Greater, _ => C::GreaterEqual };
         let op = |k: u32| match k { 1 => S::Zero, 2 => S::Replace, 3 => S::Invert, 4 => S::IncrementClamp, 5 => S::DecrementClamp, _ => S::Keep };
         let face = p.mark.map_or(wgpu::StencilFaceState::IGNORE, |m| wgpu::StencilFaceState { compare: compare(m.test), fail_op: op(m.ops[0]), depth_fail_op: op(m.ops[1]), pass_op: op(m.ops[2]) });
+        let fit: Vec<(&str, f64)> = p.fit.map_or(vec![], |f| vec![("FIT", 1.0), ("BITS", f.bits as f64), ("KIND", f.kind as f64), ("FUNC", f.func as f64), ("SRC", f.src as f64), ("DST", f.dst as f64), ("TEST", f.test as f64)]);
         self.chip.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None, layout: Some(&self.whole),
             vertex: wgpu::VertexState { module: &self.module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &points },
-            fragment: Some(wgpu::FragmentState { module: &self.module, compilation_options: Default::default(), targets: if p.sort == Sort::Relief { &[] } else { &ink },
+            fragment: Some(wgpu::FragmentState { module: &self.module, compilation_options: wgpu::PipelineCompilationOptions { constants: &fit, ..Default::default() }, targets: if p.sort == Sort::Relief { &[] } else { &ink },
                 entry_point: Some(match p.sort { Sort::Draw if color.is_some() => "both", Sort::Draw => "solid", Sort::Patch => "patch_", Sort::Relief => "relief" }) }),
             primitive: Default::default(),
             depth_stencil: p.deep.then(|| wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(p.write), depth_compare: Some(compare(p.test)), bias: Default::default(),
@@ -304,7 +321,7 @@ impl Fine {
         }
         self.sheets[i].turn += 1;
         let relief = format == RELIEF;
-        let pen = Pen { sort: if relief { Sort::Relief } else { Sort::Patch }, blend: None, inks: if relief { 0 } else { 15 }, alpha: 2, test: 1, write: relief, mark: None, deep: relief };
+        let pen = Pen { fit: None, sort: if relief { Sort::Relief } else { Sort::Patch }, blend: None, inks: if relief { 0 } else { 15 }, alpha: 2, test: 1, write: relief, mark: None, deep: relief };
         let step = Step { pen, clip: [0, 0, wide, tall], value: 0, source: Source::None, from, to: self.list.len() as u32 };
         self.pass(if relief { [None, Some(id)] } else { [Some(id), None] }).push(step);
     }
@@ -342,9 +359,10 @@ impl Fine {
         let id = Arc::as_ptr(t) as usize;
         if let Some(k) = self.atlas.known.get(&id) { return Some(k.1) }
         let at = self.atlas.room(t.w, t.h)?;
-        self.tools.chip.queue.write_texture(
-            wgpu::TexelCopyTextureInfo { texture: &self.boards, mip_level: 0, origin: wgpu::Origin3d { x: at[0] as u32, y: at[1] as u32, z: at[2] as u32 }, aspect: wgpu::TextureAspect::All },
-            bytemuck::cast_slice(&t.px), wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(t.w * 4), rows_per_image: None }, wgpu::Extent3d { width: t.w, height: t.h, depth_or_array_layers: 1 });
+        let (tools, boards, tex) = (self.tools.clone(), self.boards.clone(), t.clone());
+        self.post.run(move || tools.chip.queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &boards, mip_level: 0, origin: wgpu::Origin3d { x: at[0] as u32, y: at[1] as u32, z: at[2] as u32 }, aspect: wgpu::TextureAspect::All },
+            bytemuck::cast_slice(&tex.px), wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(tex.w * 4), rows_per_image: None }, wgpu::Extent3d { width: tex.w, height: tex.h, depth_or_array_layers: 1 }));
         // Gardée ici, son adresse ne servira à aucune autre.
         self.atlas.known.insert(id, (t.clone(), at));
         Some(at)
@@ -407,7 +425,7 @@ impl Fine {
                 }
             } else {
                 let mut at = self.texture(t);
-                if at.is_none() { self.flush(); self.post.settle(); self.atlas = Atlas::default(); at = self.texture(t) }
+                if at.is_none() { self.flush(); self.atlas = Atlas::default(); at = self.texture(t) }
                 let Some(at) = at else { return };
                 st.at = [at[0], at[1], at[2], 1];
             }
@@ -423,48 +441,78 @@ impl Fine {
         if let Some([a, b, _]) = blend { (st.how[1], st.how[2]) = (a, b) }
         st.how[0] = l.func;
         st.size[3] = bits;
-        let style = match self.styles.last() { Some(s) if bytemuck::bytes_of(s) == bytemuck::bytes_of(&st) => self.styles.len() - 1, _ => { self.styles.push(st); self.styles.len() - 1 } } as u32;
 
         let mark = if l.clear { (free && z.is_some()).then_some(Mark { test: 1, ops: [0, 0, 2], read: 0, write: 255 }) } else { stencil.map(|[test, _, read]| Mark { test, ops: l.ops, read: read & 255, write: if free { !l.keep >> 24 } else { 0 } }) };
-        let pen = Pen { sort: Sort::Draw, blend, inks, alpha, test: l.ztest, write: l.zwrite, mark, deep: false };
+        let fit = Fit { bits, kind: st.at[3], func: l.func, src: st.how[1], dst: st.how[2], test: l.atest.map_or(8, |a| a[0]) | l.ctest.map_or(8, |a| a[0]) << 4 };
+        let pen = Pen { fit: Some(fit), sort: Sort::Draw, blend, inks, alpha, test: l.ztest, write: l.zwrite, mark, deep: false };
         let s = [wide, tall];
         let clip = [l.x[0].max(0) as u32, l.y[0].max(0) as u32, (l.x[1] as u32).min(cp.pitch).min(wide), (l.y[1] as u32).min(tall)];
         if clip[0] >= clip[2] || clip[1] >= clip[3] { return }
         let byte = |v: f32| (v + 0.5).clamp(0.0, 255.0) as u8;
-        let from = self.list.len() as u32;
         // Pour effacer, la marque du pochoir est la transparence de la forme.
         let mut value = stencil.map_or(0, |s| s[1] & 255);
         let unit = d.tex.as_ref().map_or([1.0; 2], |t| if d.through { [1.0; 2] } else { [t.w as f32, t.h as f32] });
-        for t in &d.tris {
-            let still = d.tex.as_ref().is_some_and(|x| level(&slopes(t, x, d.through)));
-            if l.clear { value = byte(t[0].c[3]) as u32 }
-            for v in t {
-                let w = if d.through { 1.0 } else { 1.0 / v.p[3] };
-                self.list.push(Point { at: spot(s, v.p[0], v.p[1], v.p[2], w), uv: [v.uv[0] * unit[0], v.uv[1] * unit[1], v.uv[2]], c: v.c.map(byte), spec: [byte(v.spec[0]), byte(v.spec[1]), byte(v.spec[2]), byte(v.fog * 255.0)], info: [style, still as u32] });
+        let whole = |v: f32| (v - v.round()).abs() < 0.004;
+        let smooth = l.linear && d.tex.is_some();
+        // Deux versions du réglage : adoucie, ou nette pour ce qui tombe juste sur les points de l'image posée,
+        // où adoucir ne changerait rien et coûterait quatre lectures au lieu d'une.
+        let mut known = [None; 2];
+        let (mut from, mut last) = (self.list.len() as u32, None);
+        let total = d.tris.len() + d.rects.len();
+        for k in 0..=total {
+            let mut shape = [Point::default(); 6];
+            let (n, still, exact) = if k < d.tris.len() {
+                let t = &d.tris[k];
+                let still = d.tex.as_ref().is_some_and(|x| level(&slopes(t, x, d.through)));
+                if l.clear { value = byte(t[0].c[3]) as u32 }
+                for (p, v) in shape.iter_mut().zip(t) {
+                    let w = if d.through { 1.0 } else { 1.0 / v.p[3] };
+                    *p = Point { at: spot(s, v.p[0], v.p[1], v.p[2], w), uv: [v.uv[0] * unit[0], v.uv[1] * unit[1], v.uv[2]], c: v.c.map(byte), spec: [byte(v.spec[0]), byte(v.spec[1]), byte(v.spec[2]), byte(v.fog * 255.0)], info: [0; 2] };
+                }
+                (3, still, still && t.iter().all(|v| (0..2).all(|i| whole(v.p[i]) && whole(v.uv[i] * unit[i] / if d.through { 1.0 } else { v.uv[2] }))))
+            } else if k < total {
+                let [a, b] = &d.rects[k - d.tris.len()];
+                if l.clear { value = byte(b.c[3]) as u32 }
+                let k = |v: &Vert, i: usize| if d.through { v.uv[i] } else { v.uv[i] * unit[i] / v.uv[2] };
+                let ([ua, va], [ub, vb]) = ([k(a, 0), k(a, 1)], [k(b, 0), k(b, 1)]);
+                let (w, h) = (b.p[0] - a.p[0], b.p[1] - a.p[1]);
+                // Retourné dans un seul sens : la console fait pivoter l'image.
+                let turned = w * h < 0.0;
+                let still = d.tex.is_some() && near((ub - ua).abs(), w.abs()) && near((vb - va).abs(), h.abs());
+                let corner = |x: bool, y: bool| {
+                    let (fu, fv) = if turned { (y, x) } else { (x, y) };
+                    Point { at: spot(s, if x { b.p[0] } else { a.p[0] }, if y { b.p[1] } else { a.p[1] }, b.p[2], 1.0), uv: [if fu { ub } else { ua }, if fv { vb } else { va }, 1.0],
+                        c: b.c.map(byte), spec: [byte(b.spec[0]), byte(b.spec[1]), byte(b.spec[2]), byte(b.fog * 255.0)], info: [0; 2] }
+                };
+                shape = [corner(false, false), corner(true, false), corner(false, true), corner(false, true), corner(true, false), corner(true, true)];
+                let exact = still && [a.p[0], a.p[1], b.p[0], b.p[1], ua, va, ub, vb].into_iter().all(whole) && (ub - ua).abs() == w.abs() && (vb - va).abs() == h.abs();
+                (6, still, exact)
+            } else { (0, false, false) };
+            let soft = smooth && !exact;
+            if n > 0 {
+                let style = *known[soft as usize].get_or_insert_with(|| {
+                    let mut st = st;
+                    if smooth && !soft { st.size[3] &= !4 }
+                    if self.styles.last().is_none_or(|s| bytemuck::bytes_of(s) != bytemuck::bytes_of(&st)) { self.styles.push(st) }
+                    self.styles.len() as u32 - 1
+                });
+                for p in &mut shape[..n] { p.info = [style, still as u32] }
             }
+            // Un changement de version, ou la fin : ce qui précède part ensemble.
+            if last.is_some_and(|k| k != soft || n == 0) {
+                let to = self.list.len() as u32;
+                let pen = if smooth && last == Some(false) { Pen { fit: Some(Fit { bits: bits & !4, ..fit }), ..pen } } else { pen };
+                let steps = self.pass([Some(c), z]);
+                match steps.last_mut() {
+                    Some(k) if k.pen == pen && k.clip == clip && k.value == value && k.source == source && k.to == from => k.to = to,
+                    _ => steps.push(Step { pen, clip, value, source, from, to }),
+                }
+                from = to;
+            }
+            last = Some(soft);
+            self.list.extend_from_slice(&shape[..n]);
         }
-        for [a, b] in &d.rects {
-            if l.clear { value = byte(b.c[3]) as u32 }
-            let k = |v: &Vert, i: usize| if d.through { v.uv[i] } else { v.uv[i] * unit[i] / v.uv[2] };
-            let ([ua, va], [ub, vb]) = ([k(a, 0), k(a, 1)], [k(b, 0), k(b, 1)]);
-            let (w, h) = (b.p[0] - a.p[0], b.p[1] - a.p[1]);
-            // Retourné dans un seul sens : la console fait pivoter l'image.
-            let turned = w * h < 0.0;
-            let still = d.tex.is_some() && near((ub - ua).abs(), w.abs()) && near((vb - va).abs(), h.abs());
-            let corner = |x: bool, y: bool| {
-                let (fu, fv) = if turned { (y, x) } else { (x, y) };
-                Point { at: spot(s, if x { b.p[0] } else { a.p[0] }, if y { b.p[1] } else { a.p[1] }, b.p[2], 1.0), uv: [if fu { ub } else { ua }, if fv { vb } else { va }, 1.0],
-                    c: b.c.map(byte), spec: [byte(b.spec[0]), byte(b.spec[1]), byte(b.spec[2]), byte(b.fog * 255.0)], info: [style, still as u32] }
-            };
-            self.list.extend([corner(false, false), corner(true, false), corner(false, true), corner(false, true), corner(true, false), corner(true, true)]);
-        }
-        let to = self.list.len() as u32;
-        if from == to { return }
-        let steps = self.pass([Some(c), z]);
-        match steps.last_mut() {
-            Some(k) if k.pen == pen && k.clip == clip && k.value == value && k.source == source && k.to == from => k.to = to,
-            _ => steps.push(Step { pen, clip, value, source, from, to }),
-        }
+        if total == 0 { return }
         for id in [Some(c), z].into_iter().flatten() { let i = self.at(id); self.sheets[i].turn += 1 }
         // Les autres planches qui montrent ces octets ne valent plus rien.
         let zone = |p: Place| { let size = if p.format == 3 { 4 } else { 2 }; (p.at + clip[1] * p.pitch * size, p.at + ((clip[3] - 1) * p.pitch + clip[2]) * size) };
@@ -567,7 +615,7 @@ impl Fine {
             let (mut was, mut seen) = (None, None);
             for s in steps {
                 let pen = Pen { deep: depth.is_some(), ..s.pen };
-                if was != Some(pen) { pass.set_pipeline(pens.entry(pen).or_insert_with(|| tools.pen(pen))); was = Some(pen) }
+                if was != Some(pen) { pass.set_pipeline(pens.entry(pen).or_insert_with(|| tools.best(pen))); was = Some(pen) }
                 if seen != Some(s.source) {
                     match s.source {
                         Source::Sheet(id) if let Some(t) = find(id) => pass.set_bind_group(0, &group(&t.view), &[]),

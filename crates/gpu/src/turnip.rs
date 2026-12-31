@@ -19,6 +19,9 @@ pub fn instance(path: &str) -> Result<wgpu::Instance, String> {
     use wgpu::hal::api::Vulkan;
     let e = |e: &dyn std::fmt::Display| e.to_string();
     let file = CString::new(path).map_err(|x| e(&x))?;
+    // Sans cela, ce pilote oublie parfois de vider ses réserves après un effacement complet : des carrés noirs
+    // restent dans un coin (Tales of Eternia). SAFETY : le pilote n'est pas encore chargé, lui seul lit ce réglage.
+    if std::env::var_os("TU_DEBUG").is_none() { unsafe { std::env::set_var("TU_DEBUG", "flushall") } }
     // SAFETY : le pilote suit le format d'Android, vérifié par sa marque ; il reste chargé jusqu'à la fin.
     unsafe {
         let lib = libc::dlopen(file.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
