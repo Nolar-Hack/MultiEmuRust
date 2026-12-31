@@ -358,10 +358,19 @@ impl Config {
         }
     }
 
-    /// Pour tous les jeux, un réglage revenu à sa valeur d'origine ne change rien.
-    /// Sauf le shader : « aucun » remplace celui que chaque console aurait d'elle-même.
+    /// Un réglage remis comme il serait sans ce niveau ne change rien : il ne compte pas.
+    /// Sauf le shader : « aucun » remplace celui que chaque console aurait d'elle-même,
+    /// et le même shader choisi ici oublie les réglages faits plus haut.
     fn differs(&self, scope: Scope, key: &str, v: &Value) -> bool {
-        scope != Scope::Global || key == "shader.preset" || self.def(key).is_none_or(|d| d.default() != *v)
+        let first = if scope == Scope::Folder && self.one { 1 } else { scope as usize };
+        let above = &self.layers[..first];
+        if key == "shader.preset" && (scope == Scope::Global || above.iter().any(|l| l.values.keys().any(|k| k.starts_with(SHADER_PARAM)))) {
+            return true;
+        }
+        let Some(d) = self.def(key) else { return true };
+        let usual = self.usual.filter(|_| key == "shader.preset").map(|p| Value::Text(p.into()));
+        let base = above.iter().rev().find_map(|l| l.values.get(key).and_then(|v| d.sanitize(v))).or(usual).unwrap_or_else(|| d.default());
+        d.sanitize(v).is_none_or(|v| v != base)
     }
 
     pub fn is_set(&self, scope: Scope, key: &str) -> bool {
@@ -449,11 +458,12 @@ impl Config {
         if key == "shader.preset" {
             l.values.retain(|k, _| !k.starts_with(SHADER_PARAM));
         }
-        match value {
-            Some(v) => l.values.insert(key.into(), v),
-            None => l.values.remove(key),
-        };
         l.changed = true;
+        l.values.remove(key);
+        // Revenu comme avant : ce niveau n'a plus rien à dire, il suit de nouveau les autres.
+        if let Some(v) = value && self.differs(scope, key, &v) {
+            self.layers[scope as usize].values.insert(key.into(), v);
+        }
         Ok(())
     }
 
@@ -465,6 +475,12 @@ impl Config {
     /// Fichier des réglages d'un dossier de jeux.
     pub fn folder_path(&self, dir: &Path) -> PathBuf {
         self.dirs_root.join("folders").join(folder_file(dir))
+    }
+
+    /// Comme `differs`, pour le fichier d'une console qui n'est pas ouverte.
+    fn beside(&self, key: &str, v: &Value) -> bool {
+        let def = self.def(key).or_else(|| crate::game::systems().flat_map(|s| s.info.settings).find(|d| d.key == key));
+        key == "shader.preset" || def.is_none_or(|d| self.layers[0].values.get(key).cloned().unwrap_or_else(|| d.default()) != *v)
     }
 
     /// Tous les niveaux qui changent quelque chose, du plus général au plus précis.
@@ -492,7 +508,7 @@ impl Config {
         all.into_iter().filter(|a| a.1.extension().is_some_and(|e| e == "toml")).filter_map(|(scope, path, system)| {
             let keys: Vec<String> = match self.layers.iter().find(|l| l.path == path) {
                 Some(l) => l.values.iter().filter(|(k, v)| self.differs(scope, k, v)).map(|x| x.0.clone()).collect(),
-                None => Layer::load(path.clone(), &mut vec![]).map_or(vec![], |l| l.values.into_keys().collect()),
+                None => Layer::load(path.clone(), &mut vec![]).map_or(vec![], |l| l.values.into_iter().filter(|(k, v)| scope != Scope::System || self.beside(k, v)).map(|x| x.0).collect()),
             };
             let stem = path.file_stem()?.to_string_lossy().into_owned();
             let name = if scope == Scope::Folder { stem.rsplit_once('-').map_or(stem.clone(), |x| x.0.into()) } else { stem.clone() };
@@ -606,6 +622,28 @@ mod tests {
         c.flush().unwrap();
         c.open_game("nes", "", None, &[]).unwrap();
         assert!(c.has_scope(Scope::System) && c.count(Scope::System) == 0 && c.warnings.is_empty());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_setting_put_back_is_no_longer_counted() {
+        let root = std::env::temp_dir().join(format!("multiemurust-remis-{}", std::process::id()));
+        let mut c = Config::load(&Dirs { root: root.clone() }).unwrap();
+        c.open_game("gb", "Jeu", Some(Path::new("/x/Game-Boy")), &[]).unwrap();
+        c.set(Scope::Global, "audio.volume", Some(Value::Int(80))).unwrap();
+        for s in [Scope::System, Scope::Folder, Scope::Game] {
+            c.set(s, "audio.volume", Some(Value::Int(30))).unwrap();
+            assert_eq!((c.count(s), c.view(s).int("audio.volume")), (1, 30));
+            c.set(s, "audio.volume", Some(Value::Int(80))).unwrap();
+            assert_eq!((c.count(s), c.is_set(s, "audio.volume"), c.view(s).int("audio.volume")), (0, false, 80));
+        }
+        // La valeur d'origine reste un vrai choix quand le réglage commun en a une autre.
+        c.set(Scope::Game, "audio.volume", Some(Value::Int(100))).unwrap();
+        assert_eq!((c.count(Scope::Game), c.effective().int("audio.volume")), (1, 100));
+        // Rien de gardé : la suite des réglages communs s'applique.
+        c.set(Scope::Game, "audio.volume", None).unwrap();
+        c.set(Scope::Global, "audio.volume", Some(Value::Int(60))).unwrap();
+        assert_eq!(c.effective().int("audio.volume"), 60);
         std::fs::remove_dir_all(root).ok();
     }
 

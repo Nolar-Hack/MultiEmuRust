@@ -32,7 +32,7 @@ pub enum Page { /// Réglages choisis par le joueur.
 pub const PAGES: [(Page, &str, &str); 13] = [
     (Page::Game, icon::PAD, "Partie"),
     (Page::States, icon::STATES, "Sauvegardes"),
-    (Page::Mine, icon::STAR, "Favoris"),
+    (Page::Mine, icon::CHECK, "Changés"),
     (Page::Image, icon::SCREEN, "Image"),
     (Page::Sound, icon::SOUND, "Son"),
     (Page::Controls, icon::KEYS, "Boutons"),
@@ -79,8 +79,6 @@ enum Sub {
     Frontend,
     /// Réglages trouvés par la recherche.
     Search,
-    /// Réglages changés à ce niveau.
-    Changed,
     /// Dossier de shaders, `""` pour la racine.
     Shaders(String),
     Favorites,
@@ -111,6 +109,8 @@ pub struct Menu {
     on_pick: bool,
     /// Onglet à retrouver en revenant aux réglages.
     tab: Page,
+    /// Réglages de l'onglet « Changés » : une ligne ne disparaît pas sous le doigt.
+    kept: Vec<&'static str>,
     /// Jeu cherché pour le régler à part.
     pick: String,
     /// Les réglages du niveau du dessus.
@@ -364,7 +364,7 @@ fn margin(size: egui::Vec2) -> f32 {
 fn about(p: Page) -> &'static str {
     match p {
         Page::Game => "Reprendre, sauvegarder, tricher ou changer de jeu.",
-        Page::Mine => "Vos réglages favoris.",
+        Page::Mine => "Les réglages que vous avez changés.",
         Page::States => "Vos sauvegardes.",
         Page::Image => "Netteté, taille, couleurs, bordure.",
         Page::Sound => "Volume, balance, aigus.",
@@ -535,7 +535,7 @@ fn code_row(r: &mut Rows, v: &View, (i, j): (usize, usize), (name, code): &(Stri
 impl Menu {
     pub fn new() -> Self {
         Self {
-            page: Page::Game, scope: Scope::Global, picked: None, left: false, on_pick: false, tab: Page::Mine, pick: String::new(), over: None, subs: vec![], cursor: 0, low: vec![], low_cursor: 0, low_follow: false, values: None, low_key: None, low_hints: vec![], inside: false, lead: None, keys: vec![], boost: 1, follow: false, armed: None,
+            page: Page::Game, scope: Scope::Global, picked: None, left: false, on_pick: false, tab: Page::Image, kept: vec![], pick: String::new(), over: None, subs: vec![], cursor: 0, low: vec![], low_cursor: 0, low_follow: false, values: None, low_key: None, low_hints: vec![], inside: false, lead: None, keys: vec![], boost: 1, follow: false, armed: None,
             presets: Default::default(), search: String::new(), wanted: String::new(), code: String::new(), wanted_code: String::new(), profile_name: String::new(), capture: None, last_capture: None, doomed: None, owned: None, start: Default::default(), focus: None,
         }
     }
@@ -608,6 +608,7 @@ impl Menu {
     pub fn go(&mut self, p: Page) {
         self.subs.clear();
         self.shut();
+        self.kept.clear();
         (self.page, self.cursor, self.follow) = (p, 0, true);
         (self.armed, self.doomed, self.owned) = (None, None, None);
     }
@@ -905,7 +906,6 @@ impl Menu {
                 Sub::Styles => "Style de l'image".into(),
                 Sub::Fine => "Résolution de l'image".into(),
                 Sub::Profiles => "Profils".into(),
-                Sub::Arrange(List::Pins) => "Ranger cette page".into(),
                 Sub::Arrange(List::Tabs) => "Ordre des onglets".into(),
                 Sub::Arrange(List::Home) => "Ordre de l'accueil".into(),
                 Sub::Pick => format!("Quel jeu {} ?", v.game.map_or("", |g| g.1)),
@@ -917,8 +917,6 @@ impl Menu {
                 Sub::Frontend => "Cocoon".into(),
                 Sub::Search => format!("« {} »", self.wanted),
                 Sub::Cheats | Sub::Known(_) | Sub::Codes => "Codes de triche".into(),
-                Sub::Changed if self.scope == Scope::Global => "Ce que vous avez changé".into(),
-                Sub::Changed => format!("À part pour {}", if self.scope == Scope::Game { self.whose(v) } else { scope_name(self.scope, v) }),
                 Sub::Shaders(d) if d.is_empty() => "Bibliothèque".into(),
                 Sub::Shaders(d) => d.trim_end_matches('/').rsplit('/').next().unwrap_or(d).into(),
                 Sub::Favorites => "Effets favoris".into(),
@@ -938,7 +936,7 @@ impl Menu {
             x = b.right() + 12.0;
         }
         let mut right = zone.right();
-        if scoped && self.subs.is_empty() {
+        if scoped && self.subs.is_empty() && self.page != Page::Mine {
             let n = v.cfg.count(self.scope);
             let text = match (n, self.scope) {
                 (0, Scope::Global) => "Tout est d'origine".to_string(),
@@ -956,9 +954,9 @@ impl Menu {
             p.rect(b, 12.0, if resp.hovered() { look.raised } else { look.card }, Stroke::new(1.0, look.raised), StrokeKind::Inside);
             p.text(pos2(b.left() + 14.0, line), Align2::LEFT_CENTER, text, bold(13.0), ink);
             p.text(pos2(b.right() - 14.0, line), Align2::CENTER_CENTER, icon::RIGHT, icons(12.0), look.dim);
-            if resp.clicked() { self.left = false; self.open(Sub::Changed, 0) }
+            if resp.clicked() { self.left = false; self.go(Page::Mine) }
             right = b.left();
-        } else if scoped && !matches!(self.subs.last(), Some((Sub::Pick | Sub::Copy | Sub::Changed, _))) {
+        } else if scoped && !self.subs.is_empty() && !matches!(self.subs.last(), Some((Sub::Pick | Sub::Copy, _))) {
             // Une sous-page rappelle à qui elle s'applique.
             right -= label(&p, pos2(right, line), Align2::RIGHT_CENTER, &self.whose(v), body(13.5), look.dim, zone.width() * 0.4) + 6.0;
         }
@@ -1211,7 +1209,6 @@ impl Menu {
             Some(Sub::Cheats) => return self.cheats(r, v, out),
             Some(Sub::Codes) => return self.codes(r, v, out),
             Some(Sub::Known(i)) => return self.known(r, v, i, out),
-            Some(Sub::Changed) => return self.apart_page(r, v, out),
             Some(Sub::Shaders(dir)) => return self.library(r, v, &dir, out),
             Some(Sub::Favorites) => {
                 if v.favorites.is_empty() {
@@ -1235,7 +1232,7 @@ impl Menu {
         match self.page {
             Page::Game => self.game(r, v, out),
             Page::Library => self.library_page(r, v, out),
-            Page::Mine => self.mine(r, v, out),
+            Page::Mine => self.apart_page(r, v, out),
             Page::States => self.states(r, v, images, out),
             Page::Image => {
                 let s = self.values(v);
@@ -1327,46 +1324,20 @@ impl Menu {
         }
     }
 
-    /// Les réglages préférés du joueur, puis de quoi en changer.
-    fn mine(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
-        let s = self.values(v);
-        // Celui d'une console n'a de sens que sur elle.
-        let list: Vec<_> = v.mine.list(List::Pins).iter().filter_map(|i| plan::find(&i.id))
-            .filter(|(d, core)| !plan::absent(d) && plan::fits(d.key, v.aim) && (!core || v.core_defs.iter().any(|c| c.key == d.key)) && plan::useful(d.key, &s)).collect();
-        for (d, _) in &list {
-            self.setting(r, v, d, out);
-        }
-        if list.is_empty() {
-            r.note("Rien ici pour l'instant.");
-        }
-        r.title("À votre façon");
-        r.note(if v.by_touch { "Pour ajouter un réglage ici, ou l'enlever : gardez le doigt dessus, dans n'importe quel onglet." } else { "Pour ajouter un réglage ici, ou l'enlever : Y sur sa ligne, dans n'importe quel onglet." });
-        if r.button(icon::SEARCH, "Chercher un réglage…", "", "", true).ok {
-            return self.ask(TextFor::Setting, out);
-        }
-        if r.button(icon::LIST, "Ranger cette page", "", "", !v.mine.list(List::Pins).is_empty()).ok {
-            self.open(Sub::Arrange(List::Pins), 0);
-        }
-    }
-
     /// Une ligne par élément : la direction le déplace, A le montre ou le cache.
     fn arrange(&mut self, r: &mut Rows, v: &View, l: List, out: &mut Vec<Action>) {
-        r.note(if l == List::Pins { "Les flèches déplacent, la croix enlève." } else { "Les flèches déplacent, l'interrupteur montre ou cache." });
+        r.note("Les flèches déplacent, l'interrupteur montre ou cache.");
         let list = v.mine.list(l);
         let mut to = None;
         for (i, item) in list.iter().enumerate() {
             let (ico, name, help) = match l {
-                List::Pins => match plan::find(&item.id) {
-                    Some((d, core)) => ("", plan::title(d, v.aim), plan::place(d, core)),
-                    None => ("", item.id.clone(), String::new()),
-                },
                 List::Tabs => PAGES.iter().find(|p| p.0 == plan::tab(&item.id)).map_or(("", String::new(), String::new()), |p| (p.1, p.2.into(), about(p.0).into())),
                 List::Home => { let b = plan::block(&item.id); (b.0, b.1.into(), b.2.into()) }
             };
             let h = r.row(ROW);
             if h.focused {
                 r.help = Some(help);
-                r.hints.extend([("◀ ▶", "Monter, descendre"), ("A", if l == List::Pins { "Enlever" } else if item.on { "Cacher" } else { "Montrer" })]);
+                r.hints.extend([("◀ ▶", "Monter, descendre"), ("A", if item.on { "Cacher" } else { "Montrer" })]);
             }
             let mut step = h.step;
             if let Some(b) = h.rect {
@@ -1381,11 +1352,7 @@ impl Menu {
                     p.line(points.to_vec(), Stroke::new(2.2, if can { r.look.text } else { r.look.dim.gamma_multiply(0.4) }));
                     if h.tap.is_some_and(|t| (t.x - c.x).abs() < 21.0) { step = if up { -1 } else { 1 } }
                 }
-                if l == List::Pins {
-                    p.text(pos2(b.right() - 38.0, b.center().y), Align2::CENTER_CENTER, icon::CROSS, icons(20.0), r.look.dim);
-                } else {
-                    r.switch(b, item.on, egui::Id::unique(("ranger", &item.id)));
-                }
+                r.switch(b, item.on, egui::Id::unique(("ranger", &item.id)));
                 if h.ok || h.tap.is_some_and(|t| t.x > b.right() - 78.0) { out.push(Action::Mine(Do::Flip(l, i))) }
             }
             if step != 0 && let Some(k) = i.checked_add_signed(step as isize).filter(|k| *k < list.len()) {
@@ -1496,7 +1463,7 @@ impl Menu {
     /// Réglages changés au niveau choisi.
     fn changes(&self, v: &View) -> Vec<(&'static SettingDef, String)> {
         let all = crate::options::OPTIONS.iter().map(|d| (d, false)).chain(v.core_defs.iter().chain(plan::fine().filter(|_| v.core_defs.is_empty())).map(|d| (d, true)));
-        all.filter(|(d, _)| v.cfg.is_set(self.scope, d.key)).map(|(d, core)| (d, plan::place(d, core))).collect()
+        all.filter(|(d, _)| v.cfg.is_set(self.scope, d.key) || self.kept.contains(&d.key)).map(|(d, core)| (d, plan::place(d, core))).collect()
     }
 
     /// Réglages venus de plusieurs rubriques, sous le nom de chacune.
@@ -1565,7 +1532,6 @@ impl Menu {
         let h = r.row(y + 38.0 + 56.0);
         let mine = v.cfg.is_set(self.scope, d.key);
         if h.focused { r.hints.push(("◀ ▶", "Changer")); if mine { r.hints.push(("X", "D'origine")) } }
-        if h.alt || h.long { return out.push(Action::Mine(Do::Pin(d.key))) }
         let mut to = if h.step != 0 || h.ok { Some((at as i64 + if h.ok { 1 } else { h.step }).rem_euclid(list.len() as i64) as usize) } else { None };
         if let Some(b) = h.rect {
             let top = Rect::from_min_size(b.min, vec2(b.width(), 44.0));
@@ -1605,11 +1571,6 @@ impl Menu {
                 r.hints.push(("X", if self.scope == Scope::Global { "D'origine" } else { "Réglage commun" }));
             }
         }
-        let loved = v.mine.pinned(d.key);
-        if h.focused { r.hints.push(("Y", if loved { "Enlever des favoris" } else { "Ajouter aux favoris" })) }
-        if h.alt || h.long {
-            return out.push(Action::Mine(Do::Pin(d.key)));
-        }
         // Ce qui est à part porte une flèche de retour, à toucher pour suivre de nouveau la règle.
         let (ico, under) = (if mine { icon::RESET } else { "" }, if h.rect.is_some() { self.status(d, v, mine) } else { String::new() });
         let mut set = |x: Option<Value>| out.push(Action::Set(self.scope, d.key.into(), x));
@@ -1619,10 +1580,6 @@ impl Menu {
         let Some(b) = h.rect else {
             return;
         };
-        // Une étoile marque ceux de L'essentiel.
-        if loved && self.page != Page::Mine {
-            r.ui.painter().text(pos2(b.left() + 7.5, b.center().y), Align2::CENTER_CENTER, icon::STAR, icons(9.0), r.look.dim);
-        }
         let half = b.width() * 0.5;
         match d.kind {
             Kind::Bool(_) => {

@@ -75,7 +75,7 @@ pub fn sheet(p: Page) -> Sheet {
         s(icon::SLIDERS, "Écran, texte et suggestions", "", &["Écran", "Allure", "Aides"]),
     ];
     static LOOK: [Section; 1] = [s(icon::PAD, "Pendant le jeu", "Messages, compteur d'images, plein écran.", &["Pendant le jeu"])];
-    static FRONT: [Section; 1] = [s(icon::PAD, "Liste des jeux", "Ordre, doublons, taille des jaquettes.", &["Mes jeux"])];
+    static FRONT: [Section; 1] = [s(icon::PAD, "Liste des jeux", "Affichage, ordre, doublons.", &["Mes jeux"])];
     match p {
         Page::Image => Sheet { front: &["video.scale", "video.aspect", "video.filter"], links: &IMAGE },
         Page::Sound => Sheet { front: &["audio.volume", "audio.mute", "audio.mono", "audio.balance", "audio.lowpass", "audio.latency", "audio.fast_mute"], ..Default::default() },
@@ -83,7 +83,7 @@ pub fn sheet(p: Page) -> Sheet {
         Page::Party => Sheet { front: &["emu.auto_state", "emu.power"], links: &PARTY },
         Page::Second => Sheet { front: &["second.where", "second.mode"], links: &COMPANION },
         Page::Look => Sheet { front: &["ui.color", "ui.theme", "ui.scale", "ui.motion"], links: &LOOK },
-        Page::Front => Sheet { front: &["home.start", "home.cards", "home.glow", "home.clock", "home.scan"], links: &FRONT },
+        Page::Front => Sheet { front: &["home.start", "home.view", "home.cards", "home.glow", "home.clock", "home.scan"], links: &FRONT },
         _ => Sheet::default(),
     }
 }
@@ -223,6 +223,7 @@ pub fn useful(key: &str, s: &Settings) -> bool {
         "video.background" => is("video.surround", &["color"]),
         "video.filter" => !on("shader.enabled") || !has("shader.preset") || s.text("shader.preset").is_empty(),
         "shader.area" => on("shader.enabled") && !s.text("shader.preset").is_empty(),
+        "home.size" | "home.names" => is("home.view", &["covers"]),
         "audio.balance" => !s.bool("audio.mono"),
         "emu.rewind_step" | "emu.rewind_mb" => on("emu.rewind"),
         "second.width" => is("second.where", &["side"]),

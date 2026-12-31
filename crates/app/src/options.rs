@@ -150,6 +150,8 @@ pub static OPTIONS: &[SettingDef] = &[
         Kind::Choice(&[("home", "L'accueil"), ("games", "Mes jeux")])),
     def("home.cards", "Accueil", "Taille des consoles", "",
         Kind::Choice(&[("big", "Grandes"), ("small", "Petites")])),
+    def("home.view", "Mes jeux", "Affichage des jeux", "",
+        Kind::Choice(&[("tiles", "Tuiles et liste"), ("covers", "Grandes jaquettes")])),
     pct("home.size", "Mes jeux", "Taille des jaquettes (%)", "", 100, 60, 180),
     yes("home.names", "Mes jeux", "Nom des jeux sous les jaquettes", "", true),
     yes("home.loved", "Mes jeux", "Favoris en premier", "", false),

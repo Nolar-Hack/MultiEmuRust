@@ -120,8 +120,9 @@ impl Menu {
         };
         if set(was) { self.tab = was }
         // Les réglages d'une console n'existent pas sur une autre, ni pour toutes.
-        let page = if page == Page::Core && w == Who::All { Page::Mine } else { page };
-        if page != was || page == Page::Core || matches!(self.subs.last(), Some((Sub::Pick | Sub::Copy | Sub::Changed, _))) { self.go(page) }
+        let page = if page == Page::Core && w == Who::All { Page::Image } else { page };
+        if page != was || page == Page::Core || matches!(self.subs.last(), Some((Sub::Pick | Sub::Copy, _))) { self.go(page) }
+        self.kept.clear();
         (self.armed, self.doomed, self.owned, self.follow) = (None, None, None, true);
         let scope = match w {
             Who::All => {
@@ -245,9 +246,10 @@ impl Menu {
     /// Ce qui est à part ici : à revoir, à reprendre d'ailleurs, ou à oublier.
     pub(super) fn apart_page(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
         let (list, w) = (self.changes(v), self.who(v));
+        self.kept = list.iter().map(|(d, _)| d.key).collect();
         if list.is_empty() {
             r.note(match w {
-                Who::All => "Tout est comme à l'origine.",
+                Who::All => "Vous n'avez encore rien changé. Les réglages que vous changerez s'afficheront ici.",
                 Who::Game => "Rien de changé pour ce jeu : il a les réglages de sa console.",
                 _ => "Rien de changé pour cette console : elle a les réglages communs.",
             });
@@ -262,6 +264,7 @@ impl Menu {
         let text = match w { Who::All => "Tout remettre d'origine", Who::Game => "Revenir aux réglages de sa console", _ => "Revenir aux réglages communs" };
         if !list.is_empty() && self.confirm(r, icon::RESET, text, true) {
             out.extend(list.iter().map(|(d, _)| Action::Set(self.scope, d.key.into(), None)));
+            self.kept.clear();
         }
     }
 

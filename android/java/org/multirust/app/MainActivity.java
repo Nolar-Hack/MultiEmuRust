@@ -555,7 +555,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
             return file.getPath();
         } catch (Exception e) {
             if (file != null) file.delete();
-            return "!" + (e instanceof java.io.FileNotFoundException ? "image absente du serveur" : e instanceof java.net.UnknownHostException ? "pas de réseau. Vérifiez le Wi-Fi, et l'accès au réseau de MultiEmuRust dans les paramètres d'Android" : "pas de réponse du serveur (" + e.getMessage() + ")");
+            return "!" + (e instanceof java.io.FileNotFoundException ? "image absente du serveur" : e instanceof java.net.UnknownHostException ? "pas de réseau. Si le Wi-Fi marche : Paramètres d'Android › Applications › MultiEmuRust › Données mobiles et Wi-Fi › autoriser le réseau" : "pas de réponse du serveur (" + e.getMessage() + ")");
         }
     }
 

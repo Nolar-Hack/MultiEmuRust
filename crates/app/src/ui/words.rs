@@ -72,6 +72,7 @@ pub fn also(key: &str) -> &'static str {
         "shader.enabled" | "shader.preset" | "shader.area" => "shader filtre crt lcd scanline",
         "video.scale" => "mise à l'échelle échelle entière integer scale zoom",
         "ps1.scale" | "n64.scale" | "psp.scale" => "finesse netteté définition upscaling pixels x2 x3 x4",
+        "home.view" => "tuiles liste jaquettes grille disposition",
         "home.sort" => "trier tri classer classement",
         "home.single" => "doublons région version europe usa japon",
         "psp.surface" => "filtre textures flou bilinéaire",
