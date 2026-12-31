@@ -331,6 +331,8 @@ impl Library {
         if found.is_empty() && self.found.get(&root).is_some_and(|f| !f.is_empty()) {
             return Err(format!("Dossier introuvable pour l'instant : {}", root_name(&root)));
         }
+        // Rien de neuf : les listes et les places restent.
+        if self.found.get(&root) == Some(&found) { return Ok(self.count()) }
         // Un dossier de bios n'est pas une étagère, mais ses fichiers servent.
         for (_, name, source) in found.iter().filter(|f| crate::game::firmware_named(&f.1)) {
             let dir = self.place.join("bios");

@@ -381,7 +381,8 @@ pub fn tile(ui: &mut Ui, r: Rect, look: &Look, t: Tile) -> egui::Response {
 }
 /// `stack` : l'icône toujours au-dessus du nom.
 pub fn tile_as(ui: &mut Ui, r: Rect, look: &Look, t: Tile, stack: bool) -> egui::Response {
-    let resp = ui.interact(r, ui.scope_id().with((t.icon, t.text)), match (t.enabled, t.hold) {
+    // `stack` en fait partie : « Accueil » est à la fois un lieu, dans la barre, et un onglet des réglages.
+    let resp = ui.interact(r, ui.scope_id().with((t.icon, t.text, stack)), match (t.enabled, t.hold) {
         (false, _) => egui::Sense::hover(),
         // Capter le glissement empêcherait de faire défiler la liste sous le bouton.
         (_, false) => egui::Sense::click(),

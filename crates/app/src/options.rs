@@ -141,6 +141,7 @@ pub static OPTIONS: &[SettingDef] = &[
     def("home.sort", "Mes jeux", "Ordre des jeux", "",
         Kind::Choice(&[("name", "Alphabétique"), ("recent", "Joués récemment d'abord"), ("played", "Les plus joués d'abord")])),
     yes("home.single", "Mes jeux", "Cacher les versions en double", "Garde une seule version par jeu, en français si possible.", false),
+    yes("home.scan", "Accueil", "Chercher les nouveaux jeux au lancement", "", true),
     yes("home.clock", "Accueil", "Afficher l'heure et la batterie", "", true),
     yes("home.glow", "Accueil", "Image du jeu en fond", "", true),
     def("ui.color", "Apparence", "Couleur des boutons", "",

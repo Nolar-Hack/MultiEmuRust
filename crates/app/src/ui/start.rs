@@ -303,13 +303,15 @@ impl Start {
                 let clocks = if self.order.sort == "name" && !self.order.single { Default::default() } else { l.clocks(s.system) };
                 let clock = |a: &(usize, usize)| clocks.get(&s.games[a.1].name);
                 if self.order.single {
+                    // Un favori ou une partie commencée l'emporte sur toutes les autres versions, et reste visible.
+                    let merit = |a: &(usize, usize)| if l.loves(*a) || clock(a).is_some() { 1000 } else { crate::library::merit(&s.games[a.1].name) };
+                    let title = |a: &(usize, usize)| clean(&s.games[a.1].name).to_lowercase();
                     let mut best: HashMap<String, (i32, usize)> = HashMap::new();
-                    for (g, e) in s.games.iter().enumerate() {
-                        let new = (crate::library::merit(&e.name), g);
-                        best.entry(clean(&e.name).to_lowercase()).and_modify(|b| if new.0 > b.0 { *b = new }).or_insert(new);
+                    for a in &all {
+                        let new = (merit(a), a.1);
+                        best.entry(title(a)).and_modify(|b| if new.0 > b.0 { *b = new }).or_insert(new);
                     }
-                    // Un favori ou une partie commencée reste toujours visible.
-                    all.retain(|a| l.loves(*a) || clock(a).is_some() || best.get(&clean(&s.games[a.1].name).to_lowercase()).is_some_and(|b| b.1 == a.1));
+                    all.retain(|a| merit(a) == 1000 || best.get(&title(a)).is_some_and(|b| b.1 == a.1));
                 }
                 match self.order.sort.as_str() {
                     "recent" => all.sort_by_key(|a| std::cmp::Reverse(clock(a).map(|c| c.0))),

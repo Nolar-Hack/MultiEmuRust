@@ -147,6 +147,9 @@ pub struct App {
     shown: Option<Vec<crate::recents::Recent>>,
     /// Dernier jeu de chaque étagère, relu en même temps.
     lasts: Vec<Option<(usize, crate::recents::Recent)>>,
+    /// Les nouveaux jeux ont été cherchés ; et combien il y en avait, tant que la réponse n'est pas là.
+    looked: bool,
+    before: Option<usize>,
     /// Moments du jeu mis en avant sur l'accueil.
     library: crate::library::Library,
     covers: crate::covers::Covers,
@@ -233,7 +236,7 @@ impl App {
         let mut menu = Menu::new();
         if cfg.effective().text("home.start") == "games" && !library.shelves.is_empty() { menu.home().games_tab(&library) }
         Self {
-            lasts: vec![], library, covers: crate::covers::Covers::load(&dirs.root), mine: crate::mine::Mine::load(dirs.root.join("a-ma-facon.txt")), target: None, picked: None, awake: now + AWAKE, drawn: now, battery: None, by_touch: false,
+            lasts: vec![], looked: false, before: None, library, covers: crate::covers::Covers::load(&dirs.root), mine: crate::mine::Mine::load(dirs.root.join("a-ma-facon.txt")), target: None, picked: None, awake: now + AWAKE, drawn: now, battery: None, by_touch: false,
             #[cfg(target_os = "android")]
             lit: false,
             recents, shown: None, settings: cfg.effective(), args, dirs, cfg, game: None, screen: None, blocked: HashSet::new(), inputs: Inputs::new(),
@@ -429,6 +432,14 @@ impl App {
 
     /// Prend ce que la bibliothèque et les jaquettes ont trouvé en fond.
     fn follow_library(&mut self) {
+        // Une seule fois, et jamais pendant une partie.
+        if !self.looked && self.game.is_none() && self.args.rehearse.is_none() {
+            self.looked = true;
+            if self.settings.bool("home.scan") && !self.library.shelves.is_empty() {
+                self.before = Some(self.library.count());
+                self.library.scan();
+            }
+        }
         if let Some(r) = self.library.poll() {
             self.told(r);
             self.stir();
@@ -440,6 +451,18 @@ impl App {
         }
     }
     fn told(&mut self, r: Result<usize, String>) {
+        // Cherchés sans qu'on le demande : seule une nouveauté mérite un message.
+        if let Some(n) = self.before {
+            if !self.library.busy() { self.before = None }
+            let now = self.library.count();
+            if now == n { return }
+            (self.picked, self.shown) = (None, None);
+            if now > n {
+                self.before = self.before.map(|_| now);
+                self.tell(match now - n { 1 => "1 nouveau jeu".into(), k => format!("{k} nouveaux jeux") });
+            }
+            return;
+        }
         (self.picked, self.shown) = (None, None);
         match r {
             Ok(0) => self.say("Aucun jeu reconnu dans ce dossier"),
