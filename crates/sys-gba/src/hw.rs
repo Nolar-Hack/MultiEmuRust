@@ -193,6 +193,8 @@ impl Hw {
     /// État laissé par l'écran d'accueil.
     pub fn after_boot(&mut self) {
         self.booted = true;
+        // Quand le logo s'efface, l'écran en est là ; Polarium Advance compte dessus.
+        self.vcount = 126;
         self.bios_bus = 0xE129_F000;
         self.apu.set_bias(0x200);
         self.serial[0x15] = 0x80;
