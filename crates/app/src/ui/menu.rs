@@ -188,6 +188,7 @@ pub struct View<'a> {
     pub frame: Option<(&'a emu_core::Frame, u32)>,
     pub library: &'a crate::library::Library,
     pub covers: &'a crate::covers::Covers,
+    pub updates: &'a crate::update::State,
     pub mine: &'a crate::mine::Mine,
     /// Dernier jeu joué de chaque étagère : son rang et ce qu'on en sait.
     pub lasts: &'a [Option<(usize, crate::recents::Recent)>],
@@ -1304,6 +1305,16 @@ impl Menu {
                 }
                 if !cfg!(target_os = "android") && r.button(plan::FOLDERS.icon, plan::FOLDERS.name, "", "", true).ok {
                     return self.open(Sub::Section(&plan::FOLDERS), 0);
+                }
+                if crate::update::known() {
+                    use crate::update::State;
+                    let (name, value) = match v.updates {
+                        State::Found(_) => ("Installer la nouvelle version", ""),
+                        State::Looking => ("Chercher une nouvelle version", "En cours…"),
+                        State::UpToDate => ("Chercher une nouvelle version", "À jour"),
+                        State::Idle => ("Chercher une nouvelle version", ""),
+                    };
+                    if r.button(icon::PLUS, name, "", value, *v.updates != State::Looking).ok { out.push(Action::Update) }
                 }
                 let n: usize = self.owned.get_or_insert_with(|| v.cfg.owned()).iter().map(|o| o.keys.len()).sum();
                 if r.button(icon::RESET, "Remettre à zéro…", "", &match n { 0 => "Rien de changé".into(), 1 => "1 réglage changé".into(), n => format!("{n} réglages changés") }, true).ok {

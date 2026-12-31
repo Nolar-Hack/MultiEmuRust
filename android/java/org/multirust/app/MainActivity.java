@@ -102,6 +102,8 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         // Android attend ici la fin de la boucle de Rust : sans cela, un jeu demandé par un
         // frontend pendant que l'application est cachée resterait sur un écran noir.
         if (drawn) { gone = true; send("gone"); }
+        stopUpdate = true;
+        if (installed != null) { unregisterReceiver(installed); installed = null; }
         super.onDestroy();
     }
 
@@ -128,6 +130,8 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
     /** Le jeu vient de l'adresse de l'intent ou de l'extra `rom` ; les autres extras sont des options. */
     private void launch(Intent i) {
         if (i == null) return;
+        // Un jeu demandé passe avant une mise à jour, qui fermerait l'application.
+        if (i.getDataString() != null || i.hasExtra("rom")) stopUpdate = true;
         StringBuilder m = new StringBuilder("launch");
         String rom = i.getDataString();
         Bundle extras = i.getExtras();
@@ -410,6 +414,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
                 case "gallery": new Thread(() -> gallery(new File(arg), false)).start(); break;
                 case "share": new Thread(() -> gallery(new File(arg), true)).start(); break;
                 case "export": new Thread(() -> export(new File(arg))).start(); break;
+                case "update": update(arg.split(String.valueOf(SEP), 8)); break;
                 case "quit": if (!gone) finishAndRemoveTask(); exit(); break;
                 case "fail":
                     new AlertDialog.Builder(this).setTitle("MultiEmuRust").setMessage(arg)
@@ -418,6 +423,133 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
                     break;
             }
         });
+    }
+
+    // --- Mise à jour de l'application ---
+
+    private volatile boolean stopUpdate;
+    private BroadcastReceiver installed;
+
+    /** Les couleurs des menus de l'application, plutôt que le gris d'Android. */
+    private void paint(AlertDialog d) {
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        android.graphics.drawable.GradientDrawable back = new android.graphics.drawable.GradientDrawable();
+        back.setColor(0xFF1A1D27);
+        back.setCornerRadius(pad);
+        d.getWindow().setBackgroundDrawable(new android.graphics.drawable.InsetDrawable(back, pad));
+    }
+
+    /** `a` : adresse, taille, titre, texte, « mettre à jour », « plus tard », « téléchargement », « annuler ». */
+    private void update(String[] a) {
+        if (gone || a.length < 8) return;
+        AlertDialog d = new AlertDialog.Builder(this).setTitle(a[2]).setMessage(a[3])
+            .setPositiveButton(a[4], (x, w) -> download(a))
+            .setNegativeButton(a[5], (x, w) -> send("later"))
+            .setOnCancelListener(x -> send("later")).create();
+        paint(d);
+        d.show();
+        // À la manette, A accepte et B remet à plus tard.
+        d.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus();
+    }
+
+    private void download(String[] a) {
+        stopUpdate = false;
+        android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(1000);
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        bar.setPadding(pad, pad, pad, pad);
+        AlertDialog d = new AlertDialog.Builder(this).setTitle(a[6]).setView(bar).setCancelable(false)
+            .setNegativeButton(a[7], (x, w) -> stopUpdate = true).create();
+        paint(d);
+        d.show();
+        new Thread(() -> {
+            String error = install(a[0], Long.parseLong(a[1]), bar);
+            runOnUiThread(() -> { if (!gone && d.isShowing()) d.dismiss(); });
+            if (error != null) send("error", "Mise à jour : " + error);
+        }).start();
+    }
+
+    /** Donne la nouvelle version à Android au fil du téléchargement. Il refuse de lui-même une autre signature. Rend l'ennui, s'il y en a un. */
+    private String install(String url, long size, android.widget.ProgressBar bar) {
+        android.content.pm.PackageInstaller installer = getPackageManager().getPackageInstaller();
+        int id = -1;
+        try {
+            keepDriver();
+            android.content.pm.PackageInstaller.SessionParams p = new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            p.setAppPackageName(getPackageName());
+            p.setSize(size);
+            // Le joueur vient d'accepter ici : quand Android le permet, inutile de le redemander.
+            if (Build.VERSION.SDK_INT >= 31) p.setRequireUserAction(android.content.pm.PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+            id = installer.createSession(p);
+            try (android.content.pm.PackageInstaller.Session s = installer.openSession(id)) {
+                javax.net.ssl.HttpsURLConnection c = (javax.net.ssl.HttpsURLConnection) new java.net.URL(url).openConnection();
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(30000);
+                c.setRequestProperty("User-Agent", "MultiEmuRust");
+                long done = 0;
+                try (InputStream in = c.getInputStream(); OutputStream o = s.openWrite("base", 0, size)) {
+                    byte[] b = new byte[1 << 16];
+                    for (int n; !stopUpdate && done <= size && (n = in.read(b)) > 0; ) {
+                        o.write(b, 0, n);
+                        done += n;
+                        bar.setProgress((int) (done * 1000 / size));
+                    }
+                    s.fsync(o);
+                } finally {
+                    c.disconnect();
+                }
+                if (stopUpdate) { installer.abandonSession(id); return null; }
+                // La version a changé entre-temps, ou le réseau a lâché.
+                if (done != size) throw new java.io.IOException("téléchargement incomplet, réessayez plus tard");
+                s.commit(answer(id));
+            }
+            return null;
+        } catch (Exception e) {
+            if (id != -1) try { installer.abandonSession(id); } catch (RuntimeException ignored) { }
+            return stopUpdate ? null : e instanceof java.net.UnknownHostException ? "pas de réseau" : "" + e.getMessage();
+        }
+    }
+
+    /** Où Android répondra : à nous seuls, sous un nom que personne ne devine. */
+    private android.content.IntentSender answer(int id) {
+        String name = getPackageName() + ".installed." + java.util.UUID.randomUUID();
+        BroadcastReceiver r = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                int status = i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -1);
+                if (status == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                    Intent ask = i.getParcelableExtra(Intent.EXTRA_INTENT);
+                    if (ask != null) try { startActivity(ask); } catch (RuntimeException e) { send("error", "Mise à jour : " + e.getMessage()); }
+                } else if (status == android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED) {
+                    send("later");
+                } else if (status != android.content.pm.PackageInstaller.STATUS_SUCCESS) {
+                    send("error", "Mise à jour : " + i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE));
+                }
+            }
+        };
+        runOnUiThread(() -> { if (installed != null) unregisterReceiver(installed); installed = r; });
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(r, new IntentFilter(name), Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(r, new IntentFilter(name));
+        int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? android.app.PendingIntent.FLAG_MUTABLE : 0);
+        return android.app.PendingIntent.getBroadcast(this, id, new Intent(name).setPackage(getPackageName()), flags).getIntentSender();
+    }
+
+    /** La version publiée n'a pas le pilote Turnip : celui livré avec celle-ci est mis de côté, et servira encore. */
+    private void keepDriver() throws java.io.IOException {
+        File dir = new File(getFilesDir(), "pilote");
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(getApplicationInfo().sourceDir)) {
+            for (String n : new String[] { "libhardware.so", "libsync.so", "libvulkan_freedreno.so" }) {
+                java.util.zip.ZipEntry e = z.getEntry("lib/arm64-v8a/" + n);
+                if (e == null) return;
+                dir.mkdirs();
+                File to = new File(dir, n), part = new File(dir, n + ".part");
+                try (InputStream in = z.getInputStream(e); OutputStream o = new FileOutputStream(part)) {
+                    byte[] b = new byte[1 << 16];
+                    for (int k; (k = in.read(b)) > 0; ) o.write(b, 0, k);
+                }
+                part.setReadOnly();
+                if (!part.renameTo(to)) throw new java.io.IOException(n);
+            }
+        }
     }
 
     /** La boucle de Rust ne peut servir qu'une fois par processus : le suivant doit être neuf. */

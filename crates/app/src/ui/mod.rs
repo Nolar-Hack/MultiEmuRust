@@ -80,6 +80,8 @@ pub enum Action {
     /// Rend aux consoles leur ordre de départ.
     Unsort,
     Rescan,
+    /// Cherche une nouvelle version, ou propose celle qui est parue.
+    Update,
     /// Télécharge les jaquettes, ou arrête.
     Covers,
     /// Saute à cette lettre dans la liste.

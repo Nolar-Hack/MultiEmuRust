@@ -47,10 +47,15 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
           LTO=thin bash android/build.sh
+          # What the app reads to know whether a newer version is out: number, APK size, then what changed.
+          { echo "$(bash android/version.sh) $(stat -c %s dist/multiemurust.apk)"; git log -1 --format=%s; } > dist/version.txt
+          cat dist/version.txt
       - uses: actions/upload-artifact@v4
         with:
           name: multiemurust-apk
-          path: dist/multiemurust.apk
+          path: |
+            dist/multiemurust.apk
+            dist/version.txt
 
   windows:
     runs-on: ubuntu-24.04
@@ -73,6 +78,7 @@ jobs:
           CARGO_PROFILE_RELEASE_LTO: thin
           CARGO_PROFILE_RELEASE_DEBUG: 'false'
         run: |
+          export MER_BUILD=$(bash android/version.sh)
           cargo build --release --locked --target x86_64-pc-windows-gnu -p multiemurust
           x86_64-w64-mingw32-strip target/x86_64-pc-windows-gnu/release/multiemurust.exe
       - uses: actions/upload-artifact@v4
@@ -98,8 +104,8 @@ jobs:
           printf '%s\n' '- **Android**: `multiemurust.apk` (64-bit ARM, Android 9 or later)' '- **Windows**: `multiemurust.exe`' '' \
             'No game and no BIOS is provided. Which console needs which file: see the [README](https://github.com/'"$GH_REPO"'#consoles).' > notes.md
           if [ "$GITHUB_REF_TYPE" = tag ]; then
-            gh release create "$GITHUB_REF_NAME" multiemurust.apk multiemurust.exe --title "MultiEmuRust $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
+            gh release create "$GITHUB_REF_NAME" multiemurust.apk multiemurust.exe version.txt --title "MultiEmuRust $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
           else
             gh release delete latest --cleanup-tag --yes || true
-            gh release create latest multiemurust.apk multiemurust.exe --target "$GITHUB_SHA" --prerelease --title "MultiEmuRust, latest build" --notes-file notes.md
+            gh release create latest multiemurust.apk multiemurust.exe version.txt --target "$GITHUB_SHA" --prerelease --title "MultiEmuRust, latest build" --notes-file notes.md
           fi

@@ -153,7 +153,7 @@ The companion never writes into the game: it presses the buttons, and lets go as
 - Ready-made screen styles, RetroArch shaders (`.slangp`), drawn bezels or your own (PNG or RetroArch `.cfg`).
 - Cheat codes: Game Genie, Action Replay, GameShark, with a built-in list.
 - IPS, UPS and BPS translations and patches, applied without touching your file.
-- Box art from libretro (only game titles are sent). Nothing else goes on the network unless you sign in to RetroAchievements.
+- Box art from libretro (only game titles are sent). The app also reads a small file on GitHub to know whether a newer build is out (this can be turned off). Nothing else goes on the network unless you sign in to RetroAchievements.
 - Works with the Cocoon and Daijishō frontends.
 
 ## Get it
@@ -161,8 +161,11 @@ The companion never writes into the game: it presses the buttons, and lets go as
 Download `multiemurust.apk` (Android) or `multiemurust.exe` (Windows) from the [Releases](../../releases) page. "Latest build" is remade
 at every change.
 
-These downloads do not contain the shader collection or the Turnip driver. The APK is signed with a test key that may change: if an update is
-refused, uninstall first. Uninstalling erases the saves kept in the app's folder.
+The app tells you when a newer build is out. On Android it can download and install it for you, once you accept; on Windows it opens this page.
+You can check at any time in the menu, Tools tab, or turn the reminder off in the home screen settings.
+
+These downloads do not contain the shader collection or the Turnip driver. If Android refuses an update of a very old build, uninstall it first.
+Uninstalling erases the saves kept in the app's folder.
 
 ## Playing
 

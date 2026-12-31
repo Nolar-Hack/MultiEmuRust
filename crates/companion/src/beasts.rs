@@ -79,7 +79,7 @@ impl Beasts {
             "snes" if at(0xFFC0, b"SECRET OF EVERMORE") => (one(evermore(rom))?, None, 2000),
             "gba" if at(0xAC, b"A88") => (superstar(rom)?, None, 0),
             "md" if at(0x150, b"SHINING FORCE 2 ") || at(0x120, b"SHINING FORCE 2 ") => (one(shining2(rom))?, None, 10),
-            "snes" | "gba" | "n64" if let Some(all) = crate::sheets::tables(system, rom) => (one(Some(all))?, None, 0),
+            "snes" | "gba" | "n64" | "gb" | "gbc" if let Some(all) = crate::sheets::tables(system, rom) => (one(Some(all))?, None, 0),
             _ if let Some(all) = crate::sheets::read(system, rom) => (one(Some(all))?, None, 0),
             "nes" => (one(ff1(rom).or_else(|| dragon(rom)).or_else(|| dragon2(rom)).or_else(|| dragon3(rom)).or_else(|| crate::sheets::tables("nes", rom)))?, None, 0),
             // Le fichier des combats n'a ce nom que sur les disques de Final Fantasy VII.

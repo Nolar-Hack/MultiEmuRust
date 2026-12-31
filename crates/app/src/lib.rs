@@ -30,6 +30,7 @@ mod pins;
 mod picture;
 mod recents;
 mod touch;
+mod update;
 mod ui;
 mod video;
 mod window;

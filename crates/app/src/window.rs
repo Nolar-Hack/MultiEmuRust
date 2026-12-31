@@ -153,6 +153,7 @@ pub struct App {
     /// Moments du jeu mis en avant sur l'accueil.
     library: crate::library::Library,
     covers: crate::covers::Covers,
+    updates: crate::update::Updates,
     cheevos: crate::cheevos::Cheevos,
     mine: crate::mine::Mine,
     /// Jeu qu'on règle sans le lancer : son titre et sa console.
@@ -242,7 +243,7 @@ impl App {
         crate::lang::choose(cfg.effective().text("ui.lang"));
         if cfg.effective().text("home.start") == "games" && !library.shelves.is_empty() { menu.home().games_tab(&library) }
         Self {
-            lasts: vec![], looked: false, before: None, library, covers: crate::covers::Covers::load(&dirs.root),
+            lasts: vec![], looked: false, before: None, library, covers: crate::covers::Covers::load(&dirs.root), updates: crate::update::Updates::load(&dirs.root),
             // Un faux site, pour les essais seulement.
             cheevos: crate::cheevos::Cheevos::load(&dirs.root, args.rehearse.as_ref().and_then(|_| std::env::var("SUCCES_ESSAI").ok())), mine: crate::mine::Mine::load(dirs.root.join("a-ma-facon.txt")), target: None, picked: None, awake: now + AWAKE, drawn: now, battery: None, by_touch: false,
             #[cfg(target_os = "android")]
@@ -461,6 +462,15 @@ impl App {
             if good { self.tell(text) } else { self.say(text) }
             self.stir();
         }
+        // Seulement à l'accueil : l'installation ferme l'application.
+        if self.game.is_none() && self.args.rehearse.is_none() {
+            if self.settings.bool("home.update") { self.updates.first() }
+            if let Some(n) = self.updates.due() && let Some(t) = self.updates.propose(&n) { self.tell(t) }
+        }
+        if let Some((text, good)) = self.updates.poll() {
+            if good { self.tell(text) } else { self.say(text) }
+            self.stir();
+        }
         match self.covers.poll() {
             Some(Ok(t)) => self.tell(t),
             Some(Err(e)) => self.say(e),
@@ -662,6 +672,7 @@ impl App {
                 }
                 Message::Error(e) => self.say(e),
                 Message::Note(t) => self.tell(t),
+                Message::Later => self.updates.later(),
                 Message::Button { pad, code, down } => {
                     self.touch.last = false;
                     if let Some(n) = android::pad_name(code) {
@@ -906,6 +917,7 @@ impl App {
                 self.check(r);
             }
             Action::Rescan => self.library.scan(),
+            Action::Update => self.updates.press(),
             Action::Covers => match self.covers.progress() {
                 Some(_) => self.covers.stop(),
                 None => self.covers.start(self.covers.missing(&self.library)),
@@ -1774,7 +1786,7 @@ impl App {
             let g = game.map(|g| (g.name.as_str(), g.system.info.name, g.system.info.id)).or(target.map(|t| (t.0.as_str(), t.1.info.name, t.1.info.id)));
             let view = menu::View {
                 cfg: &self.cfg, now: s, look, game: g, core_defs: game.map(|g| g.system).or(target.map(|t| t.1)).map_or(&[], |s| s.info.settings), aim: ui::aim(game.map(|g| g.system).or(target.map(|t| t.1)).map(|s| s.info), game.map(|g| g.guide.status())),
-                library: &self.library, covers: &self.covers, mine: &self.mine, lasts: &self.lasts, live: game.is_some(), disc: game.and_then(crate::ui::disc),
+                library: &self.library, covers: &self.covers, updates: &self.updates.state, mine: &self.mine, lasts: &self.lasts, live: game.is_some(), disc: game.and_then(crate::ui::disc),
                 slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
                 shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: self.shown.as_deref().unwrap_or(&[]), undo: game.map_or((false, None), |g| g.can_undo()), backups: game.map(|g| &g.backups), launch: &self.launch, fast: self.fast,
                 frame: game.map(|g| (&g.frame, g.tick)), hole, battery: self.battery, by_touch: self.by_touch, helped: role.helped, sheet: role.detail && role.dash.is_some(),

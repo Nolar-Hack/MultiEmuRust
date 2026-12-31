@@ -77,6 +77,7 @@ pub(crate) fn read(system: &str, rom: &[u8]) -> Option<Vec<Beast>> {
         "md" if at(0x150, b"PHANTASY STAR 3 ") => return star3(rom),
         "gbc" | "gb" if at(0x134, b"LUFIA RETUR") => return returns(rom),
         "gbc" | "gb" if at(0x134, b"DW1&2\0") || at(0x134, b"DW 3\0") => return warrior(rom),
+        "gb" | "gbc" if at(0x134, b"SAGA\0") || at(0x134, b"SAGA2\0") => return saga(rom),
         "n64" if at(0x20, b"PAPER MARIO") => return paper(rom),
         _ => return None,
     };
@@ -92,6 +93,8 @@ fn life(rom: &[u8], at: usize, shape: &str) -> Option<u32> {
     Some(match shape {
         "1" => one(at)?,
         ">" => one(at)? << 8 | one(at + 1)?,
+        // Mystic Quest : la vie est rangée divisée par quatre.
+        "q" => one(at)? * 4,
         "t" => one(at)? | (one(at + 1)? & 3) << 8,
         // Final Fantasy II : un rang dans la liste des vies possibles.
         "f" => { let r = 0x30CC5 + 2 * (1..=31).contains(&one(at)?).then(|| one(at).map(|v| v as usize - 1)).flatten()?; one(r)? | one(r + 1)? << 8 }
@@ -113,7 +116,7 @@ fn tables_of(places: &str, system: &str, rom: &[u8]) -> Option<Vec<Beast>> {
     while let (Some(head), Some(names)) = (lines.next(), lines.next()) {
         let h: Vec<&str> = head.split(' ').collect();
         let [own, mark, shape, step, lives] = h[..] else { continue };
-        if own != system || mark != "-" && !mark.split(',').any(|m| match system { "gba" => at(0xAC, m), "n64" => at(0x20, m), _ => at(0xFFC0, m) || at(0x7FC0, m) }) { continue }
+        if own != system || mark != "-" && !mark.split(',').any(|m| match system { "gba" => at(0xAC, m), "n64" => at(0x20, m), "gb" | "gbc" => at(0x134, m), _ => at(0xFFC0, m) || at(0x7FC0, m) }) { continue }
         // Les fiches de Star Ocean sont compressées : toujours au même endroit de la cartouche.
         let open = if shape == "s" { unpack(rom, 0x1EEE09, 0x3000) } else { vec![] };
         let rom = if shape == "s" { &open[..] } else { rom };
@@ -336,6 +339,25 @@ fn warrior(rom: &[u8]) -> Option<Vec<Beast>> {
     if two { for (hp, n) in &mut bosses { if all[*n].number >= 40 { *hp += 1_000_000 } } }
     crown(&mut all, &bosses);
     (all.first()?.hp == if two { 3 } else { 8 }).then_some(all)
+}
+
+const SAGA: Letters = Letters { runs: &[(0x80, '0', 10), (0x8A, 'A', 26), (0xA4, 'a', 26)], odd: &[(0xFF, " "), (0xF0, "."), (0xF2, "-")] };
+const SAGA2: Letters = Letters { runs: &[(0xB0, '0', 10), (0xBA, 'A', 26), (0xD4, 'a', 26)], odd: &[(0xFF, " "), (0xF0, "."), (0xF2, "-")] };
+/// Final Fantasy Legend I et II : des noms de huit lettres. Dans le premier, la fiche ne donne qu'un rang dans la liste des vies.
+fn saga(rom: &[u8]) -> Option<Vec<Beast>> {
+    let second = rom.get(0x138)? == &b'2';
+    let two = |a: usize| rom.get(a..a + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as u32);
+    let (mut all, mut bosses) = (vec![], vec![]);
+    for i in 0..if second { 256 } else { 200 } {
+        let (letters, name, hp) = if second { (&SAGA2, 0x3EEC0 + 8 * i, two(0x36F82 + 10 * i)?) } else { (&SAGA, 0x14000 + 8 * i, two(0x1B254 + 2 * (*rom.get(0x1AAE9 + 9 * i)? as usize & 31))?) };
+        // Les héros, leurs alliés et les modèles de personnages ne sont pas des ennemis.
+        if if second { matches!(i, 225..=235 | 240..=244) } else { matches!(i, 173..=188) } { continue }
+        let boss = if second { matches!(i, 236 | 239 | 248..=255) } else { i >= 189 };
+        add(&mut all, &mut bosses, i, &format!("{}{}", if boss { "*" } else { "" }, letters.read(rom.get(name..name + 8)?)), hp);
+    }
+    crown(&mut all, &bosses);
+    // Le premier ennemi sert de repère : une autre édition range tout ailleurs.
+    all.first()?.name.eq_ignore_ascii_case(if second { "Fungus" } else { "Fly" }).then_some(all)
 }
 
 /// Lufia: The Legend Returns : les noms anglais et allemands alternés, et des fiches de taille variable rangées dans le même ordre.

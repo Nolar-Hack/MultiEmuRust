@@ -44,6 +44,18 @@ pub fn instance(path: &str) -> Result<wgpu::Instance, String> {
     }
 }
 
+/// Le pilote mis de côté dans ce dossier, avec les deux petites bibliothèques qu'il réclame.
+pub fn spare(dir: &std::path::Path) -> Result<wgpu::Instance, String> {
+    let file = dir.join("libvulkan_freedreno.so");
+    if !file.is_file() { return Err("rien de côté".into()) }
+    for n in ["libhardware.so", "libsync.so"] {
+        let path = CString::new(dir.join(n).to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
+        // SAFETY : nos propres fichiers, qui restent chargés ; le pilote les retrouve ensuite par leur nom.
+        if unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) }.is_null() { return Err(format!("{n} refusé")) }
+    }
+    instance(&file.to_string_lossy())
+}
+
 /// Dans le journal d'Android, où une application ne peut pas écrire autrement.
 pub fn say(text: &str) {
     #[link(name = "log")]

@@ -21,6 +21,13 @@ pub fn instance() -> wgpu::Instance {
                 Ok(i) => { turnip::say("Turnip en service"); return i }
                 Err(e) => turnip::say(&format!("Turnip absent : {e}")),
             }
+            // Une mise à jour qui ne le contient pas : celui de la version d'avant a été mis de côté.
+            if let Some(dir) = std::env::var_os("MER_PILOTE").filter(|_| std::env::var_os("MER_TURNIP").is_none()) {
+                match turnip::spare(std::path::Path::new(&dir)) {
+                    Ok(i) => { turnip::say("Turnip en service (gardé)"); return i }
+                    Err(e) => turnip::say(&format!("Turnip gardé absent : {e}")),
+                }
+            }
         }
     }
     wgpu::Instance::default()

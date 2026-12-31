@@ -2196,3 +2196,17 @@ Champions|Leaders
 Prochain champion|Next leader
 Ligue|League
 Gravité|Gravity
+Prévenir des nouvelles versions|Tell me about new versions
+Au lancement, regarde sur GitHub si une version plus récente est parue.|At startup, checks GitHub for a newer version.
+Chercher une nouvelle version|Check for a new version
+Installer la nouvelle version|Install the new version
+À jour|Up to date
+Vous avez la dernière version|You have the latest version
+Mise à jour : {}|Update: {}
+Nouvelle version de MultiEmuRust|New version of MultiEmuRust
+Nouvelle version de MultiEmuRust : menu, onglet Outils|New version of MultiEmuRust: menu, Tools tab
+Vos parties, vos jeux et vos réglages sont gardés. L'application se fermera à la fin : il suffira de la rouvrir.|Your saves, games and settings are kept. The app will close at the end: just open it again.
+Mettre à jour|Update
+Plus tard|Later
+Téléchargement…|Downloading…
+Annuler|Cancel

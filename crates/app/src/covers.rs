@@ -102,9 +102,9 @@ fn encode(t: &str) -> String {
 }
 
 #[cfg(target_os = "android")]
-use crate::android::fetch;
+pub(crate) use crate::android::fetch;
 #[cfg(not(target_os = "android"))]
-fn fetch(url: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn fetch(url: &str) -> Result<Vec<u8>, String> {
     // curl est fourni avec Windows 10 et partout ailleurs.
     let mut c = std::process::Command::new("curl");
     c.args(["-sSfL", "--max-time", "60", "--proto", "=https", "-A", "MultiEmuRust", url]).stdin(std::process::Stdio::null());

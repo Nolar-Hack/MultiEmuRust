@@ -19,6 +19,7 @@ export CARGO_TARGET_${U^^}_LINKER=$NDK/bin/$RUST$API-clang
 # l'a mesuré (voir README). Sans ce fichier, ou s'il a vieilli, la construction marche quand même.
 export CARGO_PROFILE_RELEASE_LTO=${LTO:-fat} CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4
 [ -f android/usage.profdata ] && export CARGO_TARGET_${U^^}_RUSTFLAGS="-Cprofile-use=$PWD/android/usage.profdata"
+export MER_BUILD=${MER_BUILD:-$(bash android/version.sh)}
 cargo build --release --target "$RUST" -p multiemurust-android
 
 rm -rf "$OUT"; mkdir -p "$OUT/lib/$ABI" "$OUT/assets" "$OUT/classes" "$OUT/gen"
@@ -41,9 +42,9 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
             z.write(p, os.path.relpath(p, src))
 PY
 fi
-# Le numéro suit la date : Android garde toujours la version la plus récente, même quand une autre est livrée avec le système.
+# Le numéro suit la date du code (`version.sh`) : Android garde toujours la version la plus récente, même quand une autre est livrée avec le système.
 "$TOOLS/aapt2" compile --dir android/res -o "$OUT/res.zip"
-"$TOOLS/aapt2" link -I "$JAR" --manifest android/AndroidManifest.xml --replace-version --version-code "$(date -u +%y%m%d%H)" -A "$OUT/assets" -0 zip -o "$OUT/base.apk" "$OUT/res.zip"
+"$TOOLS/aapt2" link -I "$JAR" --manifest android/AndroidManifest.xml --replace-version --version-code "$MER_BUILD" -A "$OUT/assets" -0 zip -o "$OUT/base.apk" "$OUT/res.zip"
 find android/java -name '*.java' > "$OUT/sources"
 javac -nowarn --release 17 -classpath "$JAR" -d "$OUT/classes" @"$OUT/sources"
 "$TOOLS/d8" --release --min-api $API --lib "$JAR" --output "$OUT" $(find "$OUT/classes" -name '*.class')

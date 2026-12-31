@@ -16,6 +16,8 @@ pub enum Message {
     /// Un frontend a demandé quelque chose d'impossible.
     Error(String),
     Note(String),
+    /// La nouvelle version attendra.
+    Later,
     Button { pad: usize, code: i32, down: bool },
     Key { code: i32, down: bool },
     /// Sticks, croix et gâchettes, dans l'ordre de `MainActivity.AXES`.
@@ -72,6 +74,7 @@ fn parse(text: &str) -> Option<Message> {
         }
         "error" => Message::Error(next()?.into()),
         "note" => Message::Note(next()?.into()),
+        "later" => Message::Later,
         "disc" => Message::Disc(next()?.into()),
         "button" => Message::Button { pad: next()?.parse().ok()?, code: next()?.parse().ok()?, down: next()? == "1" },
         "key" => Message::Key { code: next()?.parse().ok()?, down: next()? == "1" },
@@ -111,7 +114,7 @@ fn parse(text: &str) -> Option<Message> {
     })
 }
 
-/// Demande quelque chose à l'activité : `pick`, `text`, `copy`, `export`, `second`, `buzz`, `fail` ou `quit`.
+/// Demande quelque chose à l'activité : `pick`, `text`, `copy`, `export`, `second`, `buzz`, `update`, `fail` ou `quit`.
 pub fn ask(command: &str, arg: &str) {
     let ctx = ndk_context::android_context();
     // SAFETY : pointeurs fournis par Android, valables tant que l'activité existe.
@@ -337,6 +340,8 @@ pub fn main(app: AndroidApp) {
         return;
     }
     ACTIVITY.store(app.activity_as_ptr(), std::sync::atomic::Ordering::Relaxed);
+    // Où `MainActivity.keepDriver` met le pilote Turnip de côté. SAFETY : aucun autre fil ne lit encore ces réglages.
+    if let Some(d) = app.internal_data_path() { unsafe { std::env::set_var("MER_PILOTE", d.join("pilote")) } }
     let root = app.external_data_path().or(app.internal_data_path()).unwrap_or_default();
     crate::log_panics(root.clone());
     install_shaders(app.clone(), root.clone());

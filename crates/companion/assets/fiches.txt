@@ -48,3 +48,5 @@ n64 Holy,Quest > 56 9,7,1,5,7,2123
 Were Hare
 n64 Holy,Quest > 56 200,680,880,1000,1500,1800
 *Solvaring|*Zelse|*Nepty|*Shilf|*Fargo|*Guilty|*Beigis|*Mammon
+gb MYSTIC,FINAL q 14 12,4,8,4,20,16,24,8
+Bumblebee|Rabbite|Goblin|Mushroom|Jellyfish|Swamp Man|Lizardman|Flower|Faceorb|Skeleton|Evil Plant|Flying Fish|Pirate|Mouse|Pumpkin|Owl|Bee|Cloud|Pig Warrior|Crab|Spider|Werewolf|Mimic Chest|Hopping Bug|Porcupine|Carrot|Magic Eye|Werewolf (2)|Ghost|Basilisk|Scorpion|Lizard|Biting Lizard|Mummy|Snake|Shadow|Black Wizard|Flame|Bat|Monkey|Mole|Titan|Spring|Face|Minotaur|Glaive Mage|Glaive Knight||Venus Fly Trap|Ant|Armadillo|Snowman|Wolf Head|Walrus|Captain Duck|Rabbit|Cyclone|Eye|Flappy Ears|Jumping Hand|Tortoise|Wasp|Digger|Snail|Mirror|One-Eyed Mage|Evil Sword|Gauntlet|Angry Duck|Fuzzy|Elephant|Ninja||Demon Head||Water Demon|Seahorse|Mech. Fish
