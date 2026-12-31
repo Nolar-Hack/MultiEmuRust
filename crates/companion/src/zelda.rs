@@ -17,6 +17,40 @@ enum Title { Awakening, Ages, Seasons }
 const CELL: (usize, usize) = (160, 128);
 const HALF: (usize, usize) = (CELL.0 / 2, CELL.1 / 2);
 
+/// Ce qu'est chacun des seize occupants d'une salle de Link's Awakening ; rien pour les
+/// tirs, les blocs, les portes et tout ce qui n'intéresse pas le joueur.
+fn being(kind: u8) -> Option<MarkKind> {
+    match kind {
+        0x09 | 0x0B | 0x0D..=0x12 | 0x14..=0x1C | 0x1E..=0x21 | 0x23 | 0x24 | 0x27..=0x29 | 0x2C | 0x50 | 0x51 | 0x55..=0x57 | 0x59..=0x60
+        | 0x62 | 0x63 | 0x65 | 0x7A | 0x7C | 0x7E | 0x7F | 0x81 | 0x87..=0x89 | 0x8E..=0x93 | 0x99 | 0x9B | 0x9C | 0x9F..=0xA2 | 0xA9..=0xAC
+        | 0xAE | 0xB0 | 0xB9..=0xBD | 0xBF | 0xC5 | 0xC6 | 0xCB | 0xD7..=0xDB | 0xE3 | 0xE4 | 0xE6 | 0xE9..=0xEE | 0xF3 | 0xF4 | 0xF6..=0xF9 => Some(MarkKind::Enemy),
+        0x2D..=0x31 | 0x33..=0x3D | 0x86 | 0xAF | 0xE5 => Some(MarkKind::Item),
+        0x3E..=0x40 | 0x4D | 0x4F | 0x54 | 0x6C..=0x79 | 0x7B | 0x84 | 0x95 | 0x96 | 0xAD | 0xB4..=0xB8 | 0xBE | 0xC1..=0xC4 | 0xC7 | 0xC8 | 0xCD
+        | 0xD0..=0xD5 | 0xE0 | 0xFA => Some(MarkKind::Person),
+        _ => None,
+    }
+}
+
+/// Ceux qui sont dans la salle avec Link, en pixels depuis son coin.
+fn beings(title: Title, gb: Gb, room: u8) -> Vec<(f32, f32, MarkKind)> {
+    if title == Title::Awakening {
+        return (0..16).filter_map(|i| {
+            let r = |table: u16| gb.ram(table + i);
+            // Présent, dans cette salle, à l'écran, et visible : un monstre caché sous terre le reste.
+            if !(4..=8).contains(&r(0xC280)) || r(0xC3E0) != room || r(0xC220) != 0 || r(0xC230) != 0 { return None }
+            let kind = being(r(0xC3A0))?;
+            let boss = r(0xC430) & 0x84 != 0;
+            if r(0xC3B0) == 0xFF && !boss { return None }
+            Some((r(0xC200) as f32, r(0xC210) as f32 - 8.0 - r(0xC310) as f32, kind))
+        }).collect();
+    }
+    // Les deux Oracle : une fiche par ennemi, rangée comme celle de Link.
+    (0..16).filter_map(|i| {
+        let r = |n: u16| gb.ram(0xD080 + i * 0x100 + n);
+        (r(0) != 0 && r(0x24) & 0x80 != 0 && r(0x29) != 0).then(|| (r(0x0D) as f32, r(0x0B) as f32, MarkKind::Enemy))
+    }).collect()
+}
+
 /// Un lieu : monde extérieur, donjon ou intérieur.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 struct Area { group: u8, map: u8 }
@@ -239,6 +273,7 @@ impl Zelda {
         if let Some(m) = &mut self.status.map {
             let (ox, oy) = origin(at);
             m.marks = vec![Mark { x: ox as f32 + n.link.0 / 2.0, y: oy as f32 + n.link.1 / 2.0, kind: MarkKind::Player }];
+            m.marks.extend(beings(self.title, gb, n.room).into_iter().map(|(x, y, kind)| Mark { x: ox as f32 + x / 2.0, y: oy as f32 + y / 2.0, kind }));
             // Seuls les coffres des salles déjà placées ont une position connue.
             let group = if self.title != Title::Awakening { n.area.group } else if n.area.group == 0 { 0 } else if (6..0x1A).contains(&n.area.map) { 2 } else { 1 };
             m.spots = Arc::new(self.chests.iter().filter(|c| c.group == group).filter_map(|c| {
@@ -264,7 +299,7 @@ impl Zelda {
     fn stock(&mut self, gb: Gb) {
         let r = |a: u16| gb.ram(a);
         let bcd = |a: u16| { let v = r(a); (v >> 4) as u32 * 10 + (v & 15) as u32 };
-        let level = |names: &[&str], v: u8| Thing::found(names[(v.max(1) as usize - 1).min(names.len() - 1)], v > 0 && v as usize <= names.len());
+        let level = |names: &[&str], v: u8| Thing::level(names, v as usize);
         let some = |name: &str, n: u32| Thing { count: n, ..Thing::found(name, n > 0) };
         let shelf = |title, icon, things| Shelf { title, icon, things };
         let all = if self.title == Title::Awakening {
@@ -485,5 +520,17 @@ impl Guide for Zelda {
             place.rooms.insert(at, Room { pixels, size, views: 6 });
         }
         self.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_who_is_who_on_the_island() {
+        // Octorok, Moblin, une flèche, un cœur, Marine, un bloc qu'on pousse.
+        assert_eq!([0x09, 0x0B, 0x0C, 0x2D, 0x3E, 0x06].map(being),
+            [Some(MarkKind::Enemy), Some(MarkKind::Enemy), None, Some(MarkKind::Item), Some(MarkKind::Person), None]);
     }
 }

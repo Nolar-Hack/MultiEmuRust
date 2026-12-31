@@ -110,6 +110,8 @@ impl Bot {
             println!("  {} ({}) N.{} {}/{} {:?} {:?}", m.name, m.species, m.level, m.hp, m.hp_max, m.status, m.types.iter().map(|t| t.name).collect::<Vec<_>>());
             m.moves.iter().for_each(|a| println!("     {} {} p{} {}% {}/{}", a.name, a.kind.name, a.power, a.accuracy, a.pp, a.pp_max));
         }
+        if let Some(m) = &s.map { println!("carte : {:?}", m.marks.iter().map(|k| (k.kind, k.x as i32, k.y as i32)).collect::<Vec<_>>()) }
+        s.stock.iter().filter(|s| s.title == "Équipement").flat_map(|s| &s.things).for_each(|t| println!("  {} {} [{}]", if t.have { "+" } else { "-" }, t.name, t.note));
         if let Some(b) = &s.battle {
             println!("  combat (prêt : {}, dresseur : {}) contre {} N.{} {}/{}, faible : {:?}", b.ready, b.trainer, b.enemy.name, b.enemy.level, b.enemy.hp, b.enemy.hp_max, b.enemy.weak.iter().map(|w| (w.0.name, w.1)).collect::<Vec<_>>());
             b.mine.moves.iter().for_each(|a| println!("     {} effet {:?}", a.name, a.effect));

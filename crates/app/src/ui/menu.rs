@@ -39,7 +39,7 @@ pub const PAGES: [(Page, &str, &str); 13] = [
     (Page::Party, icon::FAST, "Partie"),
     (Page::Second, icon::TABLET, "Compagnon"),
     (Page::Core, icon::CHIP, "Console"),
-    (Page::Look, icon::BRUSH, "Apparence"),
+    (Page::Look, icon::BRUSH, "Thème"),
     (Page::Front, icon::HOME, "Accueil"),
     (Page::Tools, icon::SLIDERS, "Outils"),
     (Page::Help, icon::INFO, "Aide"),
@@ -710,7 +710,8 @@ impl Menu {
         let named = |p: Page| PAGES.into_iter().find(|x| x.0 == p);
         match self.who(v) {
             Who::Play => [Page::Game, Page::States].into_iter().filter_map(named).collect(),
-            Who::App => [Page::Help, Page::Look, Page::Front, Page::Tools].into_iter().filter_map(named).collect(),
+            Who::Theme => [Page::Look].into_iter().filter_map(named).collect(),
+            Who::App => [Page::Help, Page::Front, Page::Tools].into_iter().filter_map(named).collect(),
             // Un onglet caché se montre quand même si l'on y est.
             w => v.mine.list(List::Tabs).iter().map(|i| (plan::tab(&i.id), i.on)).filter(|(p, on)| (*on || *p == self.page) && (*p != Page::Core || w != Who::All)).filter_map(|(p, _)| named(p)).collect(),
         }
@@ -879,7 +880,7 @@ impl Menu {
             }
         } else {
             let gap = if zone.width() < 720.0 { 5.0 } else { 8.0 };
-            let tw = (zone.width() + gap) / pages.len() as f32 - gap;
+            let tw = ((zone.width() + gap) / pages.len() as f32 - gap).min(if pages.len() == 1 { 180.0 } else { f32::MAX });
             for (i, (page, ico, name)) in pages.iter().enumerate() {
                 let b = Rect::from_min_size(pos2(second.left() + i as f32 * (tw + gap), second.top()), vec2(tw, second.height()));
                 if super::tile_as(ui, b, &look, Tile { icon: ico, text: name, on: i == at, enabled: true, hold: false }, true).clicked() {
@@ -1265,7 +1266,11 @@ impl Menu {
             Page::Sound | Page::Party | Page::Controls => self.sheet(r, v, out),
             Page::Core => self.console(r, v, out),
             Page::Look => {
-                self.sheet(r, v, out);
+                self.themes(r, v, out);
+                let list: Vec<_> = plan::sheet(self.page).front.iter().filter(|k| **k != "ui.theme").filter_map(|k| plan::find(k)).map(|x| x.0).collect();
+                self.settings(r, v, &list, out);
+                if !self.subs.is_empty() { return }
+                self.card_list(r, v, &plan::sheet(self.page).links.iter().collect::<Vec<_>>());
                 if !self.subs.is_empty() { return }
                 r.title("À votre façon");
                 if r.button(icon::LIST, "Ordre des onglets", "", &hidden(v, List::Tabs), true).ok {
@@ -1548,6 +1553,42 @@ impl Menu {
         if let Some(i) = to { out.push(Action::Set(self.scope, d.key.into(), Some(Value::Text(list[i].0.into())))) }
         let t = [words::choice(d.key, list[at].0), &words::help(d)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
         if !t.is_empty() { r.note(&t) }
+    }
+    /// Les thèmes, chacun peint avec ses propres couleurs. Le choix se voit tout de suite.
+    fn themes(&mut self, r: &mut Rows, v: &View, out: &mut Vec<Action>) {
+        let Some((d, Kind::Choice(names))) = v.cfg.def("ui.theme").map(|d| (d, d.kind)) else { return };
+        let mut s = (*self.values(v)).clone();
+        let at = names.iter().position(|c| c.0 == s.text(d.key)).unwrap_or(0);
+        let width = r.cols.as_ref().map_or(r.ui.available_width(), |c| c.w) - 8.0;
+        let (gap, high) = (9.0, 62.0);
+        let cols = ((width + gap) / (190.0 + gap)).max(2.0) as usize;
+        let w = (width + gap) / cols as f32 - gap;
+        let h = r.row(names.len().div_ceil(cols) as f32 * (high + gap) + 8.0);
+        if h.focused { r.hints.push(("◀ ▶", "Changer de thème")) }
+        let mut to = (h.step != 0 || h.ok).then(|| (at as i64 + if h.ok { 1 } else { h.step }).rem_euclid(names.len() as i64) as usize);
+        let Some(b) = h.rect else { return };
+        let p = r.ui.painter();
+        // La ligne entière est peinte par `row` ; les cartes la recouvrent.
+        p.rect_filled(b, 14.0, r.look.panel);
+        for (i, (id, name)) in names.iter().enumerate() {
+            let q = Rect::from_min_size(b.min + vec2(4.0 + (i % cols) as f32 * (w + gap), 8.0 + (i / cols) as f32 * (high + gap)), vec2(w, high));
+            s.0.insert("ui.theme".into(), Value::Text((*id).into()));
+            let t = Look::new(&s, v.game.map(|g| g.2));
+            p.rect_filled(q, 13.0, t.panel);
+            p.rect_stroke(q, 13.0, Stroke::new(1.0, r.look.raised), StrokeKind::Inside);
+            // Une carte et un bouton, comme dans les vrais menus.
+            let k = Rect::from_min_size(q.min + vec2(9.0, 9.0), vec2(44.0, high - 18.0));
+            p.rect_filled(k, 8.0, t.card);
+            p.rect_filled(Rect::from_min_size(k.min + vec2(7.0, 8.0), vec2(30.0, 10.0)), 5.0, t.raised);
+            p.rect_filled(Rect::from_min_size(k.min + vec2(7.0, 25.0), vec2(30.0, 11.0)), 5.5, t.accent);
+            super::fit(p, pos2(k.right() + 11.0, q.center().y), Align2::LEFT_CENTER, name, bold(14.5), t.text, w - 74.0 - if i == at { 20.0 } else { 0.0 });
+            if i == at {
+                p.rect_stroke(q, 13.0, Stroke::new(if h.focused { 3.5 } else { 2.5 }, t.accent), StrokeKind::Inside);
+                p.text(pos2(q.right() - 18.0, q.center().y), Align2::CENTER_CENTER, icon::CHECK, icons(17.0), t.accent);
+            }
+            if h.tap.is_some_and(|x| q.contains(x)) { to = Some(i) }
+        }
+        if let Some(i) = to.filter(|i| *i != at) { out.push(Action::Set(self.scope, d.key.into(), Some(Value::Text(names[i].0.into())))) }
     }
     fn setting_row(&mut self, r: &mut Rows, v: &View, d: &'static SettingDef, out: &mut Vec<Action>) {
         let s = self.values(v);

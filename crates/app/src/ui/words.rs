@@ -143,7 +143,7 @@ pub fn choice(key: &str, id: &str) -> &'static str {
         ("map.style", "paper") => "Comme une vieille carte au trésor.",
         ("map.style", "plain") => "Sans effet.",
         ("map.loot", "all") => "Attention, cela dévoile les secrets du jeu.",
-        ("ui.color", "auto") => "Une couleur par console.",
+        ("ui.color", "auto") => "Celle du thème, ou celle de la console.",
         ("ui.theme", "black") => "Consomme moins sur un écran OLED.",
         ("touch.controls", "auto") => "Affichés seulement s'il n'y a ni boutons ni manette.",
         ("gb.model", "cgb") => "Met aussi des couleurs aux anciens jeux.",

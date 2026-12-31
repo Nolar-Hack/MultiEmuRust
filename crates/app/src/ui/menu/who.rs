@@ -17,6 +17,8 @@ pub(super) enum Who {
     Game,
     /// Choisir un jeu de cette console.
     Pick,
+    /// Les couleurs des menus.
+    Theme,
     /// Ce qui ne dépend d'aucun jeu.
     App,
 }
@@ -43,7 +45,8 @@ impl Menu {
     pub(super) fn who(&self, v: &View) -> Who {
         match self.page {
             Page::Game | Page::States => Who::Play,
-            Page::Help | Page::Look | Page::Front | Page::Tools => Who::App,
+            Page::Look => Who::Theme,
+            Page::Help | Page::Front | Page::Tools => Who::App,
             _ => match self.scope {
                 Scope::Global => Who::All,
                 Scope::Game => Who::Game,
@@ -96,13 +99,14 @@ impl Menu {
                 let n = if on { v.cfg.count(v.cfg.console()) } else { self.told(v, i).0 };
                 list.push(Door { tint: Some(crate::ui::tint(s.system)), ..door(Who::Shelf(i), icon::CHIP, &s.name, apart(n),
                     format!("S'applique seulement à vos {} jeux {}.", s.games.len(), s.name)) });
-                if on && self.who(v) != Who::App {
+                if on && !matches!(self.who(v), Who::App | Who::Theme) {
                     if own { list.push(game(v)) }
                     list.push(Door { inner: true, ..door(Who::Pick, icon::SEARCH, if own { "Un autre jeu…" } else { "Un seul jeu…" }, String::new(), format!("Choisissez un jeu {} qui doit faire autrement que les autres.", s.name)) });
                 }
             }
         }
-        list.push(door(Who::App, icon::SLIDERS, "Aide et application", "Aide, couleurs, accueil".into(), "Des réponses simples, puis MultiEmuRust lui-même : ses couleurs, son accueil, vos profils, la remise à zéro.".into()));
+        list.push(door(Who::Theme, icon::BRUSH, "Thème", "Couleurs et texte".into(), "Les couleurs des menus et la taille du texte.".into()));
+        list.push(door(Who::App, icon::SLIDERS, "Aide et application", "Aide, accueil, outils".into(), "Des réponses simples, puis MultiEmuRust lui-même : son accueil, vos profils, la remise à zéro.".into()));
         list
     }
 
@@ -114,6 +118,7 @@ impl Menu {
         let was = self.page;
         let page = match w {
             Who::Play => Page::Game,
+            Who::Theme => Page::Look,
             Who::App => Page::Help,
             _ if set(was) => was,
             _ => self.tab,

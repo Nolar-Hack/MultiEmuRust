@@ -133,7 +133,7 @@ fn unmapped(system: &str) -> &'static str {
 }
 fn solid(system: &str) -> bool { matches!(system, "psx" | "n64" | "psp") }
 /// Un jeu en 3D dont on ne connaît pas de carte : sa place va à ce qui sert.
-fn flat_less(v: &View) -> bool { solid(v.system) && v.status.is_none_or(|s| s.map.is_none() && s.world.is_none()) }
+fn flat_less(v: &View) -> bool { (solid(v.system) || v.status.is_some_and(|s| s.flat)) && v.status.is_none_or(|s| s.map.is_none() && s.world.is_none()) }
 
 pub struct View<'a> {
     pub look: Look,

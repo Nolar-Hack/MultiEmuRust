@@ -276,6 +276,16 @@ impl Thing {
     pub fn found(name: &str, have: bool) -> Self {
         Self { name: name.into(), have, ..Self::default() }
     }
+    /// Un équipement qui s'améliore : son nom d'aujourd'hui, et le suivant. `level` part de 1, 0 : pas encore trouvé.
+    pub fn level(names: &[&str], level: usize) -> Self {
+        let have = (1..=names.len()).contains(&level);
+        let note = match (have, names.len()) {
+            (false, _) | (_, 1) => String::new(),
+            (_, n) if level == n => "au maximum".into(),
+            _ => format!("ensuite : {}", names[level]),
+        };
+        Self { note, ..Self::found(names[level.clamp(1, names.len()) - 1], have) }
+    }
 }
 /// Rayon de l'inventaire.
 #[derive(Clone)]
@@ -302,6 +312,8 @@ pub struct Status {
     pub hands: &'static [Button],
     /// Toucher la carte fait marcher le joueur.
     pub walks: bool,
+    /// Ce jeu n'a pas de lieux à parcourir : pas de carte à attendre.
+    pub flat: bool,
     /// La position du joueur avance point par point, avec le jeu, et non case par case.
     pub smooth: bool,
 }

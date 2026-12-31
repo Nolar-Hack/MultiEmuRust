@@ -82,7 +82,7 @@ pub fn sheet(p: Page) -> Sheet {
         Page::Controls => Sheet { links: &CONTROLS, ..Default::default() },
         Page::Party => Sheet { front: &["emu.auto_state", "emu.power"], links: &PARTY },
         Page::Second => Sheet { front: &["second.where", "second.mode"], links: &COMPANION },
-        Page::Look => Sheet { front: &["ui.color", "ui.theme", "ui.scale", "ui.motion"], links: &LOOK },
+        Page::Look => Sheet { front: &["ui.theme", "ui.color", "ui.scale", "ui.motion"], links: &LOOK },
         Page::Front => Sheet { front: &["home.start", "home.view", "home.cards", "home.glow", "home.clock", "home.scan"], links: &FRONT },
         _ => Sheet::default(),
     }

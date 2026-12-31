@@ -27,7 +27,7 @@ pub struct Gear {
     pub shelves: &'static [(&'static str, Icon, &'static [Own])],
 }
 
-const FLASK: &[&str] = &["Champignon", "Flacon vide", "Potion rouge", "Potion verte", "Potion bleue", "Fée en flacon", "Abeille", "Abeille dorée"];
+static FLASK: &[&str] = &["Champignon", "Flacon vide", "Potion rouge", "Potion verte", "Potion bleue", "Fée en flacon", "Abeille", "Abeille dorée"];
 
 pub static GEARS: &[Gear] = &[
     Gear { system: &["nes", "fds"], title: &["legendofzelda", "zeldanodensetsu1hyrulefantasy", "zeldanodensetsuhyrulefantasy"], shelves: &[
@@ -147,19 +147,18 @@ pub static GEARS: &[Gear] = &[
 pub fn fill(shelves: &'static [(&'static str, Icon, &'static [Own])], read: impl Fn(u32) -> u8) -> Vec<Shelf> {
     shelves.iter().map(|(title, icon, list)| Shelf { title, icon: *icon, things: list.iter().map(|o| match *o {
         Bit(name, at, mask) => Thing::found(name, read(at) & mask != 0),
-        Level(names, at) => {
+        // Un flacon change de contenu, il ne s'améliore pas.
+        Level(names, at) if std::ptr::eq(names, FLASK) => {
             let v = read(at) as usize;
             Thing::found(names.get(v.wrapping_sub(1)).unwrap_or(&names[0]), (1..=names.len()).contains(&v))
         }
+        Level(names, at) => Thing::level(names, read(at) as usize),
         Slot(names, at, first) => {
             let i = read(at).wrapping_sub(first) as usize;
-            Thing::found(names.get(i).unwrap_or(&names[0]), i < names.len())
+            Thing::level(names, if i < names.len() { i + 1 } else { 0 })
         }
         Held(name, at) => Thing::found(name, read(at) != 0xFF),
-        Bits(names, at, by, mask) => {
-            let v = (read(at) >> by & mask) as usize;
-            Thing::found(names.get(v.wrapping_sub(1)).unwrap_or(&names[0]), (1..=names.len()).contains(&v))
-        }
+        Bits(names, at, by, mask) => Thing::level(names, (read(at) >> by & mask) as usize),
         Ones(name, at, mask, total) => tally(name, (read(at) & mask).count_ones(), total),
         Count(name, at, total) => tally(name, read(at) as u32, total),
     }).collect() }).collect()

@@ -234,6 +234,23 @@ pub fn tint(system: &str) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
+/// Les thèmes : nom gardé, fond, carte, carte choisie, et sa propre couleur de boutons.
+type Theme = (&'static str, u32, u32, u32, Option<u32>);
+pub const THEMES: [Theme; 12] = [
+    ("dark", 0x101219, 0x1A1D27, 0x282C3A, None),
+    ("black", 0x000000, 0x121214, 0x222226, None),
+    ("light", 0xF3F4F8, 0xFFFFFF, 0xE2E5EE, None),
+    ("night", 0x0A122B, 0x121F45, 0x1F3266, Some(0x62A8FF)),
+    ("rpg", 0x060A2E, 0x101C68, 0x2236A0, Some(0xF2D06B)),
+    ("paper", 0xE9DDC2, 0xF7EFDC, 0xD9C8A2, Some(0x96531A)),
+    ("sunset", 0x22111A, 0x361A27, 0x52293A, Some(0xFF8A5C)),
+    ("sakura", 0xFBEEF3, 0xFFFFFF, 0xF2D3DE, Some(0xC93A72)),
+    ("gameboy", 0x111C10, 0x1C2C1A, 0x2D4429, Some(0xA9CC2E)),
+    ("snes", 0xD9D6DF, 0xF0EEF4, 0xC3BDD0, Some(0x57499E)),
+    ("nes", 0x191818, 0x272525, 0x3C3838, Some(0xF0564C)),
+    ("psx", 0x15181E, 0x212630, 0x343C4A, Some(0x5DB4D8)),
+];
+
 impl Look {
     pub fn new(s: &emu_core::Settings, system: Option<&str>) -> Self {
         let accent = match s.text("ui.color") {
@@ -247,17 +264,19 @@ impl Look {
             "green" => [0x5F, 0xD0, 0x7A],
             _ => [0x35, 0xC9, 0xB8],
         };
-        let accent = Color32::from_rgb(accent[0], accent[1], accent[2]);
-        let c = |r, g, b| Color32::from_rgb(r, g, b);
-        let (panel, card, raised) = match s.text("ui.theme") {
-            "black" => (c(0, 0, 0), c(0x12, 0x12, 0x14), c(0x22, 0x22, 0x26)),
-            "light" => (c(0xF3, 0xF4, 0xF8), c(0xFF, 0xFF, 0xFF), c(0xE2, 0xE5, 0xEE)),
+        let hex = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+        let t = THEMES.iter().find(|t| t.0 == s.text("ui.theme")).unwrap_or(&THEMES[0]);
+        let own = (s.text("ui.color") == "auto").then_some(t.4).flatten();
+        let mut accent = own.map_or(Color32::from_rgb(accent[0], accent[1], accent[2]), hex);
+        let (mut panel, mut card, mut raised) = (hex(t.1), hex(t.2), hex(t.3));
+        if t.0 == "dark" {
             // Le fond prend une pointe de la couleur choisie.
-            _ => (mix(c(0x10, 0x12, 0x19), accent, 0.025), mix(c(0x1A, 0x1D, 0x27), accent, 0.04), mix(c(0x28, 0x2C, 0x3A), accent, 0.07)),
-        };
-        let light = s.text("ui.theme") == "light";
-        let accent = if light { mix(accent, c(0x20, 0x20, 0x38), 0.25) } else { accent };
-        let (text, dim) = if light { (c(0x1D, 0x20, 0x2B), c(0x62, 0x69, 0x7C)) } else { (c(0xEE, 0xF0, 0xF7), c(0x9C, 0xA3, 0xB8)) };
+            (panel, card, raised) = (mix(panel, accent, 0.025), mix(card, accent, 0.04), mix(raised, accent, 0.07));
+        }
+        let light = panel.r() > 128;
+        if light && own.is_none() { accent = mix(accent, hex(0x202038), 0.25) }
+        // Le texte prend un peu de la teinte du thème.
+        let (text, dim) = if light { (mix(hex(0x1D202B), raised, 0.04), mix(hex(0x4A5064), raised, 0.12)) } else { (hex(0xEEF0F7), if own.is_some() { hex(0xB4BACB) } else { hex(0x9CA3B8) }) };
         Self { accent, panel, card, raised, text, dim }
     }
 
@@ -809,5 +828,22 @@ pub fn ago(seconds: u64) -> String {
         3600..86400 => format!("il y a {} h", seconds / 3600),
         86400..172800 => "hier".into(),
         _ => format!("il y a {} jours", seconds / 86400),
+    }
+}
+
+#[test]
+fn every_theme_has_its_colors() {
+    let d = crate::options::OPTIONS.iter().find(|d| d.key == "ui.theme").unwrap();
+    let emu_core::Kind::Choice(names) = d.kind else { panic!() };
+    assert_eq!(names.iter().map(|n| n.0).collect::<Vec<_>>(), THEMES.map(|t| t.0));
+    let light = |c: Color32| c.r() as f32 * 0.3 + c.g() as f32 * 0.59 + c.b() as f32 * 0.11;
+    let mut s = emu_core::Settings::with_defaults(crate::options::OPTIONS);
+    for t in THEMES {
+        s.0.insert("ui.theme".into(), emu_core::Value::Text(t.0.into()));
+        let l = Look::new(&s, None);
+        // Le texte se lit partout, même sur la ligne choisie.
+        for (ink, least) in [(l.text, 110.0), (l.dim, 45.0)] {
+            for back in [l.panel, l.card, l.raised] { assert!((light(ink) - light(back)).abs() > least, "{} {ink:?} {back:?}", t.0) }
+        }
     }
 }

@@ -162,8 +162,11 @@ pub static OPTIONS: &[SettingDef] = &[
     yes("home.clock", "Accueil", "Afficher l'heure et la batterie", "", true),
     yes("home.glow", "Accueil", "Image du jeu en fond", "", true),
     def("ui.color", "Apparence", "Couleur des boutons", "",
-        Kind::Choice(&[("auto", "Selon la console"), ("blue", "Bleu"), ("violet", "Violet"), ("pink", "Rose"), ("red", "Rouge"), ("orange", "Orange"), ("yellow", "Jaune"), ("green", "Vert"), ("teal", "Turquoise")])),
-    def("ui.theme", "Apparence", "Thème", "", Kind::Choice(&[("dark", "Sombre"), ("black", "Noir pur"), ("light", "Clair")])),
+        Kind::Choice(&[("auto", "Automatique"), ("blue", "Bleu"), ("violet", "Violet"), ("pink", "Rose"), ("red", "Rouge"), ("orange", "Orange"), ("yellow", "Jaune"), ("green", "Vert"), ("teal", "Turquoise")])),
+    def("ui.theme", "Apparence", "Thème", "", Kind::Choice(&[
+        ("dark", "Sombre"), ("black", "Noir pur"), ("light", "Clair"), ("night", "Bleu nuit"), ("rpg", "Vieux RPG"), ("paper", "Parchemin"),
+        ("sunset", "Coucher de soleil"), ("sakura", "Sakura"), ("gameboy", "Game Boy"), ("snes", "Super Nintendo"), ("nes", "NES"), ("psx", "PlayStation"),
+    ])),
     pct("ui.scale", "Apparence", "Taille du texte (%)", "", 100, 70, 160),
     yes("ui.preview", "Pendant le jeu", "Voir le jeu à côté du menu", "Pour voir l'effet d'un réglage tout de suite.", true),
     yes("ui.motion", "Apparence", "Animations", "", true),

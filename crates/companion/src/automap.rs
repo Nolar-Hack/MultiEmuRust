@@ -148,8 +148,10 @@ pub struct Automap {
 
 impl Automap {
     pub fn new(core: &dyn Core) -> Self {
+        // WarioWare : une suite de mini-jeux. Ni lieu, ni joueur, ni ennemi.
+        let flat = core.info().id == "gba" && matches!(core.memory(emu_core::Region::Rom).get(0xAC..0xAF), Some(b"AZW" | b"RZW"));
         let crowd = Crowd::detect(core);
-        Self { cast: crowd.is_none().then(Cast::default), crowd, ..Self::default() }
+        Self { cast: (crowd.is_none() && !flat).then(Cast::default), crowd, status: Status { flat, ..Status::default() }, ..Self::default() }
     }
 
     /// Place la vue et ceux qui bougent, d'après ce que le jeu en dit à cette image.
@@ -158,7 +160,11 @@ impl Automap {
             c.read(core);
             (c.list.clone(), c.scroll)
         } else if let Some(c) = &self.cast {
-            (c.list([self.scene.width as i32, self.scene.height as i32]).collect(), self.scroll)
+            // Un écran fixe n'est pas un lieu où l'on se promène : menu, puzzle, mini-jeu.
+            let real = self.zones.get(self.now).is_some_and(|z| z.keys.len() > 1 || self.still >= WAIT);
+            let mut all = c.sure([self.scene.width as i32, self.scene.height as i32]);
+            if !real { all.retain(|m| m.1 == MarkKind::Player) }
+            (all, self.scroll)
         } else {
             return;
         };
@@ -321,6 +327,7 @@ impl Automap {
 
 impl Guide for Automap {
     fn update(&mut self, core: &dyn Core, screen: &Frame) {
+        if self.status.flat { return }
         if self.advance(core) {
             if let Some(c) = &mut self.cast {
                 c.check(screen, &self.scene);
@@ -331,7 +338,7 @@ impl Guide for Automap {
     }
 
     fn pace(&mut self, core: &dyn Core) {
-        if self.cast.is_none() || self.advance(core) {
+        if !self.status.flat && (self.cast.is_none() || self.advance(core)) {
             self.place(core);
         }
     }
@@ -402,6 +409,7 @@ impl Guide for Automap {
     }
 
     fn load(&mut self, data: &[u8]) {
+        if self.status.flat { return }
         // L'ancien format ne numérotait pas les lieux.
         let (old, last) = (data.strip_prefix(b"MRAM1"), data.strip_prefix(b"MRAM3"));
         let new = data.strip_prefix(b"MRAM2").or(last);

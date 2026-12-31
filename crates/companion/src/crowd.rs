@@ -108,6 +108,8 @@ struct Actor {
     drawn: bool,
     /// Tous les dessins qu'on lui a vus.
     looks: Vec<i32>,
+    /// Images où il s'est déplacé tout seul sur le terrain.
+    walked: u32,
 }
 
 /// Quelqu'un que le joueur vient de toucher.
@@ -115,6 +117,8 @@ struct Met {
     looks: Vec<i32>,
     /// Images depuis le dernier contact.
     ago: u32,
+    /// Il était là lors d'un coup ou d'un gain.
+    counted: bool,
 }
 
 impl Actor {
@@ -165,7 +169,14 @@ pub struct Cast {
     blink: (bool, u32, u32, Vec<Vec<i32>>),
     /// `known` a changé.
     pub news: bool,
+    /// Images depuis qu'on a perdu le joueur, et depuis le dernier coup reçu.
+    alone: u32,
+    sore: u32,
+    led: bool,
 }
+
+/// Coups reçus près de lui avant de le dire ennemi : un seul peut être un hasard.
+const PROOF: u8 = 3;
 
 /// La caméra doit avoir fait ce chemin avant qu'on désigne le joueur ou un score.
 const SURE: f32 = 48.0;
@@ -202,6 +213,9 @@ impl Cast {
         let areas = gather(&self.sprites, size);
         self.track(areas, size, d);
         self.meet();
+        self.led |= self.hero.is_some();
+        self.alone = if self.hero.is_some() { 0 } else { self.alone.saturating_add(1) };
+        self.sore = self.sore.saturating_add(1);
     }
 
     /// Retire les compteurs : des sprites en haut ou en bas, qui ne bougent pas d'un point quand le décor
@@ -307,8 +321,16 @@ impl Cast {
             if close && k.drawn && !k.looks.is_empty() {
                 match self.met.iter_mut().find(|m| m.looks.iter().any(|l| k.looks.contains(l))) {
                     Some(m) => (m.looks, m.ago) = (k.looks.clone(), 0),
-                    None => self.met.push(Met { looks: k.looks.clone(), ago: 0 }),
+                    None => self.met.push(Met { looks: k.looks.clone(), ago: 0, counted: false }),
                 }
+            }
+        }
+        // Touché sans que rien n'arrive : il ne fait sans doute pas mal.
+        let quiet: Vec<Vec<i32>> = self.met.iter().filter(|m| m.ago >= 40 && !m.counted && self.sore > 160).map(|m| m.looks.clone()).collect();
+        for l in quiet.iter().flatten() {
+            if let Some(k) = self.known.get_mut(l) && k[0] > 0 && k[0] < 2 * PROOF {
+                k[0] -= 1;
+                self.news = true;
             }
         }
         self.met.retain(|m| m.ago < 40);
@@ -377,6 +399,7 @@ impl Cast {
     pub fn felt(&mut self, hurt: bool) {
         if !hurt {
             self.gain = Some(8);
+            self.met.iter_mut().for_each(|m| m.counted = true);
             return;
         }
         let near: Vec<Vec<i32>> = self.met.iter().filter(|m| m.ago < 12).map(|m| m.looks.clone()).collect();
@@ -385,6 +408,8 @@ impl Cast {
 
     /// Un seul suspect : c'est lui. Sinon, il faudra le revoir.
     fn blame(&mut self, near: &[Vec<i32>]) {
+        self.sore = 0;
+        self.met.iter_mut().for_each(|m| m.counted = true);
         // Ce qu'on ramasse d'habitude n'a pas fait mal : les anneaux perdus tombent autour du blessé.
         let good = |m: &&Vec<i32>| m.iter().filter_map(|l| self.known.get(l)).any(|k| k[1] >= 2 && k[1] > k[0]);
         let bad: Vec<Vec<i32>> = near.iter().filter(|m| !good(m)).cloned().collect();
@@ -404,7 +429,7 @@ impl Cast {
             return MarkKind::Person;
         }
         let [bad, good] = k.looks.iter().filter(|l| self.own.get(l).is_none_or(|n| *n < 60)).filter_map(|l| self.known.get(l)).fold([0; 2], |a, v| [a[0].max(v[0]), a[1].max(v[1])]);
-        if bad >= 2 && bad >= good { MarkKind::Enemy } else if good >= 2 && good > bad { MarkKind::Item } else { MarkKind::Person }
+        if bad >= PROOF && bad >= good { MarkKind::Enemy } else if good >= 2 && good > bad { MarkKind::Item } else { MarkKind::Person }
     }
 
     fn track(&mut self, areas: Vec<Area>, size: Pos, d: Pos) {
@@ -460,6 +485,7 @@ impl Cast {
                 k.owes = false;
             }
             k.went = went;
+            k.walked += (went != [0; 2]) as u32;
             for n in 0..2 {
                 // Ce qu'il a parcouru sur le terrain.
                 k.obey += match went[n] * pad[n] {
@@ -481,7 +507,7 @@ impl Cast {
         }
         let hero = self.hero.map(|h| self.actors[h].area);
         self.actors.retain(|k| k.gone < if Some(k.area) == hero { 60 } else { 6 });
-        self.actors.extend(free.into_iter().flatten().take(64).map(|area| Actor { area, ride: 0.0, obey: 0.0, went: [0; 2], owes: false, gone: 0, home: middle(&area), roamed: false, strayed: false, drawn: false, looks: vec![] }));
+        self.actors.extend(free.into_iter().flatten().take(64).map(|area| Actor { area, ride: 0.0, obey: 0.0, went: [0; 2], owes: false, gone: 0, home: middle(&area), roamed: false, strayed: false, drawn: false, looks: vec![], walked: 0 }));
         // Le joueur ne change pas pour un rien.
         let kept = hero.and_then(|h| self.actors.iter().position(|k| k.area == h && k.ride + k.obey.max(0.0) > 0.0 && k.obey > -30.0 && !k.fixed(size)));
         let mut first = [-40.0f32; 2];
@@ -519,11 +545,20 @@ impl Cast {
         }
     }
 
-    pub fn list(&self, size: Pos) -> impl Iterator<Item = (Pos, MarkKind)> {
-        self.actors.iter().enumerate().filter_map(move |(i, k)| {
+    /// Ce qu'on peut montrer sur la carte sans se tromper. Dans un jeu où l'on ne dirige
+    /// personne, tout ce qui bouge n'est que décor ou objet.
+    pub fn sure(&self, size: Pos) -> Vec<(Pos, MarkKind)> {
+        if !self.led || self.alone > 600 { return vec![] }
+        self.actors.iter().enumerate().filter_map(|(i, k)| self.mark(i, k, size).filter(|m| m.1 != MarkKind::Person || k.walked >= 12)).collect()
+    }
+
+    #[cfg(test)]
+    fn list(&self, size: Pos) -> impl Iterator<Item = (Pos, MarkKind)> {
+        self.actors.iter().enumerate().filter_map(move |(i, k)| self.mark(i, k, size))
+    }
+    fn mark(&self, i: usize, k: &Actor, size: Pos) -> Option<(Pos, MarkKind)> {
             let hero = self.hero == Some(i);
             (hero || k.drawn && k.gone < 4 && !k.fixed(size)).then(|| (self.spot.filter(|_| hero).unwrap_or(k.center()), if hero { MarkKind::Player } else { self.kind(k) }))
-        })
     }
 }
 
@@ -598,6 +633,11 @@ mod tests {
             c.actors.iter_mut().for_each(|k| k.drawn = true);
             c.meet();
             if x == 95 && c.pad[0] == 1 { c.felt(true) }
+            if x == 97 && c.pad[0] == 1 {
+                // Une seule fois peut être un hasard.
+                assert!(!c.list(size).any(|k| k.1 == MarkKind::Enemy));
+                c.felt(true);
+            }
             if x == 141 && c.pad[0] == 1 { c.felt(false); c.felt(false) }
         }
         let l: Vec<_> = c.list(size).collect();
@@ -646,6 +686,10 @@ mod tests {
             c.actors.iter_mut().for_each(|k| k.drawn = true);
             c.meet();
         }
+        // Un coup le rend suspect, un second le confirme.
+        assert_eq!(c.known.get(&8), Some(&[2, 0]));
+        assert!(!c.list(size).any(|k| k.1 == MarkKind::Enemy));
+        c.blame(&[vec![8]]);
         let l: Vec<_> = c.list(size).collect();
         assert!(l.contains(&([228, 48], MarkKind::Enemy)) && l.contains(&([228, 88], MarkKind::Person)), "{l:?}");
     }
