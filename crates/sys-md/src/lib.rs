@@ -95,7 +95,7 @@ fn region(cart: &Cart, name: &str) -> Region {
     let bits = match code.as_str() {
         "EUROPE" => 8,
         "JAPAN" => 1,
-        c if c.len() == 1 && !matches!(c, "E") => c.chars().next().and_then(|c| c.to_digit(16)).unwrap_or(4),
+        c if c.len() == 1 && c != "E" && u32::from_str_radix(c, 16).is_ok() => u32::from_str_radix(c, 16).unwrap_or(4),
         c => (c.contains('J') || c.contains('K')) as u32 | (c.contains('U') as u32) << 2 | (c.contains('E') as u32) << 3,
     };
     if bits & 4 != 0 || bits & 9 == 0 {
