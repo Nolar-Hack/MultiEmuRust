@@ -133,6 +133,23 @@ fn main() {
                 }
                 0
             }
+            // Au rythme de la vraie console : temps de chaque image, retards, et processeurs occupés.
+            "vrai" => {
+                let room = 1.0 / core.fps();
+                let used = || std::fs::read_to_string("/proc/self/stat").ok().and_then(|t| { let v: Vec<u64> = t.rsplit(')').next()?.split_whitespace().filter_map(|w| w.parse().ok()).collect(); Some((v[9] + v[10]) as f64 / 100.0) }).unwrap_or(0.0);
+                let (n, begun, before) = (v.parse::<u32>().unwrap(), std::time::Instant::now(), used());
+                let mut all: Vec<f64> = (0..n).map(|k| {
+                    std::thread::sleep(std::time::Duration::from_secs_f64((k as f64 * room - begun.elapsed().as_secs_f64()).max(0.0)));
+                    let t = std::time::Instant::now();
+                    core.run_frame(&i, &mut f);
+                    tick += 1;
+                    t.elapsed().as_secs_f64()
+                }).collect();
+                let long = begun.elapsed().as_secs_f64();
+                all.sort_by(f64::total_cmp);
+                println!("{g} : {:.0} images par seconde, {:.1} ms en moyenne, {:.1} pour les plus lentes, {} en retard sur {n}, {:.0} % d'un processeur", n as f64 / long, all.iter().sum::<f64>() * 1000.0 / n as f64, all[(n as usize * 99) / 100] * 1000.0, all.iter().filter(|t| **t > room).count(), (used() - before) / long * 100.0);
+                0
+            }
             "run" => v.parse().unwrap(),
             _ => {
                 for b in what.split('+') { i.pads[0].set(Button::ALL.into_iter().find(|x| format!("{x:?}").eq_ignore_ascii_case(b)).expect("bouton inconnu"), true) }

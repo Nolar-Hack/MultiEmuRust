@@ -77,6 +77,8 @@ pub struct Gpu {
     incoming: Vec<u16>,
     /// Reste d'images où l'écran garde la taille fine, même sans rien de fin à montrer.
     fine_for: u8,
+    /// Taille de l'image fine montrée la dernière fois, pour demander la prochaine d'avance.
+    next: Option<[u32; 2]>,
     /// Image élargie : la géométrie montre plus de décor sur les côtés.
     pub wide: bool,
     words: [u32; 16],
@@ -109,12 +111,12 @@ pub struct Gpu {
 }
 persist!(Gpu { art, words, len, need, poly, copy, rect, page, window, area, offset, mask, off, dma, start, range_x, range_y, mode, irq, raised, latch, line, field, vblank, cost, busy });
 
-pub const PLAIN: Look = Look { scale: 1, smooth_colors: false, smooth_textures: false, straight: false, half: false };
+pub const PLAIN: Look = Look { scale: 1, smooth_colors: false, smooth_textures: false, straight: false, half: false, chip: false };
 
 impl Gpu {
     pub fn new(pal: bool) -> Self {
         Self {
-            art: Painter::new(PLAIN), exact: Positions::new(), incoming: vec![], fine_for: 0, wide: false, words: [0; 16], len: 0, need: 0, poly: false, copy: 0, rect: [0; 6], page: 0, window: 0, area: [0; 4], offset: [0; 2], mask: 0,
+            art: Painter::new(PLAIN), exact: Positions::new(), incoming: vec![], fine_for: 0, next: None, wide: false, words: [0; 16], len: 0, need: 0, poly: false, copy: 0, rect: [0; 6], page: 0, window: 0, area: [0; 4], offset: [0; 2], mask: 0,
             off: true, dma: 0, start: [0; 2], range_x: [0x200, 0xC00], range_y: [0x10, 0x100], mode: (pal as u32) << 3, irq: false, raised: false, latch: 0,
             line: 0, field: false, vblank: true, cost: 0, busy: 0,
         }
@@ -183,7 +185,11 @@ impl Gpu {
             2 => self.irq = false,
             3 => self.off = v & 1 != 0,
             4 => self.dma = v & 3,
-            5 => self.start = [v & 0x3FE, v >> 10 & 0x1FF],
+            5 => {
+                self.start = [v & 0x3FE, v >> 10 & 0x1FF];
+                // Le jeu vient de choisir l'image à montrer : la puce peut déjà la préparer.
+                if let Some([w, h]) = self.next { self.art.ask([self.start[0], self.start[1], w, h]) }
+            }
             6 => self.range_x = [v & 0xFFF, v >> 12 & 0xFFF],
             7 => self.range_y = [v & 0x3FF, v >> 10 & 0x3FF],
             8 => self.mode = v & 0xFF,
@@ -426,7 +432,7 @@ impl Gpu {
     // --- Image montrée ---
 
     /// Remplit l'image ; rend sa taille et la forme de ses pixels.
-    pub fn show(&mut self, out: &mut Vec<[u8; 4]>) -> (usize, usize, f64) {
+    pub fn show(&mut self, since: std::time::Instant, out: &mut Vec<[u8; 4]>) -> (usize, usize, f64) {
         self.exact.image += 1;
         let dots = self.dots() as i32;
         let (twice, pal) = (self.interlaced() as usize, self.pal());
@@ -440,10 +446,12 @@ impl Gpu {
         let tall = (self.range_y[1] as i32 - self.range_y[0] as i32).clamp(0, 314);
         let top = self.range_y[0] as i32 - if pal { 35 } else { 16 };
         let top = if tall <= lines as i32 { top.clamp(0, lines as i32 - tall) } else { top.clamp(lines as i32 - tall, 0) };
+        self.next = None;
         let deep = self.mode >> 4 & 1 != 0;
         let c5 = |v: u16| { let v = v as u8 & 31; v << 3 | v >> 2 };
         let rows = (0..(tall as usize) << twice).map(|y| (y as i32 + (top << twice), self.start[1] as usize + y & 511)).filter(|r| (0..h as i32).contains(&r.0));
         let (x, y, lines) = (self.start[0] as i32, self.start[1] as i32, tall << twice);
+        self.art.rescue();
         self.art.settle(x, y, if deep { wide as i32 * 3 / 2 + 2 } else { wide as i32 }, lines);
         // Une vidéo ou un dessin fixe n'ont rien de plus fin à montrer.
         let s = self.art.look().scale as usize;
@@ -457,6 +465,20 @@ impl Gpu {
             out.resize(w * h * s * s, [0, 0, 0, 255]);
         }
         if self.off { return (w * s, h * s, aspect) }
+        if s > 1 && !deep && self.art.chip.is_some() {
+            let view = [x as u32, y as u32, wide as u32, lines as u32];
+            self.art.ask(view);
+            self.next = Some([view[2], view[3]]);
+            if let Some(c) = &mut self.art.chip {
+                let at = (from.start as i32 - shift) as usize * s;
+                let first = (top << twice) * s as i32;
+                c.take(since, |y, src| {
+                    let y = y as i32 + first;
+                    if (0..(h * s) as i32).contains(&y) && !from.is_empty() { out[y as usize * w * s + at..][..from.len() * s].copy_from_slice(&src[from.start * s..from.end * s]) }
+                });
+            }
+            return (w * s, h * s, aspect);
+        }
         let mem = &self.art.mem;
         // Au bord de l'image, ce qui suit en mémoire n'a rien à voir avec elle.
         let part = |at: i32, n: i32, size: i32| if at + n > size { [0, size as usize * s] } else { [at as usize * s, (at + n) as usize * s] };

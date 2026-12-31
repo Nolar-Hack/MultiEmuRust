@@ -5,6 +5,7 @@
 //! Une case de 16 sur 16 y est « fine » si quelque chose y a été tracé, sinon elle vient d'ailleurs
 //! (un décor, une vidéo) et seule l'image d'origine compte.
 
+use crate::chip::Fine;
 use emu_core::crew::Crew;
 use emu_core::{Persist, StateIo};
 use std::sync::Arc;
@@ -56,6 +57,8 @@ pub struct Look {
     pub straight: bool,
     /// Sur les jeux qui dessinent une ligne sur deux, faire de même.
     pub half: bool,
+    /// L'image fine est l'affaire de la puce graphique, si elle en est capable.
+    pub chip: bool,
 }
 
 pub enum Order {
@@ -136,6 +139,12 @@ impl Vram {
         let r = &self.fine_row(y)[x];
         // Même taille et même alignement ; l'appelant a attendu l'équipe à cet endroit.
         unsafe { std::slice::from_raw_parts(r.as_ptr() as *const u32, r.len()) }
+    }
+    /// `n` points d'origine à la suite, quand plus personne n'y dessine.
+    pub fn row(&self, at: usize, n: usize) -> &[u16] {
+        let r = &self.small[at..at + n];
+        // Même taille et même alignement ; l'appelant a attendu l'équipe à cet endroit.
+        unsafe { std::slice::from_raw_parts(r.as_ptr() as *const u16, r.len()) }
     }
     fn refine(&self, x: usize, y: usize) {
         let (s, c) = (self.scale, expand(self.get(y * W + x)));
@@ -626,12 +635,12 @@ impl Vram {
 
 /// Des colonnes et des lignes de cases.
 #[derive(Clone, Copy)]
-struct Tiles { cols: u64, rows: u32 }
+pub struct Tiles { cols: u64, rows: u32 }
 
 impl Tiles {
     const NONE: Self = Self { cols: 0, rows: 0 };
     /// Toutes les cases touchées. La mémoire se replie sur ses bords.
-    fn around(x: i32, y: i32, w: i32, h: i32) -> Self {
+    pub fn around(x: i32, y: i32, w: i32, h: i32) -> Self {
         if w <= 0 || h <= 0 { return Self::NONE }
         let span = |at: i32, n: i32, size: i32| -> u64 {
             if n >= size { return !0 }
@@ -648,6 +657,7 @@ impl Tiles {
         if x1 <= x0 || y1 <= y0 { return Self::NONE }
         Self::around(x0 * 16, y0 * 16, (x1 - x0) * 16, (y1 - y0) * 16)
     }
+    pub fn mask(all: &[Self]) -> [u64; 32] { let mut m = [0; 32]; all.iter().for_each(|t| t.add(&mut m)); m }
     fn lines(self) -> impl Iterator<Item = usize> { (0..32).filter(move |r| self.rows >> r & 1 != 0) }
     fn hits(self, m: &[u64; 32]) -> bool { self.lines().any(|r| m[r] & self.cols != 0) }
     fn within(self, m: &[u64; 32]) -> bool { self.lines().all(|r| m[r] & self.cols == self.cols) }
@@ -666,25 +676,33 @@ pub struct Painter {
     writes: [u64; 32],
     /// Où écrit chaque lot encore en cours.
     going: Vec<(u64, [u64; 32])>,
+    /// La puce graphique, si elle se charge de l'image fine.
+    pub chip: Option<Box<Fine>>,
+    /// Morceaux d'image reçus, pas encore repris dans l'image fine de la puce, et leurs cases.
+    late: Vec<[i32; 4]>,
+    late_in: [u64; 32],
 }
 
 impl Painter {
     pub fn new(look: Look) -> Self {
+        if look.scale > 1 && look.chip && !cfg!(test) && let Some(chip) = Fine::new(look.scale) {
+            return Self { look, chip: Some(Box::new(chip)), ..Self::with(Look { scale: 1, ..look }, emu_core::crew::hands(2)) };
+        }
         // Seul, un fil suffit à la taille d'origine ; l'image fine demande des bras.
         let n = if cfg!(test) { 2 } else if look.scale > 1 { emu_core::crew::hands(4) } else { emu_core::crew::hands(1) };
         Self::with(look, n)
     }
     /// Une place vide, le temps d'un échange.
-    pub fn idle() -> Self { Self::with(Look { scale: 1, smooth_colors: false, smooth_textures: false, straight: false, half: false }, 0) }
+    pub fn idle() -> Self { Self::with(Look { scale: 1, smooth_colors: false, smooth_textures: false, straight: false, half: false, chip: false }, 0) }
     fn with(look: Look, n: usize) -> Self {
         let mem = Arc::new(Vram::new(look.scale as usize));
         let m = mem.clone();
-        Self { mem, crew: Crew::new(n, Arc::new(move |k, n, o| m.draw(k, n, o))), look, fine: [0; 32], reads: [0; 32], writes: [0; 32], going: vec![] }
+        Self { mem, crew: Crew::new(n, Arc::new(move |k, n, o| m.draw(k, n, o))), look, fine: [0; 32], reads: [0; 32], writes: [0; 32], going: vec![], chip: None, late: vec![], late_in: [0; 32] }
     }
     pub fn look(&self) -> Look { self.look }
     pub fn restyle(&mut self, look: Look) {
         if look == self.look { return }
-        if look.scale != self.look.scale {
+        if look.scale != self.look.scale || look.chip != self.look.chip {
             let all = self.dump();
             *self = Self::new(look);
             self.load(&all);
@@ -712,6 +730,37 @@ impl Painter {
         self.wait();
         all.iter().enumerate().for_each(|(i, v)| self.mem.set(i, *v));
         self.fine = [0; 32];
+        if let Some(c) = &mut self.chip { c.flush(); (c.stale, c.known) = ([!0; 32], [0; 32]) }
+        self.late.clear();
+        self.late_in = [0; 32];
+    }
+    /// Demande d'avance cette partie de l'image fine.
+    pub fn ask(&mut self, view: [u32; 4]) {
+        let [x, y, w, h] = view;
+        if w == 0 || h == 0 || self.chip.as_ref().is_none_or(|c| c.asked(view)) { return }
+        let tiles = Tiles::mask(&[Tiles::around(x as i32, y as i32, w as i32, h as i32)]);
+        self.settle_late(&tiles);
+        self.reflect(tiles);
+        if let Some(c) = &mut self.chip { c.ask(view, &tiles, &self.fine) }
+    }
+    /// La puce a lâché : le processeur reprend tout.
+    pub fn rescue(&mut self) {
+        if !self.chip.as_ref().is_some_and(|c| c.dead()) { return }
+        self.chip = None;
+        self.late.clear();
+        let all = self.dump();
+        *self = Self::with(self.look, emu_core::crew::hands(4));
+        self.load(&all);
+    }
+    /// Met à jour le reflet de ces cases dans la puce.
+    pub fn reflect(&mut self, tiles: [u64; 32]) {
+        let Some(c) = &mut self.chip else { return };
+        let need: [u64; 32] = std::array::from_fn(|i| tiles[i] & c.stale[i]);
+        if need == [0; 32] { return }
+        // Un nouvel exemplaire reprend tout ce que lit le tracé, pas seulement ce qui a changé.
+        let wait: [u64; 32] = std::array::from_fn(|i| tiles[i] & !c.known[i]);
+        if let Some(mark) = self.going.iter().filter(|g| g.1.iter().zip(&wait).any(|(a, b)| a & b != 0)).map(|g| g.0).max() { self.crew.wait_for(mark) }
+        c.mirror(&need, tiles, &self.mem);
     }
 
     fn push(&mut self, o: Order, reads: [Tiles; 2], write: Tiles) {
@@ -719,6 +768,7 @@ impl Painter {
         if apart { (self.reads, self.writes) = ([0; 32], [0; 32]) }
         reads.iter().for_each(|r| r.add(&mut self.reads));
         write.add(&mut self.writes);
+        if let Some(c) = &mut self.chip { write.add(&mut c.stale); write.clear(&mut c.known); c.touch(&Tiles::mask(&[write])) }
         self.crew.push(o, apart);
         let mark = self.crew.mark();
         if self.going.last().is_none_or(|g| g.0 != mark) {
@@ -727,14 +777,33 @@ impl Painter {
         }
         if let Some(g) = self.going.last_mut() { write.add(&mut g.1) }
     }
+    /// Reprend les morceaux d'image en attente, si ces cases en ont.
+    fn settle_late(&mut self, tiles: &[u64; 32]) {
+        if self.late.is_empty() || !tiles.iter().zip(&self.late_in).any(|(a, b)| a & b != 0) { return }
+        let (late, all) = (std::mem::take(&mut self.late), std::mem::take(&mut self.late_in));
+        // Une case qui n'est plus fine n'a plus rien à reprendre.
+        let all = std::array::from_fn(|i| all[i] & self.fine[i]);
+        self.reflect(all);
+        let Some(c) = &mut self.chip else { return };
+        for part in late {
+            let here = Tiles::mask(&[Tiles::around(part[0], part[1], part[2] - part[0], part[3] - part[1])]);
+            let here = std::array::from_fn(|i| here[i] & all[i]);
+            if here != [0; 32] { c.expand(&here, Some(part)) }
+        }
+    }
     /// Prépare la copie fine avant d'y tracer ; `full` sera de toute façon recouvert.
     fn refine(&mut self, t: Tiles, full: Tiles) {
+        if !self.late.is_empty() { self.settle_late(&Tiles::mask(&[t])) }
         if self.look.scale == 1 || t.within(&self.fine) { return }
         full.add(&mut self.fine);
         let mut tiles = [0; 32];
         for r in t.lines() { tiles[r] = t.cols & !self.fine[r] }
         t.add(&mut self.fine);
-        if tiles.iter().any(|t| *t != 0) { self.push(Order::Refine { tiles }, [Tiles::NONE; 2], t) }
+        if tiles == [0; 32] { return }
+        if self.chip.is_some() {
+            self.reflect(tiles);
+            if let Some(c) = &mut self.chip { c.expand(&tiles, None) }
+        } else { self.push(Order::Refine { tiles }, [Tiles::NONE; 2], t) }
     }
     /// Ce que lit une texture, et si elle est elle-même une image fine.
     fn source(&self, b: &Brush, flags: u32, [u0, u1, v0, v1]: [i32; 4]) -> ([Tiles; 2], bool) {
@@ -756,6 +825,9 @@ impl Painter {
         let [x0, y0, x1, y1] = [(box_[0] - e).max(b.area[0]), (box_[1] - e).max(b.area[1]), (box_[2] + e).min(b.area[2]), (box_[3] + e).min(b.area[3])];
         let t = Tiles::around(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
         self.refine(t, Tiles::NONE);
+        let (reading, writing) = (Tiles::mask(&reads), Tiles::mask(&[t]));
+        if direct { self.settle_late(&reading) } else if self.chip.is_some() { self.reflect(reading) }
+        if let Some(c) = &mut self.chip { c.triangle(&b, flags, &v, &exact, &self.look, direct, &reading, &writing) }
         self.push(Order::Triangle { b, flags, v, exact, look: self.look, direct }, reads, t);
     }
     pub fn rectangle(&mut self, b: Brush, flags: u32, v: Vertex, size: [i32; 2], flip: u32) {
@@ -763,18 +835,23 @@ impl Painter {
         let (x0, y0) = (v.x.max(b.area[0]), v.y.max(b.area[1]));
         let t = Tiles::around(x0, y0, (v.x + size[0]).min(b.area[2] + 1) - x0, (v.y + size[1]).min(b.area[3] + 1) - y0);
         self.refine(t, Tiles::NONE);
+        let (reading, writing) = (Tiles::mask(&reads), Tiles::mask(&[t]));
+        if direct { self.settle_late(&reading) } else if self.chip.is_some() { self.reflect(reading) }
+        if let Some(c) = &mut self.chip { c.rectangle(&b, flags, v, size, flip, &self.look, direct, &reading, &writing) }
         self.push(Order::Rectangle { b, flags, v, size, flip, look: self.look, direct }, reads, t);
     }
     pub fn line(&mut self, b: Brush, flags: u32, a: Vertex, z: Vertex) {
         let (x0, y0) = (a.x.min(z.x).max(b.area[0]), a.y.min(z.y).max(b.area[1]));
         let t = Tiles::around(x0, y0, a.x.max(z.x).min(b.area[2]) - x0 + 1, a.y.max(z.y).min(b.area[3]) - y0 + 1);
         self.refine(t, Tiles::NONE);
+        if let Some(c) = &mut self.chip { c.line(&b, flags, a, z, &self.look, &Tiles::mask(&[t])) }
         self.push(Order::Line { b, flags, a, z, look: self.look }, [Tiles::NONE; 2], t);
     }
     pub fn fill(&mut self, x: u32, y: u32, w: u32, h: u32, color: u16, skip: Option<i32>) {
         let r = [x as i32, y as i32, w as i32, h as i32];
         let t = Tiles::around(r[0], r[1], r[2], r[3]);
         self.refine(t, if skip.is_none() { Tiles::inside(r[0], r[1], r[2], r[3]) } else { Tiles::NONE });
+        if let Some(c) = &mut self.chip { c.fill(x, y, w, h, color, &Tiles::mask(&[t])) }
         self.push(Order::Fill { x, y, w, h, color, skip, half: self.look.half }, [Tiles::NONE; 2], t);
     }
     pub fn copy(&mut self, from: [u32; 2], to: [u32; 2], size: [u32; 2], mask: u16) {
@@ -790,7 +867,14 @@ impl Painter {
         // Une copie qui se chevauche se fait dans l'ordre, par un seul.
         let alone = src.cols & dst.cols != 0 && src.rows & dst.rows != 0;
         if alone { (self.reads, self.writes) = ([!0; 32], [!0; 32]) }
-        self.push(Order::Copy { from, to, size, mask, fine, alone }, [src, Tiles::NONE], dst);
+        let inside = |p: [u32; 2]| p[0] + size[0] <= W as u32 && p[1] + size[1] <= 512;
+        if fine && let Some(c) = &mut self.chip && inside(from) && inside(to) { c.copy(from, to, size) }
+        self.push(Order::Copy { from, to, size, mask, fine: fine && self.chip.is_none(), alone }, [src, Tiles::NONE], dst);
+        if fine && self.chip.is_some() && !(inside(from) && inside(to)) {
+            let tiles = Tiles::mask(&[dst]);
+            self.reflect(tiles);
+            if let Some(c) = &mut self.chip { c.expand(&tiles, None) }
+        }
         if alone { (self.reads, self.writes) = ([!0; 32], [!0; 32]) }
     }
     /// Une image envoyée par le jeu, ou un morceau à partir du point `first`.
@@ -799,10 +883,32 @@ impl Painter {
         let r = rect.map(|v| v as i32);
         let t = Tiles::around(r[0], r[1], r[2], r[3]);
         let whole = mask & 2 == 0 && first == 0 && data.len() == (rect[2] * rect[3]) as usize;
-        if whole { Tiles::inside(r[0], r[1], r[2], r[3]).clear(&mut self.fine) }
+        // Avec la puce, une image reçue en morceaux compte comme une seule, qui s'achève au dernier.
+        let chip = self.chip.is_some() && mask & 2 == 0;
+        let last = first + data.len() == (rect[2] * rect[3]) as usize;
+        if whole || chip && first == 0 { Tiles::inside(r[0], r[1], r[2], r[3]).clear(&mut self.fine) }
         let fine = self.look.scale > 1 && t.hits(&self.fine);
-        if fine { self.refine(t, if whole { Tiles::inside(r[0], r[1], r[2], r[3]) } else { Tiles::NONE }) }
-        self.push(Order::Upload { rect, first, data, mask, fine }, [Tiles::NONE; 2], t);
+        if fine && !chip { self.refine(t, if whole { Tiles::inside(r[0], r[1], r[2], r[3]) } else { Tiles::NONE }) }
+        let noted = self.chip.as_mut().filter(|_| mask & 2 == 0).map(|c| {
+            c.note(rect, first, &data, mask);
+            // Les cases à moitié recouvertes ne sont sûres que si elles l'étaient déjà.
+            let mut sure = [0; 32];
+            if last { Tiles::inside(r[0], r[1], r[2], r[3]).add(&mut sure) }
+            let around = Tiles::mask(&[t]);
+            std::array::from_fn::<u64, 32, _>(|i| sure[i] | c.known[i] & around[i])
+        });
+        self.push(Order::Upload { rect, first, data, mask, fine: fine && self.chip.is_none() }, [Tiles::NONE; 2], t);
+        if let (Some(c), Some(noted)) = (&mut self.chip, noted) { for i in 0..32 { c.known[i] |= noted[i] } }
+        if fine && self.chip.is_some() && (last || !chip) {
+            // Les cases couvertes en entier ne sont plus fines : il ne reste que les bords.
+            let around = Tiles::mask(&[t]);
+            let tiles = std::array::from_fn(|i| around[i] & self.fine[i]);
+            if tiles == [0; 32] { return }
+            // Une vidéo arrive en bandes : on les reprendra d'un coup, si quelque chose en a besoin.
+            // Ce qui dépasse d'un bord revient de l'autre : on reprend alors les cases entières.
+            self.late.push(if r[0] + r[2] <= 1024 && r[1] + r[3] <= 512 { [r[0], r[1], r[0] + r[2], r[1] + r[3]] } else { [0, 0, 1024, 512] });
+            for i in 0..32 { self.late_in[i] |= tiles[i] }
+        }
     }
 }
 

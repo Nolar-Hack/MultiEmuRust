@@ -2,6 +2,7 @@
 
 mod cd;
 mod cpu;
+mod chip;
 mod draw;
 mod gpu;
 mod gte;
@@ -17,9 +18,10 @@ use disc::Disc;
 use emu_core::{Button, Core, Files, Firmware, Frame, Input, Kind, Media, Region, SettingDef, Settings, StateIo, System, SystemInfo, cheat::Patch, pace::Pace, persist, trim::Trim};
 use hw::Hw;
 
-static SETTINGS: [SettingDef; 10] = [
+static SETTINGS: [SettingDef; 11] = [
     SettingDef { key: "ps1.scale", group: "Finesse", label: "Résolution de l'image", help: "Si le jeu ralentit, baissez.",
         kind: Kind::Choice(&[("auto", "Automatique"), ("1", "×1, comme la vraie console"), ("2", "×2"), ("3", "×3"), ("4", "×4")]), restart: false },
+    SettingDef { key: "ps1.chip", group: "Finesse", label: "Dessiner avec la puce graphique", help: "À l'essai. Soulage le processeur en ×2 et plus. À désactiver si l'image saccade ou a un défaut.", kind: Kind::Bool(false), restart: false },
     SettingDef { key: "ps1.steady", group: "Finesse", label: "Empêcher le décor de trembler", help: "Les jeux 3D de cette console tremblaient un peu.", kind: Kind::Bool(true), restart: false },
     SettingDef { key: "ps1.straight", group: "Finesse", label: "Empêcher les sols et murs de se tordre", help: "Demande aussi « Empêcher le décor de trembler ».", kind: Kind::Bool(true), restart: false },
     SettingDef { key: "ps1.colors", group: "Finesse", label: "Dégradés de couleurs lisses", help: "", kind: Kind::Bool(true), restart: false },
@@ -215,7 +217,7 @@ impl Core for Ps1 {
             self.hw.ram[a as usize] = p.value as u8;
             if p.wide { self.hw.ram[(a ^ 1) as usize] = (p.value >> 8) as u8 }
         }
-        (out.width, out.height, out.pixel_aspect) = self.hw.gpu.show(&mut out.pixels);
+        (out.width, out.height, out.pixel_aspect) = self.hw.gpu.show(since, &mut out.pixels);
         self.trim.apply(out, self.hw.gpu.art.look().scale as usize);
         out.audio.clear();
         out.audio.append(&mut self.hw.spu.out);
@@ -263,7 +265,7 @@ impl Core for Ps1 {
         let scale = self.level();
         self.trim.on = s.bool("ps1.trim");
         self.steady = s.bool("ps1.steady");
-        self.refine(draw::Look { scale: scale as i32, smooth_colors: s.bool("ps1.colors"), smooth_textures: s.bool("ps1.smooth"), straight: s.bool("ps1.straight"), half: self.lines.level == 1 });
+        self.refine(draw::Look { scale: scale as i32, smooth_colors: s.bool("ps1.colors"), smooth_textures: s.bool("ps1.smooth"), straight: s.bool("ps1.straight"), half: self.lines.level == 1, chip: s.bool("ps1.chip") });
         (self.hw.gpu.wide, self.cpu.gte.wide) = (s.bool("ps1.wide"), s.bool("ps1.wide"));
         for i in 0..2 { self.hw.sio.plug(i, i == 0, self.dual) }
     }
