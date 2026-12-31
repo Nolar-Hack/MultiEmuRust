@@ -82,7 +82,7 @@ pub fn sheet(p: Page) -> Sheet {
         Page::Controls => Sheet { links: &CONTROLS, ..Default::default() },
         Page::Party => Sheet { front: &["emu.auto_state", "emu.power"], links: &PARTY },
         Page::Second => Sheet { front: &["second.where", "second.mode"], links: &COMPANION },
-        Page::Look => Sheet { front: &["ui.theme", "ui.color", "ui.scale", "ui.motion"], links: &LOOK },
+        Page::Look => Sheet { front: &["ui.lang", "ui.theme", "ui.color", "ui.scale", "ui.motion"], links: &LOOK },
         Page::Front => Sheet { front: &["home.start", "home.view", "home.cards", "home.glow", "home.clock", "home.scan"], links: &FRONT },
         _ => Sheet::default(),
     }
@@ -270,6 +270,11 @@ pub fn matches(d: &SettingDef, place: &str, query: &str) -> bool {
     let mut text = format!("{} {} {} {place}", d.label, super::words::help(d), super::words::also(d.key));
     if let Kind::Choice(list) = d.kind {
         list.iter().for_each(|c| { text.push(' '); text.push_str(c.1); });
+    }
+    // On cherche dans la langue affichée, et dans l'autre aussi.
+    for t in [d.label, d.group, &super::words::help(d)] { text.push(' '); text.push_str(&crate::lang::tr(t)); }
+    if let Kind::Choice(list) = d.kind {
+        list.iter().for_each(|c| { text.push(' '); text.push_str(&crate::lang::tr(c.1)); });
     }
     let text = plain(&text);
     plain(query).split_whitespace().all(|w| text.contains(w))

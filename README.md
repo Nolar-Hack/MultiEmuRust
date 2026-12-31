@@ -1,207 +1,152 @@
 # MultiEmuRust
 
-Émulateur multi-consoles en Rust, à base commune : mêmes réglages, sauvegardes,
-shaders et bordures pour toutes les consoles.
+One emulator, written in Rust, for a dozen classic consoles. Same menus, same saves, same screen effects and
+bezels everywhere, and a **companion** on the second screen that shows the map, your inventory and your team while you play.
 
-| Console | État |
+Made for dual-screen Android handhelds, and it also runs on any Android device and on Windows.
+
+![Home screen](docs/images/home.png)
+
+| Top screen | Bottom screen |
 |---|---|
-| Game Boy, Game Boy Color | jouable ; manquent les cartouches MBC6, Camera et TAMA5 |
-| Game Boy Advance | jouable ; demande `gba_bios.bin` |
-| NES, Famicom | jouable |
-| Famicom Disk System | jouable ; demande `disksys.rom` |
-| Super Nintendo, Super Famicom | jouable, puces d'extension comprises ; manquent ST018, l'horloge de cartouche et MSU-1 |
-| Master System, Game Gear | jouable, avec son FM, pistolet et molette |
-| Mega Drive | jouable, jusqu'à 4 joueurs (Team Player et 4 Way Play branchées selon le jeu) ; puce SVP de Virtua Racing comprise ; manquent la J-Cart et la cartouche de Pier Solar |
-| PlayStation | jouable, image 1 à 4 fois plus fine ; demande un bios (`scph5501.bin` par exemple) ; jeux en `.chd` ou `.cue`, changement de disque en jeu |
-| PSP | première version : jeux en `.iso` ou `.cso`, aucun bios demandé ; films et musiques compris ; les jeux au programme protégé sont refusés |
-| Nintendo 64 | jouable, image 1 à 4 fois plus fine, sans bios ; quelques jeux très lourds ralentissent sur une console de poche |
+| ![Zelda](docs/images/zelda.png) | ![Map of the house, with people and objects](docs/images/zelda-companion.png) |
+| ![Pokémon battle](docs/images/pokemon.png) | ![Battle help: weaknesses, moves, catch rate](docs/images/pokemon-companion.png) |
 
-Ni jeu ni bios ne sont fournis. Les bios se placent dans `bios/`, ou s'ouvrent comme un jeu. Pour la Super Nintendo, les programmes
-des puces d'origine sont à poser avant de compiler : voir [`crates/sys-snes/src/firmware`](crates/sys-snes/src/firmware/LISEZMOI.md).
-
-## Menus
-
-Tout se fait à la manette comme au doigt. Dans les listes de jeux, un appui long (ou X) ouvre les options d'un jeu,
-et L2 / R2 sautent d'une lettre à l'autre. Dans les menus, l'écran ne se redessine que si quelque chose change,
-et Android peut le mettre en veille : la batterie dure plus longtemps.
-
-Dans les réglages, on choisit d'abord **pour qui**, à gauche : tous les jeux (les réglages communs), une console, ou un
-seul jeu. Puis **quoi**, dans les onglets : Favoris, Image, Son, Boutons, Partie, Compagnon, Console. Ce qu'on ne
-touche pas suit les réglages communs ; ce qui est à part porte une flèche, à toucher pour suivre de nouveau. Une console peut
-reprendre d'un coup les réglages d'une autre. L1 / R1 changent d'onglet, L2 / R2 changent « pour qui ».
-Y, ou un appui long, met un réglage dans « Favoris » ; « Aide et application » répond aux questions simples, et change l'ordre des onglets et celui des
-blocs de l'accueil, ou en cache. Ces choix sont dans `a-ma-facon.txt`.
-
-## Bordures
-
-Autour du jeu, MultiEmuRust dessine la console d'origine en gros plan : coque, boutons, nom et voyant, avec un cadre qui
-reflète l'image. Chaque console a la sienne. Ces dessins sont faits par le programme, sans image ni logo d'origine.
-La couleur de la coque se choisit, et les jeux japonais de NES et de Super Nintendo ont leur Famicom et leur Super Famicom.
-« Manette dessinée » enlève la croix et les boutons de ce dessin.
-Une bordure en image, ou venue de RetroArch, reste possible.
-
-Les boutons tactiles, eux, ne s'affichent que sur un appareil sans vrais boutons ni manette branchée.
-
-## PlayStation, Nintendo 64 et PSP
-
-Sur PlayStation, Nintendo 64 et PSP, la page « Image » des réglages et le compagnon pendant le jeu proposent la **résolution de l'image** : d'origine, 2, 3 ou
-4 fois plus fine, ou « Automatique », qui prend la plus belle image sans ralentir le jeu. On y trouve aussi :
-
-- PlayStation et Nintendo 64 : enlever les bandes noires autour de l'image ;
-- PlayStation : formes stables, sols et murs droits, dégradés lisses, surfaces adoucies, image élargie ;
-- Nintendo 64 : surfaces d'origine, plus douces ou en carrés nets, puissance de la console, mémoire en plus,
-  accessoire au dos de la manette, rôle de la croix, force du stick.
-
-## Second écran
-
-Sur une console à deux écrans, le compagnon occupe celui du bas : carte qui se dessine
-en jouant, actions rapides, réglages d'image. Pour des centaines de jeux il lit aussi les vies,
-l'énergie, l'argent ou les munitions ; Zelda, Metroid et d'autres grands classiques ont leur propre
-fiche. Sur PlayStation, Final Fantasy VII, VIII et IX, Breath of Fire IV,
-Legend of Legaia et Xenogears (versions américaines) montrent l'équipe et, sauf le dernier, l'équipement et le sac. Sur Nintendo 64, les deux Zelda ont leur
-fiche : cœurs, rubis, objets, masques, mélodies, médaillons. Les Pokémon de Game Boy, Game Boy Color et
-Game Boy Advance ont en plus leur carte complète, l'équipe, le sac et les commandes de combat.
-Les valeurs affichées ont été comparées à l'image dans les jeux de la collection de test ; il peut en rester de fausses.
-La carte garde les lieux visités et accepte des repères (trésor, porte fermée, danger…).
-
-- **Jeu** : petite carte centrée sur le héros, relevés, objets et touches à composer soi-même
-  (un ou plusieurs boutons, gardés enfoncés ou en rafale), pour tous les jeux.
-- **Inventaire** : objets, objets clés, capsules et leur attaque, badges, équipement, réserves ; toucher un objet Pokémon donne sa description, un bouton montre ce qui reste à trouver.
-- **Page Jeu** : carte, derniers moments, valeurs qui s'allument quand elles changent, bouton ∞ sur celles qu'un code connu peut rendre illimitées, couleurs et son du jeu en fond.
-- **Suggestions** : la bonne action au bon moment, d'un doigt : revenir juste avant une vie perdue, garder la partie quand l'énergie est basse, record tout proche.
-- **Ma partie** : noté tout seul dans tous les jeux : temps, lieux vus, et selon le jeu vies perdues et meilleur score.
-- **Moments** : dans tous les jeux, points de retour en images gardés tout seuls (nouveau lieu, toutes les deux minutes, avant une vie perdue) ; un doigt y ramène.
-- **Style de carte** : lumineux, parchemin ou simple ; les endroits découverts s'allument.
-- **Carte de région** (Pokémon) : Kanto, Johto, Hoenn et les îles Sevii d'un doigt, sans ouvrir de menu ; toucher un lieu donne son nom.
-- **Pokémon** : Pokédex complet (capturés, vus, manquants, où les trouver, évolutions), espèces
-  sauvages du lieu, attaques, changement de Pokémon et objets au doigt. Toucher la carte y fait marcher.
-  Versions américaines et françaises, de Rouge et Bleu à Émeraude.
-  Rubis et Saphir : les boutons Objet et Changer ouvrent le menu du jeu sans y choisir.
-- **Super Metroid, Zelda (Super Nintendo) et Link's Awakening** : armes et objets se prennent en main d'un doigt.
-
-Le compagnon n'écrit jamais dans le jeu : il appuie sur la manette, et la rend dès qu'on y touche.
-
-Sur PC, il s'affiche à côté du jeu ou dans une seconde fenêtre.
-
-## Lancer
-
-    multiemurust jeu.gb
-    multiemurust --system gbc --fullscreen --shader.preset=crt/crt-royale.slangp jeu.zip
-    multiemurust --profile Salon --state auto jeu.sms
-
-Tout réglage du menu est aussi une option de lancement, sous la forme
-`--clé=valeur`. `--list-settings sms` les donne tous, avec les valeurs possibles.
-Échap (ou le bouton central de la manette) ouvre le menu. On peut aussi déposer
-un jeu sur la fenêtre.
-
-Les touches sont repérées par leur position sur un clavier QWERTY : sur un
-clavier AZERTY, « KeyZ » est la touche W.
-
-Sans jeu, l'accueil montre les derniers avec leur dernière image : reprendre, ou repartir
-du début (la partie quittée est alors gardée dans les moments). Le second écran montre
-les moments du jeu choisi ; en toucher un relance le jeu à cet instant.
-
-## Depuis un frontend
-
-Un **profil** est un ensemble complet de réglages, enregistré depuis la page
-« Profils » du menu, qui montre aussi la commande de lancement du jeu en cours.
-Du moins au plus prioritaire : tous les jeux, console (et son dossier de jeux), jeu, profil, options de lancement.
-
-| Option | Effet |
+| My games | Themes |
 |---|---|
-| `--profile NOM` | applique un profil |
-| `--state N` | `0` à `9`, `auto` (partie quittée), `last` (le point le plus récent), `none` (depuis le début) |
-| `--shader FICHIER` ou `none` | shader |
-| `--bezel` | `auto`, `none`, `console`, `wood`, `dark`, `light`, ou un fichier |
+| ![Console tiles and game list](docs/images/games.png) | ![Themes](docs/images/themes.png) |
+
+## Consoles
+
+| Console | Status |
+|---|---|
+| Game Boy, Game Boy Color | playable; MBC6, Camera and TAMA5 cartridges missing |
+| Game Boy Advance | playable; needs `gba_bios.bin` |
+| NES, Famicom | playable |
+| Famicom Disk System | playable; needs `disksys.rom` |
+| Super Nintendo, Super Famicom | playable, with its extra chips; ST018, cartridge clock and MSU-1 missing. **Chip programs are not included**: see [`crates/sys-snes/src/firmware`](crates/sys-snes/src/firmware/README.md) |
+| Master System, Game Gear | playable, with FM sound, light gun and paddle |
+| Mega Drive / Genesis | playable, up to 4 players; J-Cart and Pier Solar missing |
+| PlayStation | playable, up to 4× sharper; needs a BIOS (`scph5501.bin` for example); `.chd` and `.cue` games, disc change while playing |
+| Nintendo 64 | playable, up to 4× sharper, no BIOS; a few very heavy games slow down on a handheld |
+| PSP | first version: `.iso` and `.cso` games, no BIOS; games with an encrypted program are refused |
+
+No game and no BIOS is provided. Put your BIOS files in the `bios/` folder, or open them like a game.
+
+## The companion
+
+![Companion](docs/images/companion.png)
+
+On a dual-screen device it lives on the bottom screen. On a PC it sits beside the game or in a second window.
+
+- **Map** that draws itself while you play, in any 2D game. Enemies, items and people are marked when the game is known.
+- **Game**: lives, energy, money, ammo… for hundreds of games.
+- **Inventory**: weapons, items, what each one does, their next upgrade, and what is left to find. In some games, tap to equip.
+- **Team and battle**: party, equipment and bag in many RPGs. In Pokémon: full Pokédex, wild Pokémon of the area, tips and battle commands by touch.
+- **Moments**: return points with a picture, kept automatically. One tap takes you back.
+- **Achievements**: your [RetroAchievements](https://retroachievements.org), game by game (casual mode, free account).
+- **Actions**: rewind, fast-forward, cheat codes, screenshots, disc change, buttons of your own.
+
+It reads both the American and the French or European versions of the games: the two were compared on more than a hundred titles
+for Game Boy, Game Boy Color, Game Boy Advance, Super Nintendo and Nintendo 64. On PlayStation, the RPG sheets only know the American discs.
+
+The companion never writes into the game: it presses the buttons, and lets go as soon as you touch them.
+
+## Features
+
+- Save states, rewind, automatic resume, automatic backups.
+- Settings for all games, for one console, for one folder or for a single game.
+- 12 themes; English or French (Settings › Theme › Language).
+- Ready-made screen styles, RetroArch shaders (`.slangp`), drawn bezels or your own (PNG or RetroArch `.cfg`).
+- Cheat codes: Game Genie, Action Replay, GameShark, with a built-in list.
+- IPS, UPS and BPS translations and patches, applied without touching your file.
+- Box art from libretro (only game titles are sent). Nothing else goes on the network unless you sign in to RetroAchievements.
+- Works with the Cocoon and Daijishō frontends.
+
+## Get it
+
+No ready-made APK yet: build it yourself, see below.
+
+## Playing
+
+The Back button (or Esc) opens the menu. In game lists, a long press (or X) opens a game's options, and L2 / R2 jump from letter to letter.
+
+In the settings, choose first **for what**, on the left: all games, one console or a single game. Then **what**, in the tabs. Anything you do not
+touch follows the shared settings.
+
+Multi-disc games are grouped into one: name the files `Game (Disc 1).chd`, `Game (Disc 2).chd`. When the game asks, open
+the menu or the Actions tab and choose "Change disc".
+
+## Command line
+
+    multiemurust game.gb
+    multiemurust --system gbc --fullscreen --shader.preset=crt/crt-royale.slangp game.zip
+    multiemurust --profile Living --state auto game.sms
+
+Every setting is also an option, as `--key=value`. `--list-settings sms` lists them. `--help` shows the rest.
+
+| Option | Effect |
+|---|---|
+| `--profile NAME` | use a saved profile |
+| `--state N` | `0` to `9`, `auto` (where you left off), `last` (most recent point), `none` (from the start) |
+| `--shader FILE` or `none` | shader |
+| `--bezel` | `auto`, `none`, `console`, `wood`, `dark`, `light`, or a file |
 | `--companion` | `auto`, `side`, `window`, `off` |
-| `--swap true` | le jeu en bas, le compagnon en haut |
-| `--tab` | onglet du compagnon : `game`, `map`, `team`, `battle`, `bag`, `dex`, `actions`, `image`, `moments` |
-| `--menu true` | ouvre le menu d'abord |
-| `--resume`, `--rewind`, `--moments`, `--mute`, `--fps`, `--fullscreen` | `true` ou `false` |
-| `--volume`, `--speed`, `--scale`, `--aspect`, `--touch`, `--runahead`, `--bios`, `--saves`, `--states` | voir `--list-options` |
-| `--clé=valeur` | change un réglage pour cette partie |
-| `--cheat "CODE;CODE"` | codes de triche pour cette partie |
-| `--style NOM` | image toute prête : `net`, `grand`, `pixels`, `tele`, `antenne`, `arcade`, `poche`, `dessin` |
-| `--patch FICHIER` | applique une traduction ou une modification IPS, UPS ou BPS |
-| `--set "clé=valeur;clé=valeur"` | plusieurs réglages en un seul champ |
+| `--swap true` | game at the bottom, companion at the top |
+| `--tab` | `game`, `map`, `team`, `battle`, `bag`, `dex`, `actions`, `image`, `moments`, `cheevos` |
+| `--menu true` | open the menu first |
+| `--style NAME` | ready-made picture: `net`, `grand`, `pixels`, `tele`, `antenne`, `arcade`, `poche`, `dessin` |
+| `--cheat "CODE;CODE"` | cheat codes for this session |
+| `--patch FILE` | apply an IPS, UPS or BPS patch |
+| `--set "key=value;key=value"` | several settings in one field |
 
-### Sur Android
+### From an Android frontend
 
-`dist/multiemurust.apk` s'installe comme toute application. Un frontend ouvre
-`org.multirust.app/.MainActivity`, avec le jeu en adresse de l'intent ou dans
-l'extra `rom`. Les options ci-dessus deviennent des extras, sans les tirets :
-`profile`, `state`, `set`, ou directement `gb.palette`.
+Start `org.multirust.app/.MainActivity` with the game as the intent's address or in the `rom` extra. The options above become extras,
+without the dashes: `profile`, `state`, `set`, or directly `gb.palette`. A misspelt option never stops the game from starting.
 
-Une option mal écrite ou un profil effacé n'empêche jamais le jeu de se lancer : un message
-le signale. Une espace dans une valeur s'écrit `%20`. La console peut porter le nom que lui
-donne le frontend (`genesis`, `megadrive`, `sfc`, `gamegear`…).
+    adb shell am start -n org.multirust.app/.MainActivity --es rom /path/game.gb --es gb.palette pocket
 
-La page « Cocoon » de l'accueil crée ces fichiers dans Téléchargements/MultiEmuRust, avec une
-entrée de plus par profil enregistré, et copie les options de la partie en cours.
-Le dossier `frontends/` contient les mêmes, sans profil : un par console, au format de Daijishō
-(`multiemurust --make-frontends DOSSIER` les refait).
-Dans Cocoon : Settings → Library & data → Platforms → Custom players, puis Select
-pour importer. Chaque fichier ajoute « MultiEmuRust » et ses variantes : « télévision » ou
-« console de poche », « pixels parfaits », « depuis le début », « écrans échangés » ; on choisit ensuite l'une d'elles dans « Default player » de la console.
+The menu's Cocoon page creates the ready-made files, one per console; the `frontends/` folder contains the same. In Cocoon: Settings › Library & data ›
+Platforms › Custom players, then Select to import.
 
-Pour une autre variante, ajouter une ligne `-e clé valeur` aux arguments de
-lancement d'une entrée, par exemple `-e profile Salon` ou `-e style arcade`.
+## Folders
 
-Commande équivalente, pour essayer sans frontend :
+With a `portable.txt` file next to the program, everything stays in that folder; otherwise data goes to the user's folder. On Android:
+`Android/data/org.multirust.app/files`, which uninstalling erases.
 
-    adb shell am start -n org.multirust.app/.MainActivity --es rom /chemin/jeu.gb --es gb.palette pocket
+- `config.toml`: settings for all games; `systems/`, `folders/` and `games/` override them
+- `saves/`, `states/`: game saves and save states
+- `profiles/`, `cheats/`, `maps/`, `temps/`: profiles, cheat codes, drawn maps, play time
+- `shaders/`: contents of [slang-shaders](https://github.com/libretro/slang-shaders)
+- `bezels/<console>.png` or `bezels/<console>/<game>.png`: bezel with a transparent hole
+- `crash.txt`: details of the last crash, to attach to a bug report
 
-Le bouton « retour » ouvre le menu. Les commandes à l'écran suivent
-`touch.controls` (`auto`, `on`, `off`), `touch.size` et `touch.opacity`.
+## Building
 
-## Dossiers
-
-Avec un fichier `portable.txt` à côté de l'exécutable, tout reste dans ce dossier ;
-sinon les données vont dans le dossier de l'utilisateur (celui de l'ancien nom, « MultiRust », s'il existe déjà). Sur Android :
-`Android/data/org.multirust.app/files`, que la désinstallation efface.
-
-- `config.toml` : réglages pour tous les jeux ; ceux d'une console (`systems/`), d'un dossier de jeux (`folders/`) ou d'un jeu (`games/`) les remplacent
-- `profiles/` : profils enregistrés
-- `saves/`, `states/` : sauvegardes des jeux et états, dont `auto` (reprise au lancement) et `secours`, refait toutes les cinq minutes ; `secours-2` et `secours-3` viennent des parties précédentes
-- `derniers-jeux.txt` : jeux proposés au démarrage
-- `cheats/`, `maps/`, `temps/` : codes de triche, cartes dessinées et temps de jeu
-- `shaders/` : contenu de [slang-shaders](https://github.com/libretro/slang-shaders)
-- `plantage.txt` : détails du dernier plantage, à joindre si on signale un problème
-- `bezels/<console>.png` ou `bezels/<console>/<jeu>.png` : bordure à zone transparente
-
-## Compiler
-
-    cargo build --release --target x86_64-pc-windows-gnu -p multiemurust   # depuis Linux, avec MinGW
+    cargo build --release --target x86_64-pc-windows-gnu -p multiemurust   # from Linux, with MinGW
     cargo test --workspace --exclude multiemurust --exclude multiemurust-android
-    cargo run --release -p sys-gb --example suite -- DOSSIER_DE_TESTS dmg
-    cargo run --release -p cpu-z80 --example zex -- zexall.cim
-    cargo run --release -p gallery -- DOSSIER_DE_JEUX planche.png        # essaie tous les jeux d'un dossier
-    EPREUVE=1 cargo run --release -p gallery -- DOSSIER_DE_JEUX planche.png   # les malmène : touches et états au hasard
-    android/build.sh      # APK ; demande JAVA_HOME et ANDROID_HOME, avec le NDK
+    android/build.sh      # APK; needs JAVA_HOME and ANDROID_HOME, with the NDK
 
-`android/usage.profdata` dit au compilateur quelles parties du code servent le plus en jeu
-(un tiers plus rapide sur NES). Pour le refaire : construire `vitesse` et `foule` avec
-`RUSTFLAGS=-Cprofile-generate=DOSSIER`, les lancer sur quelques jeux de chaque console,
-puis `llvm-profdata merge --sparse -o android/usage.profdata DOSSIER/*.profraw`.
+`crates/gallery` holds the test benches: it plays every game of a folder, checks that a core still gives the same picture, sound and memory,
+and that what the companion shows is true.
 
-Outils de contrôle du compagnon, dans `crates/gallery/src/bin` : `preuve` (une valeur est-elle
-affichée ?), `annonce` (ce que l'accueil promet d'un jeu est-il vrai ?), `foule` (la carte montre-t-elle le bon joueur ?) et `chercheur`, qui trouve seul
-la vie, les vies et le temps d'un jeu, puis les prouve. `pistes` rejoue une partie avec et sans
-chaque code de triche pour voir ce qu'il protège, et `jumeaux` rapproche les jeux presque
-identiques. `trouvailles.txt` vient de ces trois-là. `empreinte` vérifie qu'un cœur modifié donne
-toujours la même image, le même son et la même mémoire.
-`noms.txt` dit sous quel autre titre chercher un jeu : « Shadow Warriors » en Europe, « Ninja Gaiden » dans les codes.
+| Folder | Contents |
+|---|---|
+| `crates/emu-core` | what the consoles share |
+| `crates/cpu-*`, `crates/sys-*`, `crates/snd-*` | processors, consoles and sound chips, with no access to the system |
+| `crates/companion` | the second screen's knowledge of the games |
+| `crates/cheevos` | RetroAchievements |
+| `crates/app` | window, menus, video, sound, controllers |
+| `crates/android`, `android/` | Android shell |
 
-## Organisation
+The code and its comments are written in French. The interface is translated when it is drawn, from
+[`crates/app/assets/en.txt`](crates/app/assets/en.txt): one line per text, easy to correct.
 
-- `crates/emu-core` : ce que partagent les consoles (trait `Core`, réglages, états, son)
-- `crates/cpu-*`, `crates/sys-*` : processeurs et consoles, sans accès au système ni aux fichiers
-- `crates/companion` : contenu du second écran
-- `crates/systems` : liste des consoles
-- `crates/app` : fenêtre, menu, vidéo, son, manettes
-- `crates/android`, `android/` : enveloppe Android
+## Credits
 
-Une console déclare ses réglages ; le menu, la ligne de commande et la
-configuration en découlent.
+Emulation is partly adapted from [ares](https://ares-emu.net). Achievements use [rcheevos](https://github.com/RetroAchievements/rcheevos), shaders use
+[librashader](https://github.com/SnowflakePowered/librashader), cheat codes come from [libretro-database](https://github.com/libretro/libretro-database).
+Full list and licences: [THIRD-PARTY.md](THIRD-PARTY.md).
 
-Voir [THIRD-PARTY.md](THIRD-PARTY.md) pour l'origine du code.
+Game names and pictures belong to their owners. This project is not affiliated with any console maker.

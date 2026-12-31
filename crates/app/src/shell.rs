@@ -410,7 +410,7 @@ fn console(p: &mut Paper, g: &Plan, id: &str, coat: Option<Rgb>, band: f32) {
                 p.line((-g.fw + 3.0, g.y - g.hh - g.up * 0.5 + y), (g.fw - 3.0, g.y - g.hh - g.up * 0.5 + y), 0.28, flat(ink));
             }
             p.slab(0.0, g.y - g.hh - g.up * 0.5, 48.0, 2.8, 0.0, flat(hex(0x696C81)));
-            p.text("ÉCRAN À POINTS, SON STÉRÉO", 0.0, g.y - g.hh - g.up * 0.5, 2.5, 45.0, hex(0xD9D8DC));
+            p.text(&crate::lang::tr("ÉCRAN À POINTS, SON STÉRÉO"), 0.0, g.y - g.hh - g.up * 0.5, 2.5, 45.0, hex(0xD9D8DC));
             let _ = low;
             if !full { return }
             p.led(-g.fw + (g.fw - g.hw - band) / 2.0, -12.0, 0.95, RED, g.led);
@@ -700,9 +700,9 @@ fn console(p: &mut Paper, g: &Plan, id: &str, coat: Option<Rgb>, band: f32) {
                 // Trappe de la cartouche, puis fente de la carte.
                 p.slab(l, -23.0, room, 40.0, 1.4, raised(hex(0x232327), 0.8));
                 p.slots(l, -29.0, room * 0.78, 8, 2.8, 0.0, hex(0x232327));
-                p.text("CARTOUCHE", l, -9.0, 2.8 * k, room * 0.8, hex(0x9A9AA2));
+                p.text(&crate::lang::tr("CARTOUCHE"), l, -9.0, 2.8 * k, room * 0.8, hex(0x9A9AA2));
                 p.slab(l, 11.0, room, 3.4, 0.8, sunk([0.0; 3], 0.6));
-                p.text("CARTE", l, 16.0, 2.6 * k, room * 0.8, legible(hex(0x9A9AA2), shell));
+                p.text(&crate::lang::tr("CARTE"), l, 16.0, 2.6 * k, room * 0.8, legible(hex(0x9A9AA2), shell));
                 p.slab(l, 24.0, room, 1.6, 0.3, flat(red));
                 for x in [-6.0, 6.0] {
                     p.slab(l + x * k, 36.0, 10.0 * k, 9.0, 1.4, sunk(hex(0x060607), 0.6));

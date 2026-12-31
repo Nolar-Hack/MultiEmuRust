@@ -9,6 +9,7 @@ mod bezel;
 mod shell;
 mod clock;
 mod cheats;
+mod cheevos;
 mod config;
 mod covers;
 mod frontend;
@@ -16,6 +17,7 @@ mod game;
 mod input;
 mod journal;
 mod keys;
+mod lang;
 mod launch;
 mod library;
 mod past;
@@ -36,35 +38,35 @@ use game::Game;
 use launch::Launch;
 use std::path::PathBuf;
 
-const HELP: &str = r#"multiemurust [options] [JEU]
+const HELP: &str = r#"multiemurust [options] [GAME]
 
-  --system ID          console du jeu (voir --list-systems)
-  --fullscreen         plein écran
-  --profile NOM        applique un profil enregistré depuis le menu
-  --state N            au lancement : 0 à 9, auto (partie quittée), last (le point le
-                       plus récent) ou none (depuis le début)
-  --shader, --bezel, --companion, --volume…  mots simples (voir --list-options)
-  --tab NOM            onglet du compagnon : game, map, bag, moments, actions…
-  --menu true          ouvre le menu dès le lancement
-  --CLÉ=VALEUR         change un réglage pour cette partie, par exemple
+  --system ID          the game's console (see --list-systems)
+  --fullscreen         full screen
+  --profile NAME       use a profile saved from the menu
+  --state N            at start: 0 to 9, auto (where you left off), last (the most
+                       recent point) or none (from the beginning)
+  --shader, --bezel, --companion, --volume…  simple words (see --list-options)
+  --tab NAME           companion tab: game, map, bag, moments, actions…
+  --menu true          open the menu right away
+  --KEY=VALUE          change a setting for this session, for example
                        --gb.palette=pocket --shader.preset=crt/crt-geom.slangp
-  --set "CLÉ=V;CLÉ=V"  la même chose, plusieurs réglages en un seul champ
-  --cheat "CODE;CODE"  codes de triche pour cette partie : Game Genie, Action Replay,
-                       GameShark, ou adresse:valeur
-  --style NOM          image toute prête : net, grand, pixels, tele, antenne, arcade,
+  --set "KEY=V;KEY=V"  the same, several settings in a single field
+  --cheat "CODE;CODE"  cheat codes for this session: Game Genie, Action Replay,
+                       GameShark, or address:value
+  --style NAME         ready-made picture: net, grand, pixels, tele, antenne, arcade,
                        poche, dessin
-  --patch FICHIER      applique une traduction ou une modification IPS, UPS ou BPS
-  --data-dir DOSSIER   dossier des réglages et sauvegardes
-  --list-systems       consoles et extensions prises en charge
-  --list-settings ID   réglages d'une console, avec valeurs possibles et d'origine
-  --list-profiles      profils enregistrés
-  --list-options       mots simples, valeurs et réglage de chacun
-  --make-frontends DOSSIER  écrit les fichiers de consoles pour Cocoon et Daijishō
+  --patch FILE         apply an IPS, UPS or BPS translation or patch
+  --data-dir FOLDER    folder for settings and saves
+  --list-systems       supported consoles and file extensions
+  --list-settings ID   a console's settings, with possible and default values
+  --list-profiles      saved profiles
+  --list-options       simple words, values and setting of each
+  --make-frontends FOLDER  write the console files for Cocoon and Daijishō
 
-Rendu sans fenêtre :
-  --render FICHIER.png enregistre l'image finale, shader et bezel compris
-  --frames N           nombre d'images à émuler avant (60)
-  --size LxH           taille de l'image (1280x720)"#;
+Without a window:
+  --render FILE.png    save the final picture, shader and bezel included
+  --frames N           number of frames to emulate first (60)
+  --size WxH           picture size (1280x720)"#;
 
 #[derive(Default)]
 pub struct Args {
@@ -99,7 +101,7 @@ fn parse() -> Result<Option<Args>, String> {
             "--make-frontends" => a.frontends = Some(next()?.into()),
             "--list-options" => {
                 for (w, key, values, about) in launch::WORDS {
-                    println!("{w}\t{key}\t{values}\t{about}");
+                    println!("{w}\t{key}\t{}\t{}", lang::tr(values), lang::tr(about));
                 }
                 return Ok(None);
             }
@@ -133,7 +135,7 @@ fn parse() -> Result<Option<Args>, String> {
                 let id = string(next()?);
                 let s = game::systems().find(|s| s.info.id == id).ok_or(format!("console inconnue : {id}"))?;
                 for d in options::OPTIONS.iter().chain(s.info.settings) {
-                    println!("{}\t{}\t{}", d.key, d.label, d.kind.describe());
+                    println!("{}\t{}\t{}", d.key, lang::tr(d.label), d.kind.describe());
                 }
                 return Ok(None);
             }
@@ -185,7 +187,7 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     if let Some(dir) = &a.frontends {
-        println!("{} fichiers écrits dans {}", frontend::write(dir, &cfg.profiles())?, dir.display());
+        println!("{} files written to {}", frontend::write(dir, &cfg.profiles())?, dir.display());
         return Ok(());
     }
     // Un profil peut servir même sans jeu : il règle alors la fenêtre et le menu.
@@ -239,7 +241,7 @@ fn log_panics(dir: PathBuf) {
         usual(info);
         let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let _ = std::fs::create_dir_all(&dir);
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("plantage.txt")) {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("crash.txt")) {
             let _ = writeln!(f, "--- MultiEmuRust {}, date Unix {when}\n{info}\n{}", env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
         }
     }));
@@ -248,12 +250,12 @@ fn log_panics(dir: PathBuf) {
 #[cfg(not(target_os = "android"))]
 pub fn main() {
     let console = attach_console();
-    let r = std::panic::catch_unwind(run).unwrap_or_else(|_| Err("Erreur interne. Les détails sont dans plantage.txt, à côté des réglages.".into()));
+    let r = std::panic::catch_unwind(run).unwrap_or_else(|_| Err("Erreur interne. Les détails sont dans crash.txt, à côté des réglages.".into()));
     if let Err(e) = r {
         log(&e);
         // Lancé d'un double-clic ou par un frontend, l'erreur serait invisible.
         if !console && !std::env::args().any(|a| a == "--render" || a.starts_with("--list")) {
-            rfd::MessageDialog::new().set_title("MultiEmuRust").set_description(&e).set_level(rfd::MessageLevel::Error).show();
+            rfd::MessageDialog::new().set_title("MultiEmuRust").set_description(&*lang::tr(&e)).set_level(rfd::MessageLevel::Error).show();
         }
         std::process::exit(1);
     }

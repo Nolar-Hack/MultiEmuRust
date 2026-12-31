@@ -1,0 +1,82 @@
+{
+  "databaseVersion": 14,
+  "revisionNumber": 1,
+  "platform": {
+    "name": "PlayStation",
+    "uniqueId": "psx",
+    "shortname": "psx",
+    "description": null,
+    "acceptedFilenameRegex": "^(.*)\\.(?:chd|cue)$",
+    "scraperSourceList": [],
+    "boxArtAspectRatioId": 0,
+    "useCustomBoxArtAspectRatio": false,
+    "customBoxArtAspectRatio": null,
+    "screenAspectRatioId": 0,
+    "useCustomScreenAspectRatio": false,
+    "customScreenAspectRatio": null,
+    "retroAchievementsAlias": null,
+    "extra": ""
+  },
+  "playerList": [
+    {
+      "name": "MultiEmuRust",
+      "uniqueId": "psx.org.multirust.app",
+      "description": "Keeps the settings chosen in MultiEmuRust, per console, folder or game",
+      "acceptedFilenameRegex": "^(.*)\\.(?:chd|cue)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    },
+    {
+      "name": "MultiEmuRust (TV)",
+      "uniqueId": "psx.org.multirust.app.tele",
+      "description": "MultiEmuRust: TV tube and wooden cabinet",
+      "acceptedFilenameRegex": "^(.*)\\.(?:chd|cue)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e style tele\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    },
+    {
+      "name": "MultiEmuRust (pixel perfect)",
+      "uniqueId": "psx.org.multirust.app.pixels",
+      "description": "MultiEmuRust: all pixels the same size",
+      "acceptedFilenameRegex": "^(.*)\\.(?:chd|cue)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e style pixels\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    },
+    {
+      "name": "MultiEmuRust (from the start)",
+      "uniqueId": "psx.org.multirust.app.neuf",
+      "description": "MultiEmuRust: without resuming the current game",
+      "acceptedFilenameRegex": "^(.*)\\.(?:chd|cue)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e state none\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    },
+    {
+      "name": "MultiEmuRust (screens swapped)",
+      "uniqueId": "psx.org.multirust.app.echange",
+      "description": "MultiEmuRust: game at the bottom, companion at the top",
+      "acceptedFilenameRegex": "^(.*)\\.(?:chd|cue)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e swap true\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    },
+    {
+      "name": "MultiEmuRust (set up this game)",
+      "uniqueId": "psx.org.multirust.app.regler",
+      "description": "Opens this game's settings in MultiEmuRust, without starting it",
+      "acceptedFilenameRegex": "^(.*)\\.(?:chd|cue)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e configure game\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    }
+  ]
+}

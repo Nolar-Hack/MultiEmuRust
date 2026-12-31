@@ -20,7 +20,9 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum TextFor { Game, Profile, Search, Setting, Cheat, Code, /// Jeu à régler à part.
-    Pick }
+    Pick,
+    /// Compte RetroAchievements : l'identifiant, puis le mot de passe.
+    Login, Secret }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum BrowseFor { Game, /// Modification à appliquer au jeu en cours.
@@ -108,6 +110,9 @@ pub enum Action {
     Rewind,
     Capture,
     Cheat(crate::cheats::Do),
+    /// Compte RetroAchievements : identifiant et mot de passe.
+    SignIn(String, String),
+    SignOut,
     Order(companion::Order),
     /// Oublie la carte assemblée jusqu'ici.
     ForgetMap,
@@ -331,7 +336,7 @@ fn fonts() -> egui::FontDefinitions {
 /// Texte coupé d'un « … » s'il dépasse `width`. Rend sa largeur.
 #[allow(clippy::too_many_arguments)]
 pub fn label(p: &egui::Painter, at: Pos2, align: Align2, text: &str, font: FontId, color: Color32, width: f32) -> f32 {
-    let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
+    let mut job = egui::text::LayoutJob::simple_singleline(crate::lang::tr(text).into_owned(), font, color);
     job.wrap = egui::text::TextWrapping { max_width: width.max(1.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
     let g = p.layout_job(job);
     let r = align.anchor_size(at, g.size());
@@ -349,7 +354,7 @@ pub fn aim(system: Option<&'static emu_core::SystemInfo>, status: Option<&compan
 
 /// Comme `label`, mais réduit un peu les lettres avant de couper.
 pub fn fit(p: &egui::Painter, at: Pos2, align: Align2, text: &str, font: FontId, color: Color32, width: f32) -> f32 {
-    let w = p.layout_no_wrap(text.into(), font.clone(), color).size().x;
+    let w = p.layout_no_wrap(crate::lang::tr(text).into_owned(), font.clone(), color).size().x;
     let size = font.size * (width / w.max(1.0)).clamp(0.74, 1.0);
     label(p, at, align, text, FontId { size, ..font }, color, width)
 }

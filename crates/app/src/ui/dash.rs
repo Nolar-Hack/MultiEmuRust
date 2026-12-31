@@ -1,5 +1,6 @@
 //! Second écran : carte, équipe, combat, sac, actions et image. Tout se fait au doigt.
 
+use crate::lang::Speak as _;
 use super::menu::cover;
 use super::{fit, Action, BAD, GOOD, Images, Look, Tile, WARN, ago, bar, body, bold, icon, icons, label, mix, picture, picture_rounded, presets, slid, tile, title};
 use crate::keys::{self, Key, Mode};
@@ -15,9 +16,11 @@ use emu_core::{Button, Settings, Value};
 #[path = "find.rs"]
 mod find;
 use find::{Sheet as Page, TO_FIND};
+#[path = "awards.rs"]
+mod awards;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Tab { Home, Map, Team, Battle, Bag, Dex, Actions, Picture, Moments }
+pub enum Tab { Home, Map, Team, Battle, Bag, Dex, Actions, Picture, Moments, Awards }
 
 /// Choix ouvert par-dessus le combat.
 #[derive(Clone, Copy, PartialEq)]
@@ -125,6 +128,8 @@ pub struct Dash {
     /// Pokédex : ceux du PC, et celui dont les statistiques sont ouvertes.
     stored: Vec<companion::Stored>,
     own: Option<usize>,
+    /// Succès montrés : à faire, obtenus, à ne pas rater.
+    awarded: usize,
 }
 
 /// Ce que dit la carte tant qu'elle est vide. En 3D, il n'y a pas de décor à plat à recopier.
@@ -139,6 +144,7 @@ pub struct View<'a> {
     pub look: Look,
     pub now: &'a Settings,
     pub game: Option<&'a str>,
+    pub cheevos: &'a crate::cheevos::Cheevos,
     /// Code de la console, vide sans jeu.
     pub system: &'a str,
     pub guide: Option<&'a dyn companion::Guide>,
@@ -197,7 +203,7 @@ fn life(v: f32) -> Color32 {
 }
 
 fn badge(p: &egui::Painter, at: Pos2, t: &Type, size: f32) -> f32 {
-    let g = p.layout_no_wrap(t.name.to_uppercase(), bold(size), Color32::WHITE);
+    let g = p.say_line(crate::lang::tr(if t.name == "Combat" { "type Combat" } else { t.name }).trim_start_matches("type ").to_uppercase(), bold(size), Color32::WHITE);
     let r = Rect::from_min_size(at, g.size() + vec2(size * 1.1, size * 0.45));
     p.rect_filled(r, r.height() / 2.0, rgb(t.color));
     p.galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
@@ -211,7 +217,7 @@ fn times(q: u8) -> &'static str {
 
 impl Default for Dash {
     fn default() -> Self {
-        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, strode: -9.0, last_aim: Pos2::ZERO, drift: Vec2::ZERO, chart: Chart::default(), stage: Stage::default(), seen: HashMap::new(), hurt: -9.0, shelf: None, missing: true, found: None, hunting: false, zone: (false, String::new()), page: Page::Moves, stored: vec![], own: None, thing: None, low: None, used: 0, armed: ("", -9.0), act: Act::Home, sort_codes: 0, folder: String::new() }
+        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, strode: -9.0, last_aim: Pos2::ZERO, drift: Vec2::ZERO, chart: Chart::default(), stage: Stage::default(), seen: HashMap::new(), hurt: -9.0, shelf: None, missing: true, found: None, hunting: false, zone: (false, String::new()), page: Page::Moves, stored: vec![], own: None, awarded: 0, thing: None, low: None, used: 0, armed: ("", -9.0), act: Act::Home, sort_codes: 0, folder: String::new() }
     }
 }
 
@@ -227,7 +233,7 @@ impl Dash {
     pub fn open(&mut self, name: &str) {
         self.tab = match name {
             "map" => Tab::Map, "team" => Tab::Team, "battle" => Tab::Battle, "bag" => Tab::Bag, "dex" => Tab::Dex,
-            "actions" => Tab::Actions, "image" => Tab::Picture, "moments" => Tab::Moments, _ => Tab::Home,
+            "actions" => Tab::Actions, "image" => Tab::Picture, "moments" => Tab::Moments, "cheevos" => Tab::Awards, _ => Tab::Home,
         };
     }
 
@@ -256,12 +262,13 @@ impl Dash {
         }
         if v.game.is_some() {
             t.push((Tab::Moments, icon::CLOCK, "Moments"));
+            t.push((Tab::Awards, icon::BADGE, "Succès"));
         }
         t.push((Tab::Actions, icon::BOLT, "Actions"));
         t.push((Tab::Picture, icon::WAND, "Image"));
         // Ceux que le joueur ne veut pas.
         t.retain(|t| {
-            let key = match t.0 { Tab::Home => return true, Tab::Battle => "tab.battle", Tab::Map => "tab.map", Tab::Team => "tab.team", Tab::Bag => "tab.bag", Tab::Dex => "tab.dex", Tab::Moments => "tab.moments", Tab::Actions => "tab.actions", Tab::Picture => "tab.image" };
+            let key = match t.0 { Tab::Home => return true, Tab::Battle => "tab.battle", Tab::Map => "tab.map", Tab::Team => "tab.team", Tab::Bag => "tab.bag", Tab::Dex => "tab.dex", Tab::Moments => "tab.moments", Tab::Awards => "tab.cheevos", Tab::Actions => "tab.actions", Tab::Picture => "tab.image" };
             v.now.bool(key)
         });
         t
@@ -308,6 +315,7 @@ impl Dash {
             Tab::Bag => self.bag(&mut child, page, v, images, &mut out),
             Tab::Dex => self.dex(&mut child, page, v, images),
             Tab::Moments => self.moments(&mut child, page, v, images, &mut out),
+            Tab::Awards => self.awards(&mut child, page, v, images, &mut out),
             Tab::Actions => self.actions(&mut child, page, v, &mut out),
             Tab::Picture => self.look(&mut child, page, v, &mut out),
         }
@@ -362,7 +370,7 @@ impl Dash {
         let Some(m) = status.and_then(|s| s.map.as_ref()) else {
             let p = ui.painter();
             p.text(r.center() - vec2(0.0, 40.0), Align2::CENTER_CENTER, icon::MAP, icons(64.0), look.raised);
-            let g = p.layout(unmapped(v.system).into(), body(16.0), look.dim, r.width() * 0.7);
+            let g = p.say(unmapped(v.system), body(16.0), look.dim, r.width() * 0.7);
             p.galley(pos2(r.center().x - g.size().x / 2.0, r.center().y + 10.0), g, look.dim);
             return;
         };
@@ -500,13 +508,13 @@ impl Dash {
         // Titre et chiffres, posés sur la carte.
         let veil = look.panel.gamma_multiply(0.86);
         if !m.title.is_empty() {
-            let g = p.layout_no_wrap(nice(&m.title), title(17.0), look.text);
+            let g = p.say_line(nice(&m.title), title(17.0), look.text);
             let b = Rect::from_min_size(r.min + vec2(12.0, 12.0), g.size() + vec2(24.0, 12.0));
             p.rect_filled(b, 12.0, veil);
             p.galley(b.min + vec2(12.0, 6.0), g, look.text);
         }
         if v.now.bool("second.clock") {
-            let g = p.layout_no_wrap(crate::clock::now(), bold(15.0), look.text);
+            let g = p.say_line(crate::clock::now(), bold(15.0), look.text);
             let b = Rect::from_min_size(pos2(r.right() - g.size().x - 34.0, r.top() + 12.0), g.size() + vec2(22.0, 12.0));
             p.rect_filled(b, 12.0, veil);
             p.galley(b.min + vec2(11.0, 6.0), g, look.text);
@@ -518,7 +526,7 @@ impl Dash {
         } else if v.now.bool("map.facts") {
             let mut x = r.left() + 12.0;
             for f in status.iter().flat_map(|s| &s.facts).take(4) {
-                let g = p.layout_no_wrap(f.value.clone(), bold(13.5), look.text);
+                let g = p.say_line(f.value.clone(), bold(13.5), look.text);
                 let b = Rect::from_min_size(pos2(x, r.bottom() - 42.0), vec2(g.size().x + 42.0, 30.0));
                 if b.right() > r.right() - 64.0 {
                     break;
@@ -586,7 +594,7 @@ impl Dash {
             if left > 0 {
                 let c = pos2(r.left() + 48.0, r.top() + 62.0 + (row + 1.0) * 50.0);
                 p.circle_filled(c, 10.5, look.accent);
-                p.text(c, Align2::CENTER_CENTER, left.min(99).to_string(), bold(12.0), look.over(look.accent));
+                p.write(c, Align2::CENTER_CENTER, left.min(99).to_string(), bold(12.0), look.over(look.accent));
             }
         }
         if self.away {
@@ -636,7 +644,7 @@ impl Dash {
         let Some(m) = v.status.and_then(|s| s.map.as_ref()) else {
             let p = ui.painter();
             p.text(r.center() - vec2(0.0, 20.0), Align2::CENTER_CENTER, icon::MAP, icons(44.0), look.raised);
-            let g = p.layout(unmapped(v.system).into(), body(14.0), look.dim, r.width() - 40.0);
+            let g = p.say(unmapped(v.system), body(14.0), look.dim, r.width() - 40.0);
             p.galley(pos2(r.center().x - g.size().x / 2.0, r.center().y + 12.0), g, look.dim);
             return;
         };
@@ -685,7 +693,7 @@ impl Dash {
         self.show_goal(&p, clock, &look, &at);
         let veil = look.panel.gamma_multiply(0.86);
         if !m.title.is_empty() {
-            let g = p.layout_no_wrap(nice(&m.title), bold(14.0), look.text);
+            let g = p.say_line(nice(&m.title), bold(14.0), look.text);
             let b = Rect::from_min_size(r.min + vec2(8.0, 8.0), g.size() + vec2(18.0, 8.0));
             p.rect_filled(b, 10.0, veil);
             p.galley(b.min + vec2(9.0, 4.0), g, look.text);
@@ -702,7 +710,7 @@ impl Dash {
         }
         let left = Self::waiting(v, m);
         if left > 0 {
-            let g = p.layout_no_wrap(format!("{left} à trouver ici"), bold(13.0), look.over(look.accent));
+            let g = p.say_line(format!("{left} à trouver ici"), bold(13.0), look.over(look.accent));
             let b = Rect::from_min_size(pos2(r.left() + 8.0, r.bottom() - 40.0), g.size() + vec2(38.0, 16.0));
             p.rect_filled(b, 16.0, look.accent);
             p.text(pos2(b.left() + 17.0, b.center().y), Align2::CENTER_CENTER, icon::SEARCH, icons(15.0), look.over(look.accent));
@@ -711,7 +719,7 @@ impl Dash {
                 (self.tab, self.hunting) = (Tab::Map, true);
             }
         } else if walks {
-            let g = p.layout_no_wrap("Touchez pour marcher".into(), body(12.0), look.text);
+            let g = p.say_line("Touchez pour marcher", body(12.0), look.text);
             let b = Rect::from_min_size(pos2(r.left() + 8.0, r.bottom() - 30.0), g.size() + vec2(16.0, 7.0));
             p.rect_filled(b, 10.0, veil);
             p.galley(b.min + vec2(8.0, 3.5), g, look.text);
@@ -756,7 +764,7 @@ impl Dash {
         let top = Rect::from_min_size(right.min, vec2(right.width(), 30.0));
         let music = v.now.bool("second.ambient");
         let side = if music { 72.0 } else { 62.0 };
-        label(ui.painter(), top.left_center() + vec2(2.0, 0.0), Align2::LEFT_CENTER, v.game.unwrap_or(""), title(17.0), look.text, top.width() - side);
+        label(ui.painter(), top.left_center() + vec2(2.0, 0.0), Align2::LEFT_CENTER, &super::start::clean(v.game.unwrap_or("")), title(17.0), look.text, top.width() - side);
         if music {
             self.stage.sound(ui, Rect::from_min_max(pos2(top.right() - 64.0, top.top() + 5.0), pos2(top.right(), top.bottom() - 5.0)), &look);
         } else {
@@ -940,7 +948,7 @@ impl Dash {
         };
         // La différence s'envole en s'effaçant.
         let rise = |p: &egui::Painter, b: Rect, (t, ink, delta): (f32, Color32, i64)| if t > 0.0 && delta != 0 {
-            p.text(pos2(b.right() - 10.0, b.top() + 14.0 - (1.0 - t) * 8.0), Align2::RIGHT_CENTER, format!("{delta:+}"), bold(15.0), ink.gamma_multiply(t.min(0.5) * 2.0));
+            p.write(pos2(b.right() - 10.0, b.top() + 14.0 - (1.0 - t) * 8.0), Align2::RIGHT_CENTER, format!("{delta:+}"), bold(15.0), ink.gamma_multiply(t.min(0.5) * 2.0));
         };
         // Ce qui a un maximum mérite toute la largeur et une jauge.
         for (f, now, max) in s.facts.iter().filter_map(|f| gauge(&f.value).map(|g| (f, g.0, g.1))) {
@@ -1063,7 +1071,7 @@ impl Dash {
                     // La description s'ouvre sous la rangée touchée.
                     if let Some((_, t)) = row.iter().find(|(n, _)| self.thing == Some((x.title, *n))) {
                         let text = if t.about.trim().is_empty() { "Le jeu n'en dit pas plus.".to_string() } else { t.about.split_whitespace().collect::<Vec<_>>().join(" ") };
-                        let g = ui.painter().layout(text, body(14.5), look.text, ui.available_width() - 28.0);
+                        let g = ui.painter().say(text, body(14.5), look.text, ui.available_width() - 28.0);
                         let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y + 26.0), Sense::hover());
                         let q = Rect::from_min_max(q.min, q.max - vec2(0.0, 6.0));
                         ui.painter().rect_filled(q, 13.0, mix(look.card, look.accent, 0.22));
@@ -1439,7 +1447,7 @@ impl Dash {
             p.text(c.center() - vec2(0.0, 8.0), Align2::CENTER_CENTER, *ico, icons(20.0), *ink);
             label(p, c.center() + vec2(0.0, 14.0), Align2::CENTER_CENTER, name, bold(10.5), look.text, w - 4.0);
         }
-        let g = ui.painter().layout_no_wrap("Touchez la carte pour poser, un repère pour l'enlever".into(), body(12.5), look.text);
+        let g = ui.painter().say_line("Touchez la carte pour poser, un repère pour l'enlever", body(12.5), look.text);
         let b = Rect::from_center_size(pos2(r.center().x, q.top() - 18.0), g.size() + vec2(20.0, 8.0));
         ui.painter().rect_filled(b, 12.0, look.panel.gamma_multiply(0.86));
         ui.painter().galley(b.min + vec2(10.0, 4.0), g, look.text);
@@ -1552,7 +1560,7 @@ impl Dash {
             }
             let ink = if on { look.over(look.accent) } else { look.text };
             ui.painter().text(pos2(q.left() + 21.0, q.center().y), Align2::CENTER_CENTER, ico, icons(16.0), ink);
-            ui.painter().text(pos2(q.left() + 34.0, q.center().y), Align2::LEFT_CENTER, name, bold(13.5), ink);
+            ui.painter().write(pos2(q.left() + 34.0, q.center().y), Align2::LEFT_CENTER, name, bold(13.5), ink);
             if ui.interact(q, ui.scope_id().with(("étendue", i)), Sense::click()).clicked() {
                 (self.region, self.spot) = (i == 1, None);
             }
@@ -1587,7 +1595,7 @@ impl Dash {
         }
         let name = chosen.map_or(&w.here, |s| &s.0);
         if !name.is_empty() {
-            let g = p.layout_no_wrap(nice(name), bold(15.0), look.text);
+            let g = p.say_line(nice(name), bold(15.0), look.text);
             let b = Rect::from_min_size(pos2(r.left() + 10.0, r.bottom() - g.size().y - 22.0), g.size() + vec2(40.0, 12.0));
             p.rect_filled(b, 12.0, look.panel.gamma_multiply(0.92));
             p.text(pos2(b.left() + 16.0, b.center().y), Align2::CENTER_CENTER, icon::PLACE, icons(15.0), if chosen.is_some() { look.text } else { look.accent });
@@ -2274,7 +2282,7 @@ fn entry(ui: &mut Ui, look: &Look, ico: &str, name: &str, now: &str) -> bool {
     let p = ui.painter();
     p.rect_filled(q, 14.0, if resp.is_pointer_button_down_on() { look.raised } else { look.card });
     p.text(pos2(q.left() + 26.0, q.center().y), Align2::CENTER_CENTER, ico, icons(20.0), look.accent);
-    let g = p.layout_no_wrap(now.into(), body(13.5), look.dim);
+    let g = p.say_line(now, body(13.5), look.dim);
     let side = g.size().x.min(q.width() * 0.4);
     label(p, pos2(q.left() + 52.0, q.center().y), Align2::LEFT_CENTER, name, bold(15.0), look.text, q.width() - 96.0 - side);
     label(p, pos2(q.right() - 34.0, q.center().y), Align2::RIGHT_CENTER, now, body(13.5), look.dim, q.width() * 0.4);
@@ -2305,7 +2313,7 @@ pub fn head(ui: &mut Ui, look: &Look, text: &str) {
     label(ui.painter(), q.left_bottom() + vec2(4.0, -4.0), Align2::LEFT_BOTTOM, text, title(16.0), look.text, q.width());
 }
 fn note(ui: &mut Ui, look: &Look, text: &str) {
-    let g = ui.painter().layout(text.into(), body(14.0), look.dim, ui.available_width() - 12.0);
+    let g = ui.painter().say(text, body(14.0), look.dim, ui.available_width() - 12.0);
     let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y + 16.0), Sense::hover());
     ui.painter().galley(q.min + vec2(6.0, 8.0), g, look.dim);
 }
@@ -2347,7 +2355,7 @@ pub fn chips(ui: &mut Ui, look: &Look, id: &str, list: &[(&str, bool)]) -> Optio
     let mut hit = None;
     let (mut x, mut row) = (0.0, None::<Rect>);
     for (i, (name, on)) in list.iter().enumerate() {
-        let g = ui.painter().layout_no_wrap(name.to_string(), bold(14.0), Color32::WHITE);
+        let g = ui.painter().say_line(name.to_string(), bold(14.0), Color32::WHITE);
         let w = g.size().x + 26.0;
         if row.is_none() || x + w > width {
             row = Some(ui.allocate_exact_size(vec2(width, 40.0), Sense::hover()).0);
@@ -2504,7 +2512,7 @@ fn card(ui: &Ui, r: Rect, look: &Look, m: &Monster, images: &mut Images, name: &
     let hero = m.hero.as_ref();
     if hero.is_some() && m.picture.is_none() {
         let first = m.name.chars().next().map_or(String::new(), |c| c.to_uppercase().collect());
-        p.text(pic.center(), Align2::CENTER_CENTER, first, title(side * 0.5), look.accent);
+        p.write(pic.center(), Align2::CENTER_CENTER, first, title(side * 0.5), look.accent);
     }
     let hp = format!("{} / {}", m.hp, m.hp_max);
     let (x, w) = if wide { (pic.right() + 12.0, r.right() - pic.right() - 26.0) } else { (r.left() + 12.0, r.width() - 24.0) };
@@ -2556,7 +2564,7 @@ fn attack(ui: &Ui, r: Rect, look: &Look, a: &Move, on: bool, hints: bool) {
             let good = if q > 4 { GOOD } else if q < 4 { WARN } else { soft };
             let b = Rect::from_center_size(r.right_bottom() + vec2(-32.0, -18.0), vec2(48.0, 24.0));
             p.rect_filled(b, 12.0, Color32::from_black_alpha(110));
-            p.text(b.center(), Align2::CENTER_CENTER, times(q), bold(14.0), good);
+            p.write(b.center(), Align2::CENTER_CENTER, times(q), bold(14.0), good);
         }
     }
 }

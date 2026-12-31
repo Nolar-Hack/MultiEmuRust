@@ -46,13 +46,13 @@ pub const WORDS: &[(&str, &str, &str, &str)] = &[
     ("fps", "video.fps", "true, false", "images par seconde à l'écran"),
     ("fullscreen", "video.fullscreen", "true, false", "plein écran"),
     ("touch", "touch.controls", "auto, on, off", "commandes à l'écran"),
-    ("bios", "emu.bios_dir", "dossier", "dossier des bios"),
-    ("saves", "dir.saves", "dossier", "dossier des sauvegardes"),
-    ("states", "dir.states", "dossier", "dossier des états"),
+    ("bios", "emu.bios_dir", "folder", "dossier des bios"),
+    ("saves", "dir.saves", "folder", "dossier des sauvegardes"),
+    ("states", "dir.states", "folder", "dossier des états"),
 ];
 
 /// Onglets du compagnon, dans leur ordre.
-pub const TABS: &[&str] = &["game", "map", "team", "battle", "bag", "dex", "actions", "image", "moments"];
+pub const TABS: &[&str] = &["game", "map", "team", "battle", "bag", "dex", "actions", "image", "moments", "cheevos"];
 
 /// Oui ou non, comme les frontends l'écrivent.
 fn truth(v: &str) -> Option<bool> {

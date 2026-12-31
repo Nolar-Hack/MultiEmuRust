@@ -1,0 +1,82 @@
+{
+  "databaseVersion": 14,
+  "revisionNumber": 1,
+  "platform": {
+    "name": "PlayStation Portable",
+    "uniqueId": "psp",
+    "shortname": "psp",
+    "description": null,
+    "acceptedFilenameRegex": "^(.*)\\.(?:iso|cso)$",
+    "scraperSourceList": [],
+    "boxArtAspectRatioId": 0,
+    "useCustomBoxArtAspectRatio": false,
+    "customBoxArtAspectRatio": null,
+    "screenAspectRatioId": 0,
+    "useCustomScreenAspectRatio": false,
+    "customScreenAspectRatio": null,
+    "retroAchievementsAlias": null,
+    "extra": ""
+  },
+  "playerList": [
+    {
+      "name": "MultiEmuRust",
+      "uniqueId": "psp.org.multirust.app",
+      "description": "Keeps the settings chosen in MultiEmuRust, per console, folder or game",
+      "acceptedFilenameRegex": "^(.*)\\.(?:iso|cso)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    },
+    {
+      "name": "MultiEmuRust (handheld)",
+      "uniqueId": "psp.org.multirust.app.lcd",
+      "description": "MultiEmuRust: screen grid and console shell",
+      "acceptedFilenameRegex": "^(.*)\\.(?:iso|cso)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e style poche\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    },
+    {
+      "name": "MultiEmuRust (pixel perfect)",
+      "uniqueId": "psp.org.multirust.app.pixels",
+      "description": "MultiEmuRust: all pixels the same size",
+      "acceptedFilenameRegex": "^(.*)\\.(?:iso|cso)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e style pixels\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    },
+    {
+      "name": "MultiEmuRust (from the start)",
+      "uniqueId": "psp.org.multirust.app.neuf",
+      "description": "MultiEmuRust: without resuming the current game",
+      "acceptedFilenameRegex": "^(.*)\\.(?:iso|cso)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e state none\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    },
+    {
+      "name": "MultiEmuRust (screens swapped)",
+      "uniqueId": "psp.org.multirust.app.echange",
+      "description": "MultiEmuRust: game at the bottom, companion at the top",
+      "acceptedFilenameRegex": "^(.*)\\.(?:iso|cso)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e swap true\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    },
+    {
+      "name": "MultiEmuRust (set up this game)",
+      "uniqueId": "psp.org.multirust.app.regler",
+      "description": "Opens this game's settings in MultiEmuRust, without starting it",
+      "acceptedFilenameRegex": "^(.*)\\.(?:iso|cso)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e configure game\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    }
+  ]
+}

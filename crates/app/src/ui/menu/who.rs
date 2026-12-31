@@ -164,7 +164,7 @@ impl Menu {
             let mut each = |ui: &mut Ui| for (i, d) in doors.iter().enumerate() {
                 let on = i == at;
                 let size = if flat {
-                    let w = ui.painter().layout_no_wrap(d.name.clone(), bold(13.5), look.text).size().x;
+                    let w = ui.painter().say_line(d.name.clone(), bold(13.5), look.text).size().x;
                     vec2(w.min(190.0) + 54.0, 38.0)
                 } else { vec2(ui.available_width(), if d.under.is_empty() { 36.0 } else { 47.0 }) };
                 let (q, resp) = ui.allocate_exact_size(size, Sense::click());

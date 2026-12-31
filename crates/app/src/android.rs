@@ -150,6 +150,25 @@ pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
     data
 }
 
+/// Parle à RetroAchievements : rend le code du serveur et sa réponse.
+pub fn talk(url: &str, post: &str, agent: &str) -> Result<(u16, Vec<u8>), String> {
+    let ctx = ndk_context::android_context();
+    // SAFETY : comme dans `ask`.
+    let r = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.attach_current_thread(|env| -> jni::errors::Result<String> {
+        // SAFETY : idem ; l'objet est emprunté, jamais libéré ici.
+        let activity = unsafe { JObject::from_raw(env, ACTIVITY.load(std::sync::atomic::Ordering::Relaxed).cast()) };
+        let (u, p, a) = (env.new_string(url)?, env.new_string(post)?, env.new_string(agent)?);
+        let r = env.call_method(&activity, jni::jni_str!("talk"), jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+            &[JValue::Object(&u), JValue::Object(&p), JValue::Object(&a)])?.l()?;
+        env.cast_local::<jni::objects::JString>(r)?.try_to_string(env)
+    }).map_err(|e| e.to_string())?;
+    if let Some(e) = r.strip_prefix('!') { return Err(e.into()) }
+    let (code, file) = r.split_once(' ').ok_or("réponse illisible")?;
+    let data = std::fs::read(file).map_err(|e| e.to_string());
+    let _ = std::fs::remove_file(file);
+    Ok((code.parse().map_err(|_| "réponse illisible")?, data?))
+}
+
 // --- Second écran ---
 
 /// Surface native prêtée par Android, rendue quand plus rien ne s'en sert.
@@ -328,7 +347,7 @@ pub fn main(app: AndroidApp) {
         let cfg = Config::load(&dirs)?;
         crate::window::run(Args::default(), dirs, cfg, app)
     }));
-    match r.unwrap_or_else(|_| Err("Erreur interne. Les détails sont dans plantage.txt.".into())) {
+    match r.unwrap_or_else(|_| Err("Erreur interne. Les détails sont dans crash.txt.".into())) {
         Ok(()) => ask("quit", ""),
         Err(e) => {
             log(&e);

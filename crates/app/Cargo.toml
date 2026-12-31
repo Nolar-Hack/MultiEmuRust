@@ -10,6 +10,7 @@ name = "multiemurust_app"
 emu-core.workspace = true
 systems.workspace = true
 disc.workspace = true
+sys-psp.workspace = true
 bytemuck = "1"
 cpal = "0.18"
 # 0.38.1 demande une version de ses polices absente de crates.io.
@@ -17,6 +18,7 @@ egui = { version = "=0.38.0", features = ["default_fonts"] }
 egui-wgpu = { version = "=0.38.0", default-features = false }
 flate2 = "1"
 companion.workspace = true
+cheevos.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 librashader = { version = "0.12", default-features = false, features = ["runtime-wgpu", "presets", "preprocess"] }
 pollster = "0.4"

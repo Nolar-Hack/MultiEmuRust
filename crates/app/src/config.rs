@@ -341,6 +341,11 @@ impl Config {
         }
         self.merge(&mut out, &self.forced);
         self.share(&mut out);
+        // Sans choix, un jeu PSP parle la langue des menus.
+        if out.text("psp.lang") == "auto" {
+            let lang = Value::Text(out.text("ui.lang").into());
+            out.0.insert("psp.lang".into(), lang);
+        }
         out
     }
 

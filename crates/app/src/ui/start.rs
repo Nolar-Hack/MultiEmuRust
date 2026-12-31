@@ -1,5 +1,6 @@
 //! Accueil sans jeu : les derniers joués, puis une étagère par dossier.
 
+use crate::lang::Speak as _;
 use super::{Action, BrowseFor, Images, TextFor, WARN, ago, backdrop, blurred, bold, body, icon, icons, label, mix, picture_rounded, span, tile, title, Tile};
 use super::menu::{Key, View, cover};
 use crate::library::{Library, letter};
@@ -117,7 +118,7 @@ pub fn bar(ui: &mut Ui, area: Rect, look: &super::Look, here: usize, hand: Optio
         if tile(ui, b, look, Tile { icon: BAR[i].0, text, on: i == here, enabled: true, hold: false }).clicked() { out = Some(i) }
         if hand == Some(i) { ui.painter().rect_stroke(b.expand(3.0), 17.0, Stroke::new(2.0, look.text), StrokeKind::Outside); }
     };
-    let width = |i: usize| if wide || i == here { p.layout_no_wrap(BAR[i].1.into(), bold(14.0), look.text).size().x + 52.0 } else { 48.0 };
+    let width = |i: usize| if wide || i == here { p.say_line(BAR[i].1, bold(14.0), look.text).size().x + 52.0 } else { 48.0 };
     let mut x = area.left();
     if wide {
         p.text(pos2(x, y + HIGH / 2.0), Align2::LEFT_CENTER, icon::PAD, icons(26.0), look.accent);
@@ -616,7 +617,7 @@ impl Start {
                         Tab::Add => (icon::PLUS, "Ajouter".into()),
                         Tab::Shelf(i) => (icon::PAD, v.library.shelves[*i].name.clone()),
                     };
-                    let g = ui.painter().layout_no_wrap(name.clone(), bold(14.0), look.text);
+                    let g = ui.painter().say_line(name.clone(), bold(14.0), look.text);
                     let (b, resp) = ui.allocate_exact_size(vec2(g.size().x + 54.0, r.height()), Sense::click());
                     let on = *t == self.tab;
                     let held = matches!(t, Tab::Shelf(i) if carried.is_some_and(|h| h.at == *i));
@@ -649,9 +650,9 @@ impl Start {
         let c = r.center() - vec2(0.0, 30.0);
         p.text(c - vec2(0.0, 92.0), Align2::CENTER_CENTER, icon::PAD, icons(76.0), look.accent);
         let busy = v.library.busy();
-        p.text(c - vec2(0.0, 24.0), Align2::CENTER_CENTER, if busy { "Recherche des jeux…" } else { "Tous vos jeux, ici" }, title(30.0), look.text);
+        p.write(c - vec2(0.0, 24.0), Align2::CENTER_CENTER, if busy { "Recherche des jeux…" } else { "Tous vos jeux, ici" }, title(30.0), look.text);
         let names: Vec<_> = crate::game::systems().map(|s| s.info.name).collect();
-        let g = p.layout(format!("Choisissez le dossier qui contient vos jeux : MultiEmuRust reconnaît chaque console tout seul.\n{}", names.join("  ·  ")), body(14.5), look.dim, r.width().min(640.0));
+        let g = p.say(format!("Choisissez le dossier qui contient vos jeux : MultiEmuRust reconnaît chaque console tout seul.\n{}", names.join("  ·  ")), body(14.5), look.dim, r.width().min(640.0));
         let h = g.size().y;
         p.galley(pos2(c.x - g.size().x / 2.0, c.y + 6.0), g, look.dim);
         let b = Rect::from_center_size(pos2(c.x, c.y + h + 50.0), vec2(280.0, 54.0));
@@ -698,8 +699,8 @@ impl Start {
         p.rect_filled(r, 22.0, ink.map_or(look.card, |i| mix(look.card, i, 0.12)));
         let Some(g) = v.recents.first() else {
             p.text(r.center() - vec2(0.0, 26.0), Align2::CENTER_CENTER, icon::PAD, icons(54.0), look.accent);
-            p.text(r.center() + vec2(0.0, 22.0), Align2::CENTER_CENTER, "À quoi joue-t-on ?", title(26.0), look.text);
-            p.text(r.center() + vec2(0.0, 50.0), Align2::CENTER_CENTER, "Choisissez une console plus bas. Votre dernière partie vous attendra ici.", body(14.5), look.dim);
+            p.write(r.center() + vec2(0.0, 22.0), Align2::CENTER_CENTER, "À quoi joue-t-on ?", title(26.0), look.text);
+            p.write(r.center() + vec2(0.0, 50.0), Align2::CENTER_CENTER, "Choisissez une console plus bas. Votre dernière partie vous attendra ici.", body(14.5), look.dim);
             return false;
         };
         let on = self.spot() == Block::Hero && self.head.is_none();
@@ -840,7 +841,7 @@ impl Start {
             .show(&mut child, |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.horizontal(|ui| for (i, s) in l.shelves.iter().enumerate() {
-                    let g = ui.painter().layout_no_wrap(s.name.clone(), bold(14.5), look.text);
+                    let g = ui.painter().say_line(s.name.clone(), bold(14.5), look.text);
                     // Une grande carte montre la boîte du dernier jeu lancé sur cette console.
                     let last = v.lasts.get(i).and_then(|l| l.as_ref()).map(|l| &l.1).filter(|_| big);
                     let art = last.and_then(|r| art(v, r, images));
@@ -865,7 +866,7 @@ impl Start {
                         let mut y = b.center().y - lines * 11.0 + 9.0;
                         p.galley(pos2(b.left() + 16.0, y - g.size().y / 2.0), g, look.text);
                         y += 22.0;
-                        p.text(pos2(b.left() + 16.0, y), Align2::LEFT_CENTER, n, bold(12.5), mix(ink, look.text, 0.25));
+                        p.write(pos2(b.left() + 16.0, y), Align2::LEFT_CENTER, n, bold(12.5), mix(ink, look.text, 0.25));
                         if let Some(r) = last {
                             label(p, pos2(b.left() + 16.0, y + 20.0), Align2::LEFT_CENTER, &clean(&r.name), body(12.0), look.dim, wide - 32.0 - if art.is_some() { tall - 10.0 } else { 0.0 });
                         }
@@ -873,7 +874,7 @@ impl Start {
                         p.rect_filled(b, 14.0, if resp.hovered() || on { look.raised } else { look.card });
                         p.text(pos2(b.left() + 24.0, b.center().y), Align2::CENTER_CENTER, icon::PAD, icons(20.0), ink);
                         p.galley(pos2(b.left() + 44.0, b.center().y - 18.0), g, look.text);
-                        p.text(pos2(b.left() + 44.0, b.center().y + 10.0), Align2::LEFT_CENTER, n, body(12.0), look.dim);
+                        p.write(pos2(b.left() + 44.0, b.center().y + 10.0), Align2::LEFT_CENTER, n, body(12.0), look.dim);
                     }
                     let held = carried.is_some_and(|h| h.at == i);
                     if on || held { p.rect_stroke(b, 14.0, Stroke::new(3.0, if held { look.text } else { look.accent }), StrokeKind::Inside); }
@@ -933,7 +934,7 @@ impl Start {
         let (look, l) = (&v.look, v.library);
         if self.list.is_empty() {
             let t = if self.tab == Tab::Found { "Aucun jeu ne porte ce nom." } else { "Aucun jeu ici." };
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, t, body(16.0), look.dim);
+            ui.painter().write(r.center(), Align2::CENTER_CENTER, t, body(16.0), look.dim);
             return false;
         }
         const HIGH: f32 = 62.0;
@@ -996,7 +997,7 @@ impl Start {
         let (look, l) = (&v.look, v.library);
         if self.list.is_empty() {
             let t = if self.tab == Tab::Found { "Aucun jeu ne porte ce nom." } else { "Aucun jeu ici." };
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, t, body(16.0), look.dim);
+            ui.painter().write(r.center(), Align2::CENTER_CENTER, t, body(16.0), look.dim);
             return false;
         }
         // Le nom s'écrit sous la boîte, s'il y en a une.

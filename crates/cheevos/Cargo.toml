@@ -1,0 +1,11 @@
+[package]
+name = "cheevos"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+emu-core.workspace = true
+disc.workspace = true
+
+[build-dependencies]
+cc = "1"

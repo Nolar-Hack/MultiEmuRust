@@ -462,12 +462,16 @@ fn sort_key(name: &str) -> String {
     out
 }
 
-/// À quel point une version convient à un joueur français : la plus haute se garde.
+/// À quel point une version convient à la langue choisie : la plus haute se garde.
 pub fn merit(name: &str) -> i32 {
+    merit_for(name, crate::lang::english())
+}
+fn merit_for(name: &str, english: bool) -> i32 {
     let tags = name.split('(').skip(1).map(|t| t.split(')').next().unwrap_or("").to_lowercase());
     tags.map(|t| {
         let has = |w: &str| t.split(',').any(|x| x.trim() == w);
-        if has("france") { 50 } else if has("fr") { 30 } else if has("europe") { 20 } else if has("world") { 18 } else if has("usa") || has("australia") { 15 } else if has("japan") { 5 }
+        if english && has("usa") { 50 } else if english && has("world") { 48 } else if english && (has("europe") || has("australia") || has("en")) { 40 }
+            else if english && has("france") { 10 } else if has("france") { 50 } else if has("fr") { 30 } else if has("europe") { 20 } else if has("world") { 18 } else if has("usa") || has("australia") { 15 } else if has("japan") { 5 }
             else if ["beta", "proto", "demo", "sample", "pirate", "unl"].iter().any(|w| t.starts_with(w)) { -60 } else if t.starts_with("rev") { 1 } else { 0 }
     }).sum()
 }
@@ -540,10 +544,11 @@ mod tests {
 
     #[test]
     fn the_french_version_wins() {
-        let best = |l: &[&str]| l.iter().max_by_key(|n| merit(n)).unwrap().to_string();
+        let best = |l: &[&str]| l.iter().max_by_key(|n| merit_for(n, false)).unwrap().to_string();
         assert_eq!(best(&["Zelda (USA)", "Zelda (France)", "Zelda (Europe)"]), "Zelda (France)");
         assert_eq!(best(&["Mario (Japan)", "Mario (Europe) (En,Fr,De)", "Mario (USA)"]), "Mario (Europe) (En,Fr,De)");
         assert_eq!(best(&["Kirby (USA)", "Kirby (Europe) (Beta)", "Kirby (Japan)"]), "Kirby (USA)");
+        assert!(merit_for("Zelda (USA)", true) > merit_for("Zelda (Europe)", true) && merit_for("Zelda (Europe)", true) > merit_for("Zelda (France)", true));
     }
 
     #[test]

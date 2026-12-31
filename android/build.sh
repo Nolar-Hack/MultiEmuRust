@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 ABI=${ABI:-arm64-v8a}
 case $ABI in arm64-v8a) RUST=aarch64-linux-android ;; x86_64) RUST=x86_64-linux-android ;; *) echo "ABI inconnue" >&2; exit 2 ;; esac
 API=28
-NDK=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)/toolchains/llvm/prebuilt/linux-x86_64
+NDK=${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}/toolchains/llvm/prebuilt/linux-x86_64
 TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
 JAR=$ANDROID_HOME/platforms/android-35/android.jar
 TARGET=${CARGO_TARGET_DIR:-target}

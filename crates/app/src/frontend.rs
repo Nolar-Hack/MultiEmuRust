@@ -48,12 +48,12 @@ pub fn files(profiles: &[String]) -> Vec<(String, String)> {
         for p in profiles {
             // L'identifiant ne garde que des lettres simples ; un nombre évite les doublons.
             let key: u32 = p.bytes().fold(5381, |h: u32, b| h.wrapping_mul(33) ^ b as u32);
-            ways.push((format!(".profil{key:08x}"), format!("MultiEmuRust ({p})"), format!("MultiEmuRust : profil {p}"), format!("-e profile {}\n", p.replace(' ', "%20"))));
+            ways.push((format!(".profil{key:08x}"), format!("MultiEmuRust ({p})"), format!("MultiEmuRust : {p}"), format!("-e profile {}\n", p.replace(' ', "%20"))));
         }
         let players: Vec<String> = ways.iter().map(|(suffix, name, about, options)| {
             let start = format!("-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {{file.uri}}\n{options}--activity-clear-task\n--activity-clear-top");
             format!("    {{\n      \"name\": {},\n      \"uniqueId\": {},\n      \"description\": {},\n      \"acceptedFilenameRegex\": {regex},\n      \"amStartArguments\": {},\n      \"killPackageProcesses\": false,\n      \"killPackageProcessesWarning\": false,\n      \"extra\": \"\"\n    }}",
-                text(name), text(&format!("{id}.org.multirust.app{suffix}")), text(about), text(&start))
+                text(&crate::lang::tr(name)), text(&format!("{id}.org.multirust.app{suffix}")), text(&crate::lang::tr(about)), text(&start))
         }).collect();
         (format!("{id}.json"), format!("{{\n  \"databaseVersion\": 14,\n  \"revisionNumber\": 1,\n  \"platform\": {{\n    \"name\": {},\n    \"uniqueId\": \"{id}\",\n    \"shortname\": \"{id}\",\n    \"description\": null,\n    \"acceptedFilenameRegex\": {regex},\n    \"scraperSourceList\": [],\n    \"boxArtAspectRatioId\": 0,\n    \"useCustomBoxArtAspectRatio\": false,\n    \"customBoxArtAspectRatio\": null,\n    \"screenAspectRatioId\": 0,\n    \"useCustomScreenAspectRatio\": false,\n    \"customScreenAspectRatio\": null,\n    \"retroAchievementsAlias\": null,\n    \"extra\": \"\"\n  }},\n  \"playerList\": [\n{}\n  ]\n}}", text(name), players.join(",\n")))
     }).collect()

@@ -32,6 +32,7 @@ sys-gb = { path = "crates/sys-gb" }
 sys-sms = { path = "crates/sys-sms" }
 systems = { path = "crates/systems" }
 companion = { path = "crates/companion" }
+cheevos = { path = "crates/cheevos" }
 
 [profile.dev]
 opt-level = 2

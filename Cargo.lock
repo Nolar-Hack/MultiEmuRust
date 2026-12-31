@@ -573,6 +573,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cheevos"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "disc",
+ "emu-core",
+]
+
+[[package]]
 name = "clipboard-win"
 version = "5.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2203,6 +2212,7 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "bytemuck",
+ "cheevos",
  "companion",
  "cpal",
  "disc",
@@ -2218,6 +2228,7 @@ dependencies = [
  "pollster",
  "rfd",
  "skrifa",
+ "sys-psp",
  "systems",
  "toml",
  "wgpu",

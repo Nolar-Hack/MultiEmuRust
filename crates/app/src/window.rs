@@ -108,9 +108,9 @@ const SHORTEST_CLICK: Duration = Duration::from_millis(70);
 /// Durée d'affichage d'un message.
 const SHOWN: Duration = Duration::from_secs(5);
 
-/// Transforme un plantage en erreur ordinaire. Les détails sont dans `plantage.txt`.
+/// Transforme un plantage en erreur ordinaire. Les détails sont dans `crash.txt`.
 fn guard<T>(f: impl FnOnce() -> T) -> Result<T, String> {
-    catch_unwind(AssertUnwindSafe(f)).map_err(|_| "Ce jeu a fait planter l'émulateur (détails dans plantage.txt)".into())
+    catch_unwind(AssertUnwindSafe(f)).map_err(|_| "Ce jeu a fait planter l'émulateur (détails dans crash.txt)".into())
 }
 
 pub struct App {
@@ -153,6 +153,7 @@ pub struct App {
     /// Moments du jeu mis en avant sur l'accueil.
     library: crate::library::Library,
     covers: crate::covers::Covers,
+    cheevos: crate::cheevos::Cheevos,
     mine: crate::mine::Mine,
     /// Jeu qu'on règle sans le lancer : son titre et sa console.
     target: Option<(String, &'static emu_core::System)>,
@@ -237,9 +238,12 @@ impl App {
         let library = crate::library::Library::load(&dirs.root);
         let recents = std::fs::read_to_string(dirs.sub("derniers-jeux.txt")).unwrap_or_default().lines().map(std::path::PathBuf::from).filter(|p| library.source(p).is_some()).collect();
         let mut menu = Menu::new();
+        crate::lang::choose(cfg.effective().text("ui.lang"));
         if cfg.effective().text("home.start") == "games" && !library.shelves.is_empty() { menu.home().games_tab(&library) }
         Self {
-            lasts: vec![], looked: false, before: None, library, covers: crate::covers::Covers::load(&dirs.root), mine: crate::mine::Mine::load(dirs.root.join("a-ma-facon.txt")), target: None, picked: None, awake: now + AWAKE, drawn: now, battery: None, by_touch: false,
+            lasts: vec![], looked: false, before: None, library, covers: crate::covers::Covers::load(&dirs.root),
+            // Un faux site, pour les essais seulement.
+            cheevos: crate::cheevos::Cheevos::load(&dirs.root, args.rehearse.as_ref().and_then(|_| std::env::var("SUCCES_ESSAI").ok())), mine: crate::mine::Mine::load(dirs.root.join("a-ma-facon.txt")), target: None, picked: None, awake: now + AWAKE, drawn: now, battery: None, by_touch: false,
             #[cfg(target_os = "android")]
             lit: false,
             #[cfg(target_os = "android")]
@@ -313,6 +317,7 @@ impl App {
     }
 
     fn close_game(&mut self) {
+        self.cheevos.close();
         if let Some(mut g) = self.game.take() {
             g.keep_time();
             if self.settings.bool("map.keep") {
@@ -401,6 +406,7 @@ impl App {
         let Some(g) = &mut self.game else { return };
         match g.insert(&path) {
             Ok(()) => {
+                self.cheevos.disc(&path);
                 let t = g.disc.map_or("Disque changé".into(), |n| format!("Disque {n} dans la console"));
                 self.launch.rom = Some(path);
                 self.show_menu(false);
@@ -449,6 +455,11 @@ impl App {
             self.told(r);
             self.stir();
         }
+        let resting = self.menu_open || self.paused;
+        for (text, good) in self.cheevos.poll(self.game.as_ref().map(|g| g.core.as_ref()), resting) {
+            if good { self.tell(text) } else { self.say(text) }
+            self.stir();
+        }
         match self.covers.poll() {
             Some(Ok(t)) => self.tell(t),
             Some(Err(e)) => self.say(e),
@@ -492,6 +503,7 @@ impl App {
                     g.discs = self.discs_of(p, &g.name);
                 }
                 self.settings = self.cfg.effective();
+                crate::lang::choose(self.settings.text("ui.lang"));
                 let left = if self.settings.bool("emu.auto_state") { g.resume_from() } else { None };
                 let auto = launch.state.is_none() && left.is_some();
                 if launch.state.as_deref() == Some("none") && let Some(s) = left {
@@ -539,6 +551,7 @@ impl App {
                 if let Some(s) = &self.screen {
                     s.window().set_title(&format!("{} — MultiEmuRust", g.name));
                 }
+                if let Some(p) = &self.launch.rom { self.cheevos.open(p, self.launch.patch.clone(), g.system.info.id) }
                 self.game = Some(g);
                 (self.menu_open, self.paused, self.owed) = (false, false, 0.0);
                 if menu {
@@ -574,6 +587,7 @@ impl App {
     fn crashed(&mut self, e: String) {
         if let Some(mut g) = self.game.take() {
             let saved = guard(|| g.flush_save()).and_then(|r| r).is_ok();
+            self.cheevos.close();
             // Son contenu n'est plus sûr : il ne doit plus rien écrire.
             std::mem::forget(g);
             self.show_menu(true);
@@ -584,6 +598,7 @@ impl App {
     /// Transmet au jeu et à la fenêtre les réglages qui ont changé.
     fn apply(&mut self) {
         let old = std::mem::replace(&mut self.settings, self.cfg.effective());
+        crate::lang::choose(self.settings.text("ui.lang"));
         let changed = |k: &str| old.0.get(k) != self.settings.0.get(k);
         if let Some(g) = &mut self.game {
             if g.system.info.settings.iter().any(|d| changed(d.key)) {
@@ -794,6 +809,7 @@ impl App {
             Action::Reset => {
                 if let Some(g) = &mut self.game {
                     g.core.reset();
+                    g.leaps += 1;
                     self.show_menu(false);
                 }
             }
@@ -1072,13 +1088,19 @@ impl App {
                 }
                 Err(e) => self.say(e),
             },
+            Action::SignIn(user, password) => {
+                self.cheevos.sign_in(&user, &password);
+                if self.game.is_some() { self.show_menu(false) }
+            }
+            Action::SignOut => self.cheevos.sign_out(),
             Action::Quit => self.quit = true,
             Action::AskText(what, now) => {
                 self.writing = what;
                 #[cfg(target_os = "android")]
                 {
                     let (title, example) = menu::asked(what);
-                    crate::android::ask("text", &format!("{title}\u{1f}{example}\u{1f}{now}"));
+                    let (title, example) = (crate::lang::tr(title), crate::lang::tr(example));
+                    crate::android::ask("text", &format!("{title}\u{1f}{example}\u{1f}{now}\u{1f}{}", match what { TextFor::Secret => "secret", TextFor::Login => "login", _ => "" }));
                 }
                 #[cfg(not(target_os = "android"))]
                 {
@@ -1284,6 +1306,7 @@ impl App {
                 self.crashed(e);
                 return false;
             }
+            self.cheevos.frame(g.core.as_ref(), g.leaps);
             fresh = true;
             let (whole, drawing) = (begun.elapsed(), std::mem::take(&mut self.drawing));
             self.strain += (((whole + drawing).as_secs_f64() / frame).min(3.0) as f32 - self.strain) * 0.04;
@@ -1408,7 +1431,7 @@ impl App {
         if self.still() {
             // Assez court pour qu'un bouton réponde aussi vite qu'avant.
             std::thread::sleep(Duration::from_millis(6));
-            if self.quit { events.exit() }
+            if self.quit { self.cheevos.finish(); events.exit() }
             return;
         }
         self.drawn = Instant::now();
@@ -1428,6 +1451,7 @@ impl App {
             }
         }
         if self.quit {
+            self.cheevos.finish();
             events.exit();
         }
     }
@@ -1513,7 +1537,7 @@ impl App {
                     self.images[1].clear();
                 }
             } else if sc.second.is_none() {
-                let attr = Window::default_attributes().with_title("MultiEmuRust — compagnon").with_inner_size(winit::dpi::LogicalSize::new(540.0, 720.0));
+                let attr = Window::default_attributes().with_title(crate::lang::tr("MultiEmuRust — compagnon")).with_inner_size(winit::dpi::LogicalSize::new(540.0, 720.0));
                 let r = events.create_window(attr).map_err(|e| e.to_string()).and_then(|w| {
                     let w = Arc::new(w);
                     let s = sc.instance.create_surface(w.clone()).map_err(|e| e.to_string())?;
@@ -1711,7 +1735,7 @@ impl App {
                     DashAt::Side => egui::Rect::from_min_max(egui::pos2(play.0 / scale, 0.0), all.max),
                 };
                 actions.extend(dash.show(ui, area, &dash::View {
-                    look, now: s, core: game.map(|g| g.core.as_ref()), buttons: game.map_or(&[], |g| g.system.info.buttons), keys: game.map_or(&[], |g| &g.keys.list), disc: game.and_then(crate::ui::disc), system: game.map_or("", |g| g.system.info.id), guide: game.map(|g| g.guide.as_ref()), pins: game.map_or(&[], |g| &g.pins.list), game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
+                    cheevos: &self.cheevos, look, now: s, core: game.map(|g| g.core.as_ref()), buttons: game.map_or(&[], |g| g.system.info.buttons), keys: game.map_or(&[], |g| &g.keys.list), disc: game.and_then(crate::ui::disc), system: game.map_or("", |g| g.system.info.id), guide: game.map(|g| g.guide.as_ref()), pins: game.map_or(&[], |g| &g.pins.list), game: game.map(|g| g.name.as_str()), status: game.map(|g| g.guide.status()),
                     slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), backups: game.map(|g| &g.backups), behind: game.map_or(0.0, |g| g.behind(s)), fast: self.fast, paused: self.paused, muted,
                     next, known, tells: picked.filter(|p| p.known).map_or(&[], |p| &p.tells), first: choice.as_ref().is_some_and(|c| c.rank == Some(0)), console: menu.home().console(&self.library, &self.lasts).filter(|_| game.is_none()), cover: art.clone(), shelf, letters: letters.clone(), moments: game.map_or(past, |g| &g.moments.list), frame: game.map(|g| (&g.frame, g.tick, g.core.audio_rate())), session: game.map_or(0, |g| (g.tick as f64 / g.system.info.fps) as u64),
                     played: game.map_or(0, |g| g.played as u64), cheats: game.map(|g| &g.cheats), journal: game.map(|g| &g.journal), resumed: game.is_some_and(|g| g.resumed), undo: game.is_some_and(|g| g.can_undo().0), favorites: &self.favorites, presets: &menu.presets,
@@ -1982,6 +2006,7 @@ impl Rehearsal {
                     g.run(&Default::default(), s, s.bool("emu.rewind"));
                     if s.bool("emu.moments") { g.remember() }
                     g.note();
+                    self.app.cheevos.frame(g.core.as_ref(), g.leaps);
                 }
             },
             // `a*5` : cinq appuis sur A, espacés.
@@ -2045,7 +2070,12 @@ impl Rehearsal {
                     self.app.follow_library();
                 }
             }
-            "wait" => std::thread::sleep(Duration::from_millis(number as u64)),
+            "wait" => for _ in 0..number.div_ceil(20) {
+                std::thread::sleep(Duration::from_millis(20));
+                self.app.follow_library();
+            },
+            // Compte d'un site d'essai : signin=nom:mot
+            "signin" => { let (u, p) = v.split_once(':').unwrap_or((v, "")); self.app.act(Action::SignIn(u.into(), p.into())); }
             "say" => self.app.tell(v),
             "save" => self.app.save_settings(),
             "cheat" => self.app.act(Action::Cheat(crate::cheats::Do::Write(v.into()))),

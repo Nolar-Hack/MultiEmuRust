@@ -1,5 +1,5 @@
 target/
 dist/
 test-roms/
-# Programmes de puces sous droits : à fournir soi-même, voir le LISEZMOI du dossier.
+# Programmes de puces sous droits : à fournir soi-même, voir le README du dossier.
 crates/sys-snes/src/firmware/*.rom

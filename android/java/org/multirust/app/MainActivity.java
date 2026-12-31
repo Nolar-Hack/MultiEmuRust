@@ -400,7 +400,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
                     if (arg.equals("1")) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                     else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                     break;
-                case "text": write(arg.split(String.valueOf(SEP), 3)); break;
+                case "text": write(arg.split(String.valueOf(SEP), 4)); break;
                 case "second": wantBelow = arg.equals("1"); updateBelow(); break;
                 case "copy":
                     getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("MultiEmuRust", arg));
@@ -559,6 +559,36 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         }
     }
 
+    /** Comme `fetch`, pour RetroAchievements : rend « code fichier », ou « ! » et la raison. */
+    public String talk(String url, String post, String agent) {
+        File file = null;
+        try {
+            file = File.createTempFile("reseau", null, getCacheDir());
+            javax.net.ssl.HttpsURLConnection c = (javax.net.ssl.HttpsURLConnection) new java.net.URL(url).openConnection();
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", agent);
+            int code;
+            try {
+                if (!post.isEmpty()) {
+                    c.setDoOutput(true);
+                    try (OutputStream o = c.getOutputStream()) { o.write(post.getBytes("UTF-8")); }
+                }
+                code = c.getResponseCode();
+                try (InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream(); OutputStream o = new FileOutputStream(file)) {
+                    byte[] b = new byte[1 << 16];
+                    if (in != null) for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
+                }
+            } finally {
+                c.disconnect();
+            }
+            return code + " " + file.getPath();
+        } catch (Exception e) {
+            if (file != null) file.delete();
+            return "!" + (e instanceof java.net.UnknownHostException ? "Pas de réseau. Si le Wi-Fi marche : Paramètres d'Android › Applications › MultiEmuRust › Données mobiles et Wi-Fi › autoriser le réseau." : "Pas de réponse du site (" + e.getMessage() + ")");
+        }
+    }
+
     @Override protected void onActivityResult(int request, int result, Intent data) {
         if (request == TREE) {
             Uri root = result == RESULT_OK && data != null ? data.getData() : null;
@@ -590,6 +620,10 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         e.setHint(a[1]);
         e.setText(a[2]);
         e.setSingleLine();
+        int kind = android.text.InputType.TYPE_CLASS_TEXT;
+        // Un mot de passe reste caché ; un identifiant ne doit pas être corrigé par le clavier.
+        if (a[3].equals("secret")) e.setInputType(kind | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        if (a[3].equals("login")) e.setInputType(kind | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         e.setSelectAllOnFocus(true);
         e.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         android.widget.FrameLayout box = new android.widget.FrameLayout(this);
@@ -598,7 +632,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         box.addView(e);
         AlertDialog d = new AlertDialog.Builder(this).setTitle(a[0]).setView(box)
             .setPositiveButton("Valider", (x, w) -> send("text", e.getText().toString().replace(SEP, ' ')))
-            .setNegativeButton("Annuler", null).create();
+            .setNegativeButton(android.R.string.cancel, null).create();
         e.setOnEditorActionListener((v, action, key) -> {
             // Un vrai clavier envoie l'appui puis le relâchement : un seul compte.
             if (d.isShowing()) d.getButton(AlertDialog.BUTTON_POSITIVE).performClick();

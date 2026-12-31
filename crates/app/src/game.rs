@@ -171,6 +171,23 @@ fn find_patch(rom: &Path, asked: Option<&Path>) -> Result<Option<(PathBuf, Vec<u
     Ok(["bps", "ups", "ips"].into_iter().map(|e| rom.with_extension(e)).find_map(|p| Some((p.clone(), std::fs::read(&p).ok()?))))
 }
 
+/// Empreinte qui dit à RetroAchievements de quel jeu il s'agit. Relit le jeu : à faire à part.
+pub fn fingerprint(path: &Path, patch: Option<&Path>, system: &str) -> Option<String> {
+    let o = open_rom(path, Some(system)).ok()?;
+    match system {
+        "psx" => cheevos::hash_cd(system, disc::Disc::open(o.disc).ok()?),
+        "psp" => {
+            let mut iso = sys_psp::iso::Iso::open(o.disc.into_iter().next()?.1).ok()?;
+            let end = iso.size() / 2048;
+            cheevos::hash_disc(system, &mut |n, out| { if (n as u64) < end { iso.read(n as u64 * 2048, out) } (n as u64) < end })
+        }
+        _ => {
+            let rom = match find_patch(path, patch).ok()? { Some((_, d)) => crate::patch::apply(&o.rom, &d).ok()?, None => o.rom };
+            cheevos::hash_rom(system, &rom)
+        }
+    }
+}
+
 /// Vrai si ce nom est celui d'un bios que MultiEmuRust sait utiliser.
 pub fn firmware_named(name: &str) -> bool {
     systems().flat_map(|s| s.info.firmware).any(|f| f.names.iter().any(|n| n.eq_ignore_ascii_case(name)))
@@ -237,6 +254,8 @@ pub struct Game {
     save_path: PathBuf,
     state_dir: PathBuf,
     past: crate::past::Past,
+    /// Sauts dans la partie : chargement, retour en arrière.
+    pub leaps: u32,
     /// Images émulées depuis l'ouverture.
     pub tick: u32,
     pub slots: Vec<Option<Slot>>,
@@ -353,7 +372,7 @@ impl Game {
             moments: crate::moments::Moments::load(place("dir.states", "states").join(id).join(format!("{name}.moments"))),
             journal: crate::journal::Journal::load(dirs.sub("temps").join(id).join(format!("{name}.journal"))), active: false, resumed: false,
             state_dir: place("dir.states", "states").join(id), screenshot_dir: place("dir.screenshots", "screenshots"), name,
-            past: Default::default(), tick: 0, ignored, disc: None, discs: vec![], disc_path: dirs.sub("temps").join(id).join(format!("{disc_name}.disque")),
+            past: Default::default(), leaps: 0, tick: 0, ignored, disc: None, discs: vec![], disc_path: dirs.sub("temps").join(id).join(format!("{disc_name}.disque")),
         };
         game.on_disc(path);
         game.slots = (0..10).map(|n| game.look(&n.to_string())).collect();
@@ -480,6 +499,7 @@ impl Game {
         let Some(s) = self.past.pop() else { return false };
         self.moments.jumped();
         self.journal.jumped();
+        self.leaps += 1;
         self.guide.jumped();
         if self.core.load_state(&s).is_err() {
             return false;
@@ -578,6 +598,7 @@ impl Game {
         self.before_load = Some(now);
         self.moments.jumped();
         self.journal.jumped();
+        self.leaps += 1;
         self.guide.jumped();
         Ok(())
     }
@@ -615,6 +636,7 @@ impl Game {
         self.before_load = Some(now);
         self.moments.jumped();
         self.journal.jumped();
+        self.leaps += 1;
         self.guide.jumped();
         Ok(())
     }
@@ -634,6 +656,7 @@ impl Game {
         self.before_load = Some(self.core.save_state());
         self.moments.jumped();
         self.journal.jumped();
+        self.leaps += 1;
         self.guide.jumped();
         self.core.load_state(&d)
     }

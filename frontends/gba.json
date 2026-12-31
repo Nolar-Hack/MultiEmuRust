@@ -21,7 +21,7 @@
     {
       "name": "MultiEmuRust",
       "uniqueId": "gba.org.multirust.app",
-      "description": "MultiEmuRust, avec ses propres réglages",
+      "description": "Keeps the settings chosen in MultiEmuRust, per console, folder or game",
       "acceptedFilenameRegex": "^(.*)\\.(?:gba|agb|zip)$",
       "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n--activity-clear-task\n--activity-clear-top",
       "killPackageProcesses": false,
@@ -29,9 +29,9 @@
       "extra": ""
     },
     {
-      "name": "MultiEmuRust (console de poche)",
+      "name": "MultiEmuRust (handheld)",
       "uniqueId": "gba.org.multirust.app.lcd",
-      "description": "MultiEmuRust : grille d'écran et coque de la console",
+      "description": "MultiEmuRust: screen grid and console shell",
       "acceptedFilenameRegex": "^(.*)\\.(?:gba|agb|zip)$",
       "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e style poche\n--activity-clear-task\n--activity-clear-top",
       "killPackageProcesses": false,
@@ -39,9 +39,9 @@
       "extra": ""
     },
     {
-      "name": "MultiEmuRust (pixels parfaits)",
+      "name": "MultiEmuRust (pixel perfect)",
       "uniqueId": "gba.org.multirust.app.pixels",
-      "description": "MultiEmuRust : des pixels tous de la même taille",
+      "description": "MultiEmuRust: all pixels the same size",
       "acceptedFilenameRegex": "^(.*)\\.(?:gba|agb|zip)$",
       "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e style pixels\n--activity-clear-task\n--activity-clear-top",
       "killPackageProcesses": false,
@@ -49,9 +49,9 @@
       "extra": ""
     },
     {
-      "name": "MultiEmuRust (depuis le début)",
+      "name": "MultiEmuRust (from the start)",
       "uniqueId": "gba.org.multirust.app.neuf",
-      "description": "MultiEmuRust : sans reprendre la partie en cours",
+      "description": "MultiEmuRust: without resuming the current game",
       "acceptedFilenameRegex": "^(.*)\\.(?:gba|agb|zip)$",
       "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e state none\n--activity-clear-task\n--activity-clear-top",
       "killPackageProcesses": false,
@@ -59,11 +59,21 @@
       "extra": ""
     },
     {
-      "name": "MultiEmuRust (écrans échangés)",
+      "name": "MultiEmuRust (screens swapped)",
       "uniqueId": "gba.org.multirust.app.echange",
-      "description": "MultiEmuRust : le jeu en bas, le compagnon en haut",
+      "description": "MultiEmuRust: game at the bottom, companion at the top",
       "acceptedFilenameRegex": "^(.*)\\.(?:gba|agb|zip)$",
       "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e swap true\n--activity-clear-task\n--activity-clear-top",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": false,
+      "extra": ""
+    },
+    {
+      "name": "MultiEmuRust (set up this game)",
+      "uniqueId": "gba.org.multirust.app.regler",
+      "description": "Opens this game's settings in MultiEmuRust, without starting it",
+      "acceptedFilenameRegex": "^(.*)\\.(?:gba|agb|zip)$",
+      "amStartArguments": "-n org.multirust.app/.MainActivity\n-a android.intent.action.VIEW\n-d {file.uri}\n-e configure game\n--activity-clear-task\n--activity-clear-top",
       "killPackageProcesses": false,
       "killPackageProcessesWarning": false,
       "extra": ""

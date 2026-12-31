@@ -1,0 +1,2159 @@
+# French|English. {} is any text, reused in order, or by its place: {0}, {1}…
+Erreur interne. Les détails sont dans crash.txt.|Internal error. Details are in crash.txt.
+Erreur interne. Les détails sont dans crash.txt, à côté des réglages.|Internal error. Details are in crash.txt, next to the settings.
+aucune sortie son|no sound output
+bordure {} : {}|bezel {}: {}
+compte RetroAchievements : {}|RetroAchievements account: {}
+Connecté à RetroAchievements : {}|Signed in to RetroAchievements: {}
+Succès : {} sur {}|Achievements: {} of {}
+Succès obtenu : {} ({} points)|Achievement unlocked: {} ({} points)
+Tous les succès de ce jeu sont à vous !|You have unlocked every achievement in this game!
+Succès gardé : il partira au retour du réseau. Laissez le jeu ouvert.|Achievement kept: it will be sent when the network is back. Leave the game open.
+Réseau revenu : vos succès sont envoyés|Network is back: your achievements were sent
+RetroAchievements : {}|RetroAchievements: {}
+Identifiant ou mot de passe refusé.|Wrong username or password.
+Il faut vous reconnecter.|Please sign in again.
+le site ne répond pas|the site is not answering
+pas de réponse du site. Vérifiez votre connexion à Internet.|no answer from the site. Check your Internet connection.
+réponse vide|empty answer
+réponse illisible|unreadable answer
+Réglages ignorés, fichier abîmé : {} ({}){}|Settings ignored, damaged file: {} ({}){}
+. Une copie est gardée à côté.|. A copy is kept next to it.
+Réglages ignorés, fichier abîmé : {}|Settings ignored, damaged file: {}
+Réglages non enregistrés, {}|Settings not saved, {}
+{} : à relancer depuis l'accueil|{}: start it again from the home screen
+Il manque le fichier « {} », qui va avec {}|The file "{}", which goes with {}, is missing
+Fichier introuvable : {}|File not found: {}
+fichier trop gros pour une cartouche|file too large for a cartridge
+seules les archives zip sont prises en charge|only zip archives are supported
+console non reconnue, précisez --system|unknown console, use --system
+aucun jeu reconnu dans l'archive|no known game in the archive
+ce jeu sur disque doit d'abord être sorti de son archive zip|this disc game must first be extracted from its zip archive
+aucun jeu à ouvrir|no game to open
+Une modification ne s'applique pas à un jeu sur disque|A patch cannot be applied to a disc game
+il manque le bios {} ({} octets) : ouvrez-le avec « Ouvrir un jeu… », ou placez-le dans {}|the BIOS {} ({} bytes) is missing: open it with "Open a game…", or put it in {}
+sauvegarde illisible, {} : {}|unreadable save, {}: {}
+La sauvegarde du jeu n'a pas pu être écrite, nouvel essai dans un instant : {}|The game save could not be written, trying again shortly: {}
+aucun état dans cet emplacement|nothing saved in this slot
+Gardé par vous|Kept by you
+Partie précédente|Previous game
+aucune partie à reprendre pour ce jeu|nothing to resume for this game
+Appuyer|Press
+Garder enfoncé|Hold
+Rafale|Turbo
+touches : {}|buttons: {}
+Rond|Circle
+Croix|Cross
+Carré|Square
+C bas|C down
+C gauche|C left
+C droite|C right
+C haut|C up
+Haut|Up
+Bas|Down
+Gauche|Left
+Droite|Right
+Dossier introuvable pour l'instant : {}|Folder not found right now: {}
+En jeu|In game
+Ce moment n'est plus là.|This moment is gone.
+Ce moment est illisible.|This moment cannot be read.
+Avant de perdre une vie|Before losing a life
+Nouveau lieu|New place
+Dossiers|Folders
+Le dossier où les ranger. Vide : celui de MultiEmuRust.|Where to store them. Empty: MultiEmuRust's own folder.
+Image|Picture
+Taille à l'écran|Size on screen
+Grande, sans déformer|Large, not stretched
+Pixels parfaits|Pixel perfect
+Remplir en coupant les bords|Fill, cropping the edges
+Remplir en étirant|Fill, stretching
+Format de l'image|Picture shape
+D'origine|Original
+Pixels carrés|Square pixels
+4:3, vieille télé|4:3, old TV
+16:9, écran large|16:9, wide screen
+Lissage des pixels|Pixel smoothing
+Net|Sharp
+Aucun|None
+Lissé|Smooth
+Position|Position
+Tourner l'image|Rotate the picture
+Non|No
+90° à droite|90° right
+90° à gauche|90° left
+Pendant le jeu|While playing
+Éviter les coupures d'image|Prevent screen tearing
+À désactiver seulement si les boutons répondent en retard.|Turn off only if the buttons feel late.
+Démarrer en plein écran|Start in full screen
+Déplacer à gauche ou à droite (%)|Move left or right (%)
+Déplacer en haut ou en bas (%)|Move up or down (%)
+Bords coupés|Cropped edges
+Couper le haut|Crop the top
+Couper le bas|Crop the bottom
+Couper la gauche|Crop the left
+Couper la droite|Crop the right
+Couleurs|Colours
+Luminosité (%)|Brightness (%)
+Contraste (%)|Contrast (%)
+Intensité des couleurs (%)|Colour strength (%)
+0 = noir et blanc.|0 = black and white.
+Éclaircir les zones sombres (%)|Lighten dark areas (%)
+Teinte chaude ou froide|Warm or cool tint
+Chaud = plus orangé. Froid = plus bleuté.|Warm = more orange. Cool = more blue.
+Autour de l'image|Around the picture
+Autour du jeu|Around the game
+Reflet flou du jeu|Blurred glow of the game
+Couleur unie|Plain colour
+Luminosité autour du jeu (%)|Brightness around the game (%)
+Couleur autour du jeu|Colour around the game
+Activer l'effet|Turn the effect on
+Choisir un fichier|Choose a file
+Un effet RetroArch, au format .slangp.|A RetroArch effect, in .slangp format.
+Appliquer l'effet sur|Apply the effect to
+Automatique|Automatic
+Le jeu seul|The game only
+Tout l'écran|The whole screen
+Un cadre 4:3|A 4:3 frame
+Bordure|Bezel
+Dessinée|Drawn
+Votre image|Your image
+Aucune|None
+Bordure en fichier|Bezel from a file
+Fichier de la bordure|Bezel file
+Image PNG avec un trou transparent au milieu, ou bordure RetroArch (.cfg).|PNG image with a transparent hole in the middle, or a RetroArch bezel (.cfg).
+Bordure dessinée|Drawn bezel
+Style de la bordure|Bezel style
+La console|The console
+Télé noire|Black TV
+Télé blanche|White TV
+Meuble en bois|Wooden cabinet
+Couleur au choix|Colour of your choice
+Couleur de la console|Console colour
+Blanche|White
+Noire|Black
+Rouge|Red
+Bleue|Blue
+Verte|Green
+Jaune|Yellow
+Rose|Pink
+Violette|Purple
+Modèle de la console|Console model
+Europe et Amérique|Europe and America
+Japon|Japan
+Couleur de la bordure|Bezel colour
+Taille du jeu dans la bordure (%)|Game size inside the bezel (%)
+Dessiner les boutons de la console|Draw the console's buttons
+Décoratif : on ne peut pas appuyer dessus.|Just for show: they cannot be pressed.
+Voyant allumé|Power light on
+Reflets du jeu sur la bordure|Game reflections on the bezel
+Taille de la bordure|Bezel size
+Toute la hauteur|Full height
+Toute la largeur|Full width
+Étirer à tout l'écran|Stretch to the whole screen
+Lumière de la bordure|Bezel light
+Opacité de la bordure (%)|Bezel opacity (%)
+0 = bordure invisible.|0 = invisible bezel.
+Luminosité de la bordure (%)|Bezel brightness (%)
+Son|Sound
+Au-delà de 100, le son peut grésiller.|Above 100, the sound may crackle.
+Couper le son|Mute
+Rendu du son|Sound style
+Couper le son en avance rapide|Mute while fast-forwarding
+Même son à gauche et à droite|Same sound left and right
+Pour jouer avec un seul écouteur.|For playing with one earphone.
+Balance gauche / droite|Left / right balance
+Adoucir les aigus (%)|Soften high sounds (%)
+Retard du son (ms)|Sound delay (ms)
+À augmenter si le son craque.|Raise it if the sound crackles.
+Vitesse|Speed
+Profil de la Pocket DS|Pocket DS profile
+Automatique : Balanced pour PS1, N64 et PSP, ECO pour les autres.|Automatic: Balanced for PS1, N64 and PSP, ECO for the others.
+Ne pas changer|Do not change
+Vitesse du jeu (%)|Game speed (%)
+100 = vitesse normale.|100 = normal speed.
+Vitesse de l'avance rapide (×)|Fast-forward speed (×)
+Avance rapide sans garder le bouton appuyé|Fast-forward without holding the button
+Un appui la lance, un autre l'arrête.|One press starts it, another stops it.
+Réduire le retard des boutons (images)|Reduce button delay (frames)
+Essayez 1. Si l'image saute ou ralentit, revenez à « Normal ».|Try 1. If the picture jumps or slows down, go back to "Normal".
+Retour en arrière|Rewind
+Pouvoir revenir en arrière|Allow rewinding
+Pour rejouer les dernières secondes après une erreur.|To replay the last few seconds after a mistake.
+Un point de retour toutes les (images)|One rewind point every (frames)
+Plus bas = plus précis, mais on remonte moins loin.|Lower = more precise, but you cannot go back as far.
+Mémoire pour revenir en arrière (Mo)|Memory for rewinding (MB)
+Plus haut = on remonte plus loin.|Higher = you can go back further.
+Reprise|Resuming
+Reprendre la partie où elle était|Resume where you left off
+Désactivé : le jeu repart de l'écran titre.|Off: the game starts at its title screen.
+Fermer le menu après une sauvegarde|Close the menu after saving
+Emplacements|Slots
+Ne pas écraser la sauvegarde précédente|Do not overwrite the previous save
+Les 10 emplacements servent à tour de rôle.|The 10 slots are used in turn.
+Moments|Moments
+Sauvegardes automatiques en jouant|Automatic saves while playing
+Vous les retrouvez avec leur image dans l'onglet Moments du second écran.|You find them with their picture in the Moments tab of the second screen.
+Sauvegarder à chaque nouveau lieu|Save at every new place
+Ne marche pas dans tous les jeux.|Does not work in every game.
+Sauvegarder avant de perdre une vie|Save before losing a life
+Sauvegarder toutes les (minutes)|Save every (minutes)
+Nombre de sauvegardes gardées|Number of saves kept
+Par jeu. Les plus anciennes sont effacées.|Per game. The oldest are deleted.
+Secours|Backup
+Copie de secours toutes les (minutes)|Backup copy every (minutes)
+Sert si l'application se ferme d'un coup.|Useful if the app closes suddenly.
+Pause en changeant de fenêtre|Pause when switching windows
+Dossier des bios|BIOS folder
+Sauvegardes faites dans le jeu|Saves made inside the game
+Emplacements et moments|Slots and moments
+Captures d'écran|Screenshots
+Écran|Screen
+Emplacement du compagnon|Where to show the companion
+Le compagnon affiche la carte, l'inventaire et l'équipe pendant le jeu.|The companion shows the map, inventory and team while you play.
+Second écran|Second screen
+À côté du jeu|Beside the game
+Autre fenêtre|Another window
+Nulle part|Nowhere
+Écran du jeu|Game screen
+Écran du haut|Top screen
+Écran du bas|Bottom screen
+Onglet ouvert au lancement|Tab opened at start
+Jeu|Game
+Carte|Map
+Inventaire|Inventory
+Équipe|Team
+Succès|Awards
+Actions|Actions
+Combats|Battles
+Ouvrir l'onglet Combat automatiquement|Open the Battle tab automatically
+Conseils de combat|Battle tips
+Faiblesses de l'adversaire, meilleures attaques, chances de capture.|Opponent's weaknesses, best moves, catch chances.
+Onglets|Tabs
+Combat|Battle
+Pokédex|Pokédex
+Les sauvegardes automatiques, avec leur image.|Automatic saves, with their picture.
+Les défis de RetroAchievements pour ce jeu. Demande un compte gratuit.|RetroAchievements challenges for this game. Needs a free account.
+Avance rapide, codes de triche, captures d'écran.|Fast-forward, cheat codes, screenshots.
+Effets, bordures et couleurs.|Effects, bezels and colours.
+Allure|Look
+Fond animé aux couleurs du jeu|Animated background in the game's colours
+Aides|Help
+Suggestions pendant le jeu|Suggestions while playing
+Par exemple : sauvegarder quand il reste peu de vie.|For example: save when health is low.
+Boutons « Illimité »|"Unlimited" buttons
+Vies ou énergie sans fin, si le jeu a un code de triche pour ça.|Endless lives or energy, if the game has a cheat code for it.
+Afficher l'heure|Show the time
+Largeur du compagnon (%)|Companion width (%)
+Taille du texte (%)|Text size (%)
+Luminosité du second écran (%)|Second screen brightness (%)
+Zoom de la carte|Map zoom
+Carte entière|Whole map
+Style de la carte|Map style
+Lumineux|Glowing
+Parchemin|Parchment
+Simple|Plain
+Afficher les personnages|Show characters
+Rouge = ennemi. Vert = objet à ramasser. Jaune = pas encore identifié.|Red = enemy. Green = item to pick up. Yellow = not identified yet.
+Afficher les objets à trouver|Show items to find
+Tous, même cachés|All, even hidden ones
+Sauf les cachés|Except hidden ones
+Afficher l'argent, les badges, la vie…|Show money, badges, health…
+Chercher les vies et l'énergie|Look for lives and energy
+Pour les jeux peu connus. À désactiver si les chiffres sont faux.|For lesser-known games. Turn off if the numbers are wrong.
+Garder la carte d'une partie à l'autre|Keep the map between sessions
+Accueil|Home
+Page ouverte au lancement|Page opened at start
+L'accueil|Home screen
+Mes jeux|My games
+Taille des consoles|Console size
+Grandes|Large
+Petites|Small
+Affichage des jeux|Game display
+Tuiles et liste|Tiles and list
+Grandes jaquettes|Large box art
+Taille des jaquettes (%)|Box art size (%)
+Nom des jeux sous les jaquettes|Game names under the box art
+Favoris en premier|Favourites first
+Ordre des jeux|Game order
+Alphabétique|Alphabetical
+Joués récemment d'abord|Recently played first
+Les plus joués d'abord|Most played first
+Cacher les versions en double|Hide duplicate versions
+Garde une seule version par jeu, en français si possible.|Keeps one version per game, in your language if possible.
+Chercher les nouveaux jeux au lancement|Look for new games at start
+Afficher l'heure et la batterie|Show the time and battery
+Image du jeu en fond|Game picture as background
+Apparence|Appearance
+Couleur des boutons|Button colour
+Bleu|Blue
+Violet|Purple
+Orange|Orange
+Vert|Green
+Turquoise|Teal
+Thème|Theme
+Sombre|Dark
+Noir pur|Pure black
+Clair|Light
+Bleu nuit|Midnight blue
+Vieux RPG|Classic RPG
+Coucher de soleil|Sunset
+Voir le jeu à côté du menu|Show the game next to the menu
+Pour voir l'effet d'un réglage tout de suite.|To see what a setting does right away.
+Animations|Animations
+Afficher les messages|Show messages
+« Partie sauvegardée », « Capture prise »…|"Game saved", "Screenshot taken"…
+Afficher les images par seconde|Show frames per second
+60 = parfait. Nettement moins = le jeu ralentit.|60 = perfect. Much less = the game is slowing down.
+Langue|Language
+Langue des menus et du compagnon|Menu and companion language
+Manette|Controller
+Se diriger aussi avec le stick|Also move with the stick
+Zone morte du stick (%)|Stick dead zone (%)
+À augmenter si le personnage bouge tout seul.|Raise it if the character moves on its own.
+Vitesse des boutons turbo (par seconde)|Turbo button speed (per second)
+Vibrations|Rumble
+Vibrations du jeu|Game rumble
+Vibrer quand on est touché|Rumble when hit
+Force des vibrations (%)|Rumble strength (%)
+Souris|Mouse
+Cacher la souris pendant le jeu|Hide the mouse while playing
+Écran tactile|Touch screen
+Boutons tactiles|Touch buttons
+Toujours|Always
+Jamais|Never
+Taille des boutons tactiles (%)|Touch button size (%)
+Opacité des boutons tactiles (%)|Touch button opacity (%)
+Joueur 1, clavier|Player 1, keyboard
+Joueur 2, clavier|Player 2, keyboard
+Joueur 1, manette|Player 1, controller
+L3 (stick gauche enfoncé)|L3 (left stick press)
+R3 (stick droit enfoncé)|R3 (right stick press)
+Raccourcis, clavier|Shortcuts, keyboard
+Raccourcis, manette|Shortcuts, controller
+Avance rapide|Fast-forward
+Reculer dans le temps|Rewind
+Sauvegarder|Save
+Reprendre la sauvegarde|Load the save
+Emplacement suivant|Next slot
+Image suivante (en pause)|Next frame (when paused)
+Redémarrer la console|Restart the console
+Quitter|Quit
+Capture d'écran|Screenshot
+Montrer ou cacher l'effet d'écran|Show or hide the screen effect
+Échanger les deux écrans|Swap the two screens
+Compagnon à côté du jeu|Companion beside the game
+Plein écran|Full screen
+format inconnu : IPS, UPS ou BPS attendu|unknown format: IPS, UPS or BPS expected
+fichier abîmé, ou prévu pour une autre version du jeu|damaged file, or made for another version of the game
+À faire|To do
+Obtenus|Unlocked
+À ne pas rater|Missable
+{} succès|{} achievements
+Succès RetroAchievements|RetroAchievements
+Des défis à réussir dans vos jeux : battre un boss, trouver un objet… Ils se gagnent tout seuls en jouant et restent sur votre compte, le même que dans RetroArch.|Challenges to complete in your games: beat a boss, find an item… They unlock by themselves as you play and stay on your account, the same one as in RetroArch.
+Se connecter|Sign in
+Avec votre compte RetroAchievements|With your RetroAchievements account
+Pas de compte ? Il se crée gratuitement sur retroachievements.org. Votre mot de passe n'est pas gardé.|No account? Create one for free at retroachievements.org. Your password is not stored.
+Recherche des succès de ce jeu…|Looking for this game's achievements…
+Jeu non reconnu|Game not recognised
+RetroAchievements ne connaît pas cette version du jeu. Les versions américaines d'origine sont le plus souvent reconnues ; les traductions et les jeux modifiés, rarement.|RetroAchievements does not know this version of the game. Original US versions are usually recognised; translations and hacks rarely are.
+Personne n'a encore créé de succès pour ce jeu.|Nobody has made achievements for this game yet.
+Succès indisponibles|Achievements unavailable
+Nouvel essai tout seul dans un instant. Vous pouvez jouer en attendant.|Trying again by itself shortly. You can play in the meantime.
+Se déconnecter ?|Sign out?
+Se déconnecter|Sign out
+Connecté : {}|Signed in: {}
+{} sur {}  ·  {} points sur {}|{} of {}  ·  {} of {} points
+Rien pour l'instant : jouez, ils arrivent tout seuls.|Nothing yet: just play, they will come.
+Vous les avez tous !|You have them all!
+Peut se rater|Can be missed
+Histoire|Story
+Finir le jeu|Beat the game
+{} % l'ont|{} % have it
+la touche Retour|the Back key
+{} (ou {} au clavier)|{} (or {} on the keyboard)
+le bouton choisi dans Boutons, « Raccourcis »|the button chosen in Buttons, "Shortcuts"
+La partie est gardée toute seule, et reprendra exactement au même endroit.|Your game is kept automatically and will resume at exactly the same spot.
+Attention : « Reprendre la partie où elle était » est coupé. Rallumez-le dans l'onglet Partie pour que la partie soit gardée toute seule.|Careful: "Resume where you left off" is off. Turn it back on in the Session tab so your game is kept automatically.
+Gardez {} appuyé : le jeu recule, comme un film à l'envers. Relâchez au bon moment.|Hold {}: the game runs backwards, like a film in reverse. Let go at the right moment.
+Le retour en arrière est coupé : rallumez-le dans l'onglet Partie.|Rewinding is off: turn it back on in the Session tab.
+Lancer un jeu|Start a game
+Sur l'accueil, choisissez-le et appuyez sur A, ou touchez-le. La grande carte reprend votre dernière partie.|On the home screen, choose it and press A, or tap it. The large card resumes your last game.
+Arrêter de jouer sans rien perdre|Stop playing without losing anything
+Ouvrez le menu avec {}, puis « Retour à l'accueil ». {}|Open the menu with {}, then "Back to home". {}
+Effacer une erreur|Undo a mistake
+{} Pour remonter plus loin, l'onglet Moments de l'écran du bas montre des instants gardés tout seuls.|{} To go back further, the Moments tab on the bottom screen shows points kept automatically.
+Garder plusieurs parties|Keep several saves
+Ouvrez le menu avec {}, onglet Sauvegardes : il y a dix places par jeu. Vous pouvez revenir à chacune quand vous voulez.|Open the menu with {}, Saves tab: there are ten slots per game. You can return to any of them whenever you like.
+Passer un moment trop long|Skip a slow part
+Gardez {} appuyé : le jeu accélère.|Hold {}: the game speeds up.
+À quoi sert l'écran du bas ?|What is the bottom screen for?
+C'est le compagnon. Pendant le jeu, il montre la carte, votre inventaire, votre équipe, vos vies… selon ce que ce jeu permet. Touchez ses onglets pour changer.|It is the companion. While you play, it shows the map, your inventory, your team, your lives… depending on the game. Tap its tabs to switch.
+Régler une console, ou un seul jeu|Set up one console, or a single game
+Dans la colonne de gauche, choisissez « Tous les jeux », une console, ou « Un seul jeu… ». Vos changements ne valent que pour ce choix.|In the left column, choose "All games", a console, or "A single game…". Your changes only apply to that choice.
+Ajouter des jeux|Add games
+« Mes jeux », puis « Ajouter » : choisissez le dossier où ils sont. MultiEmuRust reconnaît chaque console tout seul.|"My games", then "Add": choose the folder they are in. MultiEmuRust recognises each console by itself.
+Avoir les images des boîtes|Get the box art
+« Mes jeux », « Ajouter », puis « Télécharger les jaquettes ». Il faut internet ; seuls les titres des jeux sont envoyés.|"My games", "Add", then "Download box art". Needs Internet; only the game titles are sent.
+J'ai tout déréglé !|I messed everything up!
+Onglet Outils, « Remettre à zéro » : un jeu, une console ou tout. Vos sauvegardes ne sont pas touchées, et vous pouvez annuler.|Tools tab, "Reset": one game, one console or everything. Your saves are not touched, and you can undo it.
+Partie en pause|Game paused
+Reprendre, sauvegarder|Resume, save
+Reprendre la partie, la sauvegarder, ou changer de jeu.|Resume the game, save it, or switch games.
+Tous les jeux|All games
+Réglages communs|Shared settings
+S'applique à toutes les consoles et à tous les jeux.|Applies to every console and every game.
+Ce jeu seulement|This game only
+Comme sa console|Same as its console
+S'applique seulement à {}.|Only applies to {}.
+S'applique seulement aux jeux {}.|Only applies to {} games.
+S'applique seulement à vos {} jeux {}.|Only applies to your {} {} games.
+Un autre jeu…|Another game…
+Un seul jeu…|A single game…
+Choisissez un jeu {} qui doit faire autrement que les autres.|Choose a {} game that should behave differently from the others.
+Couleurs et texte|Colours and text
+Les couleurs des menus et la taille du texte.|Menu colours and text size.
+Aide et application|Help and app
+Aide, accueil, outils|Help, home, tools
+Des réponses simples, puis MultiEmuRust lui-même : son accueil, vos profils, la remise à zéro.|Simple answers, then MultiEmuRust itself: its home screen, your profiles, resetting.
+Tous les jeux {}|All {} games
+Ce jeu|This game
+Le jeu choisi aura ses propres réglages. Pour tout ce que vous ne changez pas, il suivra sa console.|The chosen game will have its own settings. For everything you do not change, it follows its console.
+Chercher un jeu…|Search for a game…
+Déjà réglés|Already customised
+Joués récemment|Recently played
+Ses autres jeux|Its other games
+Aucun jeu ne porte ce nom.|No game has this name.
+Vous n'avez encore rien changé. Les réglages que vous changerez s'afficheront ici.|You have not changed anything yet. The settings you change will appear here.
+Rien de changé pour ce jeu : il a les réglages de sa console.|Nothing changed for this game: it uses its console's settings.
+Rien de changé pour cette console : elle a les réglages communs.|Nothing changed for this console: it uses the shared settings.
+Copie ici les réglages de la console choisie.|Copies the chosen console's settings here.
+Aucune autre console n'a de réglages à copier.|No other console has settings to copy.
+D'origine : {}|Default: {}
+Règle générale|General rule
+Réglé pour {}|Set for {}
+Autrement pour {}|Different for {}
+Autrement pour {} et {}|Different for {} and {}
+Autrement pour {}, {} et {} de plus|Different for {}, {} and {} more
+Disque {} sur {}|Disc {} of {}
+Disque {}|Disc {}
+à l'instant|just now
+il y a {} min|{} min ago
+il y a {} h|{} h ago
+il y a {} jours|{} days ago
+hier|yesterday
+La grande carte, pour reprendre d'un appui.|The large card, to resume with one press.
+Les parties d'avant, de la plus récente à la plus ancienne.|Earlier games, from newest to oldest.
+Mes favoris|My favourites
+Les jeux marqués d'une étoile. La rangée se cache tant qu'il n'y en a pas.|Games marked with a star. The row stays hidden while there are none.
+Mes consoles|My consoles
+Une carte par console. On les déplace depuis l'accueil, avec X ou un appui long.|One card per console. Move them from the home screen, with X or a long press.
+Luminosité, contraste, couleurs plus vives ou plus chaudes.|Brightness, contrast, more vivid or warmer colours.
+Zoom, position et bords|Zoom, position and edges
+Zoomer, déplacer ou tourner l'image, couper un bord abîmé.|Zoom, move or rotate the picture, crop a damaged edge.
+Boutons du jeu|Game buttons
+Raccourcis|Shortcuts
+Un bouton pour le menu, l'avance rapide, la sauvegarde…|A button for the menu, fast-forward, saving…
+Stick, vibrations et écran tactile|Stick, rumble and touch screen
+Clavier et souris|Keyboard and mouse
+Sauvegardes automatiques|Automatic saves
+Avance rapide, ralenti.|Fast-forward, slow motion.
+Rejouer les dernières secondes après une erreur.|Replay the last few seconds after a mistake.
+Onglets à montrer|Tabs to show
+Un onglet inutile dans un jeu se cache déjà tout seul.|A tab that is useless in a game already hides itself.
+Écran, texte et suggestions|Screen, text and suggestions
+Messages, compteur d'images, plein écran.|Messages, frame counter, full screen.
+Liste des jeux|Game list
+Affichage, ordre, doublons.|Display, order, duplicates.
+Volumes|Volumes
+Commandes|Controls
+Carte automatique|Automatic map
+Compagnon|Companion
+Effet d'écran|Screen effect
+Outils|Tools
+Résolution {}|Resolution {}
+Bouton {}|Button {}
+Jeu illisible : {}|Unreadable game: {}
+fichier vide|empty file
+il manque « {} ». Ajoutez le dossier du jeu dans la bibliothèque, puis lancez-le de là|"{}" is missing. Add the game's folder to the library, then start it from there
+fichier introuvable|file not found
+Fichiers créés dans {}|Files created in {}
+{} fichiers créés dans Téléchargements, dossier MultiEmuRust|{} files created in Downloads, MultiEmuRust folder
+Fichiers non créés : {}|Files not created: {}
+Aucun sélecteur de fichiers sur cet appareil|No file picker on this device
+Aucun sélecteur de dossiers sur cet appareil|No folder picker on this device
+Dossier illisible : {}|Unreadable folder: {}
+Disque illisible : {}|Unreadable disc: {}
+Fichier illisible : {}|Unreadable file: {}
+image absente du serveur|picture not on the server
+pas de réseau. Si le Wi-Fi marche : Paramètres d'Android › Applications › MultiEmuRust › Données mobiles et Wi-Fi › autoriser le réseau|no network. If Wi-Fi works: Android Settings › Apps › MultiEmuRust › Mobile data and Wi-Fi › allow network access
+Pas de réseau. Si le Wi-Fi marche : Paramètres d'Android › Applications › MultiEmuRust › Données mobiles et Wi-Fi › autoriser le réseau.|No network. If Wi-Fi works: Android Settings › Apps › MultiEmuRust › Mobile data and Wi-Fi › allow network access.
+pas de réponse du serveur ({})|no answer from the server ({})
+Pas de réponse du site ({})|No answer from the site ({})
+Jaquettes : {}|Box art: {}
+{} jaquettes trouvées sur {}|{} box art images found out of {}
+Tous|All
+Capturés|Caught
+Vus|Seen
+Manquants|Missing
+À voir|To see
+Fermé|Locked
+Trésor|Treasure
+Soin|Healing
+Danger|Danger
+Fait|Done
+Ce jeu est en 3D : il n'a pas de carte à dessiner. Vos moments gardés, vos touches et vos astuces sont à côté.|This game is in 3D: there is no map to draw. Your moments, buttons and tips are in the other tabs.
+La carte se dessine toute seule pendant que vous jouez.|The map draws itself while you play.
+{} à trouver ici|{} to find here
+Touchez pour marcher|Tap to walk
+Résolution de l'image|Picture resolution
+La plus nette qui ne ralentit pas le jeu.|The sharpest that does not slow the game down.
+Comme sur la vraie console.|Like on the real console.
+Si le jeu ralentit, choisissez « Auto ».|If the game slows down, choose "Auto".
+Revenir à un moment|Return to a moment
+Des points de retour se gardent ici tout seuls pendant que vous jouez. « Garder » en ajoute un tout de suite.|Return points are kept here automatically while you play. "Keep" adds one right away.
+Avant|Before
+Vie perdue|Life lost
+Revenir juste avant ?|Go back to just before?
+Revenir|Go back
+Déjà commencé|Already started
+Reprendre|Resume
+{} : attention|{}: careful
+Garder un point de retour ici ?|Keep a return point here?
+Garder|Keep
+Record tout proche|Record within reach
+Plus que {} points|Only {} points to go
+Reculer|Rewind
+Vite|Fast
+Sûr ?|Sure?
+Magie|Magic
+Tout|All
+à trouver|to find
+Rien ici pour l'instant.|Nothing here yet.
+Le jeu n'en dit pas plus.|The game says no more.
+MultiEmuRust ne connaît pas encore d'autres objets de ce jeu.|MultiEmuRust does not know any other items of this game yet.
+Cacher ce qui manque|Hide what is missing
+Voir ce qui reste à trouver|Show what is left to find
+Prendre en main|Equip
+Sur {}|On {}
+Mes touches|My buttons
+Nouvelle touche : choisissez un ou plusieurs boutons|New button: choose one or more buttons
+Ajouter {}|Add {}
+Ajouter|Add
+Touches de ce jeu : toucher pour enlever|Buttons for this game: tap to remove
+{} capturé{}|{0} caught
+{} vu{} sur {}|{0} seen of {2}
+Aucun capturé pour l'instant. Touchez « Tous » pour voir les autres.|None caught yet. Tap "All" to see the others.
+Aucun pour l'instant.|None yet.
+capturé|caught
+vu|seen
+jamais vu|never seen
+Numéro {}|Number {}
+Capturé|Caught
+Vu, pas encore capturé|Seen, not caught yet
+Jamais vu|Never seen
+Craint|Weak to
+Évolution|Evolution
+forme précédente|previous form
+évolution|evolution
+Où le trouver|Where to find it
+Pas dans la nature : évolution, échange, cadeau ou événement.|Not in the wild: evolution, trade, gift or event.
+Statistiques de base de l'espèce|Species base stats
+Les mêmes pour tous les {}. Les vraies valeurs d'un Pokémon dépendent en plus de son niveau, de ses IV, de ses EV et de sa nature : {}|The same for every {}. A Pokémon's real values also depend on its level, IVs, EVs and nature: {}
+voyez « Les vôtres » en haut de cette fiche.|see "Yours" at the top of this page.
+elles s'afficheront ici une fois capturé.|they will show here once caught.
+À savoir|Good to know
+Attaques apprises|Moves learned
+Touchez la carte pour poser, un repère pour l'enlever|Tap the map to place a pin, tap a pin to remove it
+Lieux visités|Places visited
+Les lieux que vous visitez apparaîtront ici.|The places you visit will appear here.
+Lieu {}|Place {}
+1 repère|1 pin
+{} repères|{} pins
+Lieu|Place
+Région|Region
+Continuer|Continue
+Retour|Back
+Changer|Switch
+Objet|Item
+Infos|Info
+Fuir|Run
+Qui envoyer ?|Who will you send?
+Changer de Pokémon|Switch Pokémon
+Utiliser un objet|Use an item
+Tout savoir|Know everything
+au combat|in battle
+CT|TM
+CS|HM
+CT{}|TM{}
+CS{}|HM{}
+Le sac est vide.|The bag is empty.
+Accélérer|Speed up
+Capture|Screenshot
+{} connus|{} known
+1 actif|1 active
+{} actifs|{} active
+Coupé|Off
+Codes de triche|Cheat codes
+Changer de disque|Change disc
+Redémarrer le jeu|Restart the game
+Retour à l'accueil|Back to home
+Toucher encore pour confirmer|Tap again to confirm
+Garder le passé en mémoire|Keep the past in memory
+Activez-le pour pouvoir remonter le temps pendant le jeu.|Turn it on to rewind time while playing.
+Revenir d'un coup|Jump back
+En mémoire en ce moment : {} s|In memory right now: {} s
+En mémoire en ce moment : {} min {} s|In memory right now: {} min {} s
+Jusqu'où remonter|How far back
+Pour remonter loin, le retour avance par plus grands pas. Tenez le bouton « Reculer ».|To go far back, rewinding takes bigger steps. Hold the "Rewind" button.
+Mémoire utilisée|Memory used
+{} Mo|{} MB
+Mo|MB
+Vitesse du jeu|Game speed
+Ralenti|Slow
+Normale|Normal
+Double|Double
+Bouton « Accélérer »|"Speed up" button
+Boutons plus réactifs|More responsive buttons
+Rapide|Fast
+Très rapide|Very fast
+Demande plus de puissance. Si l'image saute, revenez à « Normal ».|Needs more power. If the picture jumps, go back to "Normal".
+Illimité|Unlimited
+Mes codes|My codes
+Tout couper|Turn all off
+Codes connus pour ce jeu|Known codes for this game
+Aucun code connu pour ce jeu.|No known code for this game.
+Prenez la version de votre jeu : un code prévu pour une autre région peut ne rien faire, ou bloquer la partie.|Pick your game's version: a code for another region may do nothing, or freeze the game.
+Écrire un code…|Enter a code…
+Game Genie, Action Replay ou GameShark|Game Genie, Action Replay or GameShark
+Vies|Lives
+Énergie|Energy
+Argent|Money
+Armes|Weapons
+Objets|Items
+Temps|Time
+Niveaux|Levels
+Mes sauvegardes|My saves
+Remplacer ?|Replace?
+Charger|Load
+Effacer|Delete
+Effacer ?|Delete?
+Annuler le chargement|Undo loading
+Revient où vous étiez juste avant|Returns to where you were just before
+Sauvegarde de secours|Backup save
+Secours de la partie précédente|Backup of the previous session
+Secours de la partie d'avant|Backup of the session before
+Gardés tout seuls|Kept automatically
+Activer les moments automatiques|Turn on automatic moments
+Un point de retour à chaque nouveau lieu|A return point at every new place
+Des points de retour se gardent ici pendant que vous jouez, à chaque nouveau lieu et toutes les deux minutes.|Return points are kept here while you play, at every new place and every two minutes.
+Touchez une image pour y revenir.|Tap a picture to go back to it.
+Style de l'image|Picture style
+À ma façon|My own
+Vaut pour tous les jeux {}. Pour un seul jeu, ou pour plus de choix : Menu, puis Image.|Applies to all {} games. For a single game, or more choices: Menu, then Picture.
+Favoris|Favourites
+Aucun shader|No shader
+Touchez l'étoile d'un shader pour le garder ici.|Tap a shader's star to keep it here.
+Ces shaders ne sont pas installés.|These shaders are not installed.
+Conseillé pour cette console|Recommended for this console
+Toute la bibliothèque|The whole library
+Court et précis|Short and precise
+Très long|Very long
+Long|Long
+Force {}|Power {}
+{}  ·  Force {}  ·  {} %|{}  ·  Power {}  ·  {} %
+Cette partie|This session
+Au total|In total
+Meilleur score|Best score
+Lieux vus|Places seen
+Vies perdues|Lives lost
+Ma partie|My game
+sans fin|endless
+Le compagnon|The companion
+Pendant le jeu, cet écran montre ce que l'autre ne montre pas.|While you play, this screen shows what the other one does not.
+Où vous en êtes|Where you are
+Temps de jeu|Play time
+Dernière partie|Last played
+Moments gardés|Moments kept
+Depuis le début|From the start
+Régler ce jeu|Set up this game
+Régler sa console|Set up its console
+Repartir d'un moment|Start from a moment
+Ce que vous avez réglé|What you changed
+Rien|Nothing
+{} réglage{}|{} setting{}
+Pour ce jeu|For this game
+Pour sa console|For its console
+Pendant le jeu, cet écran montrera|While you play, this screen will show
+Toucher un moment gardé y ramène la partie. Les jeux en 3D n'ont pas de carte.|Tapping a kept moment takes the game back to it. 3D games have no map.
+Ce jeu-là n'est pas encore connu du compagnon : la carte se dessine à mesure que vous avancez, et l'on peut revenir à un moment gardé.|The companion does not know this game yet: the map draws itself as you go, and you can return to a kept moment.
+La carte se dessine à mesure que vous avancez. Toucher un moment gardé y ramène la partie.|The map draws itself as you go. Tapping a kept moment takes the game back to it.
+Jeux|Games
+Dernier joué|Last played
+Quand|When
+Rangés dans {}|Stored in {}
+Régler cette console|Set up this console
+La carte|The map
+Elle se dessine à mesure que vous avancez|It draws itself as you go
+Vies, énergie, objets|Lives, energy, items
+Lus dans le jeu, quand il est reconnu|Read from the game, when it is recognised
+Les moments|Moments
+Pour revenir en arrière d'un toucher|To go back with one tap
+illimité|unlimited
+Dernière sauvegarde|Last save
+Les réglages communs.|The shared settings.
+Une console|One console
+Réglages communs, sauf ceux que vous changez ici.|Shared settings, except those you change here.
+Un seul jeu|A single game
+Comme sa console, sauf ce que vous changez ici.|Same as its console, except what you change here.
+Ce que vous avez changé|What you changed
+À part ici|Set apart here
+pour tous les jeux|for all games
+pour tous les jeux {}|for all {} games
+pour ce jeu seulement|for this game only
+En ce moment, votre profil ou Cocoon décide à la place de ce réglage.|Right now, your profile or Cocoon overrides this setting.
+Attention : votre réglage {} passe avant celui-ci.|Careful: your setting {} takes priority over this one.
+Revenir au réglage commun|Back to the shared setting
+Remettre d'origine : {}|Back to default: {}
+Gardé|Kept
+Emplacement vide|Empty slot
+À trouver|To find
+Objet au sol|Item on the ground
+Objet caché|Hidden item
+Coffre|Chest
+Dresseur|Trainer
+Pokémon unique|Unique Pokémon
+Arbre à baies|Berry tree
+Entrée|Entrance
+Hautes herbes|Tall grass
+Sortie|Exit
+Tous capturés ici|All caught here
+{} à capturer ici|{} to catch here
+déjà pris|already taken
+Y aller|Go there
+À trouver : {}|To find: {}
+Pokémon : tous capturés|Pokémon: all caught
+{} à capturer|{} to catch
+à capturer|to catch
+Pokémon uniques|Unique Pokémon
+Dresseurs|Trainers
+Portes et passages|Doors and passages
+Rien de connu à cet endroit.|Nothing known in this place.
+{} trouvé{} sur {}|{0} found of {2}
+cachettes comprises|hidden ones included
+caché|hidden
+Attaques|Moves
+Statistiques|Stats
+Détails|Details
+Prochaine attaque : {}, au niveau {}.|Next move: {}, at level {}.
+Vos attaques|Your moves
+Face à {}|Against {}
+Une Poké Ball simple a {} % de chances de le capturer maintenant. Moins il a de PV, plus c'est facile ; endormi ou paralysé aussi.|A plain Poké Ball has a {} % chance to catch it now. The lower its HP, the easier; asleep or paralysed helps too.
+Ses attaques|Its moves
+Les vôtres|Yours
+Le vôtre|Yours
+{}  ·  N. {}|{}  ·  Lv. {}
+{}  ·  N. {} à {}|{}  ·  Lv. {} to {}
+{} N.{}|{} Lv.{}
+N. {}|Lv. {}
+Potentiel {} %|Potential {} %
+Attaques : {}|Moves: {}
+Potentiel (IV)|Potential (IV)
+Vers le niveau {}|To level {}
+encore {}|{} to go
+Expérience|Experience
+au maximum|maxed out
+Réelle|Actual
+Espèce|Species
+Espèce : la même pour tous. IV : reçus à la naissance, ils ne changent jamais. EV : gagnés en combattant. Avec + ou −, la nature change la statistique de 10 %.|Species: the same for all. IV: set at birth, they never change. EV: earned by fighting. With + or −, the nature changes the stat by 10 %.
+Partie|Session
+Sauvegardes|Saves
+Changés|Changed
+Boutons|Buttons
+Console|Console
+Aide|Help
+Réglages|Settings
+Sauvegarder ici|Save here
+Garde la partie à cet instant.|Keeps the game at this very moment.
+Revient à la dernière sauvegarde. On peut annuler ensuite.|Returns to the last save. You can undo it.
+Autres actions|More actions
+Avance rapide, capture d'écran, redémarrage, traduction, autre jeu.|Fast-forward, screenshot, restart, translation, another game.
+Des codes connus pour ce jeu, ou les vôtres.|Known codes for this game, or your own.
+Quand le jeu demande le disque suivant.|When the game asks for the next disc.
+Attention : ce qui n'est pas sauvegardé est perdu.|Careful: anything not saved is lost.
+Ferme le jeu.|Closes the game.
+Imite un vieil écran : télévision, Game Boy, borne d'arcade…|Imitates an old screen: TV, Game Boy, arcade cabinet…
+Des looks tout prêts : net, vieille télé, borne d'arcade…|Ready-made looks: sharp, old TV, arcade cabinet…
+Chercher un réglage…|Search for a setting…
+Écrivez un mot : volume, carte, vibration…|Type a word: volume, map, rumble…
+Faire comme une autre console…|Copy another console…
+Copie les réglages d'une autre console.|Copies another console's settings.
+Tout remettre d'origine|Reset everything to default
+Revenir aux réglages communs|Back to the shared settings
+Revenir aux réglages de sa console|Back to its console's settings
+Efface vos réglages ici, pas vos sauvegardes.|Clears your settings here, not your saves.
+Annuler la remise à zéro|Undo the reset
+Retrouve vos réglages. Possible jusqu'à la fermeture de l'application.|Brings your settings back. Possible until the app is closed.
+Remettre à zéro…|Reset…
+Un jeu, une console ou tout. On peut annuler.|One game, one console or everything. Can be undone.
+Lancer depuis Cocoon|Start from Cocoon
+Pour lancer vos jeux depuis Cocoon ou Daijishō.|To start your games from Cocoon or Daijishō.
+Revient à la partie d'avant.|Returns to the game as it was.
+Annuler la dernière sauvegarde|Undo the last save
+Retrouve la sauvegarde que vous venez de remplacer.|Brings back the save you just replaced.
+Recommencer sa carte|Restart its map
+Efface la carte dessinée, pas votre partie.|Clears the drawn map, not your game.
+Remettre cette console d'origine|Reset this console to default
+Efface les réglages de cette console, pas vos sauvegardes.|Clears this console's settings, not your saves.
+Détails de l'effet|Effect details
+Régler l'effet plus finement.|Fine-tune the effect.
+Effets favoris|Favourite effects
+Les effets que vous avez marqués avec Y.|The effects you marked with Y.
+Tous les effets, dossier par dossier.|Every effect, folder by folder.
+Relire le dossier|Read the folder again
+À faire après avoir copié des effets.|Do this after copying effects.
+Arrête tous les codes de triche.|Stops all cheat codes.
+Chercher les nouveaux jeux|Look for new games
+Relit vos dossiers.|Reads your folders again.
+Ranger cette page|Arrange this page
+Déplacer ou enlever des réglages.|Move or remove settings.
+Ordre des onglets|Tab order
+Déplacer ou cacher des onglets.|Move or hide tabs.
+Ordre de l'accueil|Home screen order
+Déplacer ou cacher des parties de l'accueil.|Move or hide parts of the home screen.
+Remettre l'ordre de départ|Restore the original order
+Vos réglages ne changent pas.|Your settings do not change.
+Profils|Profiles
+Garder plusieurs jeux de réglages et passer de l'un à l'autre.|Keep several sets of settings and switch between them.
+Appliquer une traduction|Apply a translation
+Fichier IPS, UPS ou BPS. Votre jeu n'est pas modifié.|IPS, UPS or BPS file. Your game is not modified.
+Reprendre, sauvegarder, tricher ou changer de jeu.|Resume, save, cheat or switch games.
+Les réglages que vous avez changés.|The settings you changed.
+Vos sauvegardes.|Your saves.
+Netteté, taille, couleurs, bordure.|Sharpness, size, colours, bezel.
+Volume, balance, aigus.|Volume, balance, high sounds.
+Réglages propres à cette console.|Settings specific to this console.
+Sauvegardes automatiques, vitesse, retour en arrière.|Automatic saves, speed, rewind.
+Quel bouton fait quoi.|Which button does what.
+Ce que montre le second écran.|What the second screen shows.
+Les couleurs et la taille du texte des menus.|Menu colours and text size.
+Ce que montre l'écran d'accueil.|What the home screen shows.
+Que cherchez-vous à faire ?|What do you want to do?
+Chercher un réglage, profils, remise à zéro.|Search for a setting, profiles, reset.
+Ajouter des jeux, compléter les jaquettes.|Add games, complete the box art.
+Choisir|Choose
+Couper|Turn off
+Activer|Turn on
+Couleurs des sprites|Sprite colours
+Affichage|Display
+Calques|Layers
+Ajouter une console ou des jeux|Add a console or games
+Que voulez-vous faire ?|What do you want to do?
+Réglages avancés|Advanced settings
+Quel jeu {} ?|Which {} game?
+Faire comme quelle console ?|Copy which console?
+Remettre à zéro|Reset
+Quelle console ? {}|Which console? {}
+Bibliothèque|Library
+Écrire|Type
+Tout est d'origine|Everything is default
+1 changé|1 changed
+{} changés|{} changed
+1 réglage différent|1 different setting
+{} réglages différents|{} different settings
+Pour qui ?|For what?
+Choisir un jeu|Choose a game
+Régler|Set up
+Onglet|Tab
+Revenir à la liste|Back to the list
+Pour qui|For what
+Consoles|Consoles
+Changer pour qui|Change for what
+{} niveau{}|{} level{}
+Rien n'a été changé : tout est comme à l'origine.|Nothing was changed: everything is at its default.
+Appuyer encore pour remettre à zéro|Press again to reset
+Tout, partout|Everything, everywhere
+Vos sauvegardes, vos jeux et vos profils ne sont pas touchés.|Your saves, games and profiles are not touched.
+Sauf les réglages propres à une console ou à un jeu.|Except settings specific to a console or a game.
+Réglages des jeux {}.|Settings of {} games.
+Réglages de ce jeu, {}.|Settings of this game, {}.
+Par console|By console
+Par jeu|By game
+Tous les jeux de {} seront lancés comme des jeux de cette console.|All games in {} will be started as games of this console.
+Dans la bibliothèque, Y (ou un appui long) ajoute un effet aux favoris.|In the library, Y (or a long press) adds an effect to the favourites.
+Aucun effet ne porte ce nom.|No effect has this name.
+À votre façon|Your way
+Rien de changé|Nothing changed
+1 réglage changé|1 setting changed
+{} réglages changés|{} settings changed
+Les flèches déplacent, l'interrupteur montre ou cache.|The arrows move, the switch shows or hides.
+Monter, descendre|Move up, down
+Cacher|Hide
+Montrer|Show
+Plus de réglages|More settings
+Pour une combinaison, tenez le premier bouton et appuyez sur le suivant.|For a combination, hold the first button and press the next one.
+Échap efface. Pour une combinaison, tenez la première touche et appuyez sur la suivante.|Esc clears it. For a combination, hold the first key and press the next one.
+Joueur|Player
+Joueur {}|Player {}
+Les boutons propres à une console (X, Y, L, R, C, Z…) apparaissent quand on la choisit à la place de « Tous les jeux ».|Buttons specific to a console (X, Y, L, R, C, Z…) appear when you choose it instead of "All games".
+Rétablir toute cette page|Reset this whole page
+Aucun réglage ne correspond.|No matching setting.
+Changer de thème|Change theme
+Sans effet en ce moment : un autre réglage passe avant. {}|No effect right now: another setting takes priority. {}
+Réglage commun|Shared setting
+Voir les choix|See choices
+Choisir…|Choose…
+Appuyez…|Press…
+Appuyer encore pour confirmer|Press again to confirm
+Nouvel emplacement|New slot
+Emplacement {}|Slot {}
+Vide|Empty
+Appliquer une traduction…|Apply a translation…
+Ouvrir un jeu…|Open a game…
+Confirmer|Confirm
+Donnés au lancement : {}|Given at start: {}
+Aucun code connu pour ce jeu. Vous pouvez en écrire un : Game Genie, Action Replay ou GameShark.|No known code for this game. You can enter one: Game Genie, Action Replay or GameShark.
+Chercher un code…|Search for a code…
+Choisissez la version qui correspond à votre jeu : un code prévu pour une autre région peut ne rien faire, ou bloquer la partie.|Choose the version that matches your game: a code for another region may do nothing, or freeze the game.
+Rien trouvé. Les codes connus sont écrits en anglais : lives, energy, money, jump…|Nothing found. Try: lives, energy, money, jump…
+Seuls les cent premiers sont montrés : ajoutez un mot.|Only the first hundred are shown: add a word.
+Choisissez-le pour revenir à ce moment de la partie. Y le remplace par la partie en cours.|Choose it to return to this point of the game. Y replaces it with the current game.
+Choisissez-le pour garder la partie telle qu'elle est maintenant.|Choose it to keep the game as it is now.
+Effacer : appuyer encore|Delete: press again
+Choisir un dossier de jeux|Choose a games folder
+Une console, ou le dossier qui les contient toutes|One console, or the folder that holds them all
+En cours…|In progress…
+{} jeu{}|{} game{}
+{} jeux|{} games
+Remettre les consoles dans l'ordre de départ|Put the consoles back in their original order
+Complet|Complete
+Arrêter les jaquettes|Stop downloading box art
+Télécharger les jaquettes|Download box art
+Depuis libretro.com ; seuls les titres sont envoyés|From libretro.com; only titles are sent
+Dossiers choisis|Chosen folders
+Appuyer encore : le dossier quitte la liste, rien n'est effacé|Press again: the folder leaves the list, nothing is deleted
+Retirer|Remove
+Dossiers dont la console est inconnue|Folders with an unknown console
+Quelle console ?|Which console?
+{} : son nom ne dit pas la console, ou elle n'est pas prise en charge. Choisissez-la pour voir ses jeux.|{}: its name does not tell the console, or it is not supported. Choose it to see its games.
+Autrement|Other ways
+Ouvrir un fichier…|Open a file…
+Un jeu seul, ou un bios à installer|A single game, or a BIOS to install
+Un profil garde tous vos réglages sous un nom. Cocoon peut lancer un jeu avec le profil de votre choix.|A profile keeps all your settings under a name. Cocoon can start a game with the profile of your choice.
+Aucun profil|No profile
+Utiliser|Use
+Enregistrer les réglages actuels|Save the current settings
+Nom du profil|Profile name
+Écrire…|Type…
+Remplacer ce profil|Replace this profile
+Créer ce profil|Create this profile
+Lancer depuis Cocoon…|Start from Cocoon…
+Ajouter MultiEmuRust à Cocoon ou Daijishō|Add MultiEmuRust to Cocoon or Daijishō
+Un fichier par console, avec plusieurs façons de jouer{}. Dans Cocoon : Settings, Library & data, Platforms, Custom players, puis Select.{}|One file per console, with several ways to play{}. In Cocoon: Settings, Library & data, Platforms, Custom players, then Select.{}
+. Chaque profil que vous enregistrez en ajoute une|. Each profile you save adds one
+ et votre profil| and your profile
+ et vos {} profils| and your {} profiles
+Créer les fichiers|Create the files
+Dans Téléchargements, dossier MultiEmuRust|In Downloads, MultiEmuRust folder
+À côté des réglages, dossier frontends|Next to the settings, frontends folder
+Lancer avec les réglages de cette partie|Start with this session's settings
+Aucune option pour l'instant : les réglages enregistrés suffisent.|No options for now: the saved settings are enough.
+Copier pour Cocoon|Copy for Cocoon
+À ajouter aux arguments de lancement|To add to the launch arguments
+Copier la commande pour PC|Copy the command for PC
+Mots simples|Simple words
+À écrire « -e mot valeur » dans Cocoon, « --mot valeur » sur PC. Une option mal écrite est ignorée : le jeu se lance quand même.|Write "-e word value" in Cocoon, "--word value" on PC. A misspelt option is ignored: the game still starts.
+image toute prête|ready-made picture
+un de vos profils|one of your profiles
+où reprendre la partie|where to resume
+onglet du compagnon|companion tab
+ouvrir le menu d'abord|open the menu first
+codes de triche|cheat codes
+traduction ou modification|translation or patch
+fichier .slangp, ou none|.slangp file, or none
+shader de l'image|picture shader
+auto, none, console, wood, dark, light, ou un fichier|auto, none, console, wood, dark, light, or a file
+bordure autour du jeu|bezel around the game
+taille de l'image|picture size
+où montrer le compagnon|where to show the companion
+le jeu en bas, le compagnon en haut|game at the bottom, companion at the top
+reprendre là où l'on s'était arrêté|resume where you stopped
+points de retour automatiques|automatic return points
+vitesse, en %|speed, in %
+images calculées d'avance|frames computed ahead
+volume, en %|volume, in %
+sans le son|without sound
+images par seconde à l'écran|frames per second on screen
+plein écran|full screen
+commandes à l'écran|on-screen controls
+dossier des bios|BIOS folder
+dossier des sauvegardes|saves folder
+dossier des états|states folder
+Valider|Confirm
+Essayer|Try
+Oublier|Forget
+Favori|Favourite
+{}. Le jeu montre le résultat dès qu'on le choisit.|{}. The game shows the result as soon as you choose it.
+Un style change d'un coup l'effet d'écran, la bordure et la taille. Vous pouvez tout retoucher ensuite.|A style changes the screen effect, bezel and size all at once. You can adjust everything afterwards.
+Placez les effets de RetroArch (« slang-shaders ») dans {}|Put RetroArch's effects ("slang-shaders") in {}
+Choisir un effet|Choose an effect
+Pour {}|For {}
+Les écrans d'époque de cette console|This console's screens of the time
+Chercher…|Search…
+L'effet se prépare…|Preparing the effect…
+{} — d'origine : {}|{} — default: {}
+Rétablir|Reset
+1 caché|1 hidden
+{} cachés|{} hidden
+Chercher un jeu|Search for a game
+Salon, voyage…|Living room, travel…
+Chercher un effet|Search for an effect
+Chercher un code|Search for a code
+Écrire un code de triche|Enter a cheat code
+Vies infinies = SXIOPO|Infinite lives = SXIOPO
+RetroAchievements : votre identifiant|RetroAchievements: your username
+Le nom de votre compte|Your account name
+RetroAchievements : votre mot de passe|RetroAchievements: your password
+Il n'est pas gardé|It is not stored
+Chercher un réglage|Search for a setting
+luminosité, bordure, volume…|brightness, bezel, volume…
+Échap|Esc
+Retour arrière|Backspace
+Espace|Space
+Maj gauche|Left Shift
+Maj droite|Right Shift
+Ctrl gauche|Left Ctrl
+Ctrl droite|Right Ctrl
+Grille discrète|Subtle grid
+Un quadrillage léger, sans assombrir|A light grid, without darkening
+Console de salon|Home console
+Télévisions, moniteurs, bornes d'arcade|TVs, monitors, arcade cabinets
+Console portable|Handheld console
+Sans imitation|No imitation
+Juste des pixels nets, ou des contours lisses|Just sharp pixels, or smooth outlines
+Télévision|TV
+Vieille télévision|Old TV
+La plus fidèle, et la plus réglable|The most faithful, and the most adjustable
+Télévision nette|Sharp TV
+Légère, convient partout|Light, works everywhere
+Télévision bombée|Curved TV
+Verre arrondi, coins courbes|Rounded glass, curved corners
+Télévision légère|Light TV
+Pour les appareils peu puissants|For less powerful devices
+Télévision et reflets|TV with reflections
+Tout l'écran : le cadre reflète le jeu|Whole screen: the frame reflects the game
+Câble et usure|Cable and wear
+Vieux câble jaune|Old yellow cable
+Couleurs qui bavent, comme à l'époque|Bleeding colours, like back then
+Câble S-Vidéo|S-Video cable
+À peine adouci|Barely softened
+Arcs-en-ciel Mega Drive|Mega Drive rainbows
+Les cascades de Sonic redeviennent transparentes|Sonic's waterfalls become transparent again
+Cassette vidéo|Video tape
+Bande usée|Worn tape
+Vieux poste fatigué|Tired old set
+Image qui tremble et bave|Shaking, bleeding picture
+Moniteur et arcade|Monitor and arcade
+Borne d'arcade|Arcade cabinet
+Écran bombé, gros points de couleur|Curved screen, large colour dots
+Moniteur professionnel|Professional monitor
+Lignes fines, très propre|Fine lines, very clean
+Le plus détaillé, demande un appareil puissant|The most detailed, needs a powerful device
+Moniteur Commodore|Commodore monitor
+Tout l'écran : le vrai moniteur 1084S|Whole screen: the real 1084S monitor
+Écran lumineux|Bright screen
+On voit bien les points de couleur|Colour dots clearly visible
+Écran mat|Matte screen
+Le quadrillage de l'ancien écran|The old screen's grid
+Game Boy d'origine|Original Game Boy
+Vert, très sombre|Green, very dark
+Gris, très sombre|Grey, very dark
+Game Boy Pocket, points discrets|Game Boy Pocket, subtle dots
+Fond gris nuancé, contraste, points à peine visibles|Shaded grey background, contrast, dots barely visible
+Éclairé en bleu-vert|Lit in blue-green
+Game Boy Pocket entière|Full Game Boy Pocket
+Tout l'écran : coque, vitre et écran|Whole screen: shell, glass and screen
+Écran à bandes|Striped screen
+De fines bandes rouges, vertes et bleues|Thin red, green and blue stripes
+Écran de Game Boy Color|Game Boy Color screen
+Le plus fidèle|The most faithful
+Petits points|Small dots
+Points et légère ombre|Dots and a slight shadow
+Game Boy Color entière|Full Game Boy Color
+Écran éclairé du modèle pliant|The folding model's lit screen
+Points d'Advance|Advance dots
+Advance d'origine|Original Advance
+Très sombre, comme le premier modèle|Very dark, like the first model
+Game Gear entière|Full Game Gear
+Écran de PSP|PSP screen
+Un quadrillage fin|A fine grid
+Écran léger|Light screen
+Toutes|All
+Écran de portable|Handheld screen
+Points rétro|Retro dots
+Pixels en relief|Embossed pixels
+Pixels nets|Sharp pixels
+Net sans défaut|Clean and sharp
+Pixels nets à toute taille|Sharp pixels at any size
+Contours lissés|Smoothed outlines
+Contours doux (xBRZ)|Soft outlines (xBRZ)
+Lisse les escaliers des pixels|Smooths the pixel staircases
+Dessin animé (ScaleFX)|Cartoon (ScaleFX)
+Contours encore plus lisses|Even smoother outlines
+Net et propre|Clean and sharp
+Pixels nets, bordure de la console|Sharp pixels, console bezel
+Grand écran|Big screen
+La plus grande image, avec des côtés lumineux|The largest picture, with glowing sides
+Chaque pixel a exactement la même taille|Every pixel is exactly the same size
+Télévision du salon|Living room TV
+Une vieille télé dans son meuble en bois|An old TV in its wooden cabinet
+Vieille télé par l'antenne|Old TV with an aerial
+Couleurs qui bavent et lignes, comme avec une antenne|Bleeding colours and lines, like over the air
+Écran bombé, cadre noir|Curved screen, black frame
+Console de poche|Pocket console
+Le petit écran à points, dans la coque de la console|The small dotted screen, in the console's shell
+Dessin animé|Cartoon
+Des contours lisses, plus de pixels|Smooth outlines, no more pixels
+Chercher|Search
+Glisser|Drag
+Déplacer la console|Move the console
+Toucher|Tap
+La place où la mettre|Where to put it
+Poser ici|Put it here
+Encore|Again
+Jouer|Play
+Appui long|Long press
+Options, ou déplacer une console|Options, or move a console
+Voir le jeu|See the game
+Options, réglages et favori|Options, settings and favourite
+Ouvrir|Open
+Revenir aux jeux|Back to the games
+Choisir un dossier|Choose a folder
+Déplacer|Move
+Options et réglages|Options and settings
+Retirer des favoris|Remove from favourites
+Lettre|Letter
+Jaquettes : {} / {}|Box art: {} / {}
+Recherche des jeux…|Looking for games…
+Tous vos jeux, ici|All your games, here
+Choisissez le dossier qui contient vos jeux : MultiEmuRust reconnaît chaque console tout seul.|Choose the folder that holds your games: MultiEmuRust recognises each console by itself.
+À quoi joue-t-on ?|What shall we play?
+Choisissez une console plus bas. Votre dernière partie vous attendra ici.|Choose a console below. Your last game will wait for you here.
+{} de jeu|{} played
+{} moment{} gardé{}|{0} moment{1} kept
+Images|Pictures
+Ajoutez le dossier de vos jeux : chaque console trouvée aura sa carte ici.|Add your games folder: each console found will have its card here.
+Recherche|Search
+Un dossier|A folder
+Aucun jeu ici.|No games here.
+Rejouer|Play again
+Régler toute la console|Set up the whole console
+Régler tous les jeux {}|Set up all {} games
+Jouer depuis le début|Play from the start
+Ajouter aux favoris|Add to favourites
+Retirer de la liste|Remove from the list
+Jamais joué|Never played
+Joué {}|Played {}
+En français|In French
+Version Europe|Europe version
+Version USA|USA version
+Version Japon|Japan version
+par seconde|per second
+Neutre|Neutral
+Au milieu|Centre
+Gauche {}|Left {}
+Droite {}|Right {}
+Haut {} %|Up {} %
+Bas {} %|Down {} %
+Froid {}|Cool {}
+Chaud {}|Warm {}
+{} image{}|{} frame{}
+{} par s|{} per s
+Oui|Yes
+Garder ce bouton appuyé fait des appuis très rapides.|Holding this button presses it very quickly.
+Choisissez la ligne, puis appuyez sur le bouton voulu.|Choose the line, then press the button you want.
+Prend effet au prochain lancement du jeu.|Takes effect the next time the game starts.
+Comme sur la vraie console. Le plus léger.|Like on the real console. The lightest.
+Le plus net, mais le plus lourd.|The sharpest, but the heaviest.
+On voit toute l'image.|You see the whole picture.
+Tous les pixels ont la même taille. L'image est un peu plus petite.|All pixels are the same size. The picture is slightly smaller.
+Pas de bandes noires, mais le haut et le bas du jeu sont coupés.|No black bars, but the top and bottom of the game are cropped.
+Pas de bandes noires, mais tout paraît plus large.|No black bars, but everything looks wider.
+Le même format que sur la vraie console.|The same shape as on the real console.
+Sans l'étirement que faisaient les télévisions.|Without the stretching TVs used to do.
+Presque carré.|Almost square.
+Remplit mieux un écran large, mais les personnages paraissent plus larges.|Fills a wide screen better, but characters look wider.
+Pixels nets et réguliers.|Sharp, even pixels.
+Pixels bruts, parfois de tailles un peu différentes.|Raw pixels, sometimes of slightly different sizes.
+Pixels adoucis, image un peu floue.|Softened pixels, slightly blurry picture.
+MultiEmuRust choisit selon l'effet.|MultiEmuRust chooses based on the effect.
+Pour les effets qui dessinent aussi une télévision autour.|For effects that also draw a TV around the game.
+Votre image s'il y en a une pour ce jeu, sinon la console dessinée.|Your image if there is one for this game, otherwise the drawn console.
+Un fichier que vous choisissez.|A file you choose.
+Modèle japonais pour les jeux japonais.|Japanese model for Japanese games.
+Sur l'écran du bas de la console.|On the console's bottom screen.
+Sur le même écran que le jeu.|On the same screen as the game.
+Pas de compagnon.|No companion.
+Bords lumineux.|Glowing edges.
+Comme une vieille carte au trésor.|Like an old treasure map.
+Sans effet.|No effect.
+Attention, cela dévoile les secrets du jeu.|Careful, this reveals the game's secrets.
+Celle du thème, ou celle de la console.|The theme's colour, or the console's.
+Consomme moins sur un écran OLED.|Uses less power on an OLED screen.
+Affichés seulement s'il n'y a ni boutons ni manette.|Shown only if there are no buttons and no controller.
+Met aussi des couleurs aux anciens jeux.|Also adds colour to older games.
+Pour la plupart des jeux.|For most games.
+Pour les jeux Electronic Arts.|For Electronic Arts games.
+Un peu étouffé.|A little muffled.
+Plus d'aigus.|More high sounds.
+Le plus clair, mais il peut grésiller.|The clearest, but it may crackle.
+Grésille un peu, comme la vraie.|Crackles a little, like the real one.
+Le plus étouffé.|The most muffled.
+Le plus clair.|The clearest.
+Moins de ralentissements, mais certains jeux peuvent avoir des bugs.|Less slowdown, but some games may have bugs.
+Si un jeu ne tourne pas assez vite sur votre appareil.|If a game does not run fast enough on your device.
+Carte mémoire si le jeu en a besoin pour sauvegarder, sinon vibrations.|Memory card if the game needs it to save, otherwise rumble.
+Remplace le stick tant que vous n'y touchez pas.|Replaces the stick as long as you do not touch it.
+Chaque jeu choisit, comme sur la vraie console.|Each game chooses, like on the real console.
+Décors en 3D plus nets, mais plus pixelisés.|Sharper 3D scenery, but more pixelated.
+Pour les jeux qui ne se jouent qu'au stick.|For games that are only played with the stick.
+Comme sur les PSP japonaises. Certains jeux gardent leur choix.|Like on Japanese PSPs. Some games keep their own choice.
+Pour les premiers jeux, s'ils ne réagissent pas à l'autre.|For early games, if they do not respond to the other one.
+Le jeu les active lui-même.|The game turns them on itself.
+Souvent le sol et les murs.|Often the ground and walls.
+Souvent le ciel et les montagnes.|Often the sky and mountains.
+Souvent les textes et les compteurs.|Often text and counters.
+Conseillé.|Recommended.
+Couleurs de la console|Console colours
+Couleurs des personnages|Character colours
+Clignotement et bords|Flicker and edges
+Cacher des éléments|Hide elements
+Par exemple cacher le score pour une belle capture d'écran.|For example hide the score for a nice screenshot.
+Son de la console|Console sound
+Volume des instruments|Instrument volume
+Baisser ou couper un instrument de la musique.|Lower or mute one instrument of the music.
+Accessoires|Accessories
+Pistolet, souris, manettes en plus…|Light gun, mouse, extra controllers…
+Finesse|Sharpness
+Netteté de l'image|Picture sharpness
+Carte du compagnon|Companion map
+Ce jeu a fait planter l'émulateur (détails dans crash.txt)|This game crashed the emulator (details in crash.txt)
+Bios installé : {}|BIOS installed: {}
+Disque changé|Disc changed
+Disque {} dans la console|Disc {} is in the console
+aucun jeu à régler|no game to set up
+Dossier de ce jeu inconnu|This game's folder is unknown
+Dossier {}|Folder {}
+1 nouveau jeu|1 new game
+{} nouveaux jeux|{} new games
+Aucun jeu reconnu dans ce dossier|No known game in this folder
+{} jeu{} dans la bibliothèque|{} game{} in the library
+Partie reprise où vous l'aviez laissée|Game resumed where you left it
+Partie reprise à la dernière copie de secours|Game resumed from the last backup copy
+Modification appliquée : {}|Patch applied: {}
+Codes de triche actifs : {}|Active cheat codes: {}
+Option de lancement écartée : {}|Launch option ignored: {}
+{}. Sa sauvegarde est intacte.|{}. Its save is intact.
+{}. Sa sauvegarde n'a pas pu être mise à jour.|{}. Its save could not be updated.
+{} (emplacement {})|{} (slot {})
+Partie sauvegardée|Game saved
+Partie retrouvée|Game loaded
+Remis à zéro. « Annuler » reste possible tant que MultiEmuRust est ouvert.|Reset done. "Undo" stays available while MultiEmuRust is open.
+Réglages copiés|Settings copied
+Vos réglages sont revenus|Your settings are back
+Moment gardé|Moment kept
+Sauvegarde de secours chargée|Backup save loaded
+Retour à ce moment|Back to this moment
+Retour avant le chargement|Back to before loading
+Ancienne sauvegarde remise en place|Previous save restored
+Retour de {} secondes|Back {} seconds
+Retour au plus loin gardé en mémoire|Back to the oldest point in memory
+Carte oubliée|Map cleared
+Commande copiée|Command copied
+Profil enregistré : {}|Profile saved: {}
+Son coupé|Sound off
+Son rétabli|Sound on
+Effet d'écran montré|Screen effect shown
+Effet d'écran caché|Screen effect hidden
+Nouveau record : {} !|New record: {}!
+Capture : {}|Screenshot: {}
+Le shader « {} » bloque cette puce graphique : il est désactivé.|The shader "{}" freezes this graphics chip: it was turned off.
+La carte graphique a redémarré, l'affichage a été recréé.|The graphics chip restarted, the display was rebuilt.
+Second écran : {}|Second screen: {}
+MultiEmuRust — compagnon|MultiEmuRust — companion
+Fenêtre du compagnon : {}|Companion window: {}
+ensuite : {}|next: {}
+Modèle de Game Boy|Game Boy model
+Logo au démarrage|Startup logo
+Il faut le bios de la console.|Needs the console's BIOS.
+Couleurs de l'écran|Screen colours
+Pour les jeux en noir et blanc.|For black and white games.
+Game Boy (vert)|Game Boy (green)
+Niveaux de gris|Shades of grey
+Mes couleurs|My colours
+Couleur la plus claire|Lightest colour
+Couleur claire|Light colour
+Couleur sombre|Dark colour
+Couleur la plus sombre|Darkest colour
+Autres couleurs pour les personnages|Different colours for characters
+Ils se voient mieux sur le décor. Pour les jeux en noir et blanc.|They stand out better from the background. For black and white games.
+Groupe {} : le plus clair|Group {}: lightest
+Groupe {} : clair|Group {}: light
+Groupe {} : sombre|Group {}: dark
+Groupe {} : le plus sombre|Group {}: darkest
+Couleurs d'origine (%)|Original colours (%)
+100 = ternes comme sur la vraie console. 0 = vives.|100 = dull like on the real console. 0 = vivid.
+Traînée derrière les mouvements (%)|Motion trails (%)
+Imite l'écran lent de la vraie console.|Imitates the real console's slow screen.
+Pencher la console avec|Tilt the console with
+Pour les jeux qu'on jouait en inclinant la console.|For games played by tilting the console.
+Stick, sinon souris|Stick, or else mouse
+À plat|Flat
+Sensibilité (%)|Sensitivity (%)
+Clignotement d'origine|Original flicker
+Désactivé : les personnages ne clignotent plus quand il y en a beaucoup.|Off: characters no longer flicker when there are many.
+Décor|Background
+Score et menus|Score and menus
+Personnages et objets|Characters and items
+Mélodie {}|Melody {}
+Basse et voix|Bass and voice
+Percussions et bruitages|Drums and sound effects
+cartouche vide valide|valid empty cartridge
+cette sauvegarde d'état vient d'un autre modèle de console|this save state comes from another console model
+Type de sauvegarde|Save type
+À changer seulement si un jeu n'arrive pas à sauvegarder.|Change only if a game cannot save.
+SRAM (32 Ko)|SRAM (32 KB)
+Flash 64 Ko|Flash 64 KB
+Flash 128 Ko|Flash 128 KB
+Horloge du jeu|Game clock
+Sert aux jeux qui suivent l'heure réelle, comme Pokémon.|For games that follow real time, like Pokémon.
+Présente|Present
+Absente|Absent
+Moins de ralentissements|Less slowdown
+À désactiver si un jeu a des bugs.|Turn off if a game has bugs.
+Souris ou doigt|Mouse or finger
+Les deux|Both
+Lumière du soleil|Sunlight
+Pour les jeux Boktai. 0 = nuit, 10 = plein soleil.|For the Boktai games. 0 = night, 10 = full sun.
+Décor montré sur la carte|Background shown on the map
+Si la carte montre le ciel ou du texte, essayez un autre décor.|If the map shows the sky or text, try another background.
+Premier|First
+Deuxième|Second
+Troisième|Third
+Quatrième|Fourth
+Décor {}|Background {}
+Souvent les textes et les menus.|Often text and menus.
+Souvent le décor au loin.|Often the far background.
+Transparences|Transparency
+Transitions et faisceaux de lumière|Transitions and light beams
+Effet de gros pixels|Mosaic effect
+Qualité du son|Sound quality
+Comme la console|Like the console
+Adouci|Softened
+Basse|Bass
+Sons enregistrés {}|Recorded sounds {}
+Souvent la musique et les voix.|Often music and voices.
+Souvent les bruitages.|Often sound effects.
+fichier trop court pour un jeu Game Boy Advance|file too short for a Game Boy Advance game
+il faut le bios gba_bios.bin pour la Game Boy Advance|the Game Boy Advance needs the gba_bios.bin BIOS
+3 boutons|3 buttons
+6 boutons|6 buttons
+Pays de la console|Console region
+À changer seulement si un jeu refuse de démarrer ou va trop vite.|Change only if a game refuses to start or runs too fast.
+États-Unis (60 Hz)|USA (60 Hz)
+Japon (60 Hz)|Japan (60 Hz)
+Manette du joueur {}|Player {} controller
+Si un ancien jeu réagit mal, choisissez 3 boutons.|If an old game misbehaves, choose 3 buttons.
+Jouer à trois ou quatre|Three or four players
+Débranchée|Unplugged
+Team Player, deuxième port|Team Player, second port
+Échanger les boutons A et C|Swap buttons A and C
+Rendu des couleurs|Colour style
+Plus contrasté|More contrast
+Élargir les jeux à l'image étroite|Widen games with a narrow picture
+Décor principal|Main background
+Décor au loin|Far background
+Son étouffé ou clair|Muffled or clear sound
+Première Mega Drive|First Mega Drive
+Grésillement d'origine|Original crackle
+Désactivé : son plus propre.|Off: cleaner sound.
+Tous les instruments|All instruments
+Tous les bips et mélodies simples|All beeps and simple melodies
+Instrument {}|Instrument {}
+Voix et batterie|Voice and drums
+Si le jeu ralentit, baissez.|If the game slows down, lower it.
+×1, comme la vraie console|×1, like the real console
+Textures vues de près|Textures seen up close
+Lisses|Smooth
+Gros pixels nets|Large sharp pixels
+Dessiner avec la puce graphique|Draw with the graphics chip
+Soulage le processeur en ×2 et plus. À désactiver si l'image saccade ou a un défaut.|Relieves the processor at ×2 and above. Turn off if the picture stutters or has glitches.
+Enlever les bandes noires|Remove black bars
+Puissance de la console|Console power
+Plus puissante|More powerful
+Allégée|Reduced
+Extension de mémoire|Expansion Pak
+Obligatoire pour Donkey Kong 64, Majora's Mask et Perfect Dark.|Required for Donkey Kong 64, Majora's Mask and Perfect Dark.
+Accessoire de la manette|Controller accessory
+Carte mémoire|Memory card
+Rôle de la croix|D-pad role
+Remplace le stick|Replaces the stick
+Sensibilité du stick (%)|Stick sensitivity (%)
+À baisser si le personnage part trop vite.|Lower it if the character moves too fast.
+ce n'est pas un jeu de Nintendo 64|this is not a Nintendo 64 game
+ce jeu est incomplet|this game is incomplete
+Style des couleurs|Colour style
+Décaler les teintes (degrés)|Shift hues (degrees)
+Couper le haut et le bas|Crop the top and bottom
+Couper le bord gauche|Crop the left edge
+Couper le bord droit|Crop the right edge
+Famicom, plus de graves|Famicom, more bass
+Instruments en plus|Extra instruments
+Dans quelques jeux japonais seulement.|Only in a few Japanese games.
+Amérique et Japon (60 Hz)|America and Japan (60 Hz)
+Accessoire branché|Plugged-in accessory
+On vise et on tire à la souris ou au doigt.|Aim and shoot with the mouse or your finger.
+Pistolet Zapper|Zapper light gun
+Molette Arkanoid|Arkanoid paddle
+Débranché|Unplugged
+Port d'extension (Famicom)|Expansion port (Famicom)
+Corriger la visée à gauche ou à droite|Adjust aim left or right
+Corriger la visée en haut ou en bas|Adjust aim up or down
+Afficher un viseur|Show a crosshair
+Face de la disquette|Disk side
+Disque {}, face {}|Disk {}, side {}
+il faut le bios disksys.rom pour les disquettes|disks need the disksys.rom BIOS
+Empêcher le décor de trembler|Stop the scenery from wobbling
+Les jeux 3D de cette console tremblaient un peu.|3D games on this console wobbled a little.
+Empêcher les sols et murs de se tordre|Stop floors and walls from warping
+Demande aussi « Empêcher le décor de trembler ».|Also needs "Stop the scenery from wobbling".
+Dégradés de couleurs lisses|Smooth colour gradients
+Lisser les textures|Smooth textures
+Moins de gros carrés sur les objets en 3D, mais un peu plus flou.|Fewer large squares on 3D objects, but slightly blurrier.
+Image élargie (jeux 3D)|Widescreen (3D games)
+Montre plus de décor sur les côtés. Les textes sont étirés.|Shows more scenery on the sides. Text is stretched.
+Désactivé : le jeu démarre plus vite.|Off: the game starts faster.
+Modèle de manette|Controller model
+Avec sticks et vibrations|With sticks and rumble
+D'origine, sans stick|Original, no sticks
+À activer si les sticks ne font rien dans un jeu.|Turn on if the sticks do nothing in a game.
+Toujours activés|Always on
+ce n'est pas un disque de PlayStation|this is not a PlayStation disc
+il manque le bios de la PlayStation : un fichier comme scph5501.bin, de 512 Ko, à ouvrir avec « Ouvrir un jeu… »|the PlayStation BIOS is missing: a file like scph5501.bin, 512 KB, to open with "Open a game…"
+état trop court|state too short
+cette sauvegarde vient d'un autre disque du jeu : changez de disque, puis reprenez-la|this save comes from another disc of the game: change disc, then load it again
+Bouton pour valider|Confirm button
+Langue des jeux|Game language
+Seulement si le jeu contient cette langue.|Only if the game includes this language.
+Français|French
+Anglais|English
+Japonais|Japanese
+Espagnol|Spanish
+Allemand|German
+Italien|Italian
+ce n'est pas un jeu PSP|this is not a PSP game
+Type de cartouche|Cartridge type
+À changer seulement si un jeu ne démarre pas.|Change only if a game does not start.
+Coréen|Korean
+Sega avec EEPROM|Sega with EEPROM
+Pistolet Light Phaser|Light Phaser gun
+Molette|Paddle
+Musique améliorée|Enhanced music
+Dans quelques jeux seulement.|Only in a few games.
+Branché|Plugged in
+Absent|Absent
+Batterie améliorée|Enhanced drums
+Modèle de Master System|Master System model
+Le jeu Ys en japonais demande la première.|The Japanese game Ys needs the first one.
+Première Master System|First Master System
+Bleus d'origine|Original blues
+cette version a été compilée sans le programme « {}.rom » de la puce Super Nintendo, qu'il faut fournir soi-même|this build was made without the Super Nintendo chip program "{}.rom", which you must provide yourself
+Accélérer les jeux à puce 3D (%)|Speed up 3D-chip games (%)
+Star Fox, Yoshi's Island… Trop haut, ils vont trop vite.|Star Fox, Yoshi's Island… Too high and they run too fast.
+Couper les côtés|Crop the sides
+Décor en plus|Extra background
+Accessoire du joueur {}|Player {} accessory
+Adaptateur 4 manettes|4-controller adapter
+Tir continu du Super Scope|Super Scope rapid fire
+Plus clair|Clearer
+Brut|Raw
+Piste {}|Track {}
+Écho|Echo
+apparaît une fois la salle résolue|appears once the room is solved
+dans un coffre|in a chest
+Super bracelet|Powerful Bracelet
+Bouclier miroir|Mirror Shield
+Bouclier Miroir|Mirror Shield
+Baguette magique|Magic Rod
+Bottes de Pégase|Pegasus Boots
+Plume de Roc|Roc's Feather
+Poudre magique|Magic Powder
+Palmes|Flippers
+Fiole de secours|Secret Medicine
+Clé de la Queue|Tail Key
+Boussole|Compass
+Bec de pierre|Stone Beak
+Clé du boss|Boss Key
+Petite clé|Small Key
+{} rubis|{} Rupees
+Coquillage|Seashell
+Message|Message
+Piège|Trap
+Île Cocolint|Koholint Island
+Grottes et maisons|Caves and houses
+Bouclier|Shield
+Bombes|Bombs
+Canne de Somaria|Cane of Somaria
+Épée|Sword
+Gants magnétiques|Magnetic Gloves
+Grappin échangeur|Switch Hook
+Lance-graines|Seed Shooter
+Lance-pierres|Slingshot
+Pelle|Shovel
+Bracelet de force|Power Bracelet
+Sacoche à graines|Seed Satchel
+Rubis|Rupees
+Réceptacle de cœur|Heart Container
+Quart de cœur|Piece of Heart
+Anneau|Ring
+Graine Gasha|Gasha Seed
+Labrynna, présent|Labrynna, present
+Labrynna, passé|Labrynna, past
+Donjons et grottes|Dungeons and caves
+coffre à faire apparaître|chest to make appear
+Anneaux|Rings
+Rayon|Beam
+Super bombes|Power Bombs
+Grappin|Hookshot
+Rayon X|X-Ray Scope
+Arc|Bow
+Poudre|Powder
+Baguette de feu|Fire Rod
+Baguette de glace|Ice Rod
+Éther|Ether
+Lanterne|Lamp
+Marteau|Hammer
+Flûte ou pelle|Flute or shovel
+Filet|Bug Net
+Livre de Mudora|Book of Mudora
+Flacon|Bottle
+Canne de Byrna|Cane of Byrna
+Cape magique|Magic Cape
+Miroir|Mirror
+Pièces|Coins
+Monde|World
+Épée en bois|Wooden Sword
+Épée blanche|White Sword
+Épée magique|Magical Sword
+Flèche|Arrow
+Flèche d'argent|Silver Arrow
+Bougie bleue|Blue Candle
+Bougie rouge|Red Candle
+Flûte|Flute
+Appât|Food
+Potion bleue|Blue Potion
+Potion rouge|Red Potion
+Potion verte|Green Potion
+Radeau|Raft
+Livre de magie|Book of Magic
+Anneau bleu|Blue Ring
+Anneau rouge|Red Ring
+Échelle|Stepladder
+Clé magique|Magical Key
+Boomerang magique|Magical Boomerang
+Bouclier magique|Magical Shield
+Clés|Keys
+Cœurs|Hearts
+Pièces de Yoshi|Yoshi Coins
+Sorties trouvées|Exits found
+Réserve|Reserve
+Épave|Wrecked Ship
+Colonie Ceres|Ceres Colony
+Arc et flèches d'argent|Bow and Silver Arrows
+Champignon|Mushroom
+Médaillon Bombos|Bombos Medallion
+Médaillon Éther|Ether Medallion
+Médaillon Quake|Quake Medallion
+Miroir magique|Magic Mirror
+Flèches|Arrows
+Petites clés|Small Keys
+Pièces d'or|Gold coins
+Réservoirs|Tanks
+Métroïdes restants|Metroids left
+Coquillages|Seashells
+Quarts de cœur|Pieces of Heart
+Pont principal|Main Deck
+Secteur {}|Sector {}
+Graines|Seeds
+Noix Mojo|Deku Nuts
+Bâtons Mojo|Deku Sticks
+Vie|Health
+Fleurs|Flowers
+Niveau|Level
+Points étoile|Star Points
+Points de badge|Badge Points
+Morceaux d'étoile|Star Pieces
+Gemmes|Gems
+Munitions|Ammo
+Étoiles|Stars
+Lames|Blades
+Arme spéciale|Special weapon
+Attaque spéciale|Special attack
+Crédits|Credits
+Carburant|Fuel
+Protection|Protection
+Soins|First aid
+Nourriture|Food
+Œufs|Eggs
+Balles|Bullets
+Lignes|Lines
+Virus restants|Viruses left
+Fusil|Shotgun
+Mitrailleuse|Machine gun
+Pistolet|Pistol
+Arme secondaire|Secondary weapon
+Leurres|Decoys
+Toile|Web
+Journaux|Newspapers
+Réserves|Reserves
+Énergie {}|Energy {}
+Points à répartir|Points to spend
+Force|Strength
+Défense|Defence
+Agilité|Agility
+Chance|Luck
+Sac|Bag
+Coffres|Chests
+Hardi|Hardy
+Solo|Lonely
+Brave|Brave
+Rigide|Adamant
+Mauvais|Naughty
+Assuré|Bold
+Docile|Docile
+Relax|Relaxed
+Malin|Impish
+Lâche|Lax
+Timide|Timid
+Pressé|Hasty
+Sérieux|Serious
+Jovial|Jolly
+Naïf|Naive
+Modeste|Modest
+Doux|Mild
+Discret|Quiet
+Pudique|Bashful
+Foufou|Rash
+Calme|Calm
+Gentil|Gentle
+Malpoli|Sassy
+Prudent|Careful
+Bizarre|Quirky
+Sommeil|Asleep
+Gel|Frozen
+Poison|Poison
+Brûlure|Burned
+Paralysie|Paralysed
+Inflige des dégâts, sans autre effet.|Deals damage, no other effect.
+Endort la cible.|Puts the target to sleep.
+Rend la moitié des dégâts infligés.|Heals half the damage dealt.
+Le lanceur tombe K.O. ; la défense adverse compte moitié moins.|The user faints; the opponent's defence counts half.
+Rend la moitié des dégâts, sur une cible endormie seulement.|Heals half the damage, on a sleeping target only.
+Relance la dernière attaque de l'adversaire.|Repeats the opponent's last move.
+Monte l'attaque d'un cran.|Raises attack one stage.
+Monte la défense d'un cran.|Raises defence one stage.
+Monte la vitesse d'un cran.|Raises speed one stage.
+Monte le spécial d'un cran.|Raises special one stage.
+Monte l'esquive d'un cran.|Raises evasion one stage.
+Rapporte de l'argent après le combat.|Earns money after the battle.
+Touche toujours.|Never misses.
+Baisse l'attaque adverse d'un cran.|Lowers the opponent's attack one stage.
+Baisse la défense adverse d'un cran.|Lowers the opponent's defence one stage.
+Baisse la vitesse adverse d'un cran.|Lowers the opponent's speed one stage.
+Baisse le spécial adverse d'un cran.|Lowers the opponent's special one stage.
+Baisse la précision adverse d'un cran.|Lowers the opponent's accuracy one stage.
+Baisse l'esquive adverse d'un cran.|Lowers the opponent's evasion one stage.
+Prend le type de la cible.|Takes the target's type.
+Efface tous les changements de statistiques.|Clears all stat changes.
+Encaisse deux ou trois tours, puis rend le double des dégâts.|Endures two or three turns, then returns double the damage.
+Frappe deux ou trois tours, puis rend confus.|Attacks for two or three turns, then becomes confused.
+Met fin au combat contre un Pokémon sauvage.|Ends a battle against a wild Pokémon.
+Frappe de deux à cinq fois.|Hits two to five times.
+{} % de chances d'empoisonner.|{} % chance to poison.
+{} % de chances de brûler.|{} % chance to burn.
+{} % de chances de geler.|{} % chance to freeze.
+{} % de chances de paralyser.|{} % chance to paralyse.
+{} % de chances d'apeurer.|{} % chance to make the target flinch.
+{} % de chances de rendre confus.|{} % chance to confuse.
+{} % de chances de baisser l'attaque.|{} % chance to lower attack.
+{} % de chances de baisser la défense.|{} % chance to lower defence.
+{} % de chances de baisser la vitesse.|{} % chance to lower speed.
+{} % de chances de baisser le spécial.|{} % chance to lower special.
+Met K.O. d'un coup, si le lanceur est plus rapide.|One-hit KO, if the user is faster.
+Se prépare un tour, frappe au suivant.|Charges one turn, strikes the next.
+Retire la moitié des PV restants.|Takes half the remaining HP.
+Inflige toujours les mêmes dégâts.|Always deals the same damage.
+Emprisonne de deux à cinq tours : la cible ne peut rien faire.|Traps for two to five turns: the target cannot act.
+S'envole ou s'enterre un tour, frappe au suivant.|Flies up or digs down one turn, strikes the next.
+Frappe deux fois.|Hits twice.
+En cas d'échec, blesse le lanceur.|Hurts the user if it misses.
+Empêche l'adversaire de baisser vos statistiques.|Stops the opponent from lowering your stats.
+Devrait donner plus de coups critiques ; un défaut du jeu en donne moins.|Should give more critical hits; a bug in the game gives fewer.
+Le lanceur perd un quart des dégâts infligés.|The user loses a quarter of the damage dealt.
+Rend la cible confuse.|Confuses the target.
+Monte l'attaque de deux crans.|Raises attack two stages.
+Monte la défense de deux crans.|Raises defence two stages.
+Monte la vitesse de deux crans.|Raises speed two stages.
+Monte le spécial de deux crans.|Raises special two stages.
+Rend la moitié des PV, ou tout en dormant deux tours.|Restores half the HP, or all of it by sleeping two turns.
+Copie l'adversaire : type, statistiques et attaques.|Copies the opponent: type, stats and moves.
+Baisse l'attaque adverse de deux crans.|Lowers the opponent's attack two stages.
+Baisse la défense adverse de deux crans.|Lowers the opponent's defence two stages.
+Divise par deux les dégâts spéciaux reçus.|Halves special damage taken.
+Divise par deux les dégâts physiques reçus.|Halves physical damage taken.
+Empoisonne la cible.|Poisons the target.
+Paralyse la cible.|Paralyses the target.
+Frappe deux fois ; 20 % de chances d'empoisonner.|Hits twice; 20 % chance to poison.
+Crée un clone avec un quart de vos PV, qui encaisse à votre place.|Creates a decoy with a quarter of your HP, which takes hits for you.
+Très puissante, mais oblige à se reposer au tour suivant.|Very powerful, but forces a rest next turn.
+L'attaque monte à chaque coup reçu ; ne s'arrête plus.|Attack rises with each hit taken; cannot be stopped.
+Copie une attaque de l'adversaire.|Copies one of the opponent's moves.
+Lance une attaque au hasard.|Uses a random move.
+Retire à la cible quelques PV à chaque tour, et vous les rend.|Drains a few HP from the target each turn and gives them to you.
+Ne fait rien du tout.|Does nothing at all.
+Bloque une attaque de la cible quelques tours.|Blocks one of the target's moves for a few turns.
+Vol|Flying
+Sol|Ground
+Roche|Rock
+Insecte|Bug
+Spectre|Ghost
+Acier|Steel
+Feu|Fire
+Eau|Water
+Plante|Grass
+Électrik|Electric
+Psy|Psychic
+Glace|Ice
+Ténèbres|Dark
+Objets clés|Key items
+CT et CS|TMs and HMs
+Rangés au PC|Stored in the PC
+Cascade|Cascade
+Foudre|Thunder
+Prisme|Rainbow
+Âme|Soul
+Marais|Marsh
+Volcan|Volcano
+Terre|Earth
+Zéphyr|Zephyr
+Essaim|Hive
+Plaine|Plain
+Brume|Fog
+Minéral|Mineral
+Choc|Storm
+Glacier|Glacier
+Lever|Rising
+Badges de {}|{} badges
+Herbe ou grotte|Grass or cave
+En surfant|Surfing
+matin et jour|morning and day
+jour et nuit|day and night
+matin et nuit|morning and night
+matin|morning
+jour|day
+nuit|night
+avec {}|with {}
+niveau {}, selon ses forces|level {}, depending on its stats
+niveau {}|level {}
+Niveau {}|Level {}
+en l'échangeant|by trading
+échange, {}|trade, {}
+très heureux, le jour|very happy, by day
+très heureux, la nuit|very happy, at night
+très heureux|very happy
+Jetons|Coins
+Chez Maman|With Mom
+PV|HP
+Attaque|Attack
+Att. spé.|Sp. Atk
+Déf. spé.|Sp. Def
+Spécial|Special
+Laboratoire|Laboratory
+Poste de passage|Gatehouse
+Musée|Museum
+apparaît au fil de l'aventure|appears as the story goes on
+{} jetons|{} coins
+repousse chaque jour|grows back every day
+{} points d'expérience|{} experience points
+Îles {}, {} et {}|Islands {}, {} and {}
+Îles {} et {}|Islands {} and {}
+Boucliers|Shields
+Coiffes|Headgear
+Tenues|Clothing
+Reliques|Relics
+Main droite|Right hand
+Main gauche|Left hand
+Tête|Head
+Corps|Body
+Bras|Arm
+Arme|Weapon
+Rouleaux et outils|Scrolls and tools
+Matériaux|Materials
+Poignet|Wrist
+Accessoire|Accessory
+Poignets|Wrists
+Pierres|Stones
+Pêche et trouvailles|Fishing and finds
+Protections|Protection
+Pieds|Feet
+Bottes|Boots
+Éléments|Elements
+Outils et souvenirs|Tools and keepsakes
+Gardes d'arme|Weapon grips
+Chaussures|Shoes
+Bijoux|Jewels
+Mains|Hands
+Épées parlantes|Talking swords
+Disques|Discs
+À lancer|To throw
+Livres|Books
+Cartes|Cards
+Noix et graines|Nuts and seeds
+Pierres d'invocation|Summon stones
+Griffes|Claws
+Selles|Saddles
+Colliers|Necklaces
+Parchemins|Scrolls
+Accessoires d'arme|Weapon parts
+Améliorations|Upgrades
+Cartes à échanger|Trading cards
+Cire|Wax
+Vinaigre|Vinegar
+Racine|Root
+Huile|Oil
+Poivron|Mud Pepper
+Météorite|Meteorite
+Calcaire|Limestone
+Fer|Iron
+Graisse|Grease
+Alcool|Ethanol
+Cristal|Crystal
+Argile|Clay
+Soufre|Brimstone
+Os|Bone
+Cendre|Ash
+Gland|Acorn
+Héros|Hero
+Chien|Dog
+Ingrédients|Ingredients
+Bague|Ring
+Pierre|Stone
+Bagues|Rings
+Trésors|Treasures
+Armure|Armour
+Armures|Armour
+Gants|Gloves
+Chemises|Shirts
+Autre main|Other hand
+Relique|Relic
+Tenue|Clothing
+Classe|Class
+Hache|Axe
+Bâton|Staff
+Autre|Other
+Autres|Others
+Bras droit|Right arm
+Bras gauche|Left arm
+Jambes|Legs
+Métier|Job
+{} ({} coups)|{} ({} shots)
+Poche|Pocket
+Flacon vide|Empty Bottle
+Fée en flacon|Bottled Fairy
+Abeille|Bee
+Abeille dorée|Golden Bee
+Quête|Quest
+Triforce de la Sagesse|Triforce of Wisdom
+Bougie|Candle
+Gant|Glove
+Saut|Jump
+Fée|Fairy
+Reflet|Reflect
+Énigme|Spell
+Équipement|Equipment
+Boule Morphing|Morph Ball
+Bottes de saut|Hi-Jump Boots
+Attaque en vrille|Screw Attack
+Costume Varia|Varia Suit
+Réservoirs d'énergie|Energy Tanks
+Rayons|Beams
+Rayon long|Long Beam
+Rayon de glace|Ice Beam
+Rayon à ondes|Wave Beam
+Saut spatial|Space Jump
+Boule bondissante|Spring Ball
+Boule araignée|Spider Ball
+Costume Gravité|Gravity Suit
+Accélérateur|Speed Booster
+Rayon chargé|Charge Beam
+Rayon plasma|Plasma Beam
+Rayon large|Wide Beam
+Missiles et bombes|Missiles and bombs
+Missiles de glace|Ice Missiles
+Missiles diffuseurs|Diffusion Missiles
+Prise de force|Power Grip
+Épée de combat|Fighter's Sword
+Excalibur|Master Sword
+Épée trempée|Tempered Sword
+Épée d'or|Golden Sword
+Bouclier de feu|Fire Shield
+Tunique bleue|Blue Tunic
+Tunique rouge|Red Tunic
+Tunique verte|Green Tunic
+Gants de puissance|Power Gloves
+Gants du titan|Titan's Mitts
+Perle de lune|Moon Pearl
+Flacons|Bottles
+Pendentifs|Pendants
+Cristaux|Crystals
+Épée de Smith|Smith's Sword
+Épée blanche améliorée|White Sword (two elements)
+Épée blanche parfaite|White Sword (three elements)
+Épée de quatre|Four Sword
+Petit bouclier|Small Shield
+Anneau de grimpe|Grip Ring
+Bracelets de force|Power Bracelets
+Bombes à distance|Remote Bombs
+Arc de lumière|Light Arrow
+Pot magique|Gust Jar
+Canne de Pacci|Cane of Pacci
+Gants de taupe|Mole Mitts
+Cape de Roc|Roc's Cape
+Ocarina du Vent|Ocarina of Wind
+Épée Kokiri|Kokiri Sword
+Épée de Légende|Master Sword
+Épée de Biggoron|Biggoron's Sword
+Bouclier Mojo|Deku Shield
+Bouclier Hylien|Hylian Shield
+Tunique Goron|Goron Tunic
+Tunique Zora|Zora Tunic
+Bottes de plomb|Iron Boots
+Bottes de vol|Hover Boots
+Bracelet Goron|Goron's Bracelet
+Gantelets d'argent|Silver Gauntlets
+Gantelets d'or|Golden Gauntlets
+Écaille d'argent|Silver Scale
+Écaille d'or|Golden Scale
+Lance-pierre|Fairy Slingshot
+Ocarina des fées|Fairy Ocarina
+Ocarina du Temps|Ocarina of Time
+Super grappin|Longshot
+Missiles Teigneux|Bombchus
+Monocle de Vérité|Lens of Truth
+Haricots magiques|Magic Beans
+Masse des Titans|Megaton Hammer
+Flèches de feu|Fire Arrows
+Flèches de glace|Ice Arrows
+Flèches de lumière|Light Arrows
+Feu de Din|Din's Fire
+Vent de Farore|Farore's Wind
+Amour de Nayru|Nayru's Love
+Mélodies|Songs
+Berceuse de Zelda|Zelda's Lullaby
+Chant d'Epona|Epona's Song
+Chant de Saria|Saria's Song
+Chant du Soleil|Sun's Song
+Chant du Temps|Song of Time
+Chant des Tempêtes|Song of Storms
+Menuet des bois|Minuet of Forest
+Boléro du feu|Bolero of Fire
+Sérénade de l'eau|Serenade of Water
+Requiem des esprits|Requiem of Spirit
+Nocturne de l'ombre|Nocturne of Shadow
+Prélude de la lumière|Prelude of Light
+Émeraude Kokiri|Kokiri's Emerald
+Rubis Goron|Goron's Ruby
+Saphir Zora|Zora's Sapphire
+Médaillon de la forêt|Forest Medallion
+Médaillon du feu|Fire Medallion
+Médaillon de l'eau|Water Medallion
+Médaillon de l'esprit|Spirit Medallion
+Médaillon de l'ombre|Shadow Medallion
+Médaillon de la lumière|Light Medallion
+Pierre de souffrance|Stone of Agony
+Carte Gerudo|Gerudo's Card
+Skulltulas d'or|Gold Skulltulas
+Super marteau|Super Hammer
+Ultra marteau|Ultra Hammer
+Super bottes|Super Boots
+Ultra bottes|Ultra Boots
+Compagnons|Partners
+Esprits des étoiles|Star Spirits
+Baril de poudre|Powder Keg
+Boîte à images|Pictograph Box
+Épée de la Grande Fée|Great Fairy's Sword
+Masques|Masks
+Masque du Facteur|Postman's Hat
+Masque de Nuit|All-Night Mask
+Masque d'Explosion|Blast Mask
+Masque de Pierre|Stone Mask
+Masque de la Grande Fée|Great Fairy's Mask
+Masque Mojo|Deku Mask
+Masque du Renard|Keaton Mask
+Masque de Parade|Bremen Mask
+Masque de Lapin|Bunny Hood
+Masque de Don Gero|Don Gero's Mask
+Masque des Senteurs|Mask of Scents
+Masque Goron|Goron Mask
+Masque de Romani|Romani's Mask
+Masque du Chef de Troupe|Circus Leader's Mask
+Masque de Kafei|Kafei's Mask
+Masque des Amoureux|Couple's Mask
+Masque de Vérité|Mask of Truth
+Masque Zora|Zora Mask
+Masque de Kamaro|Kamaro's Mask
+Masque Gibdo|Gibdo Mask
+Masque de Garo|Garo's Mask
+Masque du Capitaine|Captain's Hat
+Masque du Géant|Giant's Mask
+Masque de la Divinité|Fierce Deity's Mask
+Vestiges des monstres|Boss Remains
+Cave du Flagello|Tail Cave
+Grotte du Génie|Bottle Grotto
+Caverne de la Clé|Key Cavern
+Tunnel du Poisson|Angler's Tunnel
+Gueule du Poisson-chat|Catfish's Maw
+Sanctuaire du Visage|Face Shrine
+Tour de l'Aigle|Eagle's Tower
+Roc de la Tortue|Turtle Rock
+Œuf du Poisson-Rêve|Wind Fish's Egg
+Donjon des Couleurs|Color Dungeon
+Intérieur|Indoors
+Donjon {}|Dungeon {}
+Poupée Yoshi|Yoshi Doll
+Ruban|Ribbon
+Pâtée pour chien|Dog Food
+Bananes|Bananas
+Rayon de miel|Honeycomb
+Ananas|Pineapple
+Balai|Broom
+Hameçon|Fishing Hook
+Collier|Necklace
+Écaille|Scale
+Loupe|Magnifying Lens
+Violoncelle|Full Moon Cello
+Conque|Conch Horn
+Cloche|Sea Lily's Bell
+Harpe|Surf Harp
+Marimba|Wind Marimba
+Orgue|Organ of Evening Calm
+Tambour|Thunder Drum
+Clé de l'Ange de mer|Angler Key
+Clé du Visage|Face Key
+Clé de l'Oiseau|Bird Key
+Feuilles d'or|Golden Leaves
+troc en cours|current trade item
+clé du boss|boss key
+{} petite(s) clé(s)|{} small key(s)
+Épée légendaire|Koholint Sword
+Donjons|Dungeons
+Harpe des Âges|Harp of Ages
+Baguette des Saisons|Rod of Seasons
+Graines Braise|Ember Seeds
+Graines Senteur|Scent Seeds
+Graines Pégase|Pegasus Seeds
+Graines Tornade|Gale Seeds
+Graines Mystère|Mystery Seeds
+Graines Gasha|Gasha Seeds
+Épée noble|Noble Sword
+Épée de légende|Master Sword
+Bouclier en bois|Wooden Shield
+Bouclier de fer|Iron Shield
+Île explorée|Island explored
+rembobinage|rewind
+10 à 400|10 to 400
+0 à 4|0 to 4
+0 à 200|0 to 200
+Celle des menus|Same as the menus
+valeur attendue après {}|value expected after {}
+succès montrés|achievements shown
+Conseillé pour cette console · {}|Recommended for this console · {}
+{} fichiers créés dans {}|{} files created in {}
+mémoire épuisée|out of memory
+sauvegarde de secours : {}|backup save: {}
+Œuf|Egg
+Baies|Berries
+Poing|Knuckle
+Chaleur|Heat
+Balancier|Balance
+Plume|Feather
+Esprit|Mind
+Pluie|Rain
+Badge {}|{} Badge
+Sous les rochers|Under rocks
+À la canne|Old Rod
+À la super canne|Good Rod
+À la méga canne|Super Rod
+échange, avec {}|trade, holding {}
+niveau {}, attaque plus forte|level {}, higher attack
+niveau {}, attaque et défense égales|level {}, equal attack and defence
+niveau {}, défense plus forte|level {}, higher defence
+niveau {}, au hasard|level {}, at random
+niveau {}, avec une place libre|level {}, with a free slot
+très beau|very beautiful
+Boutique|Shop
+Centre Pokémon|Pokémon Center
+Arène|Gym
+Maison|House
+Taux de capture|Catch rate
+Expérience donnée|Experience given
+Sexe|Gender
+toujours mâle|always male
+toujours femelle|always female
+{} % de femelles|{} % female
+mâle|male
+femelle|female
+attaque|attack
+défense|defence
+vitesse|speed
+att. spé.|sp. atk
+déf. spé.|sp. def
+EV donnés|EVs given
+Tient parfois|Sometimes holds
+Talent|Ability
+Pour le niveau 100|For level 100
+Objet tenu|Held item
+Bonheur|Happiness
+Couleur|Colour
+chromatique !|shiny!
+Puissance cachée|Hidden Power
+Total des EV|EV total
+Rencontré|Met
+{}, dans un œuf|{}, in an egg
+{}, niveau {}|{}, level {}
+Boîte {}|Box {}
+Matérias|Materia
+étape inconnue : {}|unknown step: {}
+{} sur {} succès|{} of {} achievements
+{} points sur {}|{} of {} points
+Règle générale : {}|General rule: {}
+{} à trouver|{} to find
+Garde les réglages choisis dans MultiEmuRust, par console, dossier ou jeu|Keeps the settings chosen in MultiEmuRust, per console, folder or game
+MultiEmuRust (télévision)|MultiEmuRust (TV)
+MultiEmuRust : tube cathodique et meuble en bois|MultiEmuRust: TV tube and wooden cabinet
+MultiEmuRust (console de poche)|MultiEmuRust (handheld)
+MultiEmuRust : grille d'écran et coque de la console|MultiEmuRust: screen grid and console shell
+MultiEmuRust (pixels parfaits)|MultiEmuRust (pixel perfect)
+MultiEmuRust : des pixels tous de la même taille|MultiEmuRust: all pixels the same size
+MultiEmuRust (depuis le début)|MultiEmuRust (from the start)
+MultiEmuRust : sans reprendre la partie en cours|MultiEmuRust: without resuming the current game
+MultiEmuRust (écrans échangés)|MultiEmuRust (screens swapped)
+MultiEmuRust : le jeu en bas, le compagnon en haut|MultiEmuRust: game at the bottom, companion at the top
+MultiEmuRust (régler ce jeu)|MultiEmuRust (set up this game)
+Ouvre les réglages de ce jeu dans MultiEmuRust, sans le lancer|Opens this game's settings in MultiEmuRust, without starting it
+type Combat|Fighting
+Combat  ·  Force {}  ·  {} %|Fighting  ·  Power {}  ·  {} %
+Combat  ·  {} %|Fighting  ·  {} %
+ÉCRAN À POINTS, SON STÉRÉO|DOT MATRIX WITH STEREO SOUND
+CARTOUCHE|CARTRIDGE
+CARTE|CARD

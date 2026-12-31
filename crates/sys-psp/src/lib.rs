@@ -11,7 +11,7 @@ mod ge;
 mod hle;
 mod inflate;
 mod io;
-mod iso;
+pub mod iso;
 #[cfg(all(target_arch = "aarch64", target_os = "android"))]
 mod jit;
 mod kernel;
@@ -36,7 +36,7 @@ static SETTINGS: [SettingDef; 7] = [
     SettingDef { key: "psp.confirm", group: "Console", label: "Bouton pour valider", help: "",
         kind: Kind::Choice(&[("cross", "Croix"), ("circle", "Rond")]), restart: true },
     SettingDef { key: "psp.lang", group: "Console", label: "Langue des jeux", help: "Seulement si le jeu contient cette langue.",
-        kind: Kind::Choice(&[("fr", "Français"), ("en", "Anglais"), ("ja", "Japonais"), ("es", "Espagnol"), ("de", "Allemand"), ("it", "Italien")]), restart: true },
+        kind: Kind::Choice(&[("auto", "Celle des menus"), ("fr", "Français"), ("en", "Anglais"), ("ja", "Japonais"), ("es", "Espagnol"), ("de", "Allemand"), ("it", "Italien")]), restart: true },
 ];
 
 static INFO: SystemInfo = SystemInfo {
@@ -80,7 +80,7 @@ fn build(mut iso: iso::Iso, lang: u32) -> Result<Psp, String> {
 impl Portable {
     fn new(mut m: Media, s: &Settings) -> Result<Self, String> {
         let from: Box<dyn emu_core::Source> = if !m.disc.is_empty() { m.disc.remove(0).1 } else { Box::new(m.rom) };
-        let lang = match s.text("psp.lang") { "ja" => 0, "en" => 1, "es" => 3, "de" => 4, "it" => 5, _ => 2 };
+        let lang = match s.text("psp.lang") { "ja" => 0, "fr" => 2, "es" => 3, "de" => 4, "it" => 5, _ => 1 };
         let mut c = Self { psp: build(iso::Iso::open(from)?, lang)?, codes: vec![], pace: None, cross: false, range: 1.0 };
         c.psp.circle = s.text("psp.confirm") == "circle";
         c.configure(s);

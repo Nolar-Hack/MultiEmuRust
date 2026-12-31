@@ -102,7 +102,8 @@ pub fn awakening(gb: Gb, dungeon: impl Fn(u8) -> &'static str) -> Vec<Chest> {
 }
 
 pub fn oracle(gb: Gb, ages: bool) -> Vec<Chest> {
-    let (bank, table) = if ages { (0x16, 0x5108) } else { (0x15, 0x4F6C) };
+    // La table commence par l'adresse de ce qui la suit ; l'édition européenne d'Ages la range plus tôt.
+    let (bank, table) = if ages { (0x16, [0x5108, 0x4F5A].into_iter().find(|t| gb.rom16(0x16, *t) == t + 16).unwrap_or(0x5108)) } else { (0x15, 0x4F6C) };
     let mut out: Vec<Chest> = vec![];
     for group in 0..6u8 {
         let mut p = gb.rom16(bank, table + group as u16 * 2);

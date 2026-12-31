@@ -3,6 +3,7 @@
 //! construites à partir des définitions : un nouveau réglage dans un cœur
 //! apparaît ici sans rien ajouter.
 
+use crate::lang::Speak as _;
 use super::{words, Action, BAD, BrowseFor, Images, Look, TextFor, WARN, ago, body, bold, icon, icons, label, mix, picture_rounded, plan::{self, Section}, presets, slid, Tile, tile, title};
 use crate::cheats::{self, Cheats};
 use crate::config::{Config, Owned, SHADER_PARAM, Scope};
@@ -147,6 +148,8 @@ pub struct Menu {
     code: String,
     /// Mots cherchés dans les codes connus.
     wanted_code: String,
+    /// Compte en cours de saisie. Le mot de passe est effacé dès qu'il est envoyé.
+    account: (String, String),
     pub profile_name: String,
     /// Réglage en attente d'une touche.
     pub capture: Option<&'static str>,
@@ -450,7 +453,7 @@ impl Rows<'_> {
     }
     fn write(&mut self, text: &str, size: f32, ink: Color32) {
         let w = self.cols.as_ref().map_or(self.ui.available_width(), |c| c.w) - 28.0;
-        let g = self.ui.painter().layout(text.into(), body(size), ink, w);
+        let g = self.ui.painter().say(text, body(size), ink, w);
         let (r, _) = self.place(g.size().y + 14.0, false, Sense::hover());
         self.ui.painter().galley(r.min + vec2(14.0, 7.0), g, ink);
     }
@@ -536,7 +539,7 @@ impl Menu {
     pub fn new() -> Self {
         Self {
             page: Page::Game, scope: Scope::Global, picked: None, left: false, on_pick: false, tab: Page::Image, kept: vec![], pick: String::new(), over: None, subs: vec![], cursor: 0, low: vec![], low_cursor: 0, low_follow: false, values: None, low_key: None, low_hints: vec![], inside: false, lead: None, keys: vec![], boost: 1, follow: false, armed: None,
-            presets: Default::default(), search: String::new(), wanted: String::new(), code: String::new(), wanted_code: String::new(), profile_name: String::new(), capture: None, last_capture: None, doomed: None, owned: None, start: Default::default(), focus: None,
+            presets: Default::default(), search: String::new(), wanted: String::new(), code: String::new(), wanted_code: String::new(), profile_name: String::new(), account: Default::default(), capture: None, last_capture: None, doomed: None, owned: None, start: Default::default(), focus: None,
         }
     }
 
@@ -949,11 +952,11 @@ impl Menu {
                 (n, _) => format!("{n} réglages différents"),
             };
             let ink = if n > 0 { look.accent } else { look.dim };
-            let w = p.layout_no_wrap(text.clone(), bold(13.0), ink).size().x + 44.0;
+            let w = p.say_line(text.clone(), bold(13.0), ink).size().x + 44.0;
             let b = Rect::from_min_size(pos2(right - w, line - 17.0), vec2(w, 34.0));
             let resp = ui.interact(b, egui::Id::unique("changés"), Sense::click());
             p.rect(b, 12.0, if resp.hovered() { look.raised } else { look.card }, Stroke::new(1.0, look.raised), StrokeKind::Inside);
-            p.text(pos2(b.left() + 14.0, line), Align2::LEFT_CENTER, text, bold(13.0), ink);
+            p.write(pos2(b.left() + 14.0, line), Align2::LEFT_CENTER, text, bold(13.0), ink);
             p.text(pos2(b.right() - 14.0, line), Align2::CENTER_CENTER, icon::RIGHT, icons(12.0), look.dim);
             if resp.clicked() { self.left = false; self.go(Page::Mine) }
             right = b.left();
@@ -1073,16 +1076,16 @@ impl Menu {
         if v.helped {
         } else if let Some(h) = hero {
             let mut y = h.bottom() + 16.0;
-            p.text(pos2(h.left(), y), Align2::LEFT_TOP, pages[at].2, bold(14.0), look.accent);
+            p.write(pos2(h.left(), y), Align2::LEFT_TOP, pages[at].2, bold(14.0), look.accent);
             y += 22.0;
             if !named.is_empty() {
                 label(&p, pos2(h.left(), y), Align2::LEFT_TOP, &named, title(22.0), look.text, h.width());
                 y += 32.0;
             }
-            let g = p.layout(help, body(14.5), look.dim, h.width());
+            let g = p.say(help, body(14.5), look.dim, h.width());
             p.with_clip_rect(Rect::from_min_max(pos2(h.left(), y), pos2(h.right(), foot))).galley(pos2(h.left(), y), g, look.dim);
         } else {
-            let g = p.layout(help, body(13.0), look.dim, zone.width() - 4.0);
+            let g = p.say(help, body(13.0), look.dim, zone.width() - 4.0);
             p.with_clip_rect(Rect::from_min_max(pos2(zone.left(), foot), pos2(area.right(), foot + 38.0))).galley(pos2(zone.left() + 2.0, foot + 3.0), g, look.dim);
         }
         // Au doigt, les lettres des boutons ne diraient rien.
@@ -1266,8 +1269,9 @@ impl Menu {
             Page::Sound | Page::Party | Page::Controls => self.sheet(r, v, out),
             Page::Core => self.console(r, v, out),
             Page::Look => {
+                self.settings(r, v, &plan::find("ui.lang").map(|x| x.0).into_iter().collect::<Vec<_>>(), out);
                 self.themes(r, v, out);
-                let list: Vec<_> = plan::sheet(self.page).front.iter().filter(|k| **k != "ui.theme").filter_map(|k| plan::find(k)).map(|x| x.0).collect();
+                let list: Vec<_> = plan::sheet(self.page).front.iter().filter(|k| !["ui.theme", "ui.lang"].contains(k)).filter_map(|k| plan::find(k)).map(|x| x.0).collect();
                 self.settings(r, v, &list, out);
                 if !self.subs.is_empty() { return }
                 self.card_list(r, v, &plan::sheet(self.page).links.iter().collect::<Vec<_>>());
@@ -1528,7 +1532,7 @@ impl Menu {
         let width = r.cols.as_ref().map_or(r.ui.available_width(), |c| c.w) - 24.0;
         let (mut spots, mut x, mut y) = (vec![], 0.0, 0.0);
         for c in list {
-            let g = r.ui.painter().layout_no_wrap(c.1.into(), bold(14.0), Color32::WHITE);
+            let g = r.ui.painter().say_line(c.1, bold(14.0), Color32::WHITE);
             let w = g.size().x + 26.0;
             if x > 0.0 && x + w > width { (x, y) = (0.0, y + 44.0) }
             spots.push((Rect::from_min_size(pos2(x, y), vec2(w, 38.0)), g));
@@ -1694,7 +1698,7 @@ impl Menu {
                 let text = if waiting { "Appuyez…".into() } else { readable(t) };
                 let ink = if waiting { r.look.accent } else if t.is_empty() { r.look.dim } else { r.look.text };
                 let p = r.ui.painter();
-                let g = p.layout_no_wrap(text, bold(13.5), ink);
+                let g = p.say_line(text, bold(13.5), ink);
                 let q = Rect::from_min_size(pos2(b.right() - 12.0 - g.size().x - 20.0, b.center().y - 14.0), vec2(g.size().x + 20.0, 28.0));
                 p.rect(q, 8.0, r.look.panel, Stroke::new(1.0, if waiting { r.look.accent } else { r.look.raised }), StrokeKind::Inside);
                 p.galley(q.center() - g.size() / 2.0, g, ink);
@@ -2083,6 +2087,8 @@ impl Menu {
             TextFor::Pick => &mut self.pick,
             TextFor::Cheat => &mut self.code,
             TextFor::Code => &mut self.wanted_code,
+            TextFor::Login => &mut self.account.0,
+            TextFor::Secret => &mut self.account.1,
         }
     }
 
@@ -2104,6 +2110,14 @@ impl Menu {
             self.go(Page::Game);
             return None;
         }
+        if what == TextFor::Login {
+            self.account = (text.trim().into(), String::new());
+            return some.then(|| Action::AskText(TextFor::Secret, String::new()));
+        }
+        if what == TextFor::Secret {
+            let (user, _) = std::mem::take(&mut self.account);
+            return (some && !user.is_empty()).then(|| Action::SignIn(user, text));
+        }
         *self.field(what) = text;
         match what {
             TextFor::Search if some => self.open(Sub::Found, 0),
@@ -2116,7 +2130,7 @@ impl Menu {
 
     fn text(&mut self, r: &mut Rows, what: TextFor, out: &mut Vec<Action>) {
         let hint = asked(what).1;
-        let e = egui::TextEdit::singleline(self.field(what)).font(body(18.0)).desired_width(f32::INFINITY).margin(egui::Margin::same(12)).hint_text(hint);
+        let e = egui::TextEdit::singleline(self.field(what)).font(body(18.0)).desired_width(f32::INFINITY).margin(egui::Margin::same(12)).hint_text(hint).password(what == TextFor::Secret);
         r.ui.add_space(8.0);
         r.ui.add(e).request_focus();
         r.ui.add_space(8.0);
@@ -2378,6 +2392,8 @@ pub fn asked(what: TextFor) -> (&'static str, &'static str) {
         TextFor::Search => ("Chercher un effet", "crt, lcd, scanline…"),
         TextFor::Code => ("Chercher un code", "lives, energy, money…"),
         TextFor::Cheat => ("Écrire un code de triche", "Vies infinies = SXIOPO"),
+        TextFor::Login => ("RetroAchievements : votre identifiant", "Le nom de votre compte"),
+        TextFor::Secret => ("RetroAchievements : votre mot de passe", "Il n'est pas gardé"),
         TextFor::Setting => ("Chercher un réglage", "luminosité, bordure, volume…"),
     }
 }
@@ -2415,7 +2431,7 @@ pub fn readable(t: &str) -> String {
 
 /// Message bref.
 pub fn toast(p: &egui::Painter, area: Rect, look: &Look, text: &str, alpha: f32, error: bool, low: bool) {
-    let g = p.layout(text.into(), bold(15.0), look.text, (area.width() - 90.0).clamp(80.0, 620.0));
+    let g = p.say(text, bold(15.0), look.text, (area.width() - 90.0).clamp(80.0, 620.0));
     let size = g.size() + vec2(58.0, 20.0);
     // Dans les menus, les onglets sont en haut : le message se montre en bas.
     let y = if low { area.bottom() - size.y - 14.0 + 24.0 * (1.0 - alpha) } else { area.top() + 16.0 - 24.0 * (1.0 - alpha) };

@@ -1,9 +1,8 @@
-# Code et composants tiers
+# Third-party code and components
 
 ## ares
 
-Les cœurs d'émulation (`crates/cpu-*`, `crates/sys-*`, `crates/snd-*`) sont en partie adaptés
-en Rust à partir d'[ares](https://ares-emu.net). Son avis de licence :
+The emulation cores (`crates/cpu-*`, `crates/sys-*`, `crates/snd-*`) are partly adapted to Rust from [ares](https://ares-emu.net). Its licence notice:
 
 ```
 ares
@@ -24,44 +23,45 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ```
 
-## Micrologiciels des puces Super Nintendo
+## Super Nintendo chip programs
 
-Ils appartiennent à leurs fabricants et ne sont pas dans ce dépôt : `crates/sys-snes/src/firmware/LISEZMOI.md` dit lesquels fournir.
+They belong to their makers and are not in this repository: `crates/sys-snes/src/firmware/README.md` lists the ones to provide.
 
-## Polices
+## Fonts
 
-- Nunito et Outfit : SIL Open Font License 1.1
-- Phosphor (icônes) : MIT
+- Nunito and Outfit: SIL Open Font License 1.1
+- Phosphor (icons): MIT
 
-Les textes complets sont dans `crates/app/assets/`.
+The full texts are in `crates/app/assets/`.
 
 ## Documentation
 
-L'emplacement des données lues par le compagnon vient de projets de désassemblage
-(pret, zladx, oracles-disasm).
+Where the companion finds its data comes from disassembly projects (pret, zladx, oracles-disasm).
 
-## Codes de triche
+## Cheat codes
 
-`crates/app/assets/codes/` contient les codes de [libretro-database](https://github.com/libretro/libretro-database)
-(dossier `cht`, contributeurs du projet libretro), sous licence Creative Commons Attribution - Partage dans les
-mêmes conditions 4.0 (CC BY-SA 4.0). Modifications : regroupés par console, et sans ceux que MultiEmuRust ne sait pas lire.
-Ces fichiers gardent cette licence.
+`crates/app/assets/codes/` contains the codes of [libretro-database](https://github.com/libretro/libretro-database)
+(`cht` folder, contributors of the libretro project), under the Creative Commons Attribution-ShareAlike 4.0 licence (CC BY-SA 4.0).
+Changes: grouped by console, without those MultiEmuRust cannot read. These files keep that licence.
 
-## Bibliothèques Rust
+## Achievements
 
-Les dépendances et leurs licences sont listées par `cargo tree -f "{p} {l}"`.
-À noter : [librashader](https://github.com/SnowflakePowered/librashader), qui
-exécute les shaders, est sous MPL-2.0 ou GPL-3.0 au choix.
-Une copie modifiée se trouve dans `vendor/`.
+`vendor/rcheevos` is the official [RetroAchievements](https://github.com/RetroAchievements/rcheevos) library, under the MIT licence,
+copyright 2018 RetroAchievements.org. The text is in that folder.
 
-## Pilote Turnip
+## Rust libraries
 
-`dist/turnip/libvulkan_freedreno.so` n'est pas dans ce dépôt. C'est [TurnipZ 0.5.0](https://github.com/AlexSanz0902/turnip-sd865-z),
-une version de Turnip ([Mesa](https://www.mesa3d.org)) pour les puces Adreno, sous licence MIT, copyright 2026 Charlie Sánz et les auteurs
-de Mesa. Quand il est là, avec sa `LICENSE`, `android/build.sh` le met dans l'application.
+`cargo tree -f "{p} {l}"` lists the dependencies and their licences.
+Of note: [librashader](https://github.com/SnowflakePowered/librashader), which runs the shaders, is under MPL-2.0 or GPL-3.0, at your choice.
+A modified copy is in `vendor/`.
 
-## Shaders libretro
+## Turnip driver
 
-Le dossier `shaders/` n'est pas dans ce dépôt. Il vient de
-[slang-shaders](https://github.com/libretro/slang-shaders), où chaque shader a
-sa propre licence (souvent GPL). À vérifier avant de les redistribuer.
+`dist/turnip/libvulkan_freedreno.so` is not in this repository. It is [TurnipZ 0.5.0](https://github.com/AlexSanz0902/turnip-sd865-z),
+a build of Turnip ([Mesa](https://www.mesa3d.org)) for Adreno chips, under the MIT licence, copyright 2026 Charlie Sánz and the Mesa authors.
+When it is there, with its `LICENSE`, `android/build.sh` puts it in the app.
+
+## libretro shaders
+
+The `shaders/` folder is not in this repository. It comes from [slang-shaders](https://github.com/libretro/slang-shaders), where each shader has
+its own licence (often GPL). Check them before redistributing.

@@ -87,7 +87,7 @@ impl Dash {
                 }
             }
             if s.kind == SpotKind::Door && zoom >= 1.5 && !small && s.name != "Sortie" {
-                let g = p.layout_no_wrap(s.name.clone(), bold(11.5), Color32::WHITE);
+                let g = p.say_line(s.name.clone(), bold(11.5), Color32::WHITE);
                 let b = Rect::from_center_size(c + vec2(0.0, r + 10.0), g.size() + vec2(10.0, 3.0));
                 p.rect_filled(b, 7.0, dark);
                 p.galley(b.center() - g.size() / 2.0, g, Color32::WHITE);
@@ -395,7 +395,7 @@ fn line(ui: &mut Ui, look: &Look, images: &mut Images, s: &Spot, i: usize) -> bo
 
 /// Attaque et ce qu'elle fait.
 fn told(ui: &mut Ui, look: &Look, a: &Move) {
-    let g = ui.painter().layout(a.about.clone(), body(13.5), look.text, ui.available_width() - 28.0);
+    let g = ui.painter().say(a.about.clone(), body(13.5), look.text, ui.available_width() - 28.0);
     let more = if a.about.is_empty() { 0.0 } else { g.size().y + 14.0 };
     let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0 + more), Sense::hover());
     let q = Rect::from_min_max(q.min, q.max - vec2(0.0, 7.0));
@@ -408,7 +408,7 @@ fn told(ui: &mut Ui, look: &Look, a: &Move) {
 
 fn lines(ui: &mut Ui, look: &Look, list: &[(&'static str, String)]) {
     for (name, value) in list {
-        let g = ui.painter().layout(value.clone(), bold(13.5), look.text, ui.available_width() - 154.0);
+        let g = ui.painter().say(value.clone(), bold(13.5), look.text, ui.available_width() - 154.0);
         let h = (g.size().y + 14.0).max(34.0);
         let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), h + 4.0), Sense::hover());
         let b = Rect::from_min_size(q.min, vec2(q.width(), h));

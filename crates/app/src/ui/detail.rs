@@ -1,6 +1,7 @@
 //! Écran du bas pendant qu'on est dans les réglages : la ligne choisie en haut,
 //! expliquée, et le jeu ou le compagnon tel qu'il sera.
 
+use crate::lang::Speak as _;
 use super::menu::{Focus, Menu, Page, View, cover};
 use super::{Action, Images, Look, Tile, ago, body, bold, dash::{chips, scroll}, fit, icon, icons, label, picture_rounded, span, tile, title, words};
 use crate::config::Scope;
@@ -161,7 +162,7 @@ fn options(ui: &mut Ui, look: &Look, d: &SettingDef, list: &[(&str, &str)], now:
     ui.spacing_mut().item_spacing.y = 5.0;
     for (i, (id, name)) in list.iter().enumerate() {
         let on = *id == now;
-        let about = ui.painter().layout(words::choice(d.key, id).into(), body(13.0), look.dim, ui.available_width() - 60.0);
+        let about = ui.painter().say(words::choice(d.key, id), body(13.0), look.dim, ui.available_width() - 60.0);
         let more = if about.text().is_empty() { 0.0 } else { about.size().y + 2.0 };
         let (b, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0 + more), Sense::click());
         let p = ui.painter();
@@ -178,7 +179,7 @@ fn options(ui: &mut Ui, look: &Look, d: &SettingDef, list: &[(&str, &str)], now:
 }
 
 fn text(ui: &mut Ui, text: &str, size: f32, ink: Color32) {
-    let g = ui.painter().layout(text.into(), body(size), ink, ui.available_width());
+    let g = ui.painter().say(text, body(size), ink, ui.available_width());
     let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y), Sense::hover());
     ui.painter().galley(q.min, g, ink);
 }
