@@ -188,4 +188,8 @@ Emulation is partly adapted from [ares](https://ares-emu.net). Achievements use 
 [librashader](https://github.com/SnowflakePowered/librashader), cheat codes come from [libretro-database](https://github.com/libretro/libretro-database).
 Full list and licences: [THIRD-PARTY.md](THIRD-PARTY.md).
 
+## Licence
+
+MultiEmuRust is under the [MIT licence](LICENSE): use it, change it, share it, and keep the notice. Parts taken from other projects keep their own licence.
+
 Game names and pictures belong to their owners. This project is not affiliated with any console maker.
