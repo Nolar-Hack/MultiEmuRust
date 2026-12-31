@@ -26,6 +26,13 @@ impl Sheet {
         // SAFETY : chaque exemplaire fait `VRAM` octets.
         if i + 64 <= VRAM { unsafe { (self.at.add(i) as *const [u8; 64]).read() } } else { std::array::from_fn(|k| unsafe { *self.at.add((i + k) & (VRAM - 1)) }) }
     }
+    /// La place de `n` octets à la suite, et celle de leur écho s'il y en a un.
+    #[cfg(target_arch = "aarch64")]
+    pub fn stretch(&self, a: u32, n: usize) -> Option<(*mut u8, Option<*mut u8>)> {
+        let i = a as usize & (VRAM - 2);
+        // SAFETY : chaque exemplaire fait `VRAM` octets.
+        (i + n <= VRAM).then(|| unsafe { (self.at.add(i), (!self.echo.is_null()).then(|| self.echo.add(i))) })
+    }
     #[inline(always)]
     pub fn w16(&self, a: u32, v: u16) {
         let i = a as usize & (VRAM - 2);

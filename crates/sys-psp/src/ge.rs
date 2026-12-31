@@ -899,6 +899,12 @@ impl Look<'_> {
             }
             return;
         }
+        let mut x = x0;
+        #[cfg(target_arch = "aarch64")]
+        if !mute {
+            x = self.fours::<K>(x0, x1, v, dx, through, size, [za, at], px, deep, speck);
+            if x >= x1 { return }
+        }
         // Une couleur unie : calculée une fois pour toute la ligne.
         if K & (BARE | FOG) == BARE && dx[5..9] == [0.0; 4] && dx[1] == 0.0 && dx[0] == 0.0 && (K & MIX == 0 || usual) && !grain && !mute {
             let z = v[0].max(0.0) as i32 as u32 & 0xFFFF;
@@ -908,7 +914,7 @@ impl Look<'_> {
             let full_on = K & MIX == 0 || p >> 24 == 255;
             let a = F4::all(c.floats()[3] * (1.0 / 255.0));
             let (ca, rest) = (c * a, one - a);
-            for px in x0 as u32..x1 as u32 {
+            for px in x as u32..x1 as u32 {
                 if deep != 7 {
                     let old = self.m.r16(za + px * 2) as u32;
                     if deep >> (1 + (z > old) as u32 - (z < old) as u32) & 1 == 0 { continue }
@@ -929,7 +935,6 @@ impl Look<'_> {
         // Un mélange à dose fixe, courant dans les films et les lumières.
         let dose = |f: &[f32; 3]| F4::new([f[0], f[1], f[2], 0.0]) * F4::all(1.0 / 255.0);
         let fixed = match self.blend { Some([s @ (2 | 10), d, 0]) if d >= 10 => Some((if s == 2 { None } else { Some(dose(&self.fix[0])) }, dose(&self.fix[1]))), _ => None };
-        let mut x = x0;
         while x < x1 {
             let n = (x1 - x).min(4) as usize;
             let far = (x - x0) as f32;
@@ -1026,6 +1031,231 @@ impl Look<'_> {
             }
             x += 4;
         }
+    }
+    /// La même chose quatre points à la fois, en nombres entiers, pour les réglages les plus courants.
+    /// Rend le point où s'arrêter : le reste, ou tout, revient à `span`.
+    #[cfg(target_arch = "aarch64")]
+    #[allow(clippy::too_many_arguments)]
+    fn fours<const K: u32>(&self, x0: i32, x1: i32, v: &[f32; 13], dx: &[f32; 13], through: bool, size: [f32; 2], [za, at]: [u32; 2], px: &[u32], deep: u32, speck: [i32; 4]) -> i32 {
+        use std::arch::aarch64::*;
+        // La fin de la ligne compte aussi, si ce qui la suit fait encore partie du dessin.
+        let long = x1 - x0;
+        let count = if x0 + (long + 3 & !3) <= self.x[1] as i32 { long + 3 & !3 } else { long & !3 };
+        if count <= 0 { return x0 }
+        let Some(cut) = (match self.atest { None | Some([1, ..]) => Some(0), Some([3, 0, 255]) => Some(1), Some([6, v, 255]) => Some(v + 1), Some([7, v, 255]) => Some(v), _ => None }) else { return x0 };
+        let add = match self.blend {
+            _ if K & MIX == 0 => false,
+            Some([2, 3, 0]) => false,
+            Some([2, d, 0]) if d >= 10 && self.fix[1] == [255.0; 3] => true,
+            _ => return x0,
+        };
+        let depth = deep != 7 || self.zwrite;
+        let ff = if K & WIDE != 0 { 3 } else { self.ff };
+        let wide = if ff == 3 { 4 } else { 2 };
+        let Some(paper) = self.m.stretch(at + x0 as u32 * wide, count as usize * wide as usize) else { return x0 };
+        let heights = if depth { let Some(p) = self.m.stretch(za + x0 as u32 * 2, count as usize * 2) else { return x0 }; p } else { paper };
+        if (at | za) & 3 != 0 { return x0 }
+        let (tw, th) = if K & BARE != 0 { (1, 1) } else { let Some(t) = self.tex else { return x0 }; (t.w as i32, t.h as i32) };
+        assert!(tw > 0 && th > 0 && tw as u32 & (tw as u32 - 1) == 0 && th as u32 & (th as u32 - 1) == 0 && px.len() >= (tw * th) as usize);
+        // SAFETY : `stretch` garantit les deux lignes, et chaque place lue dans l'image est ramenée dans ses bords.
+        unsafe {
+            let (heights, depths) = (heights.0 as *mut u16, heights.1.map(|p| p as *mut u16));
+            let (px, all, none) = (px.as_ptr(), |v| vdupq_n_f32(v), vdupq_n_f32(0.0));
+            let one = all(1.0);
+            let rise = [0.0f32, 1.0, 2.0, 3.0];
+            let rise = vld1q_f32(rise.as_ptr());
+            let solid = vdupq_n_u32(if self.tex_alpha { 0 } else { 0xFF00_0000 });
+            let (mw, mh) = (vdupq_n_s32(tw - 1), vdupq_n_s32(th - 1));
+            let shift = vdupq_n_s32(tw.trailing_zeros() as i32);
+            let into = |p: int32x4_t, wrap: bool, last: int32x4_t| if wrap { vandq_s32(p, last) } else { vminq_s32(vmaxq_s32(p, vdupq_n_s32(0)), last) };
+            // t / 255, exact tant que t tient dans seize bits.
+            let by255 = |t: uint16x8_t| { let t = vaddq_u16(t, vdupq_n_u16(1)); vshrq_n_u16::<8>(vsraq_n_u16::<8>(t, t)) };
+            let twice = if K & BARE != 0 && self.double { [2.0, 2.0, 2.0, 1.0] } else { [1.0; 4] };
+            let shades = [5, 6, 7, 8].map(|i| (v[i] * twice[i - 5], dx[i] * twice[i - 5]));
+            // Doubler sans déborder : au-delà de la moitié, tout est déjà au plus clair.
+            let (most, lift) = ([32512u16, 32512, 32512, 65025, 32512, 32512, 32512, 65025], [1i16, 1, 1, 0, 1, 1, 1, 0]);
+            let (most, lift) = (vld1q_u16(most.as_ptr()), vld1q_s16(lift.as_ptr()));
+            // Le tramage de quatre points : ce qui s'ajoute, ce qui s'enlève.
+            let grain = |sign: i32| { let g: [u32; 4] = std::array::from_fn(|i| (speck[(x0 as usize + i) & 3] * sign).max(0) as u32 * 0x01_0101); vreinterpretq_u8_u32(vld1q_u32(g.as_ptr())) };
+            let (lighter, darker) = (grain(1), grain(-1));
+            let low = |v: uint32x4_t, n: u32| vandq_u32(v, vdupq_n_u32(n));
+            let open = |p: *const u8| if ff == 3 { vld1q_u32(p as *const u32) } else {
+                let v = vmovl_u16(vld1_u16(p as *const u16));
+                let up5 = |v: uint32x4_t| { let v = low(v, 31); vorrq_u32(vshlq_n_u32::<3>(v), vshrq_n_u32::<2>(v)) };
+                let join = |r, g, b, a| vorrq_u32(vorrq_u32(r, vshlq_n_u32::<8>(g)), vorrq_u32(vshlq_n_u32::<16>(b), a));
+                match ff {
+                    0 => { let g = low(vshrq_n_u32::<5>(v), 63); join(up5(v), vorrq_u32(vshlq_n_u32::<2>(g), vshrq_n_u32::<4>(g)), up5(vshrq_n_u32::<11>(v)), vdupq_n_u32(0xFF00_0000)) }
+                    1 => join(up5(v), up5(vshrq_n_u32::<5>(v)), up5(vshrq_n_u32::<10>(v)), vshlq_n_u32::<24>(vandq_u32(vtstq_u32(v, vdupq_n_u32(0x8000)), vdupq_n_u32(255)))),
+                    _ => vmulq_n_u32(join(low(v, 15), low(vshrq_n_u32::<4>(v), 15), low(vshrq_n_u32::<8>(v), 15), vshlq_n_u32::<24>(vshrq_n_u32::<12>(v))), 17),
+                }
+            };
+            let shut = |c: uint32x4_t| {
+                let join = |r, g, b, a| vmovn_u32(vorrq_u32(vorrq_u32(r, g), vorrq_u32(b, a)));
+                match ff {
+                    0 => join(low(vshrq_n_u32::<3>(c), 31), low(vshrq_n_u32::<5>(c), 63 << 5), low(vshrq_n_u32::<8>(c), 31 << 11), vdupq_n_u32(0)),
+                    1 => join(low(vshrq_n_u32::<3>(c), 31), low(vshrq_n_u32::<6>(c), 31 << 5), low(vshrq_n_u32::<9>(c), 31 << 10), vshlq_n_u32::<15>(vshrq_n_u32::<31>(c))),
+                    _ => join(low(vshrq_n_u32::<4>(c), 15), low(vshrq_n_u32::<8>(c), 15 << 4), low(vshrq_n_u32::<12>(c), 15 << 8), vshlq_n_u32::<12>(vshrq_n_u32::<28>(c))),
+                }
+            };
+            let even = shades.iter().all(|s| s.1 == 0.0) && (through || dx[1] == 0.0);
+            // La teinte de quatre points, à partir de leur avance.
+            let tint = |step: float32x4_t, inv: float32x4_t| {
+                let c = |i: usize| { let (v, d) = shades[i]; vcvtq_u32_f32(vminq_f32(vaddq_f32(vmulq_f32(vaddq_f32(all(v), vmulq_f32(all(d), step)), inv), all(0.25)), all(255.0))) };
+                vorrq_u32(vorrq_u32(c(0), vshlq_n_u32::<8>(c(1))), vorrq_u32(vshlq_n_u32::<16>(c(2)), vshlq_n_u32::<24>(c(3))))
+            };
+            let hue = if even { tint(none, if through { one } else { vdivq_f32(one, all(v[1])) }) } else { solid };
+            let white = even && vminvq_u32(hue) == !0;
+            let mist = self.fog.map_or(solid, |f| vdupq_n_u32(f[0] as u32 | (f[1] as u32) << 8 | (f[2] as u32) << 16));
+            let (more, less, same) = (vdupq_n_u16((deep >> 2 & 1) as u16 * !0), vdupq_n_u16((deep & 1) as u16 * !0), vdupq_n_u16((deep >> 1 & 1) as u16 * !0));
+            let alphas = [3u8, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15];
+            let alphas = vld1q_u8(alphas.as_ptr());
+            let (least, cut) = (cut, vdupq_n_u32(cut));
+            // La dernière couleur unie rencontrée, et ce qu'elle devient une fois teintée.
+            let (mut seen, mut turned) = (0u32, 0u32);
+            let tinted_one = |s: u32| if white && K & TWICE == 0 { s } else {
+                let h = vgetq_lane_u32::<0>(hue);
+                (0..4).fold(0, |o, i| { let q = (s >> (i * 8) & 255) * (h >> (i * 8) & 255); o | (((if K & TWICE != 0 && i < 3 { q.min(32512) * 2 } else { q }) + 63) / 255) << (i * 8) })
+            };
+            turned = if K & BARE == 0 && even { tinted_one(seen) } else { turned };
+            let mut far = 0;
+            while far < count {
+                let here = far as usize;
+                far += 4;
+                let step = vaddq_f32(all(here as f32), rise);
+                let line = |i: usize| vaddq_f32(all(v[i]), vmulq_f32(all(dx[i]), step));
+                let mut on = if far <= long { vdupq_n_u32(!0) } else { vcltq_f32(rise, all((long - here as i32) as f32)) };
+                let mut z = vdup_n_u16(0);
+                if depth {
+                    z = vmovn_u32(vreinterpretq_u32_s32(vcvtq_s32_f32(vmaxq_f32(line(0), none))));
+                    if deep != 7 {
+                        let old = vld1_u16(heights.add(here));
+                        let ok = vorr_u16(vorr_u16(vand_u16(vcgt_u16(z, old), vget_low_u16(more)), vand_u16(vclt_u16(z, old), vget_low_u16(less))), vand_u16(vceq_u16(z, old), vget_low_u16(same)));
+                        if vget_lane_u64::<0>(vreinterpret_u64_u16(ok)) == 0 { continue }
+                        on = vandq_u32(on, vreinterpretq_u32_s32(vmovl_s16(vreinterpret_s16_u16(ok))));
+                    }
+                }
+                let inv = if through { one } else { vdivq_f32(one, line(1)) };
+                let mut clear = false;
+                let c = if K & BARE != 0 { vreinterpretq_u8_u32(if even { hue } else { tint(step, inv) }) } else {
+                let place = |i: usize, size: f32| {
+                    let p = if through { line(i) } else { vmulq_f32(vmulq_f32(line(i), inv), all(size)) };
+                    if K & SOFT != 0 { vsubq_f32(p, all(0.5)) } else { p }
+                };
+                let (u, w) = (place(2, size[0]), place(3, size[1]));
+                let (tu, tv) = (vrndmq_f32(u), vrndmq_f32(w));
+                let (iu, iv) = (vcvtq_s32_f32(tu), vcvtq_s32_f32(tv));
+                let a = into(iu, self.wrap[0], mw);
+                let first = vaddq_s32(vshlq_s32(into(iv, self.wrap[1], mh), shift), a);
+                let mut spots = [0i32; 4];
+                vst1q_s32(spots.as_mut_ptr(), first);
+                let (s0, s1) = if K & SOFT == 0 {
+                    let s = [*px.add(spots[0] as usize), *px.add(spots[1] as usize), *px.add(spots[2] as usize), *px.add(spots[3] as usize)];
+                    let s = vreinterpretq_u8_u32(vorrq_u32(vld1q_u32(s.as_ptr()), solid));
+                    (vmovl_u8(vget_low_u8(s)), vmovl_u8(vget_high_u8(s)))
+                } else {
+                    let one = vdupq_n_s32(1);
+                    let below = vaddq_s32(vshlq_s32(into(vaddq_s32(iv, one), self.wrap[1], mh), shift), a);
+                    let mut lower = [0i32; 4];
+                    vst1q_s32(lower.as_mut_ptr(), below);
+                    // Au bord droit, le voisin est ailleurs dans l'image.
+                    let next = vsubq_s32(into(vaddq_s32(iu, one), self.wrap[0], mw), a);
+                    let mut hop = [1i32; 4];
+                    if vminvq_s32(next) != 1 { vst1q_s32(hop.as_mut_ptr(), next) }
+                    let mut weights = [[0u32; 4]; 2];
+                    vst1q_u32(weights[0].as_mut_ptr(), vreinterpretq_u32_s32(vcvtq_s32_f32(vmulq_f32(vsubq_f32(u, tu), all(256.0)))));
+                    vst1q_u32(weights[1].as_mut_ptr(), vreinterpretq_u32_s32(vcvtq_s32_f32(vmulq_f32(vsubq_f32(w, tv), all(256.0)))));
+                    if hop == [1; 4] {
+                        // Partout la même couleur : rien à adoucir, et souvent rien à mélanger.
+                        let pair = |i: usize| ((px.add(spots[i] as usize) as *const u64).read_unaligned(), (px.add(lower[i] as usize) as *const u64).read_unaligned());
+                        let ((a, b), (c, d), (e, f), (g, h)) = (pair(0), pair(1), pair(2), pair(3));
+                        let s = a as u32;
+                        if K & FOG == 0 && even && (a >> 32) as u32 == s && (a ^ b | a ^ c | a ^ d | a ^ e | a ^ f | a ^ g | a ^ h) == 0 {
+                            let s = s | if self.tex_alpha { 0 } else { 0xFF00_0000 };
+                            if s != seen { (seen, turned) = (s, tinted_one(s)) }
+                            let a = turned >> 24;
+                            if a < least || a == 0 && K & MIX != 0 && !self.zwrite && K & MARK == 0 { continue }
+                            clear = K & MIX == 0 || a == 255 && !add;
+                        }
+                    }
+                    if clear { (vdupq_n_u16(0), vdupq_n_u16(0)) } else {
+                    let soft = |i: usize| {
+                        let (p, q) = (px.offset(spots[i] as isize), px.offset(lower[i] as isize));
+                        let (l, r) = if hop[i] == 1 {
+                            let (p, q) = (vld1_u32(p), vld1_u32(q));
+                            (vzip1_u32(p, q), vzip2_u32(p, q))
+                        } else {
+                            let h = hop[i] as isize;
+                            (vcreate_u32(*p as u64 | (*q as u64) << 32), vcreate_u32(*p.offset(h) as u64 | (*q.offset(h) as u64) << 32))
+                        };
+                        let full = vget_low_u32(solid);
+                        let (l, r) = (vmovl_u8(vreinterpret_u8_u32(vorr_u32(l, full))), vmovl_u8(vreinterpret_u8_u32(vorr_u32(r, full))));
+                        let (fx, fy) = (weights[0][i] as u16, weights[1][i] as u16);
+                        // Entre quatre voisins : d'abord en largeur, puis en hauteur.
+                        let h = vmlaq_n_u16(vmulq_n_u16(l, 256u16.wrapping_sub(fx)), r, fx);
+                        vshrn_n_u32::<16>(vmlal_n_u16(vmull_n_u16(vget_low_u16(h), 256u16.wrapping_sub(fy)), vget_high_u16(h), fy))
+                    };
+                    (vcombine_u16(soft(0), soft(1)), vcombine_u16(soft(2), soft(3)))
+                    }
+                };
+                if clear { vreinterpretq_u8_u32(vdupq_n_u32(turned)) } else if white && K & TWICE == 0 { vcombine_u8(vmovn_u16(s0), vmovn_u16(s1)) } else {
+                    let h = vreinterpretq_u8_u32(if even { hue } else { tint(step, inv) });
+                    let (h0, h1) = (vmovl_u8(vget_low_u8(h)), vmovl_u8(vget_high_u8(h)));
+                    let tinted = |s, h| {
+                        let c = vmulq_u16(s, h);
+                        let c = if K & TWICE != 0 { vshlq_u16(vminq_u16(c, most), lift) } else { c };
+                        vmovn_u16(by255(vaddq_u16(c, vdupq_n_u16(63))))
+                    };
+                    vcombine_u8(tinted(s0, h0), tinted(s1, h1))
+                }
+                };
+                // Deux couleurs, dosées par `a` et par ce qui reste ; l'arrondi est celui du calcul à virgule.
+                let dose = |c: uint8x16_t, a: uint8x16_t, o: uint8x16_t| {
+                    let r = vmvnq_u8(a);
+                    let half = |c: uint8x8_t, a: uint8x8_t, o: uint8x8_t, r: uint8x8_t| vmovn_u16(by255(vaddq_u16(vmlal_u8(vmull_u8(c, a), o, r), vshrq_n_u16::<2>(vaddw_u8(vdupq_n_u16(255), a)))));
+                    vcombine_u8(half(vget_low_u8(c), vget_low_u8(a), vget_low_u8(o), vget_low_u8(r)), half(vget_high_u8(c), vget_high_u8(a), vget_high_u8(o), vget_high_u8(r)))
+                };
+                let c = if K & FOG == 0 { c } else {
+                    // La part de l'objet, puis celle du brouillard ; la transparence n'y touche pas.
+                    let part = vcvtq_u32_f32(vaddq_f32(vmulq_f32(vminq_f32(vmaxq_f32(vmulq_f32(line(12), inv), none), vdupq_n_f32(1.0)), all(255.0)), all(0.5)));
+                    let part = vreinterpretq_u8_u32(vorrq_u32(vmulq_n_u32(part, 0x01_0101), vdupq_n_u32(0xFF00_0000)));
+                    dose(c, part, vreinterpretq_u8_u32(mist))
+                };
+                on = vandq_u32(on, vcgeq_u32(vshrq_n_u32::<24>(vreinterpretq_u32_u8(c)), cut));
+                let to = paper.0.add(here * wide as usize);
+                let old = open(to);
+                let mut kept = old;
+                if K & MARK != 0 && let Some([f, v, k]) = self.stencil {
+                    // Le pochoir vit dans la transparence de l'image.
+                    let (st, k, new) = (vshrq_n_u32::<24>(old), vdupq_n_u32(k), vdupq_n_u32(v));
+                    let (a, b) = (vandq_u32(new, k), vandq_u32(st, k));
+                    on = vandq_u32(on, match f { 0 => vdupq_n_u32(0), 1 => vdupq_n_u32(!0), 2 => vceqq_u32(a, b), 3 => vmvnq_u32(vceqq_u32(a, b)), 4 => vcltq_u32(a, b), 5 => vcleq_u32(a, b), 6 => vcgtq_u32(a, b), _ => vcgeq_u32(a, b) });
+                    let st = match self.ops[2] { 1 => vdupq_n_u32(0), 2 => low(new, 255), 3 => veorq_u32(st, vdupq_n_u32(255)), 4 => vminq_u32(vaddq_u32(st, vdupq_n_u32(1)), vdupq_n_u32(255)), 5 => vqsubq_u32(st, vdupq_n_u32(1)), _ => st };
+                    kept = vorrq_u32(low(old, 0xFF_FFFF), vshlq_n_u32::<24>(st));
+                }
+                let c = if K & MIX == 0 || clear { c } else {
+                    let a = vqtbl1q_u8(c, alphas);
+                    if add { vqaddq_u8(dose(c, a, vdupq_n_u8(0)), vreinterpretq_u8_u32(old)) } else { dose(c, a, vreinterpretq_u8_u32(old)) }
+                };
+                if self.zwrite {
+                    let kept = vmovn_u32(on);
+                    let to = heights.add(here);
+                    vst1_u16(to, vbsl_u16(kept, z, vld1_u16(to)));
+                    // L'écho ne retient que ce qui est vraiment dessiné.
+                    if let Some(e) = depths { let e = e.add(here); vst1_u16(e, vbsl_u16(kept, z, vld1_u16(e))) }
+                }
+                let c = if self.dither { vqsubq_u8(vqaddq_u8(c, lighter), darker) } else { c };
+                let new = vbslq_u32(vdupq_n_u32(0xFF_FFFF), vreinterpretq_u32_u8(c), kept);
+                let echo = paper.1.map(|e| e.add(here * wide as usize));
+                if ff == 3 {
+                    vst1q_u32(to as *mut u32, vbslq_u32(on, new, old));
+                    if let Some(e) = echo { let e = e as *mut u32; vst1q_u32(e, vbslq_u32(on, new, vld1q_u32(e))) }
+                } else {
+                    let (on, new) = (vmovn_u32(on), shut(new));
+                    for to in [Some(to), echo].into_iter().flatten() { let to = to as *mut u16; vst1_u16(to, vbsl_u16(on, new, vld1_u16(to))) }
+                }
+            }
+        }
+        x0 + count.min(long)
     }
     /// Les mélanges plus rares : additions, ombres, reflets.
     #[inline(always)]
