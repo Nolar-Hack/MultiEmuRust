@@ -328,6 +328,8 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         visible = true;
         updateBelow();
         pads();
+        send("profiles", findProfiles() ? 1 : 0);
+        profile(profile);
         // Android répond aussitôt avec la charge actuelle, puis à chaque changement.
         registerReceiver(battery, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
     }
@@ -335,6 +337,10 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         visible = false;
         unregisterReceiver(battery);
         updateBelow();
+        // Hors de l'application, la console reprend le profil du joueur.
+        String kept = profile;
+        profile("");
+        profile = kept;
         super.onStop();
     }
 
@@ -346,6 +352,25 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
             send("battery", Math.min(100, level * 100 / scale), i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0 ? 1 : 0);
         }
     };
+
+    // --- Profils de vitesse de la Pocket DS ---
+
+    private static final String PROFILE = "org.lineageos.pocketds.parts.SET_PROFILE";
+    /** Celui qui sait changer de profil, ou null : ancienne version, ou autre appareil. */
+    private android.content.ComponentName profiles;
+    /** eco, balanced, streaming, gaming, max ; vide : celui du joueur. */
+    private String profile = "";
+
+    private boolean findProfiles() {
+        profiles = null;
+        for (android.content.pm.ResolveInfo r : getPackageManager().queryBroadcastReceivers(new Intent(PROFILE).setPackage("org.lineageos.pocketds.parts"), 0))
+            if (r.activityInfo.exported) profiles = new android.content.ComponentName(r.activityInfo.packageName, r.activityInfo.name);
+        return profiles != null;
+    }
+    private void profile(String name) {
+        profile = name;
+        if (profiles != null) sendBroadcast(new Intent(PROFILE).setComponent(profiles).putExtra("profile", name));
+    }
 
     // --- Demandes de Rust ---
 
@@ -381,6 +406,7 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
                     getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("MultiEmuRust", arg));
                     break;
                 case "buzz": buzz(arg); break;
+                case "profile": profile(arg); if (!visible) { profile(""); profile = arg; } break;
                 case "export": new Thread(() -> export(new File(arg))).start(); break;
                 case "quit": if (!gone) finishAndRemoveTask(); exit(); break;
                 case "fail":

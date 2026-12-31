@@ -95,6 +95,7 @@ pub fn also(key: &str) -> &'static str {
         "audio.mono" => "mono stéréo",
         "audio.latency" => "latence tampon buffer",
         "emu.run_ahead" => "réactivité run ahead latence retard",
+        "emu.power" => "eco balanced performance batterie ventilateur consommation",
         "emu.fast_toggle" => "bascule turbo",
         "emu.fast_speed" => "accélérer turbo",
         "emu.rewind" | "emu.rewind_step" | "emu.rewind_mb" => "rembobinage rembobiner reculer rewind",

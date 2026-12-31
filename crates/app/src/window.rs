@@ -167,6 +167,9 @@ pub struct App {
     /// L'écran d'Android a l'ordre de rester allumé.
     #[cfg(target_os = "android")]
     lit: bool,
+    /// Profil de vitesse demandé à la console.
+    #[cfg(target_os = "android")]
+    power: &'static str,
     /// Images de chaque écran.
     images: [Images; 2],
     /// Le bouton Rembobiner du compagnon est tenu.
@@ -239,6 +242,8 @@ impl App {
             lasts: vec![], looked: false, before: None, library, covers: crate::covers::Covers::load(&dirs.root), mine: crate::mine::Mine::load(dirs.root.join("a-ma-facon.txt")), target: None, picked: None, awake: now + AWAKE, drawn: now, battery: None, by_touch: false,
             #[cfg(target_os = "android")]
             lit: false,
+            #[cfg(target_os = "android")]
+            power: "",
             recents, shown: None, settings: cfg.effective(), args, dirs, cfg, game: None, screen: None, blocked: HashSet::new(), inputs: Inputs::new(),
             touch: Touch::default(), pressed: (0, 0, now), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu,
             menu_open: true, slide: 0.0, whole: (16, 9), repeat: None, dash: Dash::default(), favorites, images: Default::default(),
@@ -1392,6 +1397,14 @@ impl App {
         if self.lit != (self.game.is_some() && !self.menu_open) {
             self.lit = !self.lit;
             crate::android::ask("lit", if self.lit { "1" } else { "0" });
+        }
+        #[cfg(target_os = "android")]
+        {
+            let want = crate::options::power(self.settings.text("emu.power"), self.game.as_ref().map(|g| g.system.info.id));
+            if self.power != want && crate::options::PROFILES.load(std::sync::atomic::Ordering::Relaxed) {
+                self.power = want;
+                crate::android::ask("profile", want);
+            }
         }
         if self.still() {
             // Assez court pour qu'un bouton réponde aussi vite qu'avant.

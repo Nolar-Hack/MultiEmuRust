@@ -8,6 +8,8 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <uses-feature android:name="android.hardware.vulkan.level" android:version="0" android:required="true" />
+    <!-- Sur la Pocket DS, le réglage des profils de vitesse. -->
+    <queries><package android:name="org.lineageos.pocketds.parts" /></queries>
     <application android:label="MultiEmuRust" android:icon="@drawable/icon" android:hasCode="true"
         android:appCategory="game" android:allowBackup="true" android:extractNativeLibs="false"
         android:theme="@style/App">

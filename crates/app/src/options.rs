@@ -21,6 +21,19 @@ const fn yes(key: &'static str, group: &'static str, label: &'static str, help: 
     def(key, group, label, help, Kind::Bool(default))
 }
 
+/// Vrai si la console a des profils de vitesse et accepte qu'on les choisisse.
+pub static PROFILES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Profil à demander à la console, pour le jeu en cours ou pour l'accueil. Vide : le sien.
+pub fn power(choice: &str, system: Option<&str>) -> &'static str {
+    match (choice, system) {
+        ("keep", _) => "",
+        ("auto", Some("psx" | "n64" | "psp")) => "balanced",
+        ("auto", _) | (_, None) => "eco",
+        (c, _) => ["balanced", "streaming", "gaming", "max"].into_iter().find(|x| *x == c).unwrap_or("eco"),
+    }
+}
+
 pub static OPTIONS: &[SettingDef] = &[
     def("video.scale", "Image", "Taille à l'écran", "",
         Kind::Choice(&[("fit", "Grande, sans déformer"), ("integer", "Pixels parfaits"), ("fill", "Remplir en coupant les bords"), ("stretch", "Remplir en étirant")])),
@@ -77,6 +90,8 @@ pub static OPTIONS: &[SettingDef] = &[
     pct("audio.balance", "Son", "Balance gauche / droite", "", 0, -100, 100),
     pct("audio.lowpass", "Rendu du son", "Adoucir les aigus (%)", "", 0, 0, 100),
     pct("audio.latency", "Rendu du son", "Retard du son (ms)", "À augmenter si le son craque.", 50, 15, 250),
+    def("emu.power", "Vitesse", "Profil de la Pocket DS", "Automatique : Balanced pour PS1, N64 et PSP, ECO pour les autres.",
+        Kind::Choice(&[("auto", "Automatique"), ("eco", "ECO"), ("balanced", "Balanced"), ("streaming", "Streaming"), ("gaming", "Gaming"), ("max", "Max"), ("keep", "Ne pas changer")])),
     pct("emu.speed", "Vitesse", "Vitesse du jeu (%)", "100 = vitesse normale.", 100, 10, 400),
     pct("emu.fast_speed", "Vitesse", "Vitesse de l'avance rapide (×)", "", 4, 2, 16),
     yes("emu.fast_toggle", "Vitesse", "Avance rapide sans garder le bouton appuyé", "Un appui la lance, un autre l'arrête.", false),
@@ -262,5 +277,16 @@ pub fn button_name(b: Button) -> &'static str {
         Button::L => "l", Button::R => "r", Button::Start => "start", Button::Select => "select",
         Button::C => "c", Button::Z => "z",
         Button::L2 => "l2", Button::R2 => "r2", Button::L3 => "l3", Button::R3 => "r3",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heavy_consoles_get_the_faster_profile() {
+        assert_eq!(["psx", "n64", "psp", "gb", "snes"].map(|s| power("auto", Some(s))), ["balanced", "balanced", "balanced", "eco", "eco"]);
+        assert_eq!((power("auto", None), power("max", None), power("max", Some("gb")), power("keep", Some("psp"))), ("eco", "eco", "max", ""));
     }
 }

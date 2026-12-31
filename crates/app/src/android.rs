@@ -83,6 +83,10 @@ fn parse(text: &str) -> Option<Message> {
             }
             Message::Axes { pad, v }
         }
+        "profiles" => {
+            crate::options::PROFILES.store(next()? == "1", std::sync::atomic::Ordering::Relaxed);
+            return None;
+        }
         "battery" => Message::Battery(next()?.parse().ok()?, next()? == "1"),
         "pads" => Message::Pads(next()?.split(',').filter_map(|n| n.parse().ok()).collect()),
         "unplugged" => Message::Unplugged(next()?.parse().ok()?),
