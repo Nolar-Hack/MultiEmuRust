@@ -5,7 +5,7 @@ use emu_core::persist;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Board { Linear, Mbc1, Mbc1m, Mbc2, Mbc3, Mbc30, Mbc5, Mbc7, Mmm01, HuC1, HuC3, Sachen, Rocket }
+enum Board { Linear, Mbc1, Mbc1m, Mbc2, Mbc3, Mbc30, Mbc5, Mbc7, Mmm01, HuC1, HuC3, Sachen, Rocket, Tree }
 
 const DOTS_PER_SECOND: u32 = 4_194_304;
 
@@ -110,6 +110,11 @@ impl Cart {
         use Board::*;
         // (puce, mémoire, pile, horloge, vibration)
         let (mut board, has_ram, battery, has_rtc, rumble) = match kind {
+            // Trop gros pour se passer de puce : Wisdom Tree a la sienne, les autres ont oublié de le dire.
+            0x00 if !sachen && rom.len() > 0x8000 => {
+                let named = |w: &[u8]| rom.windows(w.len()).any(|p| p == w);
+                (if named(b"WISDOM") && named(b"TREE") { Tree } else { Mbc3 }, false, false, false, false)
+            }
             0x00 => (Linear, false, false, false, false),
             0x01 => (Mbc1, false, false, false, false),
             0x02 => (Mbc1, true, false, false, false),
@@ -204,7 +209,7 @@ impl Cart {
         match a {
             0..=0x3FFF => match self.board {
                 Sachen => self.rom_at(self.rom_base & self.ram_bank, a),
-                Rocket => self.rom_at(self.rom_base, a),
+                Rocket | Tree => self.rom_at(self.rom_base, a),
                 Mbc1 if self.mode => self.rom_at(self.ram_bank << 5, a),
                 Mbc1m if self.mode => self.rom_at(self.rom_bank & 0x30, a),
                 Mmm01 if !self.mode => self.rom_at(usize::MAX >> 15 & !1, a),
@@ -214,7 +219,7 @@ impl Cart {
             0x4000..=0x7FFF => match self.board {
                 Linear => self.rom_at(1, a),
                 Sachen => self.rom_at(self.rom_base & self.ram_bank | self.rom_bank & !self.ram_bank, a),
-                Rocket => self.rom_at(self.rom_base + self.rom_bank, a),
+                Rocket | Tree => self.rom_at(self.rom_base + self.rom_bank, a),
                 Mbc1 => self.rom_at(self.ram_bank << 5 | self.rom_bank, a),
                 Mmm01 if !self.mode => self.rom_at(usize::MAX >> 15, a),
                 Mmm01 => self.rom_at(self.rom_base + self.rom_bank, a),
@@ -313,6 +318,8 @@ impl Cart {
         let region = a >> 13;
         match (self.board, region) {
             (Linear, _) => {}
+            // Le numéro de la page de 32 Kio est l'adresse où l'on écrit.
+            (Tree, _) => if a < 0x4000 { (self.rom_base, self.rom_bank) = ((a as usize & 0xFF) * 2, 1) },
             // Le bloc et son masque (rangé dans `ram_bank`) ne s'ouvrent que depuis les banques hautes.
             (Sachen, 1) => self.rom_bank = b.max(1),
             (Sachen, 0) if self.rom_bank & 0x30 == 0x30 => self.rom_base = b,
@@ -439,6 +446,11 @@ mod tests {
         c.write(0x3F00, 5);
         c.write(0x3FC0, 1);
         assert_eq!((c.read(0), c.read(0x4000)), (16, 21));
+        rom[0x147] = 0;
+        rom[0x200..0x20B].copy_from_slice(b"WISDOM TREE");
+        let mut c = Cart::new(rom.clone()).unwrap();
+        c.write(0x0003, 0);
+        assert_eq!((c.read(0), c.read(0x4000)), (6, 7));
         // Sachen : le bloc ne se choisit que depuis une banque haute.
         for (i, v) in [0x7C, 0xE7, 0xC0, 0x00].into_iter().enumerate() { rom[crossed(0x104 + i as u16) as usize] = v }
         let mut c = Cart::new(rom).unwrap();
