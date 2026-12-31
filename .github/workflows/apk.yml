@@ -1,0 +1,66 @@
+# Builds the Android APK on every push, and publishes a release for every tag such as v0.1.0.
+name: APK
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUST: 1.100.1
+  NDK: 28.2.13676358
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --target aarch64-linux-android
+          rustup default "$RUST"
+      - name: Android tools
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" "build-tools;36.0.0" "platforms;android-35" > /dev/null
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ hashFiles('Cargo.lock') }}
+      - name: Signing key
+        # Optional: a base64 keystore in the KEYSTORE secret keeps the same signature from one build to the next.
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+        run: |
+          mkdir -p "$HOME/android"
+          if [ -n "$KEYSTORE" ]; then echo "$KEYSTORE" | base64 -d > "$HOME/android/debug.keystore"; fi
+      - name: Build
+        # A lighter optimisation than on a PC: the runner is short of memory.
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
+          LTO=thin android/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: multiemurust-apk
+          path: dist/multiemurust.apk
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: apk
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: multiemurust-apk }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" multiemurust.apk --repo "$GITHUB_REPOSITORY" --title "MultiEmuRust $TAG" --generate-notes

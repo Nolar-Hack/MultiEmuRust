@@ -100,7 +100,11 @@ The companion never writes into the game: it presses the buttons, and lets go as
 
 ## Get it
 
-No ready-made APK yet: build it yourself, see below.
+Every push builds an APK: open the [Actions](../../actions) page, pick the latest run, and download `multiemurust-apk` at the bottom
+(a GitHub account is needed). Tagged versions are on the [Releases](../../releases) page.
+
+These APKs do not contain the Super Nintendo chip programs, the shader collection or the Turnip driver. Super Nintendo games therefore need
+your own build. The APK is signed with a test key that may change: if an update is refused, uninstall first. Uninstalling erases the saves kept in the app's folder.
 
 ## Playing
 
