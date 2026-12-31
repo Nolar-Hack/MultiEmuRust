@@ -12,7 +12,7 @@ use std::time::Duration;
 
 const SHADER: &str = include_str!("chip.wgsl");
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -31,6 +31,8 @@ unsafe impl bytemuck::Pod for Tile {}
 unsafe impl bytemuck::Zeroable for Kind {}
 unsafe impl bytemuck::Pod for Kind {}
 
+/// De combien les bords débordent, en points de la puce.
+const SEAM: f64 = 0.03;
 const TEXTURED: u32 = 1;
 const EXACT: u32 = 2;
 const FLAT: u32 = 4;
@@ -43,12 +45,18 @@ pub struct Patch(pub Mutex<Vec<(u32, Vec<u32>)>>);
 
 /// Une façon de peindre : ce qu'on fait de la profondeur, et si l'image déjà là compte.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Pen { color: bool, depth: bool, test: u8, write: bool, mixed: bool, relief: bool }
+struct Pen { color: bool, depth: bool, test: u8, write: bool, mixed: bool, relief: bool, mark: u8 }
+/// Ce qui se pose sur une surface ne se peint que tout près d'elle, devant ou derrière : un premier passage
+/// marque les points pas trop loin derrière, un second peint ceux-là s'ils ne sont pas trop loin devant.
+const MARK: u8 = 1;
+const MARKED: u8 = 2;
 const ALWAYS: u8 = 0;
 const NEAR: u8 = 1;
 const ON: u8 = 2;
 
-enum Step { Draw { pen: Pen, clip: [i32; 4], from: u32, to: u32 }, Patch(Arc<Patch>, bool) }
+struct Decals { color: Arc<Target>, depth: Arc<Target>, pen: Pen, clip: [i32; 4], marks: Vec<Point>, inks: Vec<Point> }
+
+enum Step { Draw { pen: Pen, value: u32, clip: [i32; 4], from: u32, to: u32 }, Patch(Arc<Patch>, bool) }
 struct Pass { color: Option<usize>, depth: Option<usize>, steps: Vec<Step> }
 
 struct Sheet { t: Arc<Target>, tex: wgpu::Texture, view: wgpu::TextureView, turn: u64 }
@@ -86,16 +94,22 @@ impl Tools {
         let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4, 2 => Float32x3, 3 => Uint32x2];
         let points = [Some(wgpu::VertexBufferLayout { array_stride: size_of::<Point>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attributes })];
         let rule = |src_factor, dst_factor| wgpu::BlendComponent { src_factor, dst_factor, operation: Add };
-        let ink = Some(wgpu::ColorTargetState { format: COLOR, blend: p.mixed.then_some(wgpu::BlendState { color: rule(One, Src1), alpha: rule(One, Zero) }), write_mask: if p.relief { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::ALL } });
+        let ink = Some(wgpu::ColorTargetState { format: COLOR, blend: p.mixed.then_some(wgpu::BlendState { color: rule(One, Src1), alpha: rule(One, Zero) }), write_mask: if p.relief || p.mark == MARK { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::ALL } });
         let (one, none) = ([ink], []);
+        let face = match p.mark {
+            MARK => wgpu::StencilFaceState { compare: wgpu::CompareFunction::Always, fail_op: wgpu::StencilOperation::Keep, depth_fail_op: wgpu::StencilOperation::Keep, pass_op: wgpu::StencilOperation::Replace },
+            MARKED => wgpu::StencilFaceState { compare: wgpu::CompareFunction::Equal, ..wgpu::StencilFaceState::IGNORE },
+            _ => wgpu::StencilFaceState::IGNORE,
+        };
+        let stencil = wgpu::StencilState { front: face, back: face, read_mask: if p.mark == MARKED { 255 } else { 0 }, write_mask: if p.mark == MARK { 255 } else { 0 } };
         self.chip.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None, layout: Some(&self.whole),
             vertex: wgpu::VertexState { module: &self.module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &points },
             fragment: (p.color || p.relief).then(|| wgpu::FragmentState { module: &self.module, compilation_options: Default::default(),
-                entry_point: Some(if p.relief { "relief" } else if p.mixed { "both" } else { "solid" }), targets: if p.color { &one } else { &none } }),
+                entry_point: Some(if p.mark == MARK { "nothing" } else if p.relief { "relief" } else if p.mixed { "both" } else { "solid" }), targets: if p.color { &one } else { &none } }),
             primitive: wgpu::PrimitiveState { unclipped_depth: self.chip.clamps(), ..Default::default() },
             depth_stencil: p.depth.then(|| wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(p.write),
-                depth_compare: Some(match p.test { NEAR => wgpu::CompareFunction::Less, ON => wgpu::CompareFunction::LessEqual, _ => wgpu::CompareFunction::Always }), stencil: Default::default(), bias: Default::default() }),
+                depth_compare: Some(match p.test { NEAR => wgpu::CompareFunction::Less, ON if p.mark == MARK => wgpu::CompareFunction::GreaterEqual, ON => wgpu::CompareFunction::LessEqual, _ => wgpu::CompareFunction::Always }), stencil, bias: Default::default() }),
             multisample: Default::default(), multiview_mask: None, cache: None,
         })
     }
@@ -146,12 +160,18 @@ pub struct Fine {
     /// Le dernier endroit montré, relatif à son image, pour demander le prochain d'avance.
     seen: Option<[u32; 4]>,
     post: Post<Tag>,
+    decals: Option<Decals>,
+    /// Valeur du pochoir pour ce groupe-ci : elle change à chaque fois, inutile de l'effacer.
+    value: u32,
 }
 
 /// Case du tableau de la puce pour une case du nôtre ; 64 en plus quand rouge, vert et bleu s'y suivent.
 fn code(i: u8) -> u32 {
     match i { ONE => 24, ZERO => 25, NOISE => 26, LOD => 27, PRIM_LOD => 28, K4 => 29, K5 => 30, CENTER..WIDTH => 32 + (i - CENTER) as u32, WIDTH.. => 36 + (i - WIDTH) as u32, _ => i as u32 }
 }
+
+/// De combien une marque peut s'écarter de la surface où elle est posée.
+fn margin(dz: i32) -> f32 { (8 << dz).max(64) as f32 }
 
 impl Fine {
     pub fn new(s: u32) -> Option<Self> {
@@ -163,7 +183,7 @@ impl Fine {
         c.queue.write_buffer(&frame, 0, bytemuck::cast_slice(&[s, 0, 0, 0]));
         let data = [make(1 << 20, B::VERTEX), make(1 << 16, B::STORAGE), make(1 << 16, B::STORAGE), make(1 << 20, B::STORAGE)];
         let board = c.layers(SIDE, SIDE, SHEETS, COLOR, U::TEXTURE_BINDING | U::COPY_DST);
-        Some(Self { s, pens: HashMap::new(), frame, data, bind: None, board, atlas: Atlas::default(), sheets: vec![], passes: vec![], list: vec![], kinds: vec![], tiles: vec![], last: None, turn: 0, seen: None, post: Post::new(&tools.chip), tools })
+        Some(Self { s, pens: HashMap::new(), frame, data, bind: None, board, atlas: Atlas::default(), sheets: vec![], passes: vec![], list: vec![], kinds: vec![], tiles: vec![], last: None, turn: 0, seen: None, post: Post::new(&tools.chip), decals: None, value: 0, tools })
     }
     pub fn dead(&self) -> bool { self.tools.dead.load(Relaxed) }
     /// De quoi remplir un bon morceau d'image : autant l'envoyer.
@@ -174,7 +194,7 @@ impl Fine {
     fn sheet(&mut self, t: &Arc<Target>) -> usize {
         if let Some(i) = self.sheets.iter().position(|s| Arc::ptr_eq(&s.t, t)) { return i }
         use wgpu::TextureUsages as U;
-        let tex = self.tools.chip.texture(t.pitch * self.s, t.rows * self.s, if t.depth { DEPTH } else { COLOR }, U::RENDER_ATTACHMENT | U::COPY_SRC);
+        let tex = self.tools.chip.texture(t.pitch * self.s, t.rows * self.s, if t.depth { DEPTH } else { COLOR }, if t.depth { U::RENDER_ATTACHMENT } else { U::RENDER_ATTACHMENT | U::COPY_SRC });
         self.sheets.push(Sheet { t: t.clone(), view: tex.create_view(&Default::default()), tex, turn: 0 });
         self.sheets.len() - 1
     }
@@ -187,19 +207,31 @@ impl Fine {
         self.passes.last_mut().unwrap()
     }
     fn draw(&mut self, color: &Arc<Target>, depth: Option<&Arc<Target>>, pen: Pen, clip: [i32; 4], corners: &[Point]) {
+        self.settle();
+        self.put(color, depth, pen, 0, clip, corners);
+    }
+    /// Les ombres et marques au sol qui se suivent partent ensemble.
+    fn settle(&mut self) {
+        let Some(d) = self.decals.take() else { return };
+        self.value = self.value % 255 + 1;
+        self.put(&d.color, Some(&d.depth), Pen { mark: MARK, mixed: false, ..d.pen }, self.value, d.clip, &d.marks);
+        self.put(&d.color, Some(&d.depth), Pen { mark: MARKED, ..d.pen }, self.value, d.clip, &d.inks);
+    }
+    fn put(&mut self, color: &Arc<Target>, depth: Option<&Arc<Target>>, pen: Pen, value: u32, clip: [i32; 4], corners: &[Point]) {
         let from = self.list.len() as u32;
         self.list.extend_from_slice(corners);
         let to = self.list.len() as u32;
         let p = self.pass(color, depth);
         let pen = Pen { color: p.color.is_some(), depth: p.depth.is_some(), ..pen };
-        let pen = if pen.depth { pen } else { Pen { test: ALWAYS, write: false, ..pen } };
+        let pen = if pen.depth { pen } else { Pen { test: ALWAYS, write: false, mark: if pen.mark == MARK { return } else { 0 }, ..pen } };
         match p.steps.last_mut() {
-            Some(Step::Draw { pen: k, clip: c, to: end, .. }) if *k == pen && *c == clip && *end == from => *end = to,
-            _ => p.steps.push(Step::Draw { pen, clip, from, to }),
+            Some(Step::Draw { pen: k, value: v, clip: c, to: end, .. }) if *k == pen && *v == value && *c == clip && *end == from => *end = to,
+            _ => p.steps.push(Step::Draw { pen, value, clip, from, to }),
         }
     }
     /// Reprend ce que le jeu a écrit lui-même.
     pub fn patch(&mut self, t: &Arc<Target>, patch: Arc<Patch>) {
+        self.settle();
         let depth = t.depth;
         self.pass(t, None).steps.push(Step::Patch(patch, depth));
     }
@@ -267,7 +299,7 @@ impl Fine {
         let free = self.tools.chip.clamps();
         let z = if free { z } else { z.clamp(0.0, 0x3FFFE as f32) };
         // Ce qui se pose sur une surface passe un peu devant elle.
-        let z = z - if st.z_mode == 3 { (8 << dz).max(64) as f32 } else { 0.0 };
+        let z = z - if st.z_mode == 3 { margin(dz) } else { 0.0 };
         Point { at: self.spot(&st.color, x, y, if free { z } else { z.max(0.0) } / 262_144.0), shade: [v(0), v(1), v(2), v(3)], stw: [v(4), v(5), v(6)], info }
     }
     fn spot(&self, t: &Target, x: f64, y: f64, z: f32) -> [f32; 3] {
@@ -278,8 +310,18 @@ impl Fine {
         let s = self.s as i32;
         [(st.clip[0] * s + 3) >> 2, (st.clip[1] >> 2) * s, (st.clip[2] * s + 3) >> 2, ((st.clip[3] + 3) >> 2) * s]
     }
-    fn paint(&mut self, st: &Arc<Style>, corners: &[Point]) {
-        let pen = Pen { color: true, depth: true, relief: false, mixed: st.uses.memory && !st.copy, write: st.z_set && st.z_mode != 3, test: if !st.z_cmp { ALWAYS } else if st.z_mode == 3 { ON } else { NEAR } };
+    fn paint(&mut self, st: &Arc<Style>, dz: i32, corners: &[Point]) {
+        let pen = Pen { color: true, depth: true, relief: false, mixed: st.uses.memory && !st.copy, write: st.z_set && st.z_mode != 3, test: if !st.z_cmp { ALWAYS } else if st.z_mode == 3 { ON } else { NEAR }, mark: 0 };
+        if pen.test == ON && let Some(z) = &st.depth {
+            let clip = self.clip(st);
+            if self.decals.as_ref().is_some_and(|d| !Arc::ptr_eq(&d.color, &st.color) || !Arc::ptr_eq(&d.depth, z) || (d.pen, d.clip) != (pen, clip)) { self.settle() }
+            let d = self.decals.get_or_insert_with(|| Decals { color: st.color.clone(), depth: z.clone(), pen, clip, marks: vec![], inks: vec![] });
+            d.inks.extend_from_slice(corners);
+            // `point` les a déjà avancés d'une marge ; il faut les reculer d'autant.
+            let back = 2.0 * margin(st.z_prim.map_or(dz, |z| z.1)) / 262_144.0;
+            d.marks.extend(corners.iter().map(|p| Point { at: [p.at[0], p.at[1], p.at[2] + back], ..*p }));
+            return;
+        }
         self.draw(&st.color, st.depth.as_ref(), pen, self.clip(st), corners);
     }
 
@@ -297,6 +339,11 @@ impl Fine {
         for (e, from, y0, y1) in [(minor[0], base, yh, ym.min(yl)), (minor[1], ym, ym.max(yh), yl)] {
             if y0 >= y1 { continue }
             let (a0, a1, mut b0, mut b1) = (along(major, base, y0), along(major, base, y1), along(e, from, y0), along(e, from, y1));
+            // Deux triangles voisins calculent chacun leur bord : un cheveu de plus évite les trous entre eux.
+            // Pas sur ce qui se mélange : la bande commune, peinte deux fois, se verrait.
+            let more = if st.uses.memory && !st.copy { 0.0 } else { SEAM * if left { 1.0 } else { -1.0 } };
+            let (a0, a1) = (a0 - more, a1 - more);
+            (b0, b1) = (b0 + more, b1 + more);
             // Les côtés croisés ne peignent rien.
             if left { (b0, b1) = (b0.max(a0), b1.max(a1)) } else { (b0, b1) = (b0.min(a0), b1.min(a1)) }
             let mut put = |p: [(f64, f64); 3]| for q in p { corners[n] = self.point(st, sh, [q.0, q.1], info); n += 1 };
@@ -304,7 +351,7 @@ impl Fine {
             if b0 != a0 { put([(a0, t), (b0, t), (a1, b)]) }
             if b1 != a1 { put([(b0, t), (b1, b), (a1, b)]) }
         }
-        if n > 0 { self.paint(st, &corners[..n]) }
+        if n > 0 { self.paint(st, sh.dz, &corners[..n]) }
         true
     }
 
@@ -319,7 +366,7 @@ impl Fine {
         if x0 >= x1 || y0 >= y1 { return true }
         let info = [k, sh.textured as u32 * TEXTURED | (sh.textured && sh.exact) as u32 * EXACT | seed & !15];
         let c = [[x0, y0], [x1, y0], [x0, y1], [x0, y1], [x1, y0], [x1, y1]].map(|p| self.point(st, sh, p.map(f64::from), info));
-        self.paint(st, &c);
+        self.paint(st, sh.dz, &c);
         true
     }
 
@@ -334,7 +381,7 @@ impl Fine {
         let (a, b) = match t.bytes { 2 => (shade(half[0]), shade(half[1])), 1 => (shade(value >> 24), shade(value >> 16 & 255)), _ => (shade(value), shade(value)) };
         let c = [[x[0], y[0]], [x[1], y[0]], [x[0], y[1]], [x[0], y[1]], [x[1], y[0]], [x[1], y[1]]]
             .map(|p| Point { at: self.spot(t, (p[0] * s) as f64, (p[1] * s) as f64, if t.depth { far } else { 0.0 }), shade: [a[0], a[1], a[2], 0.0], stw: b, info: [0, FLAT] });
-        let pen = Pen { color: true, depth: true, test: ALWAYS, write: t.depth, mixed: false, relief: false };
+        let pen = Pen { color: true, depth: true, test: ALWAYS, write: t.depth, mixed: false, relief: false, mark: 0 };
         self.draw(t, z, pen, [0, 0, t.pitch as i32 * s, t.rows as i32 * s], &c);
     }
 
@@ -345,6 +392,7 @@ impl Fine {
 
     /// Envoie tout ce qui attend. L'équipe a fini l'image d'origine : les morceaux écrits par le jeu sont connus.
     pub fn flush(&mut self) {
+        self.settle();
         let mut passes = std::mem::take(&mut self.passes);
         if passes.is_empty() { return }
         let mut extra: Vec<u32> = vec![];
@@ -364,8 +412,8 @@ impl Fine {
                     self.list.extend(c);
                     extra.extend(v);
                 }
-                let pen = Pen { color: p.color.is_some(), depth: p.depth.is_some(), test: ALWAYS, write: depth, mixed: false, relief: depth };
-                *step = Step::Draw { pen, clip: [0, 0, (t.pitch * self.s) as i32, (t.rows * self.s) as i32], from, to: self.list.len() as u32 };
+                let pen = Pen { color: p.color.is_some(), depth: p.depth.is_some(), test: ALWAYS, write: depth, mixed: false, relief: depth, mark: 0 };
+                *step = Step::Draw { pen, value: 0, clip: [0, 0, (t.pitch * self.s) as i32, (t.rows * self.s) as i32], from, to: self.list.len() as u32 };
             }
         }
         let c = &self.tools.chip;
@@ -391,17 +439,18 @@ impl Fine {
             let color = [p.color.map(|i| wgpu::RenderPassColorAttachment { view: &self.sheets[i].view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })];
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None, color_attachments: if p.color.is_some() { &color } else { &[] },
-                depth_stencil_attachment: p.depth.map(|i| wgpu::RenderPassDepthStencilAttachment { view: &self.sheets[i].view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }), stencil_ops: None }),
+                depth_stencil_attachment: p.depth.map(|i| wgpu::RenderPassDepthStencilAttachment { view: &self.sheets[i].view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }), stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }) }),
                 ..Default::default()
             });
             pass.set_bind_group(0, &*bind, &[]);
             pass.set_vertex_buffer(0, self.data[0].slice(..));
             let mut was = None;
             for step in &p.steps {
-                let Step::Draw { pen, clip, from, to } = step else { continue };
+                let Step::Draw { pen, value, clip, from, to } = step else { continue };
                 let (x0, y0, x1, y1) = (clip[0].clamp(0, wide), clip[1].clamp(0, high), clip[2].min(wide), clip[3].min(high));
                 if from == to || x1 <= x0 || y1 <= y0 { continue }
                 if was != Some(*pen) { pass.set_pipeline(self.pens.entry(*pen).or_insert_with(|| self.tools.pen(*pen))); was = Some(*pen) }
+                if pen.mark != 0 { pass.set_stencil_reference(*value) }
                 pass.set_scissor_rect(x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32);
                 pass.draw(*from..*to, 0..1);
             }

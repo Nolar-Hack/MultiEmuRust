@@ -217,6 +217,8 @@ fn ink(d: Dot) -> Ink {
 struct Both { @location(0) @blend_src(0) c: vec4f, @location(0) @blend_src(1) keep: vec4f }
 @fragment fn both(d: Dot) -> Both { let i = ink(d); return Both(vec4f(i.c / 255.0, 1.0), vec4f(i.keep)); }
 @fragment fn solid(d: Dot) -> @location(0) vec4f { return vec4f(ink(d).c / 255.0, 1.0); }
+/// Ne sert qu'à marquer le pochoir.
+@fragment fn nothing() -> @location(0) vec4f { return vec4f(0.0); }
 /// Profondeurs écrites par le jeu lui-même.
 @fragment fn relief(d: Dot) -> @builtin(frag_depth) f32 {
     let v = extra[d.info.x + u32(d.pos.x) / frame.x];
