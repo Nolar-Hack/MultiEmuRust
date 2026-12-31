@@ -136,6 +136,9 @@ impl<T: Send + Sync + 'static> Crew<T> {
         s.ring();
     }
 
+    /// Lance ce qui est prêt si cela en vaut la peine : un petit lot de plus ne presse que si l'équipe n'a rien à faire.
+    pub fn nudge(&mut self) { if self.next.len() >= LOT / 2 || self.shared.all_done(self.shared.sent.load(Acquire)) { self.send() } }
+
     /// Attend que tout soit fait.
     pub fn wait(&mut self) { let n = self.mark(); self.wait_for(n) }
 

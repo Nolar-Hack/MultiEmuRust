@@ -37,6 +37,11 @@ impl Mem {
         unsafe { (self.0.get() as *mut u8).add(at) }
     }
     #[inline(always)]
+    pub fn block(&self, a: u32) -> [u8; 64] {
+        let i = place(a);
+        if place(a.wrapping_add(63)) == i + 63 { unsafe { (self.ptr(i, 64) as *const [u8; 64]).read() } } else { std::array::from_fn(|k| self.r8(a.wrapping_add(k as u32))) }
+    }
+    #[inline(always)]
     pub fn r8(&self, a: u32) -> u8 { unsafe { *self.ptr(place(a), 1) } }
     #[inline(always)]
     pub fn r16(&self, a: u32) -> u16 { u16::from_le(unsafe { (self.ptr(place(a), 2) as *const u16).read_unaligned() }) }

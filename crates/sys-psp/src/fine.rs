@@ -20,6 +20,12 @@ impl Sheet {
     pub fn r16(&self, a: u32) -> u16 { unsafe { u16::from_le((self.at.add(a as usize & (VRAM - 2)) as *const u16).read()) } }
     #[inline(always)]
     pub fn r32(&self, a: u32) -> u32 { unsafe { u32::from_le((self.at.add(a as usize & (VRAM - 4)) as *const u32).read()) } }
+    /// 64 octets à la suite.
+    pub fn block(&self, a: u32) -> [u8; 64] {
+        let i = a as usize & (VRAM - 2);
+        // SAFETY : chaque exemplaire fait `VRAM` octets.
+        if i + 64 <= VRAM { unsafe { (self.at.add(i) as *const [u8; 64]).read() } } else { std::array::from_fn(|k| unsafe { *self.at.add((i + k) & (VRAM - 1)) }) }
+    }
     #[inline(always)]
     pub fn w16(&self, a: u32, v: u16) {
         let i = a as usize & (VRAM - 2);

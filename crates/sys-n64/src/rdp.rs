@@ -249,7 +249,7 @@ impl Rdp {
                 self.part.clear();
             }
         }
-        self.crew.send();
+        if self.sync { self.crew.send() } else { self.crew.nudge() }
     }
 
     fn command(&mut self, c: &[u64]) {
@@ -421,6 +421,8 @@ impl Rdp {
         let st = Arc::new(Style {
             #[cfg(all(target_arch = "aarch64", target_os = "android"))]
             kits: Default::default(),
+            #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+            lods: Default::default(),
             cycles, copy, mix: [first, second], fixed, fog: rgba(self.fog), blend: rgba(self.blend), blender, force, alpha_test,
             alpha_cvg: bit(13), cvg_alpha: bit(12) && !copy, z_cmp: bit(4) && depth.is_some(), z_set: bit(5) && depth.is_some(), z_mode: two(10), z_prim, uses,
             persp: bit(51), filter: if !bit(45) || self.look.blocky { 0 } else if self.look.smooth { 2 } else { 1 },
@@ -675,12 +677,16 @@ impl Rdp {
         #[cfg(all(target_arch = "aarch64", target_os = "android"))]
         if let Some(p) = &mut self.pens {
             let (st, textured, exact) = (_st, _textured, _textured && _exact);
-            st.kits[textured as usize + exact as usize].get_or_init(|| {
-                if p.full() && st.kits.iter().all(|k| k.get().is_none()) { self.crew.wait(); self.style = None; p.clear() }
-                let tex = [(st.uses.tex0, st.tile), (st.uses.tex1, st.tile + 1)].map(|(yes, k)| if yes && textured { st.tex.get(k & 7).and_then(|t| t.as_ref()) } else { None });
-                let codes = [p.find(st, textured, exact, false), if st.color.scale > 0 { p.find(st, textured, exact, true) } else { None }];
-                Kit { codes, bank: Box::new(crate::jit_pixel::bank(st, tex)) }
-            });
+            if textured && st.lod && st.lods.get().is_some() || st.kits[textured as usize + exact as usize].get().is_some() { return }
+            if p.full() && st.kits.iter().all(|k| k.get().is_none()) && st.lods.get().is_none() { self.crew.wait(); self.style = None; p.clear() }
+            let mut kit = |lod: Option<crate::jit_pixel::Lod>| {
+                let tiles = lod.map_or([0, 1], |l| l.tiles(st.levels));
+                let tex = [(st.uses.tex0, tiles[0]), (st.uses.tex1, tiles[1])].map(|(yes, k)| if yes && textured { st.tex.get((st.tile + k) & 7).and_then(|t| t.as_ref()) } else { None });
+                let codes = [p.find(st, textured, exact, false, lod), if st.color.scale > 0 { p.find(st, textured, exact, true, lod) } else { None }];
+                Kit { tiles, codes, bank: Box::new(crate::jit_pixel::bank(st, tex)) }
+            };
+            if textured && st.lod { let _ = st.lods.set((0..st.levels + 2).map(|k| kit(Some(crate::jit_pixel::Lod::of(st, k)))).collect()); }
+            else { let _ = st.kits[textured as usize + exact as usize].set(kit(None)); }
         }
     }
 

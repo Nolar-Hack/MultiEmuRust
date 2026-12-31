@@ -16,6 +16,7 @@ impl Persist for List {
 }
 
 /// Une couleur de 16 bits, étendue.
+#[inline(always)]
 pub fn full(v: u32, format: u32) -> u32 {
     let up5 = |v: u32| { let v = v & 31; v << 3 | v >> 2 };
     match format {
@@ -23,6 +24,17 @@ pub fn full(v: u32, format: u32) -> u32 {
         1 => up5(v) | up5(v >> 5) << 8 | up5(v >> 10) << 16 | if v & 0x8000 != 0 { 0xFF00_0000 } else { 0 },
         2 => (v & 15 | (v & 0xF0) << 4 | (v & 0xF00) << 8 | (v & 0xF000) << 12) * 17,
         _ => v,
+    }
+}
+/// Les couleurs, opaques, d'un morceau de 64 octets de l'écran : 32 points, ou 16 en couleurs pleines.
+pub fn opened(d: &[u8; 64], format: u32) -> [u32; 32] {
+    #[inline(always)]
+    fn half(d: &[u8; 64], format: u32) -> [u32; 32] { std::array::from_fn(|i| full(u16::from_le_bytes([d[i * 2], d[i * 2 + 1]]) as u32, format) | 0xFF00_0000) }
+    match format {
+        0 => half(d, 0),
+        1 => half(d, 1),
+        2 => half(d, 2),
+        _ => std::array::from_fn(|i| if i < 16 { u32::from_le_bytes([d[i * 4], d[i * 4 + 1], d[i * 4 + 2], d[i * 4 + 3]]) | 0xFF00_0000 } else { 0 }),
     }
 }
 fn small(c: u32, format: u32) -> u32 {
@@ -311,8 +323,15 @@ impl Ge {
         // « Seule l'image compte » revient à la teinter de blanc, ce qui a un chemin rapide.
         let white = self.alone();
         let base = self.vaddr;
+        let mut seen = [(u32::MAX, u32::MAX); 64];
         for i in 0..n {
             let k = match it { 0 => i, 1 => m.r8(self.iaddr + i) as u32, 2 => m.r16(self.iaddr + i * 2) as u32, _ => m.r32(self.iaddr + i * 4) };
+            // Des triangles voisins partagent leurs sommets.
+            if it != 0 {
+                let (known, at) = seen[k as usize & 63];
+                if known == k && let Some(v) = out.get(at as usize).copied() { out.push(v); continue }
+                seen[k as usize & 63] = (k, i);
+            }
             let mut v = Vert { c: flat, ..Default::default() };
             let (mut pos, mut nor, mut uv, mut col) = ([0f32; 3], [0f32; 3], [0f32; 2], [0f32; 4]);
             for g in 0..morphs {

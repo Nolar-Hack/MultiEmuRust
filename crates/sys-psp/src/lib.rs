@@ -84,6 +84,15 @@ const KEYS: [(u32, Button); 12] = [
     (0x100, Button::L), (0x200, Button::R), (0x1000, Button::X), (0x2000, Button::A), (0x4000, Button::B), (0x8000, Button::Y),
 ];
 
+/// Range côte à côte les points de chaque colonne ajoutée.
+fn weave(to: &mut [[u8; 4]], from: &[[u32; 32]]) {
+    fn go<const N: usize>(to: &mut [[u8; 4]], from: &[[u32; 32]]) {
+        let from: &[[u32; 32]; N] = from.try_into().unwrap();
+        for (x, d) in to.as_chunks_mut::<N>().0.iter_mut().enumerate().take(32) { for i in 0..N { d[i] = from[i][x].to_le_bytes() } }
+    }
+    match from.len() { 1 => go::<1>(to, from), 2 => go::<2>(to, from), 3 => go::<3>(to, from), _ => go::<4>(to, from) }
+}
+
 impl Core for Portable {
     fn info(&self) -> &'static SystemInfo { &INFO }
 
@@ -107,23 +116,26 @@ impl Core for Portable {
         let vram = at & 0x0F80_0000 == 0x0400_0000;
         if let Some(f) = fine.as_ref().filter(|_| vram) { f.catch_up(&p.mem, (at & 0x1F_FFFF) as usize, (pitch * size * 272) as usize) }
         out.pixels.resize(480 * n * 272 * n, [0, 0, 0, 255]);
-        let read = |s: &fine::Sheet, a: u32| (if format == 3 { s.r32(a) } else { ge::full(s.r16(a) as u32, format) } | 0xFF00_0000).to_le_bytes();
         // Par morceaux de 64 octets : là où tous les exemplaires se valent, un seul est lu.
-        let step = (64 / size) as usize;
         let fine = fine.as_ref().filter(|_| vram).map(|f| (f, (0..n * n).map(|k| f.sheet(k, &p.mem)).collect::<Vec<_>>()));
-        for (y, rows) in out.pixels.chunks_exact_mut(480 * n * n).enumerate() {
-            for x0 in (0..480).step_by(step) {
-                let from = at + y as u32 * pitch * size + x0 as u32 * size;
-                let xs = x0..(x0 + step).min(480);
-                match &fine {
-                    Some((f, sheets)) if !f.same((from & 0x1F_FFFF) as usize, xs.len() * size as usize) => for (k, s) in sheets.iter().enumerate() {
-                        for x in xs.clone() { rows[k / n * 480 * n + x * n + k % n] = read(s, from + (x - x0) as u32 * size) }
-                    },
-                    _ => for x in xs {
-                        let a = from + (x - x0) as u32 * size;
-                        let c = if at == 0 { [0, 0, 0, 255] } else if format == 3 { (p.mem.r32(a) | 0xFF00_0000).to_le_bytes() } else { (ge::full(p.mem.r16(a) as u32, format) | 0xFF00_0000).to_le_bytes() };
-                        for l in 0..n { rows[l * 480 * n + x * n..][..n].fill(c) }
-                    },
+        if at == 0 { out.pixels.fill([0, 0, 0, 255]) } else {
+            let step = (64 / size) as usize;
+            for (y, rows) in out.pixels.chunks_exact_mut(480 * n * n).enumerate() {
+                for x0 in (0..480).step_by(step) {
+                    let from = at + y as u32 * pitch * size + x0 as u32 * size;
+                    let len = step.min(480 - x0);
+                    let alone = [ge::opened(&p.mem.block(from), format); 1];
+                    for (l, row) in rows.chunks_exact_mut(480 * n).enumerate() {
+                        let to = &mut row[x0 * n..(x0 + len) * n];
+                        match &fine {
+                            Some((f, sheets)) if !f.same((from & 0x1F_FFFF) as usize, len * size as usize) => {
+                                let mut c = [[0; 32]; 4];
+                                for (c, s) in c.iter_mut().zip(&sheets[l * n..][..n]) { *c = ge::opened(&s.block(from), format) }
+                                weave(to, &c[..n]);
+                            }
+                            _ => match n { 1 => weave(to, &alone), 2 => weave(to, &[alone[0]; 2]), 3 => weave(to, &[alone[0]; 3]), _ => weave(to, &[alone[0]; 4]) },
+                        }
+                    }
                 }
             }
         }

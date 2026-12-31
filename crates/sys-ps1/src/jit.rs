@@ -15,6 +15,8 @@ use std::mem::offset_of;
 
 const SIZE: usize = 16 << 20;
 const JUMPS: usize = 4096;
+/// Où le processeur va à chaque interruption.
+const VECTOR: u32 = 0x8000_0080;
 /// Instructions du jeu par bloc, au plus.
 const LONG: usize = 32;
 /// Temps qu'un bloc peut prendre, à peu près : les puces ont un rendez-vous tous les 768 cycles.
@@ -171,6 +173,11 @@ impl Jit {
     /// Joue à partir de `cpu.pc`, jusqu'au prochain rendez-vous des puces au plus tard.
     pub fn go(&mut self, cpu: &mut Cpu, hw: &mut Hw) -> Stop {
         let pc = cpu.pc;
+        // Certains jeux y mettent leur propre réponse aux interruptions sans vider le cache : relu à chaque fois.
+        if pc == VECTOR && let Some(l) = self.known.get(&pc) {
+            // SAFETY : le mot juste avant l'entrée date le bloc.
+            for n in l { unsafe { self.code.code.add(self.blocks[*n as usize].entry - 1).write_volatile(self.epoch.wrapping_sub(1)) } }
+        }
         let at = (pc >> 2) as usize % JUMPS;
         let known = self.jumps[at];
         // SAFETY : une adresse gardée dans la table mène à un bloc, daté par le mot qui le précède.

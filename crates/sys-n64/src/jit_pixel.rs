@@ -20,6 +20,27 @@ struct Key {
     z_cmp: bool, z_set: bool, z_mode: u8, z_prim: bool,
     memory: bool, persp: bool, filter: u8,
     tex: [Option<Map>; 2],
+    lod: Option<Lod>,
+}
+/// Une tranche de distances où les mêmes versions de la texture servent.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Lod {
+    /// Vu de près ; sinon le rang de la version, ou la dernière.
+    pub near: bool, pub level: u8, pub last: bool,
+    pub sharpen: bool, pub detail: bool,
+}
+impl Lod {
+    /// La tranche de rang `k` : de près, puis chaque version, puis la dernière.
+    pub fn of(st: &Style, k: usize) -> Self {
+        let top = st.levels;
+        Self { near: k == 0, level: if k == 0 { 0 } else { (k - 1).min(top) as u8 }, last: k == 0 && top == 0 || k > top, sharpen: st.sharpen, detail: st.detail }
+    }
+    /// Les deux versions mêlées.
+    pub fn tiles(&self, top: usize) -> [usize; 2] {
+        let lv = (self.level as usize).min(top);
+        if self.detail { if self.near { [0, 1] } else { [(lv + 1).min(top + 1), (lv + 2).min(top + 1)] } } else { [lv, if self.near && !self.sharpen { lv } else { (lv + 1).min(top) }] }
+    }
+    fn span(&self) -> [u32; 2] { if self.near { [0, 32] } else if self.last { [32 << self.level, 0x8000] } else { [32 << self.level, 64 << self.level] } }
 }
 /// Façon dont une texture se répète, sur chaque axe.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -46,6 +67,7 @@ const FOG: u32 = 12;
 const Z_PRIM: u32 = 16;
 const UMIN: u32 = 17;
 const UMAX: u32 = 18;
+const MIN_LEVEL: u32 = 19;
 const TEX: u32 = 20;
 const PER: u32 = 9;
 const FIXED: u32 = TEX + PER * 2 - PRIM as u32;
@@ -65,6 +87,7 @@ pub fn bank(st: &Style, tex: [Option<&Tex>; 2]) -> Bank {
     for k in 0..4 { b[BLEND as usize + k] = h(st.blend[k]); b[FOG as usize + k] = h(st.fog[k]) }
     if let Some((z, _)) = st.z_prim { b[Z_PRIM as usize] = w([z; 4]) }
     (b[UMIN as usize], b[UMAX as usize]) = (w([-65536; 4]), w([65535; 4]));
+    b[MIN_LEVEL as usize] = w([st.min_level; 4]);
     for (j, t) in tex.into_iter().enumerate() {
         let Some(t) = t else { continue };
         let at = (TEX + PER * j as u32) as usize;
@@ -86,6 +109,8 @@ pub struct Row {
     pub start: [[f32; 4]; 8],
     /// Petites réserves du code.
     pub room: [[u32; 4]; 4],
+    /// s, t, w un pixel plus à droite, puis une ligne plus bas.
+    pub near: [[f32; 4]; 6],
     pub dz: [i32; 4],
     /// Un pixel d'origine en pixels fins, pour les rectangles sans agrandissement.
     pub step: [f32; 4],
@@ -126,11 +151,12 @@ impl Pens {
     pub fn clear(&mut self) { self.used = 0; self.known.clear() }
 
     /// Le code pour ce réglage, s'il s'y prête : dans l'image d'origine, ou dans la copie fine.
-    pub fn find(&mut self, st: &Style, textured: bool, exact: bool, fine: bool) -> Option<Code> {
-        let both = [(st.uses.tex0, st.tile), (st.uses.tex1, (st.tile + 1) & 7)].map(|(yes, k)| if yes && textured { st.tex.get(k).and_then(|t| t.as_ref()) } else { None });
-        let odd = |v: u8| matches!(v, NOISE | LOD);
+    pub fn find(&mut self, st: &Style, textured: bool, exact: bool, fine: bool, lod: Option<Lod>) -> Option<Code> {
+        let [a, b] = lod.map_or([0, 1], |l| l.tiles(st.levels));
+        let both = [(st.uses.tex0, (st.tile + a) & 7), (st.uses.tex1, (st.tile + b) & 7)].map(|(yes, k)| if yes && textured { st.tex.get(k).and_then(|t| t.as_ref()) } else { None });
+        let odd = |v: u8| v == NOISE;
         let bytes = st.color.bytes;
-        if st.uses.noise || textured && st.lod || st.alpha_test == 2 || st.filter == 2 || both.iter().flatten().any(|t| !easy(t)) || st.mix[2 - st.cycles as usize..].as_flattened().as_flattened().iter().any(|v| odd(*v)) { return None }
+        if st.uses.noise || textured && st.lod != lod.is_some() || st.alpha_test == 2 || st.filter == 2 || both.iter().flatten().any(|t| !easy(t)) || st.mix[2 - st.cycles as usize..].as_flattened().as_flattened().iter().any(|v| odd(*v)) { return None }
         if !fine && (bytes != 2 || st.color.addr & 3 != 0 || st.color.pitch & 1 != 0 || beyond(&st.color) || st.depth.as_ref().is_some_and(|z| beyond(z)) || st.depth.as_ref().is_some_and(|z| z.addr & 3 != 0)) { return None }
         let map = |t: &Tex| Map {
             shift: t.shift.map(|v| v as u8), low: t.low.map(|v| v != 0), clamp: t.clamp, mirror: t.mirror,
@@ -140,10 +166,10 @@ impl Pens {
         let key = Key {
             fine, textured, exact: exact && fine, seen: st.color.scale > 0, cycles: st.cycles, copy: st.copy, mix: if st.copy { Default::default() } else { st.mix }, blender: st.blender, force: st.force,
             alpha_test: st.alpha_test, alpha_cvg: st.alpha_cvg, cvg_alpha: st.cvg_alpha, z_cmp: st.z_cmp, z_set: st.z_set, z_mode: st.z_mode, z_prim: st.z_prim.is_some(),
-            memory: st.uses.memory, persp: st.persp, filter: if st.copy { 0 } else { st.filter }, tex: both.map(|t| t.map(map)),
+            memory: st.uses.memory, persp: st.persp, filter: if st.copy { 0 } else { st.filter }, tex: both.map(|t| t.map(map)), lod,
         };
         if let Some(c) = self.known.get(&key) { return *c }
-        let mut p = Pen { a: vec![], free: 0xFFFF_FF00, key: key.clone(), out: vec![], lost: false };
+        let mut p = Pen { a: vec![], free: 0xFFFF_FF00, key: key.clone(), out: vec![], stop: vec![], lost: false };
         p.write();
         let c = if self.full() || p.lost { None } else {
             self.zone.write(self.used, &p.a);
@@ -172,7 +198,7 @@ const TEXEL: u32 = 7; // et 8
 #[derive(Clone, Copy)]
 struct Val { r: u32, lo: i32, hi: i32, own: bool }
 
-struct Pen { a: Vec<u32>, free: u32, key: Key, out: Vec<usize>, lost: bool }
+struct Pen { a: Vec<u32>, free: u32, key: Key, out: Vec<usize>, stop: Vec<usize>, lost: bool }
 
 // Instructions sur huit fois 16 bits, puis quatre fois 32.
 const ADD8: u32 = 0x4E60_8400;
@@ -246,15 +272,80 @@ impl Pen {
         self.put(0x3400_0009); // cbz w9
     }
     /// Valeur `k` de la ligne aux huit pixels : bord + pente * position.
-    fn line(&mut self, k: usize, fx: [u32; 2]) -> [u32; 2] {
+    fn line(&mut self, k: usize, fx: [u32; 2]) -> [u32; 2] { self.along(offset_of!(Row, start) + k * 16, fx) }
+    fn along(&mut self, from: usize, fx: [u32; 2]) -> [u32; 2] {
         let s = self.new();
-        self.load(s, ROW, offset_of!(Row, start) + k * 16);
+        self.load(s, ROW, from);
         let r = [self.new(), self.new()];
         for i in 0..2 { self.put(0x4F80_9000 | 1 << 21 | s << 16 | fx[i] << 5 | r[i]) } // fmul r, fx, s[1]
         self.put(0x4E04_0400 | s << 5 | s); // dup s.4s, s.s[0]
         for i in 0..2 { self.op(FADD4, r[i], s, r[i]) }
         self.drop(s);
         r
+    }
+    /// Place dans la texture, en 32es de texel : s et t.
+    fn place(&mut self, from: usize, fx: [u32; 2]) -> ([u32; 2], [u32; 2]) {
+        let (u, v) = (self.along(from, fx), self.along(from + 16, fx));
+        if self.key.persp {
+            let wide = self.along(from + 32, fx);
+            self.put(0x4F03_F600); // fmov v0.4s, #1.0
+            self.put(0x52A8_E009); // mov w9, #0x47000000 : 32768
+            self.put(0x4E04_0C00 | 9 << 5 | 1);
+            (self.slot(2, UMIN), self.slot(3, UMAX));
+            for i in 0..2 {
+                self.op(FMAXNM4, wide[i], wide[i], 0);
+                self.op(FDIV4, wide[i], 1, wide[i]);
+                for c in [u[i], v[i]] { self.op(FMUL4, c, c, wide[i]); self.un(FCVTZS4, c, c); self.op(SMAX4, c, c, 2); self.op(SMIN4, c, c, 3) }
+            }
+            for r in wide { self.drop(r) }
+        } else { for c in u.into_iter().chain(v) { self.un(FCVTMS4, c, c) } }
+        (u, v)
+    }
+    /// Plus la surface est loin, plus on prend une petite version de la texture. Rend la part de la
+    /// seconde version ; s'arrête si l'un des pixels n'est pas dans la tranche prévue.
+    fn distance(&mut self, l: Lod, fx: [u32; 2], u: [u32; 2], v: [u32; 2], live: u32) -> Option<Val> {
+        let d = [self.new(), self.new()];
+        for side in 0..2 {
+            let (a, b) = self.place(offset_of!(Row, near) + side * 48, fx);
+            for i in 0..2 {
+                self.op(0x4EA0_7400, a[i], a[i], u[i]); // sabd
+                self.op(0x4EA0_7400, b[i], b[i], v[i]);
+                self.op(SMAX4, a[i], a[i], b[i]);
+                if side == 0 { self.mov(d[i], a[i]) } else { self.op(SMAX4, d[i], d[i], a[i]) }
+            }
+            for r in a.into_iter().chain(b) { self.drop(r) }
+        }
+        let splat = |s: &mut Self, r: u32, v: u32| { s.put(0x5280_0000 | v << 5 | 9); s.put(0x4E04_0C00 | 9 << 5 | r) };
+        let [lo, hi] = l.span();
+        if hi < 0x8000 { splat(self, 0, hi) }
+        if lo > 0 { splat(self, 1, lo) }
+        for i in 0..2 {
+            // v2, v3 : les pixels hors de la tranche.
+            let r = 2 + i as u32;
+            if hi < 0x8000 { self.op(CMGE4, r, d[i], 0) }
+            if lo > 0 { let t = if hi < 0x8000 { 4 } else { r }; self.op(CMGT4, t, 1, d[i]); if t == 4 { self.op(ORR, r, r, 4) } }
+        }
+        self.op(UZP1, 2, 2, 3);
+        self.op(AND, 0, 2, live);
+        self.un(0x6E70_A800, 0, 0);
+        self.put(0x1E26_0009);
+        self.stop.push(self.a.len());
+        self.put(0x3500_0009); // cbnz w9
+        let (r, near) = (d[0], l.near && (l.sharpen || l.detail));
+        if near {
+            self.slot(0, MIN_LEVEL);
+            for d in d { self.op(SMAX4, d, d, 0); self.shl(d, d, 32, 3) }
+            self.op(UZP1, r, d[0], d[1]);
+            if l.sharpen { self.put(0x4F00_A420); self.op(SUB8, r, r, 0) } // movi v0.8h, #1, lsl #8
+        } else if l.last { self.movi8(r, 255) } else if l.near { self.movi8(r, 0) } else {
+            let up = l.level as u32;
+            for d in d { if up < 3 { self.shl(d, d, 32, 3 - up) } else if up > 3 { self.ushr(d, d, 32, up - 3) } }
+            self.op(UZP1, r, d[0], d[1]);
+            self.movi8(0, 255);
+            self.op(AND, r, r, 0);
+        }
+        self.drop(d[1]);
+        Some(Val { r, lo: if near && l.sharpen { -256 } else { 0 }, hi: 255, own: false })
     }
     fn position(&mut self) -> [u32; 2] {
         let r = [self.new(), self.new()];
@@ -369,20 +460,9 @@ impl Pen {
                     self.un(SCVTF4, fx[i], fx[i]);
                 }
             }
-            let (u, v) = (self.line(4, fx), self.line(5, fx));
-            if k.persp {
-                let wide = self.line(6, fx);
-                self.put(0x4F03_F600); // fmov v0.4s, #1.0
-                self.put(0x52A8_E009); // mov w9, #0x47000000 : 32768
-                self.put(0x4E04_0C00 | 9 << 5 | 1);
-                (self.slot(2, UMIN), self.slot(3, UMAX));
-                for i in 0..2 {
-                    self.op(FMAXNM4, wide[i], wide[i], 0);
-                    self.op(FDIV4, wide[i], 1, wide[i]);
-                    for c in [u[i], v[i]] { self.op(FMUL4, c, c, wide[i]); self.un(FCVTZS4, c, c); self.op(SMAX4, c, c, 2); self.op(SMIN4, c, c, 3) }
-                }
-                for r in wide { self.drop(r) }
-            } else { for c in u.into_iter().chain(v) { self.un(FCVTMS4, c, c) } }
+            let start = offset_of!(Row, start) + 4 * 16;
+            let (u, v) = self.place(start, fx);
+            if let Some(l) = k.lod { reg[LOD as usize] = self.distance(l, fx, u, v, live) }
             if k.exact { for r in fx { self.drop(r) } fx = far }
             // Les positions des pixels se recalculent : la place manque.
             for r in fx { self.drop(r) }
@@ -558,6 +638,8 @@ impl Pen {
         // « lt » faux : drapeaux à zéro, donc « gt » : on sort.
         let by = top as i64 - self.a.len() as i64;
         self.put(0x5400_0000 | (by as u32 & 0x7_FFFF) << 5 | 13); // b.le
+        let end = self.a.len();
+        for at in std::mem::take(&mut self.stop) { self.a[at] |= ((end - at) as u32) << 5 }
         self.put(0xF900_0000 | (offset_of!(Row, x) as u32 / 8) << 10 | ROW << 5 | X);
         for i in 0..4 { self.put(0x6D40_0000 | (i * 2) << 15 | (9 + i * 2) << 10 | 31 << 5 | (8 + i * 2)) }
         self.put(0x9101_03FF);

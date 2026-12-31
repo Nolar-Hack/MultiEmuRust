@@ -197,12 +197,15 @@ impl Style {
 
 /// Le code écrit sur mesure pour un réglage, et ses constantes : image d'origine, puis copie fine.
 #[cfg(all(target_arch = "aarch64", target_os = "android"))]
-pub struct Kit { pub codes: [Option<crate::jit_pixel::Code>; 2], pub bank: Box<crate::jit_pixel::Bank> }
+pub struct Kit { pub tiles: [usize; 2], pub codes: [Option<crate::jit_pixel::Code>; 2], pub bank: Box<crate::jit_pixel::Bank> }
 
 pub struct Style {
     /// Sans texture ; avec ; ou rectangle dont la texture n'est ni agrandie ni réduite.
     #[cfg(all(target_arch = "aarch64", target_os = "android"))]
     pub kits: [std::sync::OnceLock<Kit>; 3],
+    /// Par tranche de distances, quand la texture a plusieurs versions.
+    #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+    pub lods: std::sync::OnceLock<Vec<Kit>>,
     pub cycles: u8,
     pub copy: bool,
     pub mix: [Mix; 2],
@@ -270,15 +273,36 @@ pub fn span<const FINE: bool>(st: &Style, sh: &Shape, reg: &mut [L; REGS], ram: 
     let zrow = st.depth.as_ref().map(|z| y * z.pitch as i32 * s);
     let mut x = x0;
     #[cfg(all(target_arch = "aarch64", target_os = "android"))]
-    if let Some(k) = st.kits[sh.textured as usize + (sh.textured && sh.exact) as usize].get() && let Some(code) = k.codes[FINE as usize]
-        && (y as u32) < c.rows * s as u32 && st.depth.as_ref().is_none_or(|z| (y as u32) < z.rows * s as u32) {
-        x = tailored::<FINE>(st, sh, ram, &start, k, code, y, x0, x1, s);
+    if (y as u32) < c.rows * s as u32 && st.depth.as_ref().is_none_or(|z| (y as u32) < z.rows * s as u32) {
+        if sh.textured && st.lod { while x < x1 && let Some(kits) = st.lods.get() {
+            // La tranche de distances d'abord ; un groupe à cheval sur deux passe par la voie ordinaire.
+            let live = (x1 - x).min(N as i32) as usize;
+            if let Some(k) = slice::<FINE>(st, sh, &start, x, s, live) && let Some(k) = kits.get(k) && let Some(code) = k.codes[FINE as usize] {
+                let to = tailored::<FINE>(st, sh, ram, &start, k, code, y, x, x1, s);
+                if to > x { x = to; continue }
+            }
+            chunk::<FINE>(st, sh, reg, ram, &start, x, y, row, zrow, lanes!(|n| -((n < live) as i32)), s, seed);
+            x += N as i32;
+        } } else if let Some(k) = st.kits[sh.textured as usize + (sh.textured && sh.exact) as usize].get() && let Some(code) = k.codes[FINE as usize] {
+            x = tailored::<FINE>(st, sh, ram, &start, k, code, y, x0, x1, s);
+        }
     }
     while x < x1 {
         let live = lanes!(|n| -((x + (n as i32) < x1) as i32));
         chunk::<FINE>(st, sh, reg, ram, &start, x, y, row, zrow, live, s, seed);
         x += N as i32;
     }
+}
+
+/// Dans quelle tranche de distances sont les `live` premiers pixels, si c'est la même.
+#[cfg(all(target_arch = "aarch64", target_os = "android"))]
+#[inline(always)]
+fn slice<const FINE: bool>(st: &Style, sh: &Shape, start: &[(f32, f32); 8], x: i32, s: i32, live: usize) -> Option<usize> {
+    let fx = flanes!(|n| (x + n as i32) as f32);
+    let far = distance(st, sh, start, &fx, if FINE { s as f32 } else { 1.0 }).2;
+    let of = |d: i32| if d < 32 { 0 } else { (1 + (31 - (d.min(0x7FFF) >> 5).leading_zeros() as usize)).min(st.levels + 1) };
+    let k = of(far[0]);
+    far[..live].iter().all(|d| of(*d) == k).then_some(k)
 }
 
 /// Confie la ligne au code écrit sur mesure ; rend le premier pixel qu'il a laissé.
@@ -302,10 +326,18 @@ fn tailored<const FINE: bool>(st: &Style, sh: &Shape, ram: &Ram, start: &[(f32, 
     };
     let (color, seen) = at(c);
     let (depth, zseen) = st.depth.as_ref().map_or((std::ptr::null_mut(), std::ptr::null_mut()), |z| at(z));
-    let tex = |yes: bool, k: usize| if yes && sh.textured { st.tex[k & 7].as_ref().map_or(std::ptr::null(), |t| t.data.as_ptr()) } else { std::ptr::null() };
+    let tex = |yes: bool, k: usize| if yes && sh.textured { st.tex[(st.tile + k) & 7].as_ref().map_or(std::ptr::null(), |t| t.data.as_ptr()) } else { std::ptr::null() };
+    let near = if st.lod && sh.textured {
+        let step = if FINE { s as f32 } else { 1.0 };
+        std::array::from_fn(|i| {
+            let (k, (mx, my)) = (4 + i % 3, if i < 3 { (step, 0.0) } else { (0.0, 1.0) });
+            let (a, d) = start[k];
+            [(a + d * mx + sh.planes[k].dy as f32 * my) * scale[k], d * scale[k], 0.0, 0.0]
+        })
+    } else { [[0.0; 4]; 6] };
     let mut r = crate::jit_pixel::Row {
-        start: std::array::from_fn(|k| [start[k].0 * scale[k], start[k].1 * scale[k], 0.0, 0.0]), room: [[0; 4]; 4], bank: k.bank.as_ptr(), color, depth, seen: [seen, zseen],
-        tex: [tex(st.uses.tex0, st.tile), tex(st.uses.tex1, st.tile + 1)], x: from as i64, from: x0 as i64, to: x1 as i64, limit: limit as i64, dz: [dz; 4],
+        start: std::array::from_fn(|k| [start[k].0 * scale[k], start[k].1 * scale[k], 0.0, 0.0]), room: [[0; 4]; 4], near, bank: k.bank.as_ptr(), color, depth, seen: [seen, zseen],
+        tex: [tex(st.uses.tex0, k.tiles[0]), tex(st.uses.tex1, k.tiles[1])], x: from as i64, from: x0 as i64, to: x1 as i64, limit: limit as i64, dz: [dz; 4],
         step: [1.0 / s as f32, 0.001, f32::from_bits(s as u32), 0.0],
     };
     crate::jit_pixel::fresh();
@@ -436,24 +468,33 @@ pub fn store(t: &Target, ram: &Ram, i: u32, v: u32) {
     if t.scale > 0 && i < t.pitch * t.rows { t.seen.set32(i as usize * 4, !v) }
 }
 
+/// Place des pixels dans la texture, en 32es de texel, décalée d'autant de pixels.
+#[inline(always)]
+fn place(st: &Style, sh: &Shape, start: &[(f32, f32); 8], tx: &[f32; N], mx: f32, my: f32) -> (L, L) {
+    let at = |k: usize| { let (a, d) = start[k]; let a = a + d * mx + sh.planes[k].dy as f32 * my; flanes!(|n| a + d * tx[n]) };
+    let (u, v) = (at(4), at(5));
+    if st.persp {
+        let w = at(6);
+        let k = flanes!(|n| 32768.0 / w[n].max(1.0));
+        (lanes!(|n| ((u[n] * k[n]) as i32).clamp(-65536, 65535)), lanes!(|n| ((v[n] * k[n]) as i32).clamp(-65536, 65535)))
+    } else {
+        (lanes!(|n| (u[n] * (1.0 / 65536.0)).floor() as i32), lanes!(|n| (v[n] * (1.0 / 65536.0)).floor() as i32))
+    }
+}
+/// Place, et chemin parcouru dans la texture d'un pixel au suivant : plus il est long, plus la surface est loin.
+#[inline(always)]
+fn distance(st: &Style, sh: &Shape, start: &[(f32, f32); 8], tx: &[f32; N], step: f32) -> (L, L, L) {
+    let ((u, v), (ux, vx), (uy, vy)) = (place(st, sh, start, tx, 0.0, 0.0), place(st, sh, start, tx, step, 0.0), place(st, sh, start, tx, 0.0, 1.0));
+    (u, v, lanes!(|n| (ux[n] - u[n]).abs().max((vx[n] - v[n]).abs()).max((uy[n] - u[n]).abs()).max((vy[n] - v[n]).abs())))
+}
+
 #[inline(always)]
 fn texels<const FINE: bool>(st: &Style, sh: &Shape, reg: &mut [L; REGS], start: &[(f32, f32); 8], fx: &[f32; N], s: i32) {
     let tx = if sh.exact && FINE { let i = 1.0 / s as f32; flanes!(|n| ((fx[n] * i + 0.001) as i32 * s) as f32) } else { *fx };
-    let place = |mx: f32, my: f32| -> (L, L) {
-        let at = |k: usize| { let (a, d) = start[k]; let a = a + d * mx + sh.planes[k].dy as f32 * my; flanes!(|n| a + d * tx[n]) };
-        let (u, v) = (at(4), at(5));
-        if st.persp {
-            let w = at(6);
-            let k = flanes!(|n| 32768.0 / w[n].max(1.0));
-            (lanes!(|n| ((u[n] * k[n]) as i32).clamp(-65536, 65535)), lanes!(|n| ((v[n] * k[n]) as i32).clamp(-65536, 65535)))
-        } else {
-            (lanes!(|n| (u[n] * (1.0 / 65536.0)).floor() as i32), lanes!(|n| (v[n] * (1.0 / 65536.0)).floor() as i32))
-        }
-    };
-    let (u, v) = place(0.0, 0.0);
     let filter = if st.copy { 0 } else { st.filter };
     let put = |reg: &mut [L; REGS], to: u8, c: [L; 4]| for k in 0..4 { reg[to as usize + k] = c[k] };
     if !st.lod {
+        let (u, v) = place(st, sh, start, &tx, 0.0, 0.0);
         for (yes, to, k) in [(st.uses.tex0, TEX0, st.tile), (st.uses.tex1, TEX1, (st.tile + 1) & 7)] {
             if let (true, Some(t)) = (yes, &st.tex[k]) {
                 let mut c = t.sample(&u, &v, filter);
@@ -464,10 +505,7 @@ fn texels<const FINE: bool>(st: &Style, sh: &Shape, reg: &mut [L; REGS], start: 
         return;
     }
     // Plus la surface est loin, plus on prend une petite version de la texture.
-    let step = if FINE { s as f32 } else { 1.0 };
-    let (ux, vx) = place(step, 0.0);
-    let (uy, vy) = place(0.0, 1.0);
-    let far = lanes!(|n| (ux[n] - u[n]).abs().max((vx[n] - v[n]).abs()).max((uy[n] - u[n]).abs()).max((vy[n] - v[n]).abs()));
+    let (u, v, far) = distance(st, sh, start, &tx, if FINE { s as f32 } else { 1.0 });
     let (mut a, mut b) = ([0usize; N], [0usize; N]);
     let top = st.levels as i32;
     for n in 0..N {
