@@ -123,7 +123,7 @@ impl Ge {
     pub fn chip(&self) -> bool { self.wish }
     /// L'image montrée, si la puce l'a. `since` : début du calcul de cette image, dont le retard raccourcit l'attente.
     pub fn show(&mut self, m: &Mem, [at, pitch, format, _]: [u32; 4], since: std::time::Instant, out: &mut Vec<[u8; 4]>) -> bool {
-        if self.chip.as_ref().is_some_and(|c| c.dead()) { let n = self.scale(); self.finish(); (self.fine, self.chip, self.wish) = (None, None, false); self.refine(n, false, m) }
+        if self.chip.as_ref().is_some_and(|c| c.dead()) { self.finish(); let n = self.scale(); (self.fine, self.chip, self.wish) = (None, None, false); self.refine(n, false, m) }
         let Some(c) = &mut self.chip else { return false };
         let left = std::time::Duration::from_millis(14).saturating_sub(since.elapsed()).min(std::time::Duration::from_millis(3));
         place_vram(at) && c.ask(Some(m), Place { at: at & 0x1F_FFFF, pitch, format, rows: 272 }) && c.take(left, out)
@@ -141,6 +141,9 @@ impl Ge {
         self.changed = true;
         self.wish = wish;
         self.chip = None;
+        // L'équipe change de taille selon ce qu'il lui reste à dessiner.
+        self.crew = None;
+        self.marks.clear();
         self.chip = if wish && n > 1 { Chip::new(n as u32, m).map(Box::new) } else { None };
         self.fine = match &self.chip { Some(c) => Some(c.echo.clone()), None => (n > 1).then(|| Arc::new(Fine::new(n, m))) };
     }
@@ -541,7 +544,8 @@ impl Ge {
         let zone = |at: u32, line: u32, size: u32| { let (lo, line) = (at & 0x1F_FFF0, (line & 0x7FC).max(4) * size); (lo, lo + (low - 1) * line + right.max(line / size) * size, line) };
         let deep = if r[0xD3] & 1 != 0 { r[0xD3] >> 10 & 1 != 0 } else { r[0x23] & 1 != 0 };
         let zones = [Some(zone(r[0x9C], r[0x9D], if r[0xD2] & 3 == 3 { 4 } else { 2 })), deep.then(|| zone(r[0x9E], r[0x9F], 2))];
-        let crew = self.crew.get_or_insert_with(|| { let m = m.clone(); Crew::new(hands(6), Arc::new(move |k, n, d: &Draw| paint(&m, d, k as i32, n as i32))) });
+        let n = if self.chip.is_some() { 3 } else { 6 };
+        let crew = self.crew.get_or_insert_with(|| { let m = m.clone(); Crew::new(hands(n), Arc::new(move |k, n, d: &Draw| paint(&m, d, k as i32, n as i32))) });
         // Deux tracés rangés de la même façon se partagent les mêmes lignes et se suivent tout seuls ; les autres doivent s'attendre.
         let apart = zones.iter().flatten().any(|z| self.marks.iter().any(|k| (k.0, k.2) != (z.0, z.2) && (k.0 < z.1 && z.0 < k.1 || k.0 + 0x20_0000 < z.1 || z.0 + 0x20_0000 < k.1) && !crew.done(k.3)));
         crew.push(d, apart);

@@ -26,7 +26,7 @@ pub fn instance() -> wgpu::Instance {
     wgpu::Instance::default()
 }
 
-pub struct Chip { pub device: wgpu::Device, pub queue: wgpu::Queue }
+pub struct Chip { pub device: wgpu::Device, pub queue: wgpu::Queue, clamps: bool }
 
 impl Chip {
     /// Rien si la puce manque ou ne sait pas mêler les couleurs comme il faut : le processeur dessine alors tout.
@@ -38,11 +38,12 @@ impl Chip {
         let need = wgpu::Features::DUAL_SOURCE_BLENDING;
         if !adapter.features().contains(need) || adapter.get_info().device_type == wgpu::DeviceType::Cpu { return None }
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_features: need | adapter.features() & wgpu::Features::DEPTH_CLIP_CONTROL, required_limits: adapter.limits(), ..Default::default() })).ok()?;
-        Some(Self { device, queue })
+        let clamps = device.features().contains(wgpu::Features::DEPTH_CLIP_CONTROL);
+        Some(Self { device, queue, clamps })
     }
 
     /// Sait-elle borner la profondeur point par point, sans couper les formes qui dépassent ?
-    pub fn clamps(&self) -> bool { self.device.features().contains(wgpu::Features::DEPTH_CLIP_CONTROL) }
+    pub fn clamps(&self) -> bool { self.clamps }
 
     pub fn texture(&self, w: u32, h: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> wgpu::Texture { self.layers(w, h, 1, format, usage) }
     pub fn layers(&self, w: u32, h: u32, n: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> wgpu::Texture {

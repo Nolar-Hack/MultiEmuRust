@@ -177,15 +177,16 @@ impl Rdp {
         Self {
             start: 0, end: 0, cur: 0, start_valid: false, xbus: false, freeze: false, part: vec![], tmem: Box::new([0; 0x1000]), tiles: [Tile::default(); 8],
             modes: 0, combine: 0, fill_color: 0, fog: 0, blend: 0, prim: 0, env: 0, prim_lod: 0, min_level: 0, prim_z: 0, key: [0; 6], convert: [0; 6],
-            scissor: [0; 4], field: None, source: [0; 4], color: [0; 4], depth: 0, sync: false, work: 0, crew: Self::team(&ram), targets: vec![], current: None, style: None,
-            fresh: vec![], pending: vec![], textures: HashMap::new(), edits: 0, lately: Default::default(), ram, look, seed: 1, chip: Self::chip(look), due: 0,
+            scissor: [0; 4], field: None, source: [0; 4], color: [0; 4], depth: 0, sync: false, work: 0, crew: Self::team(&ram, false), targets: vec![], current: None, style: None,
+            fresh: vec![], pending: vec![], textures: HashMap::new(), edits: 0, lately: Default::default(), ram, look, seed: 1, chip: None, due: 0,
             #[cfg(all(target_arch = "aarch64", target_os = "android"))]
             pens: crate::jit_pixel::Pens::new(),
         }
     }
-    fn team(ram: &Arc<Ram>) -> Crew<Order> {
+    /// Quand la puce fait l'image fine, il reste peu à dessiner : moins de monde, donc moins d'attentes.
+    fn team(ram: &Arc<Ram>, helped: bool) -> Crew<Order> {
         let ram = ram.clone();
-        Crew::new(hands(4), Arc::new(move |k, n, o| draw(&ram, k, n, o)))
+        Crew::new(hands(if helped { 2 } else { 4 }), Arc::new(move |k, n, o| draw(&ram, k, n, o)))
     }
     fn chip(look: Look) -> Option<Box<Fine>> { if look.chip && look.scale > 1 && !cfg!(test) { Fine::new(look.scale).map(Box::new) } else { None } }
     /// Donne à la puce tout ce qui attend.
@@ -205,15 +206,25 @@ impl Rdp {
     fn rescue(&mut self) {
         if !self.chip.as_ref().is_some_and(|c| c.dead()) { return }
         self.crew.wait();
-        self.chip = None;
+        self.hire(None);
         self.targets.clear();
         self.leave();
+    }
+    /// Confie l'image fine à la puce, ou à l'équipe. Tout ce qui attendait est fini.
+    fn hire(&mut self, chip: Option<Box<Fine>>) {
+        if chip.is_some() != self.chip.is_some() {
+            self.crew = Self::team(&self.ram, chip.is_some());
+            self.pending.clear();
+            self.fresh.clear();
+            self.due = 0;
+        }
+        self.chip = chip;
     }
     pub fn look(&self) -> Look { self.look }
     pub fn restyle(&mut self, look: Look) {
         if look == self.look { return }
         self.crew.wait();
-        if (look.scale, look.chip) != (self.look.scale, self.look.chip) { self.chip = None; self.chip = Self::chip(look) }
+        if (look.scale, look.chip) != (self.look.scale, self.look.chip) { self.hire(None); self.hire(Self::chip(look)) }
         self.look = look;
         self.targets.clear();
         self.textures.clear();
@@ -369,7 +380,9 @@ impl Rdp {
         if !self.fresh.iter().any(|f| f.0 == a && f.1 >= b && f.2 == t.pitch * t.bytes) { self.fresh.push((a, b, t.pitch * t.bytes)) }
         let c = &self.crew;
         self.pending.retain(|p| p.2 == u64::MAX || !c.done(p.2));
-        self.pending.push((a, t.addr + t.pitch * t.bytes * t.rows.max(((self.scissor[3] + 3) >> 2) as u32), u64::MAX));
+        // Les images de la puce ont des lignes en trop : les compter ferait attendre le jeu pour rien.
+        let rows = ((self.scissor[3] + 3) >> 2) as u32;
+        self.pending.push((a, t.addr + t.pitch * t.bytes * if t.apart { rows.max(240) } else { t.rows.max(rows) }, u64::MAX));
         clash
     }
     fn renew(&mut self, t: &Arc<Target>, rows: u32, apart: bool) {

@@ -30,13 +30,13 @@ unsafe impl bytemuck::Pod for Point {}
 unsafe impl bytemuck::Zeroable for Style {}
 unsafe impl bytemuck::Pod for Style {}
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Sort { Draw, Patch, Relief }
 /// Le pochoir : question, réponses (raté, caché, peint), bits lus, bits écrits.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Mark { test: u32, ops: [u32; 3], read: u32, write: u32 }
 /// Une façon de peindre. `blend` : facteurs et calcul ; `alpha` : ce que devient la transparence gardée.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Pen { sort: Sort, blend: Option<[u32; 3]>, inks: u32, alpha: u32, test: u32, write: bool, mark: Option<Mark>, deep: bool }
 
 /// Ce qu'on relit pendant un dessin : une autre planche, ou la copie de celle qu'on peint.
@@ -52,14 +52,33 @@ impl Sheet {
     fn line(&self) -> u32 { self.pitch * self.size() }
 }
 
-struct Tools { chip: Chip, layout: wgpu::BindGroupLayout, whole: wgpu::PipelineLayout, module: wgpu::ShaderModule, dead: Arc<AtomicBool> }
+/// Les façons de peindre que presque tous les jeux emploient.
+fn usual() -> Vec<Pen> {
+    let base = Pen { sort: Sort::Draw, blend: None, inks: 7, alpha: 0, test: 1, write: false, mark: None, deep: true };
+    let mut v = vec![Pen { inks: 15, alpha: 2, write: true, mark: Some(Mark { test: 1, ops: [0, 0, 2], read: 0, write: 255 }), ..base }, Pen { sort: Sort::Relief, inks: 0, alpha: 2, write: true, ..base }];
+    v.extend([true, false].map(|deep| Pen { sort: Sort::Patch, inks: 15, alpha: 2, deep, ..base }));
+    for blend in [None, Some([2, 3, 0]), Some([2, 10, 0]), Some([6, 7, 0]), Some([6, 10, 0]), Some([2, 10, 2]), Some([2, 3, 2])] {
+        for (test, write, deep) in [(7, true, true), (1, false, false), (1, false, true), (7, false, true)] { v.push(Pen { blend, test, write, deep, ..base }) }
+    }
+    v
+}
+
+static LOUD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("PUCE_DIT").is_ok());
+
+struct Tools { chip: Chip, layout: wgpu::BindGroupLayout, whole: wgpu::PipelineLayout, module: wgpu::ShaderModule, dead: Arc<AtomicBool>, /** Les façons de peindre déjà prêtes. */ pens: Mutex<HashMap<Pen, wgpu::RenderPipeline>> }
 
 impl Tools {
     fn get() -> Option<Arc<Self>> {
         static ONE: Mutex<Option<Option<Arc<Tools>>>> = Mutex::new(None);
         let mut one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         if one.as_ref().is_some_and(|t| t.as_ref().is_some_and(|t| t.dead.load(Relaxed))) { *one = None }
-        one.get_or_insert_with(|| Self::new().map(Arc::new)).clone()
+        one.get_or_insert_with(|| {
+            let t = Arc::new(Self::new()?);
+            // Chacune prend le temps d'une image : les plus courantes se préparent d'avance, à côté du jeu.
+            let k = t.clone();
+            let _ = std::thread::Builder::new().name("puce".into()).spawn(move || usual().into_iter().for_each(|p| { k.pen(p); }));
+            Some(t)
+        }).clone()
     }
     fn new() -> Option<Self> {
         let chip = Chip::open()?;
@@ -79,9 +98,17 @@ impl Tools {
             entry(3, image(wgpu::TextureViewDimension::D2Array)), entry(4, image(wgpu::TextureViewDimension::D2)),
         ] });
         let whole = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        Some(Self { layout, whole, module, dead, chip })
+        Some(Self { layout, whole, module, dead, chip, pens: Mutex::default() })
     }
     fn pen(&self, p: Pen) -> wgpu::RenderPipeline {
+        let known = || self.pens.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(k) = known().get(&p) { return k.clone() }
+        if *LOUD { eprintln!("NEUF {} {p:?}", std::thread::current().name().unwrap_or("")) }
+        let k = self.make(p);
+        known().insert(p, k.clone());
+        k
+    }
+    fn make(&self, p: Pen) -> wgpu::RenderPipeline {
         use wgpu::{BlendFactor as F, BlendOperation as O, CompareFunction as C, StencilOperation as S};
         let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x3, 2 => Unorm8x4, 3 => Unorm8x4, 4 => Uint32x2];
         let points = [Some(wgpu::VertexBufferLayout { array_stride: size_of::<Point>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attributes })];
