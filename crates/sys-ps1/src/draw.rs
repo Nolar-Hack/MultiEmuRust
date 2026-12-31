@@ -125,6 +125,12 @@ impl Vram {
         let w = W * self.scale;
         &self.fine[y * w..(y + 1) * w]
     }
+    /// La même, pour la relire d'un bloc quand plus personne ne dessine.
+    pub fn still_row(&self, y: usize) -> &[u32] {
+        let r = self.fine_row(y);
+        // Même taille et même alignement ; l'appelant a attendu l'équipe.
+        unsafe { std::slice::from_raw_parts(r.as_ptr() as *const u32, r.len()) }
+    }
     fn refine(&self, x: usize, y: usize) {
         let (s, c) = (self.scale, expand(self.get(y * W + x)));
         for r in 0..s { self.fine_row(y * s + r)[x * s..(x + 1) * s].iter().for_each(|p| p.store(c, Relaxed)) }
@@ -495,6 +501,67 @@ impl Vram {
                 let (du, dw, dz) = (step(pu), step(pv), step(pq));
                 let y = (small & 511) * s + y % s;
                 let line = self.fine_row(y as usize);
+                if look.smooth_colors && br.check == 0 {
+                    // Quatre points à la fois. Le dernier point d'image lu sert souvent encore : il est agrandi.
+                    let (mut last, mut seen) = ((i32::MIN, 0), 0u16);
+                    let every: [f32; 4] = [0.0, 1.0, 2.0, 3.0];
+                    let force = (br.force != 0) as u32;
+                    for x in (x0..x1).step_by(4) {
+                        let count = (x1 - x).min(4) as usize;
+                        let far_x = (x - x0) as f32;
+                        let ((mut color, mut bits), mut on) = (([[0i32; 4]; 3], [0i32; 4]), [true; 4]);
+                        if F & TEX != 0 {
+                            let at = every.map(|k| far_x + k);
+                            let (mut tu, mut tv) = (at.map(|k| u + du * k), at.map(|k| w + dw * k));
+                            if far.is_some() { for i in 0..4 { let r = 1.0 / (z + dz * at[i]); (tu[i], tv[i]) = (tu[i] * r, tv[i] * r) } }
+                            let (tu, tv) = (tu.map(|t| (t + 0.5).max(lo[0]).min(hi[0])), tv.map(|t| (t + 0.5).max(lo[1]).min(hi[1])));
+                            for i in 0..count {
+                                let (c, bit) = if soft {
+                                    let Some(t) = self.soft(br, tu[i], tv[i], [u0, u1, v0, v1]) else { on[i] = false; continue };
+                                    t
+                                } else if direct {
+                                    let f = |v: f32| ((v.fract() * s as f32) as usize).min(s as usize - 1);
+                                    let t = self.direct(br, tu[i] as i32, tv[i] as i32, f(tu[i]), f(tv[i]));
+                                    if t == 0 { on[i] = false; continue }
+                                    (split(t), t >> 24 != 0)
+                                } else {
+                                    let at = (tu[i] as i32, tv[i] as i32);
+                                    if at != last { (last, seen) = (at, self.texel(br, at.0, at.1)) }
+                                    if seen == 0 { on[i] = false; continue }
+                                    (split(expand(seen)), seen >> 15 != 0)
+                                };
+                                for j in 0..3 { color[j][i] = c[j] }
+                                bits[i] = bit as i32;
+                            }
+                        }
+                        if F & TEX == 0 || F & RAW == 0 {
+                            for j in 0..3 {
+                                let tint: [i32; 4] = if F & SHADE != 0 { std::array::from_fn(|i| (c[j].wrapping_add(dc[j].wrapping_mul(i as i32)) >> 12).clamp(0, 255)) } else { [v[0].c[j]; 4] };
+                                color[j] = if F & TEX != 0 { std::array::from_fn(|i| (color[j][i] * tint[i] >> 7).min(255)) } else { tint };
+                            }
+                        }
+                        if F & SHADE != 0 { for j in 0..3 { c[j] = c[j].wrapping_add(dc[j].wrapping_mul(4)) } }
+                        let to = &line[x as usize..x as usize + count];
+                        if F & SEMI != 0 && (F & TEX == 0 || bits != [0; 4]) {
+                            let mut old = [0u32; 4];
+                            for (o, p) in old.iter_mut().zip(to) { *o = p.load(Relaxed) }
+                            for j in 0..3 {
+                                let d = old.map(|o| (o >> (j * 8) & 255) as i32);
+                                let a = color[j];
+                                let m: [i32; 4] = match br.blend {
+                                    0 => std::array::from_fn(|i| (a[i] + d[i]) >> 1),
+                                    1 => std::array::from_fn(|i| (a[i] + d[i]).min(255)),
+                                    2 => std::array::from_fn(|i| (d[i] - a[i]).max(0)),
+                                    _ => std::array::from_fn(|i| (d[i] + (a[i] >> 2)).min(255)),
+                                };
+                                color[j] = if F & TEX == 0 { m } else { std::array::from_fn(|i| if bits[i] != 0 { m[i] } else { a[i] }) };
+                            }
+                        }
+                        let out: [u32; 4] = std::array::from_fn(|i| color[0][i] as u32 | (color[1][i] as u32) << 8 | (color[2][i] as u32) << 16 | (force | bits[i] as u32) << 24);
+                        for (i, p) in to.iter().enumerate() { if F & TEX == 0 || on[i] { p.store(out[i], Relaxed) } }
+                    }
+                    continue;
+                }
                 for x in x0..x1 {
                     let tint = if F & SHADE != 0 { let k = c.map(|c| (c >> 12).clamp(0, 255)); for i in 0..3 { c[i] = c[i].wrapping_add(dc[i]) } k } else { v[0].c };
                     let (mut color, mut bit) = ([0; 3], false);

@@ -473,7 +473,7 @@ impl Gpu {
                         *d = [c5(p), c5(p >> 5), c5(p >> 10), 255];
                     }
                 } else {
-                    let (line, fine) = (mem.fine_row(row * s + r), self.art.fine[row / 16]);
+                    let (line, fine) = (mem.still_row(row * s + r), self.art.fine[row / 16]);
                     // Par morceaux de seize pixels au plus : chacun est entièrement fin, ou pas du tout.
                     let mut sx = from.start;
                     while sx < from.end {
@@ -481,7 +481,7 @@ impl Gpu {
                         let n = (16 - x % 16).min(from.end - sx);
                         let d = &mut dst[(sx - from.start) * s..][..n * s];
                         if fine >> (x / 16) & 1 != 0 {
-                            for (d, p) in d.iter_mut().zip(&line[x * s..][..n * s]) { *d = (p.load(std::sync::atomic::Ordering::Relaxed) | 0xFF00_0000).to_le_bytes() }
+                            for (d, p) in d.iter_mut().zip(&line[x * s..][..n * s]) { *d = (p | 0xFF00_0000).to_le_bytes() }
                         } else {
                             for (k, d) in d.chunks_exact_mut(s).enumerate() { let p = mem.get(row * W + x + k); d.fill([c5(p), c5(p >> 5), c5(p >> 10), 255]) }
                         }

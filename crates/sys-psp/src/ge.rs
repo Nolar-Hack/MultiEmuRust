@@ -34,6 +34,9 @@ fn small(c: u32, format: u32) -> u32 {
     }
 }
 
+/// Lignes gardées d'une image haute dont seul le haut sert.
+const TOP: u32 = 288;
+
 pub struct Tex { w: u32, h: u32, px: Vec<u32> }
 struct Kept { tex: Arc<Tex>, sum: u64, quick: u64, turn: u32, age: u32 }
 
@@ -42,7 +45,7 @@ struct Vert { p: [f32; 4], uv: [f32; 3], c: [f32; 4], spec: [f32; 3], fog: f32, 
 
 /// Tout ce qui ne change pas pendant un tracé.
 /// `texs` : quand l'image posée vient de l'écran, une par exemplaire fin.
-struct Draw { r: [u32; 256], tex: Option<Arc<Tex>>, texs: Vec<Tex>, fine: Option<Arc<Fine>>, tris: Vec<[Vert; 3]>, rects: Vec<[Vert; 2]>, through: bool }
+struct Draw { r: [u32; 256], short: bool, tex: Option<Arc<Tex>>, texs: Vec<Tex>, fine: Option<Arc<Fine>>, tris: Vec<[Vert; 3]>, rects: Vec<[Vert; 2]>, through: bool }
 
 pub struct Ge {
     pub reg: [u32; 256], pub lists: Vec<List>, pub calls: Vec<[u32; 5]>,
@@ -196,18 +199,24 @@ impl Ge {
         self.clut_sum = h;
     }
 
-    fn texture(&mut self, m: &Mem) -> Option<Arc<Tex>> {
+    /// Une image de 512 lignes dont ce tracé ne lit que le haut : souvent un décor de la taille de l'écran,
+    /// et dessous autre chose qui change sans arrêt.
+    fn short(&self, v: &[Vert], through: bool) -> bool {
+        let r = &self.reg;
+        (r[0xB8] >> 8 & 15) == 9 && v.iter().all(|v| { let y = if through { v.uv[1] } else { v.uv[1] * 512.0 }; v.uv[2] == 1.0 && (0.0..=(TOP - 2) as f32).contains(&y) })
+    }
+    fn texture(&mut self, m: &Mem, short: bool) -> Option<Arc<Tex>> {
         let r = &self.reg;
         let at = (r[0xA0] & 0xFF_FFF0 | r[0xA8] << 8 & 0x0F00_0000) & 0x0FFF_FFFF;
         let (format, swizzled, pitch) = (r[0xC3] & 15, r[0xC2] & 1 != 0, (r[0xA8] & 0x7FF).max(1));
-        let h = 1u32 << (r[0xB8] >> 8 & 15).min(9);
+        let h = if short { TOP } else { 1u32 << (r[0xB8] >> 8 & 15).min(9) };
         if at == 0 { return None }
         let vram = place_vram(at);
         if vram { self.finish() }
         let bits = match format { 0..=2 | 6 => 16, 3 | 7 => 32, 4 => 4, _ => 8 };
         let paletted = (4..8).contains(&format);
         let bytes = match format { 8 => pitch * h / 2, 9 | 10 => pitch * h, _ => pitch * h * bits / 8 };
-        let key = (at, format | (swizzled as u32) << 4 | pitch << 8, self.reg[0xB8], if paletted { self.reg[0xC5] } else { 0 }, if paletted { self.clut_sum } else { 0 });
+        let key = (at, format | (swizzled as u32) << 4 | (short as u32) << 5 | pitch << 8, self.reg[0xB8], if paletted { self.reg[0xC5] } else { 0 }, if paletted { self.clut_sum } else { 0 });
         // Tout est vérifié une fois par image ; entre deux, quelques points répartis suffisent.
         let quick = || { let step = (bytes / 32).max(8) & !7; (0..bytes / step).fold(0u64, |q, i| (q ^ m.r64(at + i * step)).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29)) };
         if !vram && let Some(k) = self.cache.get_mut(&key) && k.age == self.epoch {
@@ -217,7 +226,7 @@ impl Ge {
         let sum = m.sum(at, bytes as usize);
         if let Some(k) = self.cache.get_mut(&key) && k.sum == sum { (k.age, k.turn) = (self.epoch, self.turn); return Some(k.tex.clone()) }
         let quick = quick();
-        let tex = Arc::new(self.unpack(m.take(at, bytes as usize + 16)));
+        let tex = Arc::new(self.unpack(m.take(at, bytes as usize + 16), if short { TOP } else { 512 }));
         self.cache.insert(key, Kept { tex: tex.clone(), sum, quick, turn: self.turn, age: self.epoch });
         Some(tex)
     }
@@ -233,10 +242,10 @@ impl Ge {
         f.catch_up(m, at, bytes);
         // Partout la même : celle du jeu suffit.
         if f.same(at, bytes) { return vec![] }
-        (0..f.scale * f.scale).map(|k| self.unpack(f.take(m, k, at, bytes))).collect()
+        (0..f.scale * f.scale).map(|k| self.unpack(f.take(m, k, at, bytes), 512)).collect()
     }
     /// Déplie une image en couleurs.
-    fn unpack(&self, raw: Vec<u8>) -> Tex {
+    fn unpack(&self, raw: Vec<u8>, rows: u32) -> Tex {
         let r = &self.reg;
         let (format, swizzled, pitch) = (r[0xC3] & 15, r[0xC2] & 1 != 0, (r[0xA8] & 0x7FF).max(1));
         let (w, h) = (1u32 << (r[0xB8] & 15).min(9), 1u32 << (r[0xB8] >> 8 & 15).min(9));
@@ -261,7 +270,7 @@ impl Ge {
             if cf & 3 == 3 { self.clut[i & 511] } else { full(self.clut[i / 2 & 511] >> (i % 2 * 16) & 0xFFFF, cf & 3) }
         };
         let mut px = Vec::with_capacity((w * h) as usize);
-        for y in 0..h {
+        for y in 0..h.min(rows) {
             for x in 0..w {
                 let i = (y * pitch + x) as usize;
                 px.push(match format {
@@ -276,6 +285,7 @@ impl Ge {
                 });
             }
         }
+        px.resize((w * h) as usize, 0);
         Tex { w, h, px }
     }
 
@@ -298,6 +308,8 @@ impl Ge {
         let scale = [f24(self.reg[0x48]), f24(self.reg[0x49]), f24(self.reg[0x4A]), f24(self.reg[0x4B])];
         let mut out = std::mem::take(&mut self.spare);
         out.clear();
+        // « Seule l'image compte » revient à la teinter de blanc, ce qui a un chemin rapide.
+        let white = self.alone();
         let base = self.vaddr;
         for i in 0..n {
             let k = match it { 0 => i, 1 => m.r8(self.iaddr + i) as u32, 2 => m.r16(self.iaddr + i * 2) as u32, _ => m.r32(self.iaddr + i * 4) };
@@ -316,6 +328,7 @@ impl Ge {
                 if ct != 0 { let c = if ct == 7 { m.r32(a + oc) } else { full(m.r16(a + oc) as u32, ct & 3) }; for j in 0..4 { col[j] += f * (c >> (j * 8) & 255) as f32 } }
             }
             if ct != 0 { v.c = col }
+            if white { v.c = [255.0; 4] }
             if through { v.p = [pos[0], pos[1], pos[2], 1.0]; v.uv = [uv[0], uv[1], 1.0]; v.fog = 1.0; out.push(v); continue }
             if weights > 0 {
                 let a = base.wrapping_add(k * stride + ow);
@@ -332,7 +345,7 @@ impl Ge {
             if self.reg[0x51] & 1 != 0 { nor = nor.map(|x| -x) }
             let world = mul3(pos, &self.world, 1.0);
             let normal = unit(mul3(nor, &self.world, 0.0));
-            if lit { self.light(&mut v, world, normal, ct != 0) }
+            if lit { self.light(&mut v, world, normal, ct != 0); if white { v.c = [255.0; 4] } }
             let eye = mul3(world, &self.view, 1.0);
             v.fog = if self.reg[0x1F] & 1 != 0 { ((eye[2] + f24(self.reg[0xCD])) * f24(self.reg[0xCE])).clamp(0.0, 1.0) } else { 1.0 };
             v.p = std::array::from_fn(|j| eye[0] * self.proj[j] + eye[1] * self.proj[4 + j] + eye[2] * self.proj[8 + j] + self.proj[12 + j]);
@@ -350,6 +363,8 @@ impl Ge {
         if it != 0 { self.iaddr += n * [0, 1, 2, 4][it as usize] } else { self.vaddr += n * stride }
         out
     }
+    /// La couleur vient entièrement de l'image posée.
+    fn alone(&self) -> bool { let r = &self.reg; r[0x1E] & 1 != 0 && r[0xD3] & 1 == 0 && r[0xC9] & 0x107 == 0x103 && (r[0xA0] & 0xFF_FFF0 | r[0xA8] << 8 & 0x0F00_0000) != 0 }
     fn light(&self, v: &mut Vert, world: [f32; 3], n: [f32; 3], colored: bool) {
         let (r, up) = (&self.reg, if colored { self.reg[0x53] } else { 0 });
         let own = [v.c[0], v.c[1], v.c[2]];
@@ -397,7 +412,8 @@ impl Ge {
     fn shapes(&mut self, m: &Arc<Mem>, kind: u32, v: &[Vert]) {
         let through = self.reg[0x12] >> 23 & 1 != 0;
         // Des milliers de petits tracés se suivent souvent sans rien changer : ils n'en font qu'un.
-        let more = !self.changed && self.open.as_ref().is_some_and(|d| d.through == through && if (3..6).contains(&kind) { d.rects.is_empty() } else { d.tris.is_empty() });
+        let short = self.short(v, through);
+        let more = !self.changed && self.open.as_ref().is_some_and(|d| d.through == through && (short || !d.short) && if (3..6).contains(&kind) { d.rects.is_empty() } else { d.tris.is_empty() });
         let (mut tris, mut rects) = match &mut self.open { Some(d) if more => (std::mem::take(&mut d.tris), std::mem::take(&mut d.rects)), _ => (vec![], vec![]) };
         let (t0, r0) = (tris.len(), rects.len());
         let flat = self.reg[0x50] & 1 == 0;
@@ -431,11 +447,13 @@ impl Ge {
         if more { if let Some(d) = &mut self.open { (d.tris, d.rects) = (tris, rects) } return }
         if tris.is_empty() && rects.is_empty() { return }
         self.close();
-        let tex = if self.reg[0x1E] & 1 != 0 && self.reg[0xD3] & 1 == 0 { self.texture(m) } else { None };
+        let tex = if self.reg[0x1E] & 1 != 0 && self.reg[0xD3] & 1 == 0 { self.texture(m, short) } else { None };
         // Un écran recopié point pour point garde sa finesse.
         let plain = tex.as_ref().is_some_and(|t| match (tris.first(), rects.first()) { (Some(t3), _) => level(&slopes(t3, t, through)), (_, Some(q)) => { let [w, h] = [0, 1].map(|i| (q[1].p[i] - q[0].p[i]).abs()); let k = |v: &Vert, i: usize| if through { v.uv[i] } else { v.uv[i] / v.uv[2] * [t.w, t.h][i] as f32 }; near((k(&q[1], 0) - k(&q[0], 0)).abs() / w, 1.0) && near((k(&q[1], 1) - k(&q[0], 1)).abs() / h, 1.0) } _ => false });
         let texs = if plain { self.textures(m) } else { vec![] };
-        let d = Draw { r: self.reg, tex, texs, fine: self.fine.clone(), tris, rects, through };
+        let mut r = self.reg;
+        if self.alone() { r[0xC9] &= !7 }
+        let d = Draw { r, short, tex, texs, fine: self.fine.clone(), tris, rects, through };
         if self.loud { eprintln!("regs {:X?}", [0x20usize, 0x21, 0x22, 0x23, 0x24, 0x27, 0xDB, 0xDE, 0xDC, 0xE0, 0xE1, 0xE8, 0xE9, 0xC9, 0xC5, 0xD8, 0xD4, 0xD5, 0x15, 0x16].map(|i| (i, d.r[i]))); eprintln!("trace {kind} {} tri {} rect, sommets {:06X}, image {:?} {:X} {}x{} pas {} sorte {} mode {:X}, vers {:X} f{} z{:X}, mélange {:X} clair {:X}, {:?}", d.tris.len(), d.rects.len(), d.r[0x12], d.r[0xA0], d.r[0xA8], 1 << (d.r[0xB8] & 15), 1 << (d.r[0xB8] >> 8 & 15), d.r[0xA8] & 0x7FF, d.r[0xC3], d.r[0xC2], d.r[0x9C], d.r[0xD2], d.r[0x9E], d.r[0xDF], d.r[0xD3], d.rects.first().map(|r| r.map(|v| (v.p, v.uv, v.c))).or(d.tris.first().map(|r| [r[0], r[1]].map(|v| (v.p, v.uv, v.c))))) }
         // Une image prise dans l'écran peut changer d'un tracé à l'autre : on la relit chaque fois.
         self.changed = d.tex.is_some() && place_vram((self.reg[0xA0] & 0xFF_FFF0 | self.reg[0xA8] << 8 & 0x0F00_0000) & 0x0FFF_FFFF);
@@ -646,7 +664,7 @@ fn fill<'a, const K: u32>(m: &Mem, d: &'a Draw, mut l: Look<'a>, k: i32, n: i32)
         // Un dessin à plat posé point pour point reste tel quel : plus fin, il baverait sur ses voisins.
         let still = scale > 1 && l.tex.is_some_and(|x| level(&slopes(t, x, d.through)));
         if scale > 1 {
-            let flat = still && d.texs.is_empty() && t.iter().all(|v| round(v) && v.p[2..] == t[0].p[2..] && v.c == t[0].c && v.spec == t[0].spec && v.fog == t[0].fog);
+            let flat = still && d.texs.is_empty() && t.iter().all(|v| round(v) && (v.p[2] == t[0].p[2] || skip_z) && v.p[3] == t[0].p[3] && v.c == t[0].c && v.spec == t[0].spec && v.fog == t[0].fog);
             let (left, right) = (p[0][0].min(p[1][0]).min(p[2][0]), p[0][0].max(p[1][0]).max(p[2][0]));
             let (left, right) = (left.max(l.x[0] as f32) as i32, right.min(l.x[1] as f32).ceil() as i32);
             for y in rows(from, to) { ones[y as usize & 1023] = once(y, left, right, flat, false) }
@@ -805,7 +823,9 @@ impl Look<'_> {
         // Quelles comparaisons de profondeur passent : plus loin, pareil, plus près.
         let deep = [0u32, 7, 2, 5, 1, 3, 4, 6][self.ztest as usize & 7];
         // Posé point pour point : il n'y a qu'à recopier, sauf les points à demi transparents.
-        let flat = K & (SOFT | FOG | BARE | TWICE) == 0 && through && usual | (K & MIX == 0) && dx[2] == 1.0 && dx[3] == 0.0 && dx[0] == 0.0 && v[5..9] == [255.0; 4] && dx[5..9] == [0.0; 4];
+        // Adouci mais au milieu exact des points de l'image, c'est encore une copie.
+        let mid = |v: f32| (v - v.floor() - 0.5).abs() < 0.002;
+        let flat = K & (FOG | BARE | TWICE) == 0 && (K & SOFT == 0 || mid(v[2]) && mid(v[3])) && through && usual | (K & MIX == 0) && (dx[2] == 1.0 && dx[3] == 0.0 || K & SOFT != 0 && (dx[2] - 1.0).abs() < 1e-5 && dx[3].abs() < 1e-5) && (dx[0] == 0.0 || deep == 7 && !self.zwrite) && v[5..9] == [255.0; 4] && dx[5..9] == [0.0; 4];
         if flat {
             let (z, u, ty) = (v[0].max(0.0) as u32 & 0xFFFF, down(v[2]) - x0, row(down(v[3])));
             for x in x0..x1 {
