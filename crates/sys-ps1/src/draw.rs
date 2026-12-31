@@ -316,6 +316,28 @@ impl Vram {
             let v = p.v + (y - p.y) * dv;
             for x in x0..x1 { self.plot::<F>(b, x, y & 511, p.c, u + (x - p.x) * du, v) }
             if s == 1 { continue }
+            // Le cas ordinaire (décors, textes) : chaque point de la console devient un carré uni.
+            if !direct && b.check == 0 && look.smooth_colors {
+                let first = (y & 511) as usize * s;
+                let line = self.fine_row(first);
+                for x in x0..x1 {
+                    let (mut c, mut bit) = (p.c, false);
+                    if F & TEX != 0 {
+                        let t = self.texel(b, u + (x - p.x) * du, v);
+                        if t == 0 { continue }
+                        (c, bit) = (split(expand(t)), t >> 15 != 0);
+                    }
+                    let at = x as usize * s;
+                    if F & SEMI != 0 && (F & TEX == 0 || bit) {
+                        for r in 0..s { for i in 0..s { self.fine_put::<F>(b, look, self.fine_row(first + r), at + i, first + r, c, bit, p.c) } }
+                        continue;
+                    }
+                    self.fine_put::<F>(b, look, line, at, first, c, bit, p.c);
+                    let done = line[at].load(Relaxed);
+                    for r in 0..s { self.fine_row(first + r)[at..at + s].iter().for_each(|p| p.store(done, Relaxed)) }
+                }
+                continue;
+            }
             for r in 0..s {
                 let line = self.fine_row((y & 511) as usize * s + r);
                 for x in x0..x1 {

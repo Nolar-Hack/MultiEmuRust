@@ -36,6 +36,11 @@ impl Picture {
         if t + b < f.height && l + r < f.width { [t, b, l, r] } else { [0; 4] }
     }
 
+    /// Rien à retoucher ni à tourner.
+    fn neutral(&self) -> bool {
+        self.saturation == 100 && self.turns == 0 && self.curve.iter().all(|c| c.iter().enumerate().all(|(i, v)| i == *v as usize))
+    }
+
     fn color(&self, p: [u8; 4]) -> [u8; 4] {
         let mut c = p;
         if self.saturation != 100 {
@@ -55,6 +60,13 @@ impl Picture {
         (out.width, out.height) = if flat { (w, h) } else { (h, w) };
         out.pixel_aspect = if flat { src.pixel_aspect } else { 1.0 / src.pixel_aspect };
         out.pixels.clear();
+        // Le cas ordinaire : une simple copie, bien plus rapide sur une image fine.
+        if self.neutral() {
+            for y in t..t + h {
+                out.pixels.extend_from_slice(&src.pixels[y * src.width + l..][..w]);
+            }
+            return;
+        }
         for y in 0..out.height {
             out.pixels.extend((0..out.width).map(|x| {
                 let (sx, sy) = match self.turns {

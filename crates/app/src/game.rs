@@ -226,6 +226,8 @@ pub struct Game {
     pub frame: Frame,
     /// Image telle que la console la produit.
     pub raw: Frame,
+    /// Temps que la console elle-même a pris pour la dernière image.
+    pub spent: std::time::Duration,
     /// Images calculées d'avance, jetées une fois montrées.
     ahead: Frame,
     pub picture: Picture,
@@ -345,7 +347,7 @@ impl Game {
             pins: crate::pins::Pins::load(dirs.sub("maps").join(id).join(format!("{name}.reperes.txt"))),
             played, played_path,
             shake: [false; 2], before_load: None, before_save: None, backups: [None, None, None], backed: false, guess: s.bool("map.guess"), cheats, patched, title, guide, map_path, slots: vec![],
-            system, core, frame: Frame::default(), raw: Frame::default(), ahead: Frame::default(),
+            system, core, frame: Frame::default(), raw: Frame::default(), spent: Default::default(), ahead: Frame::default(),
             picture: Picture::new(&s), slot: 0, save_path, save_dirty: false,
             moments: crate::moments::Moments::load(place("dir.states", "states").join(id).join(format!("{name}.moments"))),
             journal: crate::journal::Journal::load(dirs.sub("temps").join(id).join(format!("{name}.journal"))), active: false, resumed: false,
@@ -411,7 +413,9 @@ impl Game {
         self.tick = self.tick.wrapping_add(1);
         self.moments.played |= input.pads[0].0 != 0;
         self.active |= input.pads[0].0 != 0;
+        let begun = std::time::Instant::now();
         self.core.run_frame(input, &mut self.raw);
+        self.spent = begun.elapsed();
         self.shake[0] |= self.core.take_shake();
         if self.tick % 4 == 0 && set.bool("input.rumble_hit") {
             self.shake[1] |= self.guide.hit(self.core.as_ref());

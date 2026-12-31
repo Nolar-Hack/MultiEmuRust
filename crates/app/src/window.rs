@@ -181,6 +181,9 @@ pub struct App {
     owed: f64,
     /// Part du temps d'une image que prend le calcul du jeu, lissée ; et si l'on affiche sans attendre l'écran.
     strain: f32,
+    /// Temps passé à afficher depuis la dernière image du jeu ; et ce que l'application ajoute à chaque image, lissé, en secondes.
+    drawing: Duration,
+    beside: f32,
     hurry: (bool, Instant),
     last_flush: Instant,
     /// Dernier réglage changé, pas encore enregistré.
@@ -237,7 +240,7 @@ impl App {
             touch: Touch::default(), pressed: (0, 0, now), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu,
             menu_open: true, slide: 0.0, whole: (16, 9), repeat: None, dash: Dash::default(), favorites, images: Default::default(),
             rewinding: false, last_map: now, backup_at: 0, fingers: HashSet::new(), paused: false, focused: true, message: None, clock: now,
-            owed: 0.0, strain: 0.0, hurry: (false, now), last_flush: now, unsaved: None, screenshot: false, fast: false, step_one: false, pointer: None,
+            owed: 0.0, strain: 0.0, drawing: Duration::ZERO, beside: 0.0, hurry: (false, now), last_flush: now, unsaved: None, screenshot: false, fast: false, step_one: false, pointer: None,
             clicked: false, aiming: None, shot: None, fps: (0, now, 0.0), launch: Launch::default(), failed: None, quit: false, fatal: None,
         }
     }
@@ -1225,6 +1228,8 @@ impl App {
         let mix = Mix::new(s, fast);
         let mut fresh = false;
         let started = Instant::now();
+        // Débordée, l'application montre au moins une image sur deux : un jeu un peu lent vaut mieux qu'un jeu saccadé.
+        let (mut played, most) = (0, if self.strain > 0.7 && speed <= 1.0 { 2 } else { u32::MAX });
         while self.owed >= frame {
             if back {
                 self.owed -= frame;
@@ -1252,7 +1257,11 @@ impl App {
                 return false;
             }
             fresh = true;
-            self.strain += ((begun.elapsed().as_secs_f64() / frame).min(3.0) as f32 - self.strain) * 0.04;
+            let (whole, drawing) = (begun.elapsed(), std::mem::take(&mut self.drawing));
+            self.strain += (((whole + drawing).as_secs_f64() / frame).min(3.0) as f32 - self.strain) * 0.04;
+            self.beside += ((whole.saturating_sub(g.spent) + drawing).as_secs_f32().min(0.05) - self.beside) * 0.04;
+            emu_core::pace::BESIDE.store((self.beside * 1e6) as u32, std::sync::atomic::Ordering::Relaxed);
+            played += 1;
             let [motor, hit] = std::mem::take(&mut g.shake);
             if hit {
                 self.inputs.rumble(180, s.int("input.rumble_force") as f32 / 100.0);
@@ -1268,6 +1277,10 @@ impl App {
             // Machine trop lente pour la vitesse demandée : on affiche quand même.
             if started.elapsed() > Duration::from_millis(50) {
                 self.owed = 0.0;
+            }
+            if played >= most {
+                self.owed = self.owed.min(frame);
+                break;
             }
         }
         // Compté en temps de jeu : une pause n'écrase pas le dernier secours.
@@ -1523,6 +1536,7 @@ impl App {
             self.stir();
             return vec![];
         };
+        let begun = Instant::now();
         let view = output.texture.create_view(&Default::default());
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         let (actions, drawn, mut cmds) = self.compose(gpu, renderer, &mut pane.canvas, &mut enc, &view, size, role, fresh, errors);
@@ -1533,6 +1547,7 @@ impl App {
         }
         gpu.queue.present(output);
         pane.canvas.finish(drawn);
+        self.drawing += begun.elapsed();
         actions
     }
 

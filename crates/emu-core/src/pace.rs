@@ -5,7 +5,11 @@
 //! secondes : un cran de plus. Un cran qui s'est révélé trop lourd n'est retenté que bien plus
 //! tard, pour que l'image ne change pas sans arrêt.
 
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::Duration;
+
+/// Ce que l'application ajoute au calcul de chaque image (retouches, affichage), en microsecondes.
+pub static BESIDE: AtomicU32 = AtomicU32::new(0);
 
 pub struct Pace {
     pub level: u32,
@@ -29,6 +33,7 @@ impl Pace {
 
     /// Une image a pris `spent` sur les `room` disponibles. Vrai si la finesse vient de changer.
     pub fn told(&mut self, spent: Duration, room: Duration) -> bool {
+        let spent = spent + Duration::from_micros(BESIDE.load(Relaxed) as u64);
         // Un arrêt isolé (chargement, veille) ne doit pas compter pour cent images.
         let part = (spent.as_secs_f32() / room.as_secs_f32().max(0.001)).min(6.0);
         self.load += (part - self.load) * 0.04;

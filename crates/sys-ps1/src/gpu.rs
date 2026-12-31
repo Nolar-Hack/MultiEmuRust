@@ -449,10 +449,13 @@ impl Gpu {
         let seen = |y: usize| (0..w.min(wide).div_ceil(16)).any(|x| self.art.fine[y / 16] >> ((self.start[0] as usize / 16 + x) & 63) & 1 != 0);
         if s > 1 && !deep && !self.off && rows.clone().step_by(8).any(|r| seen(r.1)) { self.fine_for = 30 } else { self.fine_for = self.fine_for.saturating_sub(1) }
         let s = if self.fine_for > 0 { s } else { 1 };
-        out.clear();
-        out.resize(w * h * s * s, [0, 0, 0, 255]);
-        if self.off { return (w * s, h * s, aspect) }
         let from = shift.max(0) as usize..(w as i32 + shift).min(wide as i32).max(0) as usize;
+        // Remettre du noir partout ne sert que si l'image ne couvre pas tout.
+        if self.off || out.len() != w * h * s * s || from.len() != w || rows.clone().count() != h {
+            out.clear();
+            out.resize(w * h * s * s, [0, 0, 0, 255]);
+        }
+        if self.off { return (w * s, h * s, aspect) }
         let mem = &self.art.mem;
         for (oy, row) in rows {
             for r in 0..s {
@@ -471,14 +474,18 @@ impl Gpu {
                     }
                 } else {
                     let (line, fine) = (mem.fine_row(row * s + r), self.art.fine[row / 16]);
-                    for (sx, d) in from.clone().zip(dst.chunks_exact_mut(s)) {
+                    // Par morceaux de seize pixels au plus : chacun est entièrement fin, ou pas du tout.
+                    let mut sx = from.start;
+                    while sx < from.end {
                         let x = self.start[0] as usize + sx & 1023;
+                        let n = (16 - x % 16).min(from.end - sx);
+                        let d = &mut dst[(sx - from.start) * s..][..n * s];
                         if fine >> (x / 16) & 1 != 0 {
-                            for (d, p) in d.iter_mut().zip(&line[x * s..]) { *d = (p.load(std::sync::atomic::Ordering::Relaxed) | 0xFF00_0000).to_le_bytes() }
+                            for (d, p) in d.iter_mut().zip(&line[x * s..][..n * s]) { *d = (p.load(std::sync::atomic::Ordering::Relaxed) | 0xFF00_0000).to_le_bytes() }
                         } else {
-                            let p = mem.get(row * W + x);
-                            d.fill([c5(p), c5(p >> 5), c5(p >> 10), 255]);
+                            for (k, d) in d.chunks_exact_mut(s).enumerate() { let p = mem.get(row * W + x + k); d.fill([c5(p), c5(p >> 5), c5(p >> 10), 255]) }
                         }
+                        sx += n;
                     }
                 }
             }
