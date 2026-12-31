@@ -45,7 +45,7 @@ jobs:
         # A lighter optimisation than on a PC: the runner is short of memory.
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
-          LTO=thin android/build.sh
+          LTO=thin bash android/build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: multiemurust-apk
