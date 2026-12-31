@@ -2158,3 +2158,19 @@ Combat  ·  {} %|Fighting  ·  {} %
 CARTOUCHE|CARTRIDGE
 CARTE|CARD
 coffre|chest
+La dernière fois|Last time
+Journal d'aventure|Adventure log
+Nouveau compagnon|New companion
+Vider le journal|Clear the log
+Vider le journal ?|Clear the log?
+Pour recommencer le jeu du début|To start the game over
+Niveaux gagnés, objets trouvés, lieux découverts : tout s'écrira ici pendant que vous jouez.|Levels gained, items found, places discovered: it all gets written here while you play.
+Carte souvenir|Souvenir card
+À partager|To share
+Carte souvenir : {}|Souvenir card: {}
+Dernières aventures|Latest adventures
+Image ajoutée à la galerie|Picture added to the gallery
+Image créée : {}|Picture created: {}
+Image gardée dans {} : {}|Picture kept in {}: {}
+Aucune application pour partager|No app to share with
+Le jeu n'a encore rien affiché|The game has not shown anything yet

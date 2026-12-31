@@ -1,5 +1,6 @@
 //! Second écran : carte, équipe, combat, sac, actions et image. Tout se fait au doigt.
 
+use crate::story::{Event, Story, What};
 use crate::lang::Speak as _;
 use super::menu::cover;
 use super::{fit, Action, BAD, GOOD, Images, Look, Tile, WARN, ago, bar, body, bold, icon, icons, label, mix, picture, picture_rounded, presets, slid, tile, title};
@@ -53,6 +54,9 @@ pub const PINS: [(&str, &str, Color32); 6] = [
 ];
 
 pub struct Dash {
+    /// « La dernière fois » a été lu ; le journal est ouvert.
+    told: bool,
+    tale: bool,
     pub tab: Tab,
     /// Onglet à retrouver après le combat.
     before: Option<Tab>,
@@ -217,7 +221,7 @@ fn times(q: u8) -> &'static str {
 
 impl Default for Dash {
     fn default() -> Self {
-        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, strode: -9.0, last_aim: Pos2::ZERO, drift: Vec2::ZERO, chart: Chart::default(), stage: Stage::default(), seen: HashMap::new(), hurt: -9.0, shelf: None, missing: true, found: None, hunting: false, zone: (false, String::new()), page: Page::Moves, stored: vec![], own: None, awarded: 0, thing: None, low: None, used: 0, armed: ("", -9.0), act: Act::Home, sort_codes: 0, folder: String::new() }
+        Self { tab: Tab::Home, before: None, center: None, zoom: None, shown: None, chosen: None, pic: Pic::Home, family: None, pin: None, pinning: false, places: None, opened: 0, away: false, over: None, goal: None, sort: 1, sheet: None, budget: 0, hand: 0, editing: false, kept: 0, draft: Key { pad: 0, mode: Mode::Press }, region: false, spot: None, glide: None, strode: -9.0, last_aim: Pos2::ZERO, drift: Vec2::ZERO, chart: Chart::default(), stage: Stage::default(), seen: HashMap::new(), hurt: -9.0, shelf: None, missing: true, found: None, told: false, tale: false, hunting: false, zone: (false, String::new()), page: Page::Moves, stored: vec![], own: None, awarded: 0, thing: None, low: None, used: 0, armed: ("", -9.0), act: Act::Home, sort_codes: 0, folder: String::new() }
     }
 }
 
@@ -777,6 +781,7 @@ impl Dash {
 
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(right.left(), top.bottom() + 6.0), pos2(right.right(), y - gap))).id_salt("infos"));
         scroll().id_salt("infos").show(&mut child, |ui| {
+            self.recap(ui, v, &look);
             self.tip(ui, v, &look, out);
             if let Some(s) = v.status {
                 self.facts(ui, v, &look, s, out);
@@ -812,6 +817,59 @@ impl Dash {
             let list: Vec<_> = v.moments.iter().rev().take(6).collect();
             for row in list.chunks(2) { moment_row(ui, v, images, out, row, 2) }
         });
+    }
+
+    /// Au retour dans un jeu : ce qui s'est passé la dernière fois.
+    fn recap(&mut self, ui: &mut Ui, v: &View, look: &Look) {
+        if self.told || v.session > 180 || !v.now.bool("second.tips") { return }
+        let Some(part) = v.journal.and_then(|j| j.story.before()) else { return };
+        // Le lieu d'abord, puis une nouvelle de chaque sorte, les plus récentes.
+        let mut list: Vec<&Event> = part.iter().find(|e| e.what == What::Place).into_iter().copied().collect();
+        for e in &part { if list.len() < 4 && !list.iter().any(|l| l.what == e.what && (e.what != What::Level || l.name == e.name)) { list.push(e) } }
+        for e in &part { if list.len() < 4 && e.what != What::Place && !list.iter().any(|l| l.name == e.name) { list.push(e) } }
+        let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0 + list.len() as f32 * 24.0 + 10.0), Sense::hover());
+        let b = Rect::from_min_size(q.min, q.size() - vec2(0.0, 8.0));
+        let open = ui.interact(b, ui.scope_id().with("dernière fois"), Sense::click());
+        let close = Rect::from_center_size(pos2(b.right() - 20.0, b.top() + 20.0), vec2(40.0, 40.0));
+        let shut = ui.interact(close, ui.scope_id().with("fermer dernière fois"), Sense::click());
+        let p = ui.painter();
+        p.rect_filled(b, 16.0, mix(look.card, look.accent, 0.20));
+        p.text(pos2(b.left() + 20.0, b.top() + 20.0), Align2::CENTER_CENTER, icon::BOOK, icons(19.0), look.accent);
+        p.text(close.center(), Align2::CENTER_CENTER, icon::CROSS, icons(16.0), look.dim);
+        let w = label(p, pos2(b.left() + 36.0, b.top() + 20.0), Align2::LEFT_CENTER, "La dernière fois", bold(14.5), look.text, b.width() - 80.0);
+        label(p, pos2(b.left() + 44.0 + w, b.top() + 20.0), Align2::LEFT_CENTER, &ago(crate::story::since(part[0].at)), body(12.0), look.dim, (b.width() - w - 88.0).max(1.0));
+        for (i, e) in list.iter().enumerate() {
+            let y = b.top() + 48.0 + i as f32 * 24.0;
+            p.text(pos2(b.left() + 20.0, y), Align2::CENTER_CENTER, event_icon(e.what), icons(16.0), look.dim);
+            let side = event_text(e);
+            let s = if e.what == What::Level { label(p, pos2(b.right() - 12.0, y), Align2::RIGHT_CENTER, &side, body(12.5), look.accent, 90.0) + 8.0 } else { 0.0 };
+            label(p, pos2(b.left() + 36.0, y), Align2::LEFT_CENTER, &event_name(e), bold(13.5), look.text, b.width() - 48.0 - s);
+        }
+        if shut.clicked() { self.told = true } else if open.clicked() { (self.told, self.tale, self.tab) = (true, true, Tab::Moments) }
+    }
+
+    /// Toute l'aventure, la partie la plus récente en premier.
+    fn story(&mut self, ui: &mut Ui, look: &Look, s: &Story, out: &mut Vec<Action>) {
+        if s.events.is_empty() { return note(ui, look, "Niveaux gagnés, objets trouvés, lieux découverts : tout s'écrira ici pendant que vous jouez.") }
+        let mut left = 200;
+        for part in s.parts() {
+            if left == 0 { break }
+            head(ui, look, &ago(crate::story::since(part[0].at)));
+            for e in part.into_iter().take(left) {
+                left -= 1;
+                let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+                let b = Rect::from_min_size(q.min, q.size() - vec2(0.0, 5.0));
+                if !ui.is_rect_visible(b) { continue }
+                let p = ui.painter();
+                p.rect_filled(b, 12.0, look.card);
+                p.text(pos2(b.left() + 22.0, b.center().y), Align2::CENTER_CENTER, event_icon(e.what), icons(19.0), look.accent);
+                let side = label(p, pos2(b.right() - 14.0, b.center().y), Align2::RIGHT_CENTER, &event_text(e), body(13.0), look.dim, b.width() * 0.45);
+                label(p, pos2(b.left() + 44.0, b.center().y), Align2::LEFT_CENTER, &event_name(e), bold(14.5), look.text, b.width() - 68.0 - side);
+            }
+        }
+        let clock = ui.input(|i| i.time);
+        let sure = self.sure("journal", clock);
+        if choice(ui, look, icon::TRASH, if sure { "Vider le journal ?" } else { "Vider le journal" }, "Pour recommencer le jeu du début", sure) && self.confirm("journal", clock) { out.push(Action::NewStory) }
     }
 
     /// Une seule suggestion à la fois, la plus utile maintenant, avec son bouton.
@@ -1847,6 +1905,7 @@ impl Dash {
         let known: usize = v.cheats.map_or(0, |c| c.known.iter().map(|k| k.list.len()).sum());
         let cheats = match (active, known) { (0, 0) => String::new(), (0, n) => format!("{n} connus"), (1, _) => "1 actif".into(), (n, _) => format!("{n} actifs") };
         let back = if v.now.bool("emu.rewind") { reach(v.now).1.to_string() } else { "Coupé".into() };
+        if entry(ui, &look, icon::STAR, "Carte souvenir", "À partager") { out.push(Action::Postcard) }
         if entry(ui, &look, icon::WAND, "Codes de triche", &cheats) { self.act = Act::Cheats }
         if entry(ui, &look, icon::BACK, "Retour en arrière", &back) { self.act = Act::Time }
         if entry(ui, &look, icon::FAST, "Vitesse", &format!("{} %", v.now.int("emu.speed"))) { self.act = Act::Speed }
@@ -1987,6 +2046,12 @@ impl Dash {
         let clock = ui.input(|i| i.time);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(10.0)).id_salt("moments"));
         scroll().id_salt("moments").show(&mut child, |ui| {
+            // Le journal n'a de sens que si le compagnon lit ce jeu.
+            let story = v.journal.map(|j| &j.story);
+            if story.is_some_and(|s| !s.events.is_empty()) || v.status.is_some_and(|s| !s.team.is_empty() || !s.stock.is_empty()) {
+                if let Some(i) = chips(ui, &look, "moments ou journal", &[("Sauvegardes", !self.tale), ("Journal d'aventure", self.tale)]) { self.tale = i == 1 }
+                if let Some(s) = story.filter(|_| self.tale) { return self.story(ui, &look, s, out) }
+            }
             head(ui, &look, "Mes sauvegardes");
             let w = (ui.available_width() + 8.0) / 5.0 - 8.0;
             let h = w * 0.72;
@@ -2440,7 +2505,7 @@ fn more<R>(ui: &Ui, out: &egui::scroll_area::ScrollAreaOutput<R>) {
     if !mesh.is_empty() { ui.painter().with_clip_rect(ui.clip_rect().expand(12.0)).add(mesh); }
 }
 
-fn fact_icon(i: Icon) -> &'static str {
+pub fn fact_icon(i: Icon) -> &'static str {
     match i {
         Icon::Heart => icon::HEART, Icon::Money => icon::MONEY, Icon::Time => icon::CLOCK, Icon::Badge => icon::BADGE,
         Icon::Book => icon::BOOK, Icon::Key => icon::KEY, Icon::Star => icon::STAR, Icon::Place => icon::PLACE,
@@ -2496,7 +2561,7 @@ fn heroes(ui: &mut Ui, r: Rect, look: &Look, team: &[Monster], images: &mut Imag
 }
 
 /// Fiche d'un Pokémon : portrait, nom, niveau, vie, types.
-fn card(ui: &Ui, r: Rect, look: &Look, m: &Monster, images: &mut Images, name: &str, wide: bool) {
+pub fn card(ui: &Ui, r: Rect, look: &Look, m: &Monster, images: &mut Images, name: &str, wide: bool) {
     let p = ui.painter_at(r);
     let tint = m.types.first().map_or(look.accent, |t| rgb(t.color));
     p.rect_filled(r, 16.0, mix(look.card, tint, 0.16));
@@ -2519,7 +2584,8 @@ fn card(ui: &Ui, r: Rect, look: &Look, m: &Monster, images: &mut Images, name: &
     }
     let hp = format!("{} / {}", m.hp, m.hp_max);
     let (x, w) = if wide { (pic.right() + 12.0, r.right() - pic.right() - 26.0) } else { (r.left() + 12.0, r.width() - 24.0) };
-    let mut y = if wide { r.center().y - 36.0 } else { r.bottom() - 62.0 };
+    // Sans types à montrer dessous, le reste se centre.
+    let mut y = if wide { r.center().y - if m.types.is_empty() || r.height() < 92.0 { 24.0 } else { 36.0 } } else { r.bottom() - 62.0 };
     let lw = label(&p, pos2(x + w, y), Align2::RIGHT_CENTER, &level, bold(13.5), look.dim, 60.0);
     label(&p, pos2(x, y), Align2::LEFT_CENTER, &crate::lang::quote(&nice(&m.name)), bold(if wide { 18.0 } else { 15.0 }), look.text, w - lw - 8.0);
     y += if wide { 24.0 } else { 18.0 };
@@ -2573,6 +2639,19 @@ fn attack(ui: &Ui, r: Rect, look: &Look, a: &Move, on: bool, hints: bool) {
 }
 
 
+pub fn event_icon(w: What) -> &'static str {
+    match w { What::Level => icon::STAR, What::Friend => icon::TEAM, What::Thing => icon::BAG, What::Arm => icon::SWORD, What::Place => icon::PLACE, What::Catch => icon::RING }
+}
+pub fn event_name(e: &Event) -> String {
+    if e.quoted { crate::lang::quote(&nice(&e.name)) } else { nice(&e.name) }
+}
+pub fn event_text(e: &Event) -> String {
+    match e.what {
+        What::Level => format!("Niveau {}", e.detail), What::Friend => "Nouveau compagnon".into(), What::Place => "Nouveau lieu".into(),
+        What::Catch => "Capturé".into(), What::Thing | What::Arm => e.detail.clone(),
+    }
+}
+
 /// Ce que le journal sait de la partie. Il y a toujours quelque chose à dire.
 fn tally(ui: &mut Ui, v: &View, look: &Look) {
     let mut list = vec![(icon::CLOCK, "Cette partie", super::span(v.session)), (icon::PAD, "Au total", super::span(v.played))];
@@ -2598,7 +2677,7 @@ fn tally(ui: &mut Ui, v: &View, look: &Look) {
 }
 
 /// Un long nombre se lit mieux par groupes ; le reste ne change pas.
-fn grouped(t: &str) -> String {
+pub fn grouped(t: &str) -> String {
     t.parse().map_or_else(|_| t.into(), spaced)
 }
 

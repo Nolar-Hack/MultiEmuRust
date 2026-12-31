@@ -407,6 +407,8 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
                     break;
                 case "buzz": buzz(arg); break;
                 case "profile": profile(arg); if (!visible) { profile(""); profile = arg; } break;
+                case "gallery": new Thread(() -> gallery(new File(arg), false)).start(); break;
+                case "share": new Thread(() -> gallery(new File(arg), true)).start(); break;
                 case "export": new Thread(() -> export(new File(arg))).start(); break;
                 case "quit": if (!gone) finishAndRemoveTask(); exit(); break;
                 case "fail":
@@ -422,6 +424,48 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
     private void exit() {
         // Le relais s'en charge, une fois la nouvelle fenêtre prête à partir.
         new android.os.Handler(getMainLooper()).postDelayed(() -> { if (!restarting) System.exit(0); }, 300);
+    }
+
+    /** Range une image dans la galerie, et propose de l'envoyer. */
+    private void gallery(File f, boolean share) {
+        if (Build.VERSION.SDK_INT < 29) {
+            send("note", "Image créée : " + f.getPath());
+            return;
+        }
+        Uri to = null;
+        try {
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put("_display_name", f.getName());
+            v.put("mime_type", "image/png");
+            v.put("relative_path", "Pictures/MultiEmuRust/");
+            v.put("is_pending", 1);
+            to = getContentResolver().insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+            if (to == null) throw new java.io.IOException(f.getName());
+            try (InputStream in = new FileInputStream(f); OutputStream o = getContentResolver().openOutputStream(to, "wt")) {
+                byte[] b = new byte[1 << 16];
+                for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
+            }
+            v.clear();
+            v.put("is_pending", 0);
+            getContentResolver().update(to, v, null, null);
+            // Dans notre dossier caché, une seconde copie ne servirait à rien ; dans celui que le joueur a choisi, elle reste.
+            File own = getExternalFilesDir(null);
+            if (own != null && f.getPath().startsWith(own.getPath() + "/")) f.delete();
+        } catch (Exception e) {
+            // Une entrée vide ne doit pas rester dans la galerie ; l'image, elle, est toujours dans le dossier.
+            if (to != null) try { getContentResolver().delete(to, null, null); } catch (Exception ignored) { }
+            send("error", "Image gardée dans " + f.getPath() + " : " + e.getMessage());
+            return;
+        }
+        send("note", "Image ajoutée à la galerie");
+        if (!share) return;
+        Uri image = to;
+        runOnUiThread(() -> {
+            if (gone) return;
+            Intent i = new Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, image).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            i.setClipData(android.content.ClipData.newRawUri("", image));
+            try { startActivity(Intent.createChooser(i, null)); } catch (android.content.ActivityNotFoundException e) { send("error", "Aucune application pour partager"); }
+        });
     }
 
     /** Copie les fichiers d'un dossier dans Téléchargements/MultiEmuRust, où les autres applications les voient. */

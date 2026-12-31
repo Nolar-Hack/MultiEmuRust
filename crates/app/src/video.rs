@@ -98,7 +98,7 @@ impl Gpu {
         std::mem::take(&mut *self.trouble.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
-    fn texture(&self, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
+    pub fn texture(&self, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
@@ -124,7 +124,7 @@ impl Gpu {
     }
 
     /// Relit une texture RGBA8, pour les captures.
-    fn download(&self, t: &wgpu::Texture) -> Result<Vec<u8>, String> {
+    pub fn download(&self, t: &wgpu::Texture) -> Result<Vec<u8>, String> {
         let row = (t.width() * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,

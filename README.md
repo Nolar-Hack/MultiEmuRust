@@ -37,6 +37,19 @@ Made for dual-screen Android handhelds, and it also runs on any Android device a
 |---|---|
 | ![Party of Final Fantasy IX](docs/images/ff9-team.png) | ![Inventory of Final Fantasy IX](docs/images/ff9-inventory.png) |
 
+### Your adventure, remembered
+
+Levels gained, items found, new companions, new places: the companion writes them down while you play. Come back weeks later and it
+tells you what happened last time.
+
+| Back in the game | The adventure log |
+|---|---|
+| ![Last time: place, level, items](docs/images/last-time.png) | ![Adventure log](docs/images/adventure-log.png) |
+
+And one touch makes a souvenir card to share with your friends:
+
+![Souvenir card with the game, the team and the time played](docs/images/souvenir-card.png)
+
 ### Home consoles on an old TV
 
 The scanlines and the glow of a CRT screen, in a wooden bezel.

@@ -16,6 +16,7 @@ mod frontend;
 mod game;
 mod input;
 mod journal;
+mod story;
 mod keys;
 mod lang;
 mod launch;

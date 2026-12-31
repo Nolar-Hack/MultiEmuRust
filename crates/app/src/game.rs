@@ -522,11 +522,15 @@ impl Game {
     }
 
     pub fn screenshot(&self) -> Result<PathBuf, String> {
+        let f = &self.frame;
+        self.photo("", f.width as u32, f.height as u32, bytemuck::cast_slice(&f.pixels))
+    }
+    /// Range une image parmi les captures.
+    pub fn photo(&self, kind: &str, w: u32, h: u32, rgba: &[u8]) -> Result<PathBuf, String> {
         std::fs::create_dir_all(&self.screenshot_dir).map_err(|e| e.to_string())?;
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-        let path = self.screenshot_dir.join(format!("{} {t}.png", self.name));
-        let f = &self.frame;
-        image::save_buffer(&path, bytemuck::cast_slice(&f.pixels), f.width as u32, f.height as u32, image::ColorType::Rgba8)
+        let path = self.screenshot_dir.join(format!("{}{kind} {t}.png", self.name));
+        image::save_buffer(&path, rgba, w, h, image::ColorType::Rgba8)
             .map_err(|e| e.to_string())?;
         Ok(path)
     }

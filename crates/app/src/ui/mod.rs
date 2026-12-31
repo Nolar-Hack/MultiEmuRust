@@ -7,6 +7,7 @@ pub mod dash;
 pub mod detail;
 pub mod menu;
 pub mod plan;
+pub mod postcard;
 pub mod presets;
 pub mod start;
 pub mod words;
@@ -48,6 +49,10 @@ pub enum Action {
     Erase(u32),
     Slot(u32),
     LoadBackup(usize),
+    /// Fabrique une image à partager.
+    Postcard,
+    /// Vide le journal d'aventure.
+    NewStory,
     /// Garde un moment ici, à la demande.
     Keep,
     /// Revient à un moment gardé tout seul.

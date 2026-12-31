@@ -24,11 +24,12 @@ pub struct Journal {
     score: Option<(u64, u32)>,
     lives: Option<(u32, u32)>,
     dirty: bool,
+    pub story: crate::story::Story,
 }
 
 impl Journal {
     pub fn load(path: PathBuf) -> Self {
-        let mut j = Self { path, ..Default::default() };
+        let mut j = Self { story: crate::story::Story::load(path.with_added_extension("aventure")), path, ..Default::default() };
         for (k, v) in std::fs::read_to_string(&j.path).unwrap_or_default().lines().filter_map(|l| l.split_once('=')) {
             match k {
                 "lieux" => j.places = v.split(' ').filter_map(|x| u64::from_str_radix(x, 16).ok()).collect(),
@@ -48,6 +49,7 @@ impl Journal {
     /// La partie vient de faire un saut : rien n'a été gagné ni perdu.
     pub fn jumped(&mut self) {
         (self.place, self.score, self.lives) = (None, None, None);
+        self.story.jumped();
     }
 
     /// À chaque image montrée. Rend le score s'il vient de battre celui des parties d'avant.
@@ -56,6 +58,7 @@ impl Journal {
         if !played {
             return None;
         }
+        self.story.watch(tick, second, status);
         /// Depuis combien d'images la valeur tient.
         fn held<T: PartialEq + Copy>(old: &mut Option<(T, u32)>, new: Option<T>, tick: u32) -> u32 {
             let Some(v) = new else { *old = None; return 0 };
@@ -88,6 +91,7 @@ impl Journal {
     }
 
     pub fn save(&mut self) {
+        self.story.save();
         if !std::mem::take(&mut self.dirty) {
             return;
         }

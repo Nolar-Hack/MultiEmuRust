@@ -196,6 +196,7 @@ pub struct App {
     /// Dernier réglage changé, pas encore enregistré.
     unsaved: Option<Instant>,
     screenshot: bool,
+    postcard: bool,
     /// Avance rapide restée active, en mode bascule.
     fast: bool,
     step_one: bool,
@@ -252,7 +253,7 @@ impl App {
             touch: Touch::default(), pressed: (0, 0, now), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu,
             menu_open: true, slide: 0.0, whole: (16, 9), repeat: None, dash: Dash::default(), favorites, images: Default::default(),
             rewinding: false, last_map: now, backup_at: 0, fingers: HashSet::new(), paused: false, focused: true, message: None, clock: now,
-            owed: 0.0, strain: 0.0, drawing: Duration::ZERO, beside: 0.0, hurry: (false, now), last_flush: now, unsaved: None, screenshot: false, fast: false, step_one: false, pointer: None,
+            owed: 0.0, strain: 0.0, drawing: Duration::ZERO, beside: 0.0, hurry: (false, now), last_flush: now, unsaved: None, screenshot: false, postcard: false, fast: false, step_one: false, pointer: None,
             clicked: false, aiming: None, shot: None, fps: (0, now, 0.0), launch: Launch::default(), failed: None, quit: false, fatal: None,
         }
     }
@@ -285,7 +286,7 @@ impl App {
         (self.game.is_none() || self.menu_open || self.paused && !self.step_one)
             && Instant::now() > self.awake && self.drawn.elapsed() < RESTING
             && self.slide == if self.menu_open { 1.0 } else { 0.0 }
-            && self.repeat.is_none() && !self.screenshot
+            && self.repeat.is_none() && !self.screenshot && !self.postcard
             && self.message.as_ref().is_none_or(|m| m.1.elapsed() > SHOWN)
             && self.picked.as_ref().is_none_or(|p| p.known)
             && !self.images.iter().any(Images::waiting)
@@ -1033,6 +1034,8 @@ impl App {
                     g.guide.order(o);
                 }
             }
+            Action::Postcard => self.postcard = true,
+            Action::NewStory => if let Some(g) = &mut self.game { g.journal.story.restart() },
             Action::ForgetMap => {
                 if let Some(g) = &mut self.game {
                     g.forget_map();
@@ -1446,7 +1449,22 @@ impl App {
         actions.into_iter().for_each(|a| self.act(a));
         if std::mem::take(&mut self.screenshot) && let Some(g) = &self.game {
             match g.screenshot() {
+                // Dans la galerie, où les autres applications la voient ; elle répond elle-même.
+                #[cfg(target_os = "android")]
+                Ok(p) => crate::android::ask("gallery", &p.to_string_lossy()),
+                #[cfg(not(target_os = "android"))]
                 Ok(p) => self.tell(format!("Capture : {}", p.display())),
+                Err(e) => self.say(e),
+            }
+        }
+        if std::mem::take(&mut self.postcard) && let Some(sc) = self.screen.take() {
+            let r = self.make_postcard(&sc.gpu);
+            self.screen = Some(sc);
+            match r {
+                #[cfg(target_os = "android")]
+                Ok(p) => crate::android::ask("share", &p.to_string_lossy()),
+                #[cfg(not(target_os = "android"))]
+                Ok(p) => self.tell(format!("Carte souvenir : {}", p.display())),
                 Err(e) => self.say(e),
             }
         }
@@ -1560,6 +1578,13 @@ impl App {
         let r = self.draw_screens(&mut sc, fresh);
         self.screen = Some(sc);
         r
+    }
+
+    fn make_postcard(&self, gpu: &Gpu) -> Result<PathBuf, String> {
+        let g = self.game.as_ref().ok_or("aucun jeu ouvert")?;
+        let look = Look::new(&self.settings, Some(g.system.info.id));
+        let (w, h, px) = ui::postcard::make(gpu, look, g, video::aspect(&self.settings, &g.frame))?;
+        g.photo(" - carte", w, h, &px)
     }
 
     fn draw_screens(&mut self, sc: &mut Screen, fresh: bool) -> Result<Vec<Action>, String> {
@@ -2142,6 +2167,11 @@ impl Rehearsal {
                 }
                 self.screens[0].1.touch(1, egui::TouchPhase::End, b.0, b.1);
                 self.draw(0, false)?;
+            }
+            // La carte souvenir, copiée à cet endroit.
+            "card" => {
+                let p = self.app.make_postcard(&self.screens[0].0.gpu)?;
+                std::fs::copy(p, v).map_err(|e| e.to_string())?;
             }
             "shot" | "shot2" => {
                 let which = (k == "shot2") as usize;
