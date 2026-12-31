@@ -1,6 +1,6 @@
 //! Cartouche : en-tête, plan mémoire et puces supplémentaires.
 
-use crate::chip::{self, Chip, Mem};
+use crate::{chip::{self, Chip, Mem}, firmware};
 use emu_core::{Persist, StateIo};
 
 // Une page de 8 Kio du plan mémoire : sa nature (0 : rien), et sa place dans la mémoire visée.
@@ -209,11 +209,11 @@ impl Cart {
             self.rom = (0..n.next_power_of_two()).map(|a| self.rom[mirror(a, n) as usize]).collect();
         }
         let dsp = match self.title.as_str() {
-            "PILOTWINGS" => include_bytes!("firmware/dsp1.rom"),
-            "DUNGEON MASTER" => include_bytes!("firmware/dsp2.rom"),
-            "TOP GEAR 3000" | "PLANETS CHAMP TG3000" => include_bytes!("firmware/dsp4.rom"),
-            t if t.starts_with("SD") && t.contains("GX") => include_bytes!("firmware/dsp3.rom"),
-            _ => include_bytes!("firmware/dsp1b.rom"),
+            "PILOTWINGS" => (firmware::DSP1, "dsp1"),
+            "DUNGEON MASTER" => (firmware::DSP2, "dsp2"),
+            "TOP GEAR 3000" | "PLANETS CHAMP TG3000" => (firmware::DSP4, "dsp4"),
+            t if t.starts_with("SD") && t.contains("GX") => (firmware::DSP3, "dsp3"),
+            _ => (firmware::DSP1B, "dsp1b"),
         };
         match base {
             "LOROM" => {
@@ -230,7 +230,7 @@ impl Cart {
                 if has_ram { self.map(RAM, "20-3f,a0-bf:6000-7fff", 0xE000, 0, 0) }
                 if base == "NEC-HIROM" {
                     self.map(CHIP, "00-1f,80-9f:6000-7fff", 0, 0, 0);
-                    self.nec(dsp, 7.6e6, 1 << 12);
+                    self.nec(dsp, 7.6e6, 1 << 12)?;
                 }
             }
             "EXHIROM" => {
@@ -255,14 +255,14 @@ impl Cart {
                     (true, true) => "20-3f,a0-bf:8000-ffff",
                     (true, false) => "60-6f,e0-ef:0000-7fff",
                 }, 0, 0, 0);
-                self.nec(dsp, 7.6e6, 1 << 14);
+                self.nec(dsp, 7.6e6, 1 << 14)?;
             }
             "EXNEC" => {
                 self.map(ROM, "00-7d,80-ff:8000-ffff", 0x8000, 0, 0);
                 self.map(CHIP, "60-6f,e0-ef:0000-7fff", 0, 0, 0);
                 let two = self.title.starts_with("2DAN");
-                let chip: &[u8] = if two { include_bytes!("firmware/st011.rom") } else { include_bytes!("firmware/st010.rom") };
-                self.nec(chip, if two { 15.0e6 } else { 11.0e6 }, 1);
+                let chip = if two { (firmware::ST011, "st011") } else { (firmware::ST010, "st010") };
+                self.nec(chip, if two { 15.0e6 } else { 11.0e6 }, 1)?;
                 (self.battery, self.ram) = (true, vec![0; 1]);
             }
             "GSU" => {
@@ -293,6 +293,7 @@ impl Cart {
                 self.chip = Chip::Sdd1(Box::new(chip::sdd1::Sdd1::new()));
             }
             "CX4" => {
+                firmware::need(firmware::CX4, "cx4")?;
                 self.map(ROM, "00-3f,80-bf:8000-ffff", 0x8000, 0, 0);
                 self.map(CHIP, "00-3f,80-bf:6000-7fff", 0, 0, 0);
                 if has_ram { self.map(RAM, "70-77:0000-7fff", 0x8000, 0, 0) }
@@ -317,9 +318,11 @@ impl Cart {
         self.map(IO, "00-3f,80-bf:2000-5fff", 0, 0, 0);
         Ok(())
     }
-    fn nec(&mut self, firmware: &[u8], hz: f64, select: u32) {
-        self.chip = Chip::Nec(Box::new(chip::nec::Nec::new(firmware, hz)));
+    fn nec(&mut self, (program, name): (&[u8], &str), hz: f64, select: u32) -> Result<(), String> {
+        firmware::need(program, name)?;
+        self.chip = Chip::Nec(Box::new(chip::nec::Nec::new(program, hz)));
         (self.select, self.patience) = (select, 2000);
+        Ok(())
     }
 
     /// Refait les pages de ROM que la puce déplace.

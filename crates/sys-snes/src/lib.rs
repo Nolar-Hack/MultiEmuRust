@@ -6,6 +6,14 @@ mod apu;
 mod bus;
 mod cart;
 mod chip;
+/// Programmes des puces d'origine, vides s'ils n'étaient pas là à la compilation : voir `build.rs`.
+mod firmware {
+    include!(concat!(env!("OUT_DIR"), "/firmware.rs"));
+    pub fn need(program: &[u8], name: &str) -> Result<(), String> {
+        if !program.is_empty() { return Ok(()) }
+        Err(format!("cette version a été compilée sans le programme « {name}.rom » de la puce Super Nintendo, qu'il faut fournir soi-même"))
+    }
+}
 mod pad;
 mod ppu;
 
@@ -118,6 +126,7 @@ const TAG: &[u8; 8] = b"MRSNES\0\x03";
 
 impl Snes {
     fn new(media: Media, s: &Settings) -> Result<Self, String> {
+        firmware::need(firmware::IPL, "ipl")?;
         let cart = Cart::new(media.rom, &media.name)?;
         let pal = match s.text("snes.region") { "ntsc" => false, "pal" => true, _ => cart.pal };
         let clock = if pal { PAL } else { NTSC };

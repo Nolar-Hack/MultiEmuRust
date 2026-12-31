@@ -3,7 +3,7 @@
 use super::{Budget, Mem, byte, set_byte};
 use emu_core::persist;
 
-static CONSTANTS: &[u8] = include_bytes!("../firmware/cx4.rom");
+use crate::firmware::CX4 as CONSTANTS;
 
 pub struct Cx4 {
     program: Vec<u16>,

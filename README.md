@@ -16,7 +16,8 @@ shaders et bordures pour toutes les consoles.
 | PSP | première version : jeux en `.iso` ou `.cso`, aucun bios demandé ; films et musiques compris ; les jeux au programme protégé sont refusés |
 | Nintendo 64 | jouable, image 1 à 4 fois plus fine, sans bios ; quelques jeux très lourds ralentissent sur une console de poche |
 
-Les bios ne sont pas fournis. Ils se placent dans `bios/`, ou s'ouvrent comme un jeu.
+Ni jeu ni bios ne sont fournis. Les bios se placent dans `bios/`, ou s'ouvrent comme un jeu. Pour la Super Nintendo, les programmes
+des puces d'origine sont à poser avant de compiler : voir [`crates/sys-snes/src/firmware`](crates/sys-snes/src/firmware/LISEZMOI.md).
 
 ## Menus
 

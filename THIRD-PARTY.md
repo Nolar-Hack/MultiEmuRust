@@ -26,8 +26,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ## Micrologiciels des puces Super Nintendo
 
-`crates/sys-snes/src/firmware/` contient les programmes des puces d'extension, repris
-d'ares. Ils restent la propriété de leurs fabricants : à vérifier avant toute diffusion.
+Ils appartiennent à leurs fabricants et ne sont pas dans ce dépôt : `crates/sys-snes/src/firmware/LISEZMOI.md` dit lesquels fournir.
 
 ## Polices
 

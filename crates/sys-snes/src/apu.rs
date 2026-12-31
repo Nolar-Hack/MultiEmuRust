@@ -6,7 +6,7 @@ use emu_core::persist;
 pub const RATE: f64 = 32040.0;
 /// Horloge de la puce, 32 temps de 24 cycles par échantillon.
 pub const CLOCK: f64 = RATE * 768.0;
-const IPL: &[u8; 64] = include_bytes!("firmware/ipl.rom");
+use crate::firmware::IPL;
 
 #[derive(Default, Clone, Copy)]
 struct Timer {
