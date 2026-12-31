@@ -1467,7 +1467,7 @@ Modèle de Master System|Master System model
 Le jeu Ys en japonais demande la première.|The Japanese game Ys needs the first one.
 Première Master System|First Master System
 Bleus d'origine|Original blues
-cette version a été compilée sans le programme « {}.rom » de la puce Super Nintendo, qu'il faut fournir soi-même|this build was made without the Super Nintendo chip program "{}.rom", which you must provide yourself
+il manque le programme de puce « {}.rom » de la Super Nintendo : placez-le dans le dossier des bios|the Super Nintendo chip program "{}.rom" is missing: put it in the BIOS folder
 Accélérer les jeux à puce 3D (%)|Speed up 3D-chip games (%)
 Star Fox, Yoshi's Island… Trop haut, ils vont trop vite.|Star Fox, Yoshi's Island… Too high and they run too fast.
 Couper les côtés|Crop the sides

@@ -209,11 +209,11 @@ impl Cart {
             self.rom = (0..n.next_power_of_two()).map(|a| self.rom[mirror(a, n) as usize]).collect();
         }
         let dsp = match self.title.as_str() {
-            "PILOTWINGS" => (firmware::DSP1, "dsp1"),
-            "DUNGEON MASTER" => (firmware::DSP2, "dsp2"),
-            "TOP GEAR 3000" | "PLANETS CHAMP TG3000" => (firmware::DSP4, "dsp4"),
-            t if t.starts_with("SD") && t.contains("GX") => (firmware::DSP3, "dsp3"),
-            _ => (firmware::DSP1B, "dsp1b"),
+            "PILOTWINGS" => "dsp1",
+            "DUNGEON MASTER" => "dsp2",
+            "TOP GEAR 3000" | "PLANETS CHAMP TG3000" => "dsp4",
+            t if t.starts_with("SD") && t.contains("GX") => "dsp3",
+            _ => "dsp1b",
         };
         match base {
             "LOROM" => {
@@ -261,7 +261,7 @@ impl Cart {
                 self.map(ROM, "00-7d,80-ff:8000-ffff", 0x8000, 0, 0);
                 self.map(CHIP, "60-6f,e0-ef:0000-7fff", 0, 0, 0);
                 let two = self.title.starts_with("2DAN");
-                let chip = if two { (firmware::ST011, "st011") } else { (firmware::ST010, "st010") };
+                let chip = if two { "st011" } else { "st010" };
                 self.nec(chip, if two { 15.0e6 } else { 11.0e6 }, 1)?;
                 (self.battery, self.ram) = (true, vec![0; 1]);
             }
@@ -293,7 +293,7 @@ impl Cart {
                 self.chip = Chip::Sdd1(Box::new(chip::sdd1::Sdd1::new()));
             }
             "CX4" => {
-                firmware::need(firmware::CX4, "cx4")?;
+                firmware::need("cx4")?;
                 self.map(ROM, "00-3f,80-bf:8000-ffff", 0x8000, 0, 0);
                 self.map(CHIP, "00-3f,80-bf:6000-7fff", 0, 0, 0);
                 if has_ram { self.map(RAM, "70-77:0000-7fff", 0x8000, 0, 0) }
@@ -318,8 +318,8 @@ impl Cart {
         self.map(IO, "00-3f,80-bf:2000-5fff", 0, 0, 0);
         Ok(())
     }
-    fn nec(&mut self, (program, name): (&[u8], &str), hz: f64, select: u32) -> Result<(), String> {
-        firmware::need(program, name)?;
+    fn nec(&mut self, name: &str, hz: f64, select: u32) -> Result<(), String> {
+        let program = firmware::need(name)?;
         self.chip = Chip::Nec(Box::new(chip::nec::Nec::new(program, hz)));
         (self.select, self.patience) = (select, 2000);
         Ok(())

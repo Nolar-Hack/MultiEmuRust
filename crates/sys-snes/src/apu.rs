@@ -6,7 +6,7 @@ use emu_core::persist;
 pub const RATE: f64 = 32040.0;
 /// Horloge de la puce, 32 temps de 24 cycles par échantillon.
 pub const CLOCK: f64 = RATE * 768.0;
-use crate::firmware::IPL;
+use crate::firmware::ipl;
 
 #[derive(Default, Clone, Copy)]
 struct Timer {
@@ -131,7 +131,7 @@ impl Smp {
     fn peek(&mut self, a: u16) -> u8 {
         match a {
             0xF0..=0xFF => self.io(a as usize & 15),
-            0xFFC0.. if self.ipl => IPL[a as usize & 63],
+            0xFFC0.. if self.ipl => ipl()[a as usize & 63],
             _ if self.test & 4 != 0 => 0x5A,
             _ => self.dsp.ram[a as usize],
         }
@@ -209,7 +209,7 @@ impl Apu {
             dsp: Dsp::new(), to_cpu: [0; 4], from_cpu: [0; 4], late: [0; 4], late_at: [0; 4], due: [0.0; DUE], due_port: [0; DUE], due_value: [0; DUE], dues: 0, timers: [timer(128), timer(128), timer(16)], test: 0x0A, ipl: true,
             address: 0, aux: [0; 2], locked: false, clocks: 0, half: 0,
         };
-        let cpu = Spc700 { pc: u16::from_le_bytes([IPL[62], IPL[63]]), ..Spc700::default() };
+        let cpu = Spc700 { pc: u16::from_le_bytes([ipl()[62], ipl()[63]]), ..Spc700::default() };
         Self { cpu, smp, lag: 0.0, ratio: CLOCK / 12.0 / cpu_clock }
     }
     /// Port lu par le processeur principal. L'instruction sonore en cours a déjà été

@@ -3,7 +3,7 @@
 use super::{Budget, Mem, byte, set_byte};
 use emu_core::persist;
 
-use crate::firmware::CX4 as CONSTANTS;
+use crate::firmware::cx4;
 
 pub struct Cx4 {
     program: Vec<u16>,
@@ -334,7 +334,8 @@ impl Cx4 {
             }
             28 | 29 => {
                 let at = (if group == 28 { self.a } else { op } & 0x3FF) as usize * 3;
-                self.rom = u32::from_le_bytes([CONSTANTS[at], CONSTANTS[at + 1], CONSTANTS[at + 2], 0]);
+                let table = cx4();
+                self.rom = u32::from_le_bytes([table[at], table[at + 1], table[at + 2], 0]);
             }
             31 => match sub {
                 0 => self.p = self.p & 0x7F00 | low as u16,

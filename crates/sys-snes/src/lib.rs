@@ -6,12 +6,32 @@ mod apu;
 mod bus;
 mod cart;
 mod chip;
-/// Programmes des puces d'origine, vides s'ils n'étaient pas là à la compilation : voir `build.rs`.
+/// Programmes des puces d'origine : ceux du dossier des bios, sinon ceux présents à la compilation (voir `build.rs`).
 mod firmware {
+    use emu_core::Firmware;
+    use std::{collections::BTreeMap, sync::OnceLock};
     include!(concat!(env!("OUT_DIR"), "/firmware.rs"));
-    pub fn need(program: &[u8], name: &str) -> Result<(), String> {
-        if !program.is_empty() { return Ok(()) }
-        Err(format!("cette version a été compilée sans le programme « {name}.rom » de la puce Super Nintendo, qu'il faut fournir soi-même"))
+
+    const fn chip(id: &'static str, names: &'static [&'static str], size: usize) -> Firmware { Firmware { id, names, size, required: false } }
+    pub const FILES: &[Firmware] = &[
+        chip("ipl", &["ipl.rom", "spc700.rom"], 64), chip("cx4", &["cx4.rom"], 3072),
+        chip("dsp1", &["dsp1.rom"], 8192), chip("dsp1b", &["dsp1b.rom"], 8192), chip("dsp2", &["dsp2.rom"], 8192),
+        chip("dsp3", &["dsp3.rom"], 8192), chip("dsp4", &["dsp4.rom"], 8192),
+        chip("st010", &["st010.rom"], 53248), chip("st011", &["st011.rom"], 53248),
+    ];
+    static GIVEN: [OnceLock<Vec<u8>>; 9] = [const { OnceLock::new() }; 9];
+
+    pub fn give(files: BTreeMap<&'static str, Vec<u8>>) {
+        for (id, data) in files {
+            if let Some(i) = FILES.iter().position(|f| f.id == id && f.size == data.len()) { let _ = GIVEN[i].set(data); }
+        }
+    }
+    fn at(i: usize) -> &'static [u8] { GIVEN[i].get().map_or(BUILT[i], |d| d) }
+    pub fn ipl() -> &'static [u8] { at(0) }
+    pub fn cx4() -> &'static [u8] { at(1) }
+    pub fn need(name: &str) -> Result<&'static [u8], String> {
+        FILES.iter().position(|f| f.id == name).map(at).filter(|d| !d.is_empty())
+            .ok_or_else(|| format!("il manque le programme de puce « {name}.rom » de la Super Nintendo : placez-le dans le dossier des bios"))
     }
 }
 mod pad;
@@ -82,7 +102,7 @@ const BUTTONS: &[Button] = &[
 
 static INFO: SystemInfo = SystemInfo {
     id: "snes", name: "Super Nintendo", extensions: &["sfc", "smc", "swc", "fig"], fps: NTSC / (1364.0 * 262.0 - 2.0), audio_rate: apu::RATE,
-    buttons: BUTTONS, settings: SETTINGS, firmware: &[],
+    buttons: BUTTONS, settings: SETTINGS, firmware: firmware::FILES,
 };
 pub static SYSTEMS: [System; 1] = [System { info: &INFO, load: |m, s| Ok(Box::new(Snes::new(m, s)?)) }];
 
@@ -126,7 +146,8 @@ const TAG: &[u8; 8] = b"MRSNES\0\x03";
 
 impl Snes {
     fn new(media: Media, s: &Settings) -> Result<Self, String> {
-        firmware::need(firmware::IPL, "ipl")?;
+        firmware::give(media.firmware);
+        firmware::need("ipl")?;
         let cart = Cart::new(media.rom, &media.name)?;
         let pal = match s.text("snes.region") { "ntsc" => false, "pal" => true, _ => cart.pal };
         let clock = if pal { PAL } else { NTSC };

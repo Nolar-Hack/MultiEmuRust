@@ -59,7 +59,7 @@ Made for dual-screen Android handhelds, and it also runs on any Android device a
 | Game Boy Advance | playable; needs `gba_bios.bin` |
 | NES, Famicom | playable |
 | Famicom Disk System | playable; needs `disksys.rom` |
-| Super Nintendo, Super Famicom | playable, with its extra chips; ST018, cartridge clock and MSU-1 missing. **Chip programs are not included**: see [`crates/sys-snes/src/firmware`](crates/sys-snes/src/firmware/README.md) |
+| Super Nintendo, Super Famicom | playable, with its extra chips; needs `ipl.rom` (64 bytes), and a few games need [their chip program](crates/sys-snes/src/firmware/README.md); ST018, cartridge clock and MSU-1 missing |
 | Master System, Game Gear | playable, with FM sound, light gun and paddle |
 | Mega Drive / Genesis | playable, up to 4 players; J-Cart and Pier Solar missing |
 | PlayStation | playable, up to 4× sharper; needs a BIOS (`scph5501.bin` for example); `.chd` and `.cue` games, disc change while playing |
@@ -103,8 +103,8 @@ The companion never writes into the game: it presses the buttons, and lets go as
 Every push builds an APK: open the [Actions](../../actions) page, pick the latest run, and download `multiemurust-apk` at the bottom
 (a GitHub account is needed). Tagged versions are on the [Releases](../../releases) page.
 
-These APKs do not contain the Super Nintendo chip programs, the shader collection or the Turnip driver. Super Nintendo games therefore need
-your own build. The APK is signed with a test key that may change: if an update is refused, uninstall first. Uninstalling erases the saves kept in the app's folder.
+These APKs do not contain the shader collection or the Turnip driver. The APK is signed with a test key that may change: if an update is
+refused, uninstall first. Uninstalling erases the saves kept in the app's folder.
 
 ## Playing
 

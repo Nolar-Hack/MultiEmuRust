@@ -1,6 +1,7 @@
 # Super Nintendo chip programs
 
-They belong to their makers, so this repository does not contain them. Put your own here before building.
+They belong to their makers, so this repository does not contain them. Put your own in the app's `bios/` folder,
+or open them like a game. Files placed here before building go inside the app instead.
 
 | File | Size (bytes) | For |
 |---|---|---|
@@ -12,4 +13,4 @@ They belong to their makers, so this repository does not contain them. Put your 
 | `dsp4.rom` | 8192 | Top Gear 3000 |
 | `st010.rom`, `st011.rom` | 53248 | F1 ROC II, 2dan Morita Shogi |
 
-Everything builds without them, and a game that needs one says which is missing. The other consoles are not affected.
+A game that needs one says which is missing. The other consoles are not affected.

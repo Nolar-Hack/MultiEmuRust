@@ -41,8 +41,9 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(p, os.path.relpath(p, src))
 PY
 fi
+# Le numéro suit la date : Android garde toujours la version la plus récente, même quand une autre est livrée avec le système.
 "$TOOLS/aapt2" compile --dir android/res -o "$OUT/res.zip"
-"$TOOLS/aapt2" link -I "$JAR" --manifest android/AndroidManifest.xml -A "$OUT/assets" -0 zip -o "$OUT/base.apk" "$OUT/res.zip"
+"$TOOLS/aapt2" link -I "$JAR" --manifest android/AndroidManifest.xml --replace-version --version-code "$(date -u +%y%m%d%H)" -A "$OUT/assets" -0 zip -o "$OUT/base.apk" "$OUT/res.zip"
 find android/java -name '*.java' > "$OUT/sources"
 javac -nowarn --release 17 -classpath "$JAR" -d "$OUT/classes" @"$OUT/sources"
 "$TOOLS/d8" --release --min-api $API --lib "$JAR" --output "$OUT" $(find "$OUT/classes" -name '*.class')
