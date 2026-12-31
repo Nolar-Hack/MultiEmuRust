@@ -164,7 +164,10 @@ impl<T: Send + Sync + 'static> Drop for Crew<T> {
 
 /// Combien de membres : laisse un processeur au jeu et un au reste de l'application.
 pub fn hands(most: usize) -> usize {
-    std::thread::available_parallelism().map_or(1, |n| n.get()).saturating_sub(2).clamp(1, most)
+    let free = std::thread::available_parallelism().map_or(1, |n| n.get());
+    // Un appareil au repos endort des processeurs, et ne compte pas ceux-là ; ils reviennent dès qu'il y a du travail.
+    let all = std::fs::read_to_string("/sys/devices/system/cpu/possible").ok().and_then(|t| t.trim().rsplit('-').next()?.parse::<usize>().ok()).map_or(0, |n| n + 1);
+    free.max(if cfg!(target_os = "android") { all } else { 0 }).saturating_sub(2).clamp(1, most)
 }
 
 #[cfg(test)]

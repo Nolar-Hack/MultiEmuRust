@@ -427,7 +427,6 @@ impl Gpu {
 
     /// Remplit l'image ; rend sa taille et la forme de ses pixels.
     pub fn show(&mut self, out: &mut Vec<[u8; 4]>) -> (usize, usize, f64) {
-        self.art.wait();
         self.exact.image += 1;
         let dots = self.dots() as i32;
         let (twice, pal) = (self.interlaced() as usize, self.pal());
@@ -444,6 +443,8 @@ impl Gpu {
         let deep = self.mode >> 4 & 1 != 0;
         let c5 = |v: u16| { let v = v as u8 & 31; v << 3 | v >> 2 };
         let rows = (0..(tall as usize) << twice).map(|y| (y as i32 + (top << twice), self.start[1] as usize + y & 511)).filter(|r| (0..h as i32).contains(&r.0));
+        let (x, y, lines) = (self.start[0] as i32, self.start[1] as i32, tall << twice);
+        self.art.settle(x, y, if deep { wide as i32 * 3 / 2 + 2 } else { wide as i32 }, lines);
         // Une vidéo ou un dessin fixe n'ont rien de plus fin à montrer.
         let s = self.art.look().scale as usize;
         let seen = |y: usize| (0..w.min(wide).div_ceil(16)).any(|x| self.art.fine[y / 16] >> ((self.start[0] as usize / 16 + x) & 63) & 1 != 0);
@@ -457,6 +458,9 @@ impl Gpu {
         }
         if self.off { return (w * s, h * s, aspect) }
         let mem = &self.art.mem;
+        // Au bord de l'image, ce qui suit en mémoire n'a rien à voir avec elle.
+        let part = |at: i32, n: i32, size: i32| if at + n > size { [0, size as usize * s] } else { [at as usize * s, (at + n) as usize * s] };
+        let view = [part(x, wide as i32, W as i32), part(y, lines, 512)];
         for (oy, row) in rows {
             for r in 0..s {
                 let dst = &mut out[(oy as usize * s + r) * w * s..][..w * s];
@@ -473,7 +477,7 @@ impl Gpu {
                         *d = [c5(p), c5(p >> 5), c5(p >> 10), 255];
                     }
                 } else {
-                    let (line, fine) = (mem.still_row(row * s + r), self.art.fine[row / 16]);
+                    let fine = self.art.fine[row / 16];
                     // Par morceaux de seize pixels au plus : chacun est entièrement fin, ou pas du tout.
                     let mut sx = from.start;
                     while sx < from.end {
@@ -481,10 +485,10 @@ impl Gpu {
                         let n = (16 - x % 16).min(from.end - sx);
                         let d = &mut dst[(sx - from.start) * s..][..n * s];
                         if fine >> (x / 16) & 1 != 0 {
-                            let from = &line[x * s..][..n * s];
+                            let from = mem.still(row * s + r, x * s..(x + n) * s);
                             for (d, p) in d.iter_mut().zip(from) { *d = (p | 0xFF00_0000).to_le_bytes() }
                             let bare = from.iter().map(|p| p & BARE).sum::<u32>();
-                            if bare != 0 { mend(mem, &self.art.fine, x * s, row * s + r, s, bare as usize == BARE as usize * from.len(), d) }
+                            if bare != 0 { mend(mem, &self.art.fine, view, [x * s, row * s + r], s, bare as usize == BARE as usize * from.len(), d) }
                         } else {
                             for (k, d) in d.chunks_exact_mut(s).enumerate() { let p = mem.get(row * W + x + k); d.fill([c5(p), c5(p >> 5), c5(p >> 10), 255]) }
                         }
@@ -499,11 +503,12 @@ impl Gpu {
 
 /// En plus fin, deux morceaux de décor qui se touchaient peuvent laisser un trou entre eux, plus
 /// mince qu'un point d'origine. La couleur d'à côté le bouche.
-fn mend(mem: &crate::draw::Vram, fine: &[u64; 32], x: usize, y: usize, s: usize, empty: bool, out: &mut [[u8; 4]]) {
+/// `view` : la partie montrée, en colonnes et en lignes ; rien au-dehors ne compte.
+fn mend(mem: &crate::draw::Vram, fine: &[u64; 32], view: [[usize; 2]; 2], [x, y]: [usize; 2], s: usize, empty: bool, out: &mut [[u8; 4]]) {
     let at = |x: usize, y: usize| -> u32 {
         let y = y % (512 * s);
         let x = x % (crate::draw::W * s);
-        if fine[y / s / 16] >> (x / s / 16) & 1 == 0 { BARE } else { mem.still_row(y)[x] }
+        if !(view[0][0]..view[0][1]).contains(&x) || !(view[1][0]..view[1][1]).contains(&y) || fine[y / s / 16] >> (x / s / 16) & 1 == 0 { BARE } else { mem.fine_row(y)[x].load(std::sync::atomic::Ordering::Relaxed) }
     };
     let (w, h) = (crate::draw::W * s, 512 * s);
     // Tout ce morceau est vide : le plus souvent parce qu'il n'y a rien là, et un seul point le dit.
@@ -545,7 +550,7 @@ mod tests {
         g.art.wait();
         let v = &g.art.mem;
         for (y, x) in (0..32).flat_map(|y| (0..64).map(move |x| (y, x))) { if ![7, 20, 21].contains(&y) { v.fine_row(y)[x].store(0xFF, std::sync::atomic::Ordering::Relaxed) } }
-        let look = |y: usize| { let mut o = [[0u8; 4]; 32]; mend(v, &g.art.fine, 0, y, 2, true, &mut o); o[5][0] };
+        let look = |y: usize| { let mut o = [[0u8; 4]; 32]; mend(v, &g.art.fine, [[0, 2048], [0, 1024]], [0, y], 2, true, &mut o); o[5][0] };
         assert_eq!([look(7), look(20), look(21)], [255, 0, 0]);
     }
 

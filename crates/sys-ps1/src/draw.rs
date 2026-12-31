@@ -128,10 +128,10 @@ impl Vram {
         let w = W * self.scale;
         &self.fine[y * w..(y + 1) * w]
     }
-    /// La même, pour la relire d'un bloc quand plus personne ne dessine.
-    pub fn still_row(&self, y: usize) -> &[u32] {
-        let r = self.fine_row(y);
-        // Même taille et même alignement ; l'appelant a attendu l'équipe.
+    /// Un morceau de ligne, pour le relire d'un bloc quand plus personne n'y dessine.
+    pub fn still(&self, y: usize, x: std::ops::Range<usize>) -> &[u32] {
+        let r = &self.fine_row(y)[x];
+        // Même taille et même alignement ; l'appelant a attendu l'équipe à cet endroit.
         unsafe { std::slice::from_raw_parts(r.as_ptr() as *const u32, r.len()) }
     }
     fn refine(&self, x: usize, y: usize) {
@@ -658,6 +658,8 @@ pub struct Painter {
     /// Ce qu'ont lu et écrit les ordres depuis la dernière attente.
     reads: [u64; 32],
     writes: [u64; 32],
+    /// Où écrit chaque lot encore en cours.
+    going: Vec<(u64, [u64; 32])>,
 }
 
 impl Painter {
@@ -671,7 +673,7 @@ impl Painter {
     fn with(look: Look, n: usize) -> Self {
         let mem = Arc::new(Vram::new(look.scale as usize));
         let m = mem.clone();
-        Self { mem, crew: Crew::new(n, Arc::new(move |k, n, o| m.draw(k, n, o))), look, fine: [0; 32], reads: [0; 32], writes: [0; 32] }
+        Self { mem, crew: Crew::new(n, Arc::new(move |k, n, o| m.draw(k, n, o))), look, fine: [0; 32], reads: [0; 32], writes: [0; 32], going: vec![] }
     }
     pub fn look(&self) -> Look { self.look }
     pub fn restyle(&mut self, look: Look) {
@@ -687,6 +689,13 @@ impl Painter {
     pub fn wait(&mut self) {
         self.crew.wait();
         (self.reads, self.writes) = ([0; 32], [0; 32]);
+        self.going.clear();
+    }
+    /// Attend seulement que cette partie de la mémoire soit finie : l'image suivante peut continuer.
+    pub fn settle(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        let t = Tiles::around(x, y, w, h);
+        if let Some(mark) = self.going.iter().filter(|g| t.hits(&g.1)).map(|g| g.0).max() { self.crew.wait_for(mark) }
+        self.going.retain(|g| !self.crew.done(g.0));
     }
     pub fn send(&mut self) { self.crew.send() }
     pub fn dump(&mut self) -> Vec<u16> {
@@ -705,6 +714,12 @@ impl Painter {
         reads.iter().for_each(|r| r.add(&mut self.reads));
         write.add(&mut self.writes);
         self.crew.push(o, apart);
+        let mark = self.crew.mark();
+        if self.going.last().is_none_or(|g| g.0 != mark) {
+            if self.going.len() > 40 { self.going.retain(|g| !self.crew.done(g.0)) }
+            self.going.push((mark, [0; 32]));
+        }
+        if let Some(g) = self.going.last_mut() { write.add(&mut g.1) }
     }
     /// Prépare la copie fine avant d'y tracer ; `full` sera de toute façon recouvert.
     fn refine(&mut self, t: Tiles, full: Tiles) {
