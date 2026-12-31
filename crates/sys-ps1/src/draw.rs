@@ -32,6 +32,7 @@ pub struct Vertex { pub x: i32, pub y: i32, pub c: [i32; 3], pub u: i32, pub v: 
 pub struct Brush {
     pub area: [i32; 4],
     /// Lignes à laisser : celles que l'écran montre quand l'image est entrelacée.
+    /// Lignes que la console laisse pour l'image suivante. Un mouvement y laisse des rayures : l'image fine, elle, les dessine toutes.
     pub skip: Option<i32>,
     pub blend: u32,
     pub depth: u32,
@@ -53,13 +54,15 @@ pub struct Look {
     pub smooth_textures: bool,
     /// Textures droites, qui suivent la distance.
     pub straight: bool,
+    /// Sur les jeux qui dessinent une ligne sur deux, faire de même.
+    pub half: bool,
 }
 
 pub enum Order {
     Triangle { b: Brush, flags: u32, v: [Vertex; 3], exact: Exact, look: Look, direct: bool },
     Rectangle { b: Brush, flags: u32, v: Vertex, size: [i32; 2], flip: u32, look: Look, direct: bool },
     Line { b: Brush, flags: u32, a: Vertex, z: Vertex, look: Look },
-    Fill { x: u32, y: u32, w: u32, h: u32, color: u16, skip: Option<i32> },
+    Fill { x: u32, y: u32, w: u32, h: u32, color: u16, skip: Option<i32>, half: bool },
     Copy { from: [u32; 2], to: [u32; 2], size: [u32; 2], mask: u16, fine: bool, alone: bool },
     Upload { rect: [u32; 4], first: usize, data: Vec<u16>, mask: u16, fine: bool },
     /// Refait la copie fine de ces cases depuis l'image d'origine.
@@ -153,11 +156,12 @@ impl Vram {
                 pick!(*flags, self.line(b, *a, *z, k, n), 0 2 4 6 16 18 20 22);
                 if self.scale > 1 { pick!(*flags, self.fine_line(b, *a, *z, look, k, n), 0 2 4 6 16 18 20 22) }
             }
-            Order::Fill { x, y, w, h, color, skip } => {
+            Order::Fill { x, y, w, h, color, skip, half } => {
                 let c = expand(*color) | BARE;
-                for row in (*y..y + h).filter(|r| *skip != Some(*r as i32 & 1) && mine(*r as i32, k, n)) {
+                for row in (*y..y + h).filter(|r| (self.scale > 1 && !half || *skip != Some(*r as i32 & 1)) && mine(*r as i32, k, n)) {
+                    let skipped = *skip == Some(row as i32 & 1);
                     let row = (row & 511) as usize;
-                    for i in *x..x + w { self.set(row * W + (i & 1023) as usize, *color) }
+                    if !skipped { for i in *x..x + w { self.set(row * W + (i & 1023) as usize, *color) } }
                     if self.scale > 1 {
                         let s = self.scale;
                         for r in 0..s {
@@ -321,9 +325,11 @@ impl Vram {
         let dv = if flip & 2 != 0 { -1 } else { 1 };
         let s = self.scale;
         for y in y0..y1 {
-            if b.skip == Some(y & 1) || !mine(y, k, n) { continue }
+            if !mine(y, k, n) { continue }
+            let skip = b.skip == Some(y & 1);
+            if skip && (s == 1 || look.half) { continue }
             let v = p.v + (y - p.y) * dv;
-            for x in x0..x1 { self.plot::<F>(b, x, y & 511, p.c, u + (x - p.x) * du, v) }
+            if !skip { for x in x0..x1 { self.plot::<F>(b, x, y & 511, p.c, u + (x - p.x) * du, v) } }
             if s == 1 { continue }
             // Le cas ordinaire (décors, textes) : chaque point de la console devient un carré uni.
             if !direct && b.check == 0 && look.smooth_colors {
@@ -490,7 +496,7 @@ impl Vram {
         for (from, to, short) in [(t[1], m[1], edge(t, m)), (m[1], l[1], edge(m, l))] {
             for y in up(from).max(br.area[1] * s)..up(to).min((br.area[3] + 1) * s) {
                 let small = y / s;
-                if br.skip == Some(small & 1) || !mine(small, k, n) { continue }
+                if look.half && br.skip == Some(small & 1) || !mine(small, k, n) { continue }
                 let at = |e: (f64, f64, f64)| up(e.0 + e.2 * (y as f64 - e.1));
                 let (mut x0, mut x1) = (at(short), at(long));
                 if !left { std::mem::swap(&mut x0, &mut x1) }
@@ -608,7 +614,7 @@ impl Vram {
                 let (x, y) = if flat { (from * s + i, j) } else { (j, from * s + i) };
                 if x < br.area[0] * s || y < br.area[1] * s || x >= (br.area[2] + 1) * s || y >= (br.area[3] + 1) * s { continue }
                 let small = y / s;
-                if br.skip == Some(small & 1) || !mine(small, k, n) { continue }
+                if look.half && br.skip == Some(small & 1) || !mine(small, k, n) { continue }
                 let y = ((small & 511) * s + y % s) as usize;
                 self.fine_put::<F>(br, look, self.fine_row(y), x as usize, y, [0; 3], false, c);
             }
@@ -669,7 +675,7 @@ impl Painter {
         Self::with(look, n)
     }
     /// Une place vide, le temps d'un échange.
-    pub fn idle() -> Self { Self::with(Look { scale: 1, smooth_colors: false, smooth_textures: false, straight: false }, 0) }
+    pub fn idle() -> Self { Self::with(Look { scale: 1, smooth_colors: false, smooth_textures: false, straight: false, half: false }, 0) }
     fn with(look: Look, n: usize) -> Self {
         let mem = Arc::new(Vram::new(look.scale as usize));
         let m = mem.clone();
@@ -769,7 +775,7 @@ impl Painter {
         let r = [x as i32, y as i32, w as i32, h as i32];
         let t = Tiles::around(r[0], r[1], r[2], r[3]);
         self.refine(t, if skip.is_none() { Tiles::inside(r[0], r[1], r[2], r[3]) } else { Tiles::NONE });
-        self.push(Order::Fill { x, y, w, h, color, skip }, [Tiles::NONE; 2], t);
+        self.push(Order::Fill { x, y, w, h, color, skip, half: self.look.half }, [Tiles::NONE; 2], t);
     }
     pub fn copy(&mut self, from: [u32; 2], to: [u32; 2], size: [u32; 2], mask: u16) {
         let area = |p: [u32; 2]| Tiles::around(p[0] as i32, p[1] as i32, size[0] as i32, size[1] as i32);

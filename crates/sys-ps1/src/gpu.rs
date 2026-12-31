@@ -109,7 +109,7 @@ pub struct Gpu {
 }
 persist!(Gpu { art, words, len, need, poly, copy, rect, page, window, area, offset, mask, off, dma, start, range_x, range_y, mode, irq, raised, latch, line, field, vblank, cost, busy });
 
-pub const PLAIN: Look = Look { scale: 1, smooth_colors: false, smooth_textures: false, straight: false };
+pub const PLAIN: Look = Look { scale: 1, smooth_colors: false, smooth_textures: false, straight: false, half: false };
 
 impl Gpu {
     pub fn new(pal: bool) -> Self {

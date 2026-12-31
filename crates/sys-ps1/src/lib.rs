@@ -83,6 +83,8 @@ pub struct Ps1 {
     scale: u32,
     /// Le jeu affiche deux fois plus de lignes, et depuis combien d'images il a changé d'avis.
     tall: bool,
+    /// Au cran 2, ces jeux redessinent toutes leurs lignes à chaque image ; au cran 1, une sur deux, comme la console.
+    lines: Pace,
     turning: u32,
     trim: Trim,
     /// Formes stables demandées.
@@ -107,7 +109,7 @@ impl Ps1 {
         let cross = cd.file("SYSTEM.CNF").is_some_and(|t| [&b"SLUS_006.62"[..], b"SLUS_006.68", b"SLPS_012.30", b"SLPS_012.31"].iter().any(|n| t.windows(n.len()).any(|w| w == *n)));
         let mut c = Self {
             cpu: Cpu::default(), hw: Hw::new(bios, cd, region == 1), watch: true, logo: s.bool("ps1.logo"), pal: region == 1, program,
-            dual: true, always: false, cross, codes: vec![], pace: None, scale: 1, tall: false, turning: 0, steady: true, trim: Trim::default(),
+            dual: true, always: false, cross, codes: vec![], pace: None, scale: 1, tall: false, lines: Pace::new(2, 2), turning: 0, steady: true, trim: Trim::default(),
             #[cfg(all(target_arch = "aarch64", target_os = "android"))]
             jit: jit::Jit::new(),
         };
@@ -225,8 +227,13 @@ impl Core for Ps1 {
             let scale = self.level() as i32;
             if scale != self.hw.gpu.art.look().scale { self.refine(draw::Look { scale, ..self.hw.gpu.art.look() }) }
         }
+        // Les lignes d'abord : tant qu'elles sont toutes là, c'est sur elles qu'on gagne du temps.
+        let all = self.tall && self.hw.gpu.art.look().scale > 1 && self.lines.level == 2;
+        if self.tall && self.hw.gpu.art.look().scale > 1 && self.lines.told(since.elapsed(), room) {
+            self.refine(draw::Look { half: self.lines.level == 1, ..self.hw.gpu.art.look() });
+        }
         // Pas de changement pendant l'ouverture, lourde et sans rien à affiner.
-        if !self.watch && let Some(p) = &mut self.pace && p.told(since.elapsed(), room) {
+        if !self.watch && !all && let Some(p) = &mut self.pace && p.told(since.elapsed(), room) {
             let look = draw::Look { scale: p.level as i32, ..self.hw.gpu.art.look() };
             self.refine(look);
         }
@@ -256,7 +263,7 @@ impl Core for Ps1 {
         let scale = self.level();
         self.trim.on = s.bool("ps1.trim");
         self.steady = s.bool("ps1.steady");
-        self.refine(draw::Look { scale: scale as i32, smooth_colors: s.bool("ps1.colors"), smooth_textures: s.bool("ps1.smooth"), straight: s.bool("ps1.straight") });
+        self.refine(draw::Look { scale: scale as i32, smooth_colors: s.bool("ps1.colors"), smooth_textures: s.bool("ps1.smooth"), straight: s.bool("ps1.straight"), half: self.lines.level == 1 });
         (self.hw.gpu.wide, self.cpu.gte.wide) = (s.bool("ps1.wide"), s.bool("ps1.wide"));
         for i in 0..2 { self.hw.sio.plug(i, i == 0, self.dual) }
     }
