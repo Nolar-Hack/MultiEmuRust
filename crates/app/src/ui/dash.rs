@@ -1304,7 +1304,7 @@ impl Dash {
                     ui.painter().rect_filled(b, 14.0, if resp.is_pointer_button_down_on() { look.raised } else if e.caught { mix(look.card, look.accent, 0.16) } else { look.card });
                     self.portrait(ui, Rect::from_min_size(b.min + vec2(4.0, 4.0), Vec2::splat(50.0)), v, images, e.number, !e.seen);
                     let p = ui.painter();
-                    label(p, pos2(b.left() + 60.0, b.center().y - 9.0), Align2::LEFT_CENTER, &nice(&e.name), bold(14.0), if e.seen { look.text } else { look.dim }, w - 66.0);
+                    label(p, pos2(b.left() + 60.0, b.center().y - 9.0), Align2::LEFT_CENTER, &crate::lang::quote(&nice(&e.name)), bold(14.0), if e.seen { look.text } else { look.dim }, w - 66.0);
                     let state = if e.caught { "capturé" } else if e.seen { "vu" } else { "jamais vu" };
                     label(p, pos2(b.left() + 60.0, b.center().y + 10.0), Align2::LEFT_CENTER, &format!("{:03}  ·  {state}", e.number), body(12.0), look.dim, w - 86.0);
                     if e.caught {
@@ -1330,7 +1330,7 @@ impl Dash {
             self.portrait(ui, Rect::from_min_size(q.min + vec2(48.0, 8.0), Vec2::splat(112.0)), v, images, n, !e.seen);
             let p = ui.painter();
             let left = q.left() + 176.0;
-            label(p, pos2(left, q.top() + 28.0), Align2::LEFT_CENTER, &nice(&e.name), title(22.0), look.text, q.right() - left - 10.0);
+            label(p, pos2(left, q.top() + 28.0), Align2::LEFT_CENTER, &crate::lang::quote(&nice(&e.name)), title(22.0), look.text, q.right() - left - 10.0);
             label(p, pos2(left, q.top() + 54.0), Align2::LEFT_CENTER, &format!("Numéro {n:03}"), body(14.0), look.dim, 140.0);
             let mut at = left;
             for t in &x.types {
@@ -1374,7 +1374,7 @@ impl Dash {
                     let resp = ui.interact(q, ui.scope_id().with(("évolution", to)), Sense::click());
                     ui.painter().rect_filled(q, 13.0, if resp.is_pointer_button_down_on() { look.raised } else { look.card });
                     self.portrait(ui, Rect::from_min_size(q.min + vec2(5.0, 3.0), Vec2::splat(44.0)), v, images, to, !o.seen);
-                    label(ui.painter(), pos2(q.left() + 58.0, q.center().y - 9.0), Align2::LEFT_CENTER, &nice(&o.name), bold(14.5), look.text, q.width() - 100.0);
+                    label(ui.painter(), pos2(q.left() + 58.0, q.center().y - 9.0), Align2::LEFT_CENTER, &crate::lang::quote(&nice(&o.name)), bold(14.5), look.text, q.width() - 100.0);
                     label(ui.painter(), pos2(q.left() + 58.0, q.center().y + 10.0), Align2::LEFT_CENTER, how, body(12.5), look.dim, q.width() - 100.0);
                     ball(ui.painter(), q.right_center() - vec2(20.0, 0.0), 8.5, &look, o.caught);
                     if resp.clicked() {
@@ -1776,7 +1776,7 @@ impl Dash {
                 let resp = ui.interact(q, ui.scope_id().with(("objet", i)), Sense::click());
                 let p = ui.painter();
                 p.rect_filled(q, 13.0, if resp.is_pointer_button_down_on() { look.raised } else { look.card });
-                label(p, q.left_center() + vec2(16.0, 0.0), Align2::LEFT_CENTER, &nice(name), bold(15.5), look.text, q.width() - 90.0);
+                label(p, q.left_center() + vec2(16.0, 0.0), Align2::LEFT_CENTER, &crate::lang::quote(&nice(name)), bold(15.5), look.text, q.width() - 90.0);
                 label(p, q.right_center() - vec2(16.0, 0.0), Align2::RIGHT_CENTER, &format!("×{n}"), bold(15.0), look.accent, 60.0);
                 if resp.clicked() {
                     self.over = None;
@@ -2555,7 +2555,7 @@ fn attack(ui: &Ui, r: Rect, look: &Look, a: &Move, on: bool, hints: bool) {
     let ink = if on { Color32::WHITE } else { look.dim };
     let soft = mix(ink, fill, 0.25);
     let wide = r.height() < 62.0 || r.width() > r.height() * 4.0;
-    label(&p, r.min + vec2(14.0, if wide { r.height() * 0.32 } else { 22.0 }), Align2::LEFT_CENTER, &nice(&a.name), bold(17.0), ink, r.width() - if wide { 110.0 } else { 26.0 });
+    label(&p, r.min + vec2(14.0, if wide { r.height() * 0.32 } else { 22.0 }), Align2::LEFT_CENTER, &crate::lang::quote(&nice(&a.name)), bold(17.0), ink, r.width() - if wide { 110.0 } else { 26.0 });
     let facts = if a.power > 0 { format!("{}  ·  Force {}  ·  {} %", a.kind.name, a.power, a.accuracy) } else { format!("{}  ·  {} %", a.kind.name, a.accuracy) };
     label(&p, r.min + vec2(14.0, if wide { r.height() * 0.70 } else { 43.0 }), Align2::LEFT_CENTER, &facts, body(12.5), soft, r.width() - 24.0);
     let pp = format!("PP {}/{}", a.pp, a.pp_max);
