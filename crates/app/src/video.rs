@@ -383,6 +383,22 @@ fn spare(preset: &mut ShaderPreset) {
     }
 }
 
+/// Grille des points de la famille « Game Boy » : quand un trait tombe pile entre deux pixels,
+/// l'arrondi en allume deux, et une ligne claire coupe l'écran en son milieu. Un décalage d'un
+/// tiers de pixel, qui ne tombe jamais juste, donne à chaque trait un seul pixel.
+fn even_grid(preset: &mut ShaderPreset) {
+    const FROM: &str = "mod(vTexCoord.x, dot_size.x) > one_texel.x && mod(vTexCoord.y, dot_size.y * 1.0001) > one_texel.y";
+    const TO: &str = "mod(vTexCoord.x + one_texel.x * 0.3703, dot_size.x) > one_texel.x && mod(vTexCoord.y + one_texel.y * 0.3703, dot_size.y) > one_texel.y";
+    for pass in &mut preset.passes {
+        let Some(text) = pass.path.ends_with("gb-pass0.slang").then(|| std::fs::read_to_string(&pass.path).ok()).flatten() else { continue };
+        let (text, ours) = (text.replace(FROM, TO), pass.path.with_file_name("gb-pass0-multiemurust.slang"));
+        // Dossier protégé : le shader d'origine reste, avec sa ligne.
+        if std::fs::read_to_string(&ours).is_ok_and(|t| t == text) || std::fs::write(&ours, &text).is_ok() {
+            pass.path = ours;
+        }
+    }
+}
+
 fn load_shader(path: &Path, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Shader, String> {
     // Le message utile est souvent tout au bout de la chaîne des causes.
     let err = |e: &dyn std::error::Error| {
@@ -397,6 +413,7 @@ fn load_shader(path: &Path, device: &wgpu::Device, queue: &wgpu::Queue) -> Resul
     let features = ShaderFeatures::ORIGINAL_ASPECT_UNIFORMS | ShaderFeatures::FRAMETIME_UNIFORMS;
     let mut preset = ShaderPreset::try_parse(path, features).map_err(|e| err(&e))?;
     stretch_last(&mut preset, path);
+    even_grid(&mut preset);
     if cfg!(target_os = "android") {
         spare(&mut preset);
     }
