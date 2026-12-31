@@ -195,7 +195,14 @@ impl Style {
     pub fn table(&self) -> [L; REGS] { let mut r = [[0; N]; REGS]; for k in PRIM as usize..REGS { r[k] = [self.fixed[k]; N] } r }
 }
 
+/// Le code écrit sur mesure pour un réglage, et ses constantes : image d'origine, puis copie fine.
+#[cfg(all(target_arch = "aarch64", target_os = "android"))]
+pub struct Kit { pub codes: [Option<crate::jit_pixel::Code>; 2], pub bank: Box<crate::jit_pixel::Bank> }
+
 pub struct Style {
+    /// Sans texture ; avec ; ou rectangle dont la texture n'est ni agrandie ni réduite.
+    #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+    pub kits: [std::sync::OnceLock<Kit>; 3],
     pub cycles: u8,
     pub copy: bool,
     pub mix: [Mix; 2],
@@ -262,11 +269,49 @@ pub fn span<const FINE: bool>(st: &Style, sh: &Shape, reg: &mut [L; REGS], ram: 
     let row = y * c.pitch as i32 * s;
     let zrow = st.depth.as_ref().map(|z| y * z.pitch as i32 * s);
     let mut x = x0;
+    #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+    if let Some(k) = st.kits[sh.textured as usize + (sh.textured && sh.exact) as usize].get() && let Some(code) = k.codes[FINE as usize]
+        && (y as u32) < c.rows * s as u32 && st.depth.as_ref().is_none_or(|z| (y as u32) < z.rows * s as u32) {
+        x = tailored::<FINE>(st, sh, ram, &start, k, code, y, x0, x1, s);
+    }
     while x < x1 {
         let live = lanes!(|n| -((x + (n as i32) < x1) as i32));
         chunk::<FINE>(st, sh, reg, ram, &start, x, y, row, zrow, live, s, seed);
         x += N as i32;
     }
+}
+
+/// Confie la ligne au code écrit sur mesure ; rend le premier pixel qu'il a laissé.
+#[cfg(all(target_arch = "aarch64", target_os = "android"))]
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn tailored<const FINE: bool>(st: &Style, sh: &Shape, ram: &Ram, start: &[(f32, f32); 8], k: &Kit, code: crate::jit_pixel::Code, y: i32, x0: i32, x1: i32, s: i32) -> i32 {
+    let c = &*st.color;
+    let limit = c.pitch as i32 * s;
+    // En mémoire, les pixels vont par paires échangées : on part d'une paire entière.
+    let from = if FINE { x0 } else { x0 & !1 };
+    if x0 < 0 || x1 <= x0 || from + N as i32 > limit { return x0 }
+    const SMALL: f32 = 1.0 / 65536.0;
+    let uv = if st.persp { 1.0 } else { SMALL };
+    let scale = [SMALL, SMALL, SMALL, SMALL, uv, uv, 1.0, 1.0 / 8192.0];
+    let dz = st.z_prim.map_or(sh.dz, |z| z.1);
+    let at = |t: &Target| -> (*mut u8, *mut u8) {
+        let i = (y * t.pitch as i32 * s + from) as usize;
+        // SAFETY : la ligne est dans l'image, vérifié par `span`, et l'image dans la mémoire, vérifié par `Pens::find`.
+        unsafe { if FINE { (t.fine.start().cast_mut().add(i * 4), std::ptr::null_mut()) } else { (ram.0.start().cast_mut().add(t.addr as usize + i * 2), t.seen.start().cast_mut().add(i * 4)) } }
+    };
+    let (color, seen) = at(c);
+    let (depth, zseen) = st.depth.as_ref().map_or((std::ptr::null_mut(), std::ptr::null_mut()), |z| at(z));
+    let tex = |yes: bool, k: usize| if yes && sh.textured { st.tex[k & 7].as_ref().map_or(std::ptr::null(), |t| t.data.as_ptr()) } else { std::ptr::null() };
+    let mut r = crate::jit_pixel::Row {
+        start: std::array::from_fn(|k| [start[k].0 * scale[k], start[k].1 * scale[k], 0.0, 0.0]), room: [[0; 4]; 4], bank: k.bank.as_ptr(), color, depth, seen: [seen, zseen],
+        tex: [tex(st.uses.tex0, st.tile), tex(st.uses.tex1, st.tile + 1)], x: from as i64, from: x0 as i64, to: x1 as i64, limit: limit as i64, dz: [dz; 4],
+        step: [1.0 / s as f32, 0.001, f32::from_bits(s as u32), 0.0],
+    };
+    crate::jit_pixel::fresh();
+    // SAFETY : les groupes de huit pixels restent dans la ligne, qui n'appartient qu'à ce fil.
+    unsafe { code(&mut r) }
+    r.x as i32
 }
 
 #[inline(always)]

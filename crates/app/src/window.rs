@@ -464,16 +464,17 @@ impl App {
                     g.discs = self.discs_of(p, &g.name);
                 }
                 self.settings = self.cfg.effective();
-                let auto = launch.state.is_none() && self.settings.bool("emu.auto_state") && g.can_resume();
-                if launch.state.as_deref() == Some("none") && self.settings.bool("emu.auto_state") && g.can_resume() {
-                    g.keep_left();
+                let left = if self.settings.bool("emu.auto_state") { g.resume_from() } else { None };
+                let auto = launch.state.is_none() && left.is_some();
+                if launch.state.as_deref() == Some("none") && let Some(s) = left {
+                    g.keep_left(s);
                 }
-                if let Some(slot) = launch.state.as_deref().or(auto.then_some("auto")).filter(|s| *s != "none") {
+                if let Some(slot) = launch.state.as_deref().or(left).filter(|s| *s != "none") {
                     g.slot = slot.parse().unwrap_or(0);
                     let r = if slot == "last" { g.load_last() } else { g.load_state(slot) };
                     g.resumed = r.is_ok();
                     if auto && r.is_ok() {
-                        self.tell("Partie reprise où vous l'aviez laissée");
+                        self.tell(if left == Some("auto") { "Partie reprise où vous l'aviez laissée" } else { "Partie reprise à la dernière copie de secours" });
                     }
                     self.check(r);
                 }

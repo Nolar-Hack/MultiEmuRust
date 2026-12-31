@@ -587,8 +587,8 @@ impl Game {
         self.moments.keep("Gardé par vous", self.core.save_state(), picture);
     }
     /// On repart de zéro : la partie quittée devient un moment, pour ne pas être perdue.
-    pub fn keep_left(&mut self) {
-        let path = self.state_path("auto");
+    pub fn keep_left(&mut self, slot: &str) {
+        let path = self.state_path(slot);
         let Ok(d) = std::fs::read(&path) else { return };
         let Ok(i) = image::open(path.with_extension("png")).map(|i| i.to_rgba8()) else {
             return self.moments.keep("Partie précédente", d, companion::Picture { width: 1, height: 1, rgba: vec![40, 40, 60, 255] });
@@ -676,12 +676,13 @@ impl Game {
             let _ = image::save_buffer(path.with_extension("png"), &picture.0, picture.1, picture.2, image::ColorType::Rgba8);
         });
     }
-    /// Vrai si l'état laissé en quittant est au moins aussi récent que la
-    /// sauvegarde du jeu : le recharger ne doit jamais faire perdre celle-ci.
-    pub fn can_resume(&self) -> bool {
+    /// D'où reprendre : l'état laissé en quittant, ou la copie de secours si elle est plus fraîche
+    /// (l'application avait été fermée d'un coup). Jamais un état plus ancien que la sauvegarde
+    /// du jeu : le recharger la ferait perdre.
+    pub fn resume_from(&self) -> Option<&'static str> {
         let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-        let Some(state) = time(&self.state_path("auto")) else { return false };
-        time(&self.save_path).is_none_or(|save| state + std::time::Duration::from_secs(10) >= save)
+        let (state, slot) = ["auto", BACKUP].into_iter().filter_map(|n| Some((time(&self.state_path(n))?, n))).max()?;
+        time(&self.save_path).is_none_or(|save| state + std::time::Duration::from_secs(10) >= save).then_some(slot)
     }
 }
 
@@ -829,13 +830,14 @@ mod tests {
         assert_eq!(std::fs::read(g.state_path(BACKUPS[1])).unwrap(), first);
         assert!(g.backups[1].is_some());
         // Reprise : jamais avec un état plus ancien que la sauvegarde du jeu.
-        assert!(!g.can_resume());
+        // Fermée d'un coup, l'application n'a laissé que la copie de secours.
+        assert_eq!(g.resume_from(), Some(BACKUP));
         g.save_state("auto").unwrap();
-        assert!(g.can_resume());
+        assert_eq!(g.resume_from(), Some("auto"));
         std::fs::create_dir_all(g.save_path.parent().unwrap()).unwrap();
         let f = std::fs::File::create(&g.save_path).unwrap();
         f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60)).unwrap();
-        assert!(!g.can_resume());
+        assert_eq!(g.resume_from(), None);
         drop(f);
         std::fs::remove_file(&g.save_path).unwrap();
         // Le temps de jeu se retrouve à la réouverture.

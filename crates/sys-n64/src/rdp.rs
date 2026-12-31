@@ -136,6 +136,8 @@ pub struct Rdp {
     ram: Arc<Ram>,
     look: Look,
     seed: u32,
+    #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+    pens: Option<crate::jit_pixel::Pens>,
 }
 
 impl Persist for Tile {
@@ -173,6 +175,8 @@ impl Rdp {
             modes: 0, combine: 0, fill_color: 0, fog: 0, blend: 0, prim: 0, env: 0, prim_lod: 0, min_level: 0, prim_z: 0, key: [0; 6], convert: [0; 6],
             scissor: [0; 4], field: None, source: [0; 4], color: [0; 4], depth: 0, sync: false, work: 0, crew: Self::team(&ram), targets: vec![], current: None, style: None,
             fresh: vec![], pending: vec![], textures: HashMap::new(), edits: 0, lately: Default::default(), ram, look, seed: 1,
+            #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+            pens: crate::jit_pixel::Pens::new(),
         }
     }
     fn team(ram: &Arc<Ram>) -> Crew<Order> {
@@ -415,6 +419,8 @@ impl Rdp {
         }
         let z_prim = bit(2).then(|| (((self.prim_z >> 16 & 0x7FFF) << 3) as i32, dz_code((self.prim_z & 0xFFFF) as i32)));
         let st = Arc::new(Style {
+            #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+            kits: Default::default(),
             cycles, copy, mix: [first, second], fixed, fog: rgba(self.fog), blend: rgba(self.blend), blender, force, alpha_test,
             alpha_cvg: bit(13), cvg_alpha: bit(12) && !copy, z_cmp: bit(4) && depth.is_some(), z_set: bit(5) && depth.is_some(), z_mode: two(10), z_prim, uses,
             persp: bit(51), filter: if !bit(45) || self.look.blocky { 0 } else if self.look.smooth { 2 } else { 1 },
@@ -660,7 +666,22 @@ impl Rdp {
         let wide = ((major.x - mid.x).unsigned_abs().max((major.x - low.x).unsigned_abs()) >> 16).min(320) as u64;
         self.work += wide * ((y[2] - y[0]).max(0) as u64 / 8) + 30;
         let seed = if st.uses.noise { self.seed() } else { 0 };
+        self.prepare(&st, textured, false);
         self.crew.push(Order::Triangle { st, sh: Shape { planes, textured, exact: false, dz }, y, major, minor: [mid, low], left, seed }, false);
+    }
+
+    /// Écrit d'avance le code qui peindra ces formes.
+    fn prepare(&mut self, _st: &Style, _textured: bool, _exact: bool) {
+        #[cfg(all(target_arch = "aarch64", target_os = "android"))]
+        if let Some(p) = &mut self.pens {
+            let (st, textured, exact) = (_st, _textured, _textured && _exact);
+            st.kits[textured as usize + exact as usize].get_or_init(|| {
+                if p.full() && st.kits.iter().all(|k| k.get().is_none()) { self.crew.wait(); self.style = None; p.clear() }
+                let tex = [(st.uses.tex0, st.tile), (st.uses.tex1, st.tile + 1)].map(|(yes, k)| if yes && textured { st.tex.get(k & 7).and_then(|t| t.as_ref()) } else { None });
+                let codes = [p.find(st, textured, exact, false), if st.color.scale > 0 { p.find(st, textured, exact, true) } else { None }];
+                Kit { codes, bank: Box::new(crate::jit_pixel::bank(st, tex)) }
+            });
+        }
     }
 
     fn rectangle(&mut self, flip: bool, w: u64, tex: Option<u64>) {
@@ -693,6 +714,7 @@ impl Rdp {
         }
         self.work += (((x[1] - x[0]) / 4).clamp(0, 640) * ((y[1] - y[0]) / 4).clamp(0, 480)) as u64 / if kind == 2 { 4 } else { 1 } + 30;
         let seed = if st.uses.noise { self.seed() } else { 0 };
+        self.prepare(&st, tex.is_some(), exact);
         self.crew.push(Order::Rectangle { st, sh: Shape { planes, textured: tex.is_some(), exact, dz: 0 }, x, y, seed }, false);
     }
 

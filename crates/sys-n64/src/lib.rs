@@ -8,6 +8,8 @@ mod hw;
 mod jit;
 #[cfg(all(target_arch = "aarch64", target_os = "android"))]
 mod jit_rsp;
+#[cfg(all(target_arch = "aarch64", target_os = "android"))]
+mod jit_pixel;
 mod pixel;
 mod ram;
 mod rdp;
