@@ -119,7 +119,11 @@ pub struct Fine {
     frame: wgpu::Buffer,
     bind: wgpu::BindGroup,
     points: Option<wgpu::Buffer>,
+    /// Morceaux du reflet à envoyer : leurs points à la suite, puis leur place et leur largeur en cases.
     tiles: Vec<u16>,
+    ups: Vec<([u32; 3], u32)>,
+    /// Listes vides, à resservir.
+    bags: Arc<Mutex<Vec<(Vec<Point>, Vec<Run>)>>>,
     /// Toiles déjà faites, par taille.
     canvas: Vec<wgpu::Texture>,
     /// L'exemplaire du reflet en cours, et ses cases dépassées par l'image d'origine.
@@ -153,7 +157,7 @@ impl Fine {
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&mirror.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })) },
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&sheet.create_view(&Default::default())) },
         ] });
-        Some(Self { s: scale, mirror, sheet, frame, bind, points: None, tiles: vec![], canvas: vec![], layer: 0, stale: [!0; 32], known: [0; 32], copy: vec![0; W * 512].into(), reads: [0; 32], writes: [0; 32], list: vec![], runs: vec![], post: Post::new(&tools.chip), turn: 0, shown: [0; 32], tools })
+        Some(Self { s: scale, mirror, sheet, frame, bind, points: None, tiles: vec![], ups: vec![], bags: Arc::default(), canvas: vec![], layer: 0, stale: [!0; 32], known: [0; 32], copy: vec![0; W * 512].into(), reads: [0; 32], writes: [0; 32], list: vec![], runs: vec![], post: Post::new(&tools.chip), turn: 0, shown: [0; 32], tools })
     }
     pub fn dead(&self) -> bool { self.tools.dead.load(Relaxed) }
 
@@ -173,7 +177,6 @@ impl Fine {
                 let x = left.trailing_zeros() as usize;
                 let n = (left >> x).trailing_ones() as usize;
                 left &= !(if n == 64 { !0 } else { ((1 << n) - 1) << x });
-                self.tiles.clear();
                 for y in r * 16..r * 16 + 16 { 
                     for x in x..x + n {
                         let at = y * W + x * 16;
@@ -181,14 +184,27 @@ impl Fine {
                         self.tiles.extend_from_slice(&self.copy[at..at + 16]);
                     }
                 }
-                self.tools.chip.queue.write_texture(
-                    wgpu::TexelCopyTextureInfo { texture: &self.mirror, mip_level: 0, origin: wgpu::Origin3d { x: x as u32 * 16, y: r as u32 * 16, z: self.layer }, aspect: wgpu::TextureAspect::All },
-                    bytemuck::cast_slice(&self.tiles), wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n as u32 * 32), rows_per_image: None },
-                    wgpu::Extent3d { width: n as u32 * 16, height: 16, depth_or_array_layers: 1 });
+                self.ups.push(([x as u32 * 16, r as u32 * 16, self.layer], n as u32));
             }
             self.stale[r] &= !cols;
             self.known[r] |= cols;
         }
+    }
+
+    /// Confie les morceaux du reflet au fil d'envoi : la puce les reçoit avant le prochain dessin.
+    fn supply(&mut self) {
+        if self.ups.is_empty() { return }
+        let (tools, mirror, tiles, ups) = (self.tools.clone(), self.mirror.clone(), std::mem::take(&mut self.tiles), std::mem::take(&mut self.ups));
+        self.post.run(move || {
+            let mut from = 0;
+            for ([x, y, z], n) in ups {
+                tools.chip.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo { texture: &mirror, mip_level: 0, origin: wgpu::Origin3d { x, y, z }, aspect: wgpu::TextureAspect::All },
+                    bytemuck::cast_slice(&tiles[from..from + n as usize * 256]), wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 32), rows_per_image: None },
+                    wgpu::Extent3d { width: n * 16, height: 16, depth_or_array_layers: 1 });
+                from += n as usize * 256;
+            }
+        });
     }
 
     /// Ce que le prochain tracé va lire et écrire. `direct` : il lit l'image fine elle-même.
@@ -335,10 +351,13 @@ impl Fine {
         let s = self.s as u32;
         let area = wgpu::Extent3d { width: size[0] * s, height: size[1] * s, depth_or_array_layers: 1 };
         let k = self.canvas(size[0].next_multiple_of(16) * s, size[1].next_multiple_of(16) * s);
-        let mut enc = self.tools.chip.device.create_command_encoder(&Default::default());
-        enc.copy_texture_to_texture(Self::spot(&self.sheet, from.map(|v| v * s)), Self::spot(&self.canvas[k], [0; 2]), area);
-        enc.copy_texture_to_texture(Self::spot(&self.canvas[k], [0; 2]), Self::spot(&self.sheet, to.map(|v| v * s)), area);
-        self.tools.chip.queue.submit([enc.finish()]);
+        let (tools, sheet, canvas) = (self.tools.clone(), self.sheet.clone(), self.canvas[k].clone());
+        self.post.run(move || {
+            let mut enc = tools.chip.device.create_command_encoder(&Default::default());
+            enc.copy_texture_to_texture(Self::spot(&sheet, from.map(|v| v * s)), Self::spot(&canvas, [0; 2]), area);
+            enc.copy_texture_to_texture(Self::spot(&canvas, [0; 2]), Self::spot(&sheet, to.map(|v| v * s)), area);
+            tools.chip.queue.submit([enc.finish()]);
+        });
     }
 
     fn spot(texture: &wgpu::Texture, [x, y]: [u32; 2]) -> wgpu::TexelCopyTextureInfo<'_> {
@@ -356,11 +375,14 @@ impl Fine {
 
     /// Envoie tout ce qui attend.
     pub fn flush(&mut self) {
-        let (list, runs) = (std::mem::take(&mut self.list), std::mem::take(&mut self.runs));
         let writes = std::mem::replace(&mut self.writes, [0; 32]);
         self.reads = [0; 32];
         let cols = writes.iter().fold(0, |a, b| a | b);
-        if cols == 0 || list.is_empty() { return }
+        if cols == 0 || self.list.is_empty() { self.list.clear(); self.runs.clear(); return }
+        self.supply();
+        let bags = self.bags.clone();
+        let (a, b) = bags.lock().unwrap_or_else(|e| e.into_inner()).pop().unwrap_or_default();
+        let (mut list, mut runs) = (std::mem::replace(&mut self.list, a), std::mem::replace(&mut self.runs, b));
         let rows = writes.iter().enumerate().fold(0u32, |a, (r, c)| a | ((*c != 0) as u32) << r);
         let (x0, x1) = (cols.trailing_zeros() as i32 * 16, (64 - cols.leading_zeros()) as i32 * 16);
         let (y0, y1) = (rows.trailing_zeros() as i32 * 16, (32 - rows.leading_zeros()) as i32 * 16);
@@ -368,38 +390,42 @@ impl Fine {
         let (w, h) = (((x1 - x0) * s) as u32, ((y1 - y0) * s) as u32);
         let k = self.canvas(w, h);
         let c = &self.tools.chip;
-        let bytes: &[u8] = bytemuck::cast_slice(&list);
-        if self.points.as_ref().is_none_or(|b| b.size() < bytes.len() as u64) {
-            self.points = Some(c.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (bytes.len() as u64).next_power_of_two().max(1 << 18), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
+        let size = size_of_val(&list[..]) as u64;
+        if self.points.as_ref().is_none_or(|b| b.size() < size) {
+            self.points = Some(c.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: size.next_power_of_two().max(1 << 18), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
         }
-        let points = self.points.as_ref().unwrap();
-        c.queue.write_buffer(points, 0, bytes);
+        let (tools, points, buffer, sheet, canvas, bind) = (self.tools.clone(), self.points.clone().unwrap(), self.frame.clone(), self.sheet.clone(), self.canvas[k].clone(), self.bind.clone());
+        // Le reste se fait à côté du jeu.
+        self.post.run(move || {
+        let c = &tools.chip;
+        let bytes: &[u8] = bytemuck::cast_slice(&list);
+        c.queue.write_buffer(&points, 0, bytes);
         let frame = Frame { origin: [(x0 * s) as f32, (y0 * s) as f32], size: [w as f32, h as f32], scale: s as u32, layer: 0, pad: [0; 2], view: [0; 4], fine: [0; 64] };
-        c.queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
+        c.queue.write_buffer(&buffer, 0, bytemuck::bytes_of(&frame));
         let mut enc = c.device.create_command_encoder(&Default::default());
         let area = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
         let at = [(x0 * s) as u32, (y0 * s) as u32];
-        enc.copy_texture_to_texture(Self::spot(&self.sheet, at), Self::spot(&self.canvas[k], [0; 2]), area);
+        enc.copy_texture_to_texture(Self::spot(&sheet, at), Self::spot(&canvas, [0; 2]), area);
         {
-            let view = self.canvas[k].create_view(&Default::default());
+            let view = canvas.create_view(&Default::default());
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, depth_slice: None, resolve_target: None,
                 ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })], ..Default::default() });
-            pass.set_bind_group(0, &self.bind, &[]);
+            pass.set_bind_group(0, &bind, &[]);
             pass.set_vertex_buffer(0, points.slice(..bytes.len() as u64));
             for (i, r) in runs.iter().enumerate() {
                 let to = runs.get(i + 1).map_or(list.len() as u32, |r| r.from);
                 let (cx0, cy0, cx1, cy1) = (r.clip[0].max(x0), r.clip[1].max(y0), r.clip[2].min(x1), r.clip[3].min(y1));
                 if cx1 <= cx0 || cy1 <= cy0 || to == r.from { continue }
-                pass.set_pipeline(&self.tools.pens[r.pen]);
+                pass.set_pipeline(&tools.pens[r.pen]);
                 pass.set_scissor_rect(((cx0 - x0) * s) as u32, ((cy0 - y0) * s) as u32, ((cx1 - cx0) * s) as u32, ((cy1 - cy0) * s) as u32);
                 pass.draw(r.from..to, 0..1);
             }
         }
-        enc.copy_texture_to_texture(Self::spot(&self.canvas[k], [0; 2]), Self::spot(&self.sheet, at), area);
+        enc.copy_texture_to_texture(Self::spot(&canvas, [0; 2]), Self::spot(&sheet, at), area);
         c.queue.submit([enc.finish()]);
-        (self.list, self.runs) = (list, runs);
-        self.list.clear();
-        self.runs.clear();
+        (list.clear(), runs.clear());
+        bags.lock().unwrap_or_else(|e| e.into_inner()).push((list, runs));
+        });
     }
 
     /// Ces cases changent : une image demandée d'avance n'est plus la bonne si elle les montre.
@@ -411,6 +437,7 @@ impl Fine {
     pub fn ask(&mut self, view: [u32; 4], tiles: &Mask, fine: &Mask) {
         // Ce qui attend ne touche en général pas l'image montrée : il partira juste après elle.
         if meet(&self.writes, tiles) { self.flush() }
+        self.supply();
         let [x, y, w, h] = view;
         let s = self.s as u32;
         let (wide, high) = (w * s, h * s);
@@ -419,18 +446,18 @@ impl Fine {
         let mut bits = [0; 64];
         for (r, m) in fine.iter().enumerate() { (bits[r * 2], bits[r * 2 + 1]) = (*m as u32, (*m >> 32) as u32) }
         let frame = Frame { origin: [(x * s) as f32, (y * s) as f32], size: [wide as f32, high as f32], scale: s, layer: self.layer, pad: [0; 2], view: [x * s, y * s, wide, high], fine: bits };
-        c.queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
-        let mut enc = c.device.create_command_encoder(&Default::default());
-        {
-            let view = self.canvas[k].create_view(&Default::default());
+        let (tools, buffer, bind, canvas) = (self.tools.clone(), self.frame.clone(), self.bind.clone(), self.canvas[k].clone());
+        let draw = move |enc: &mut wgpu::CommandEncoder| {
+            tools.chip.queue.write_buffer(&buffer, 0, bytemuck::bytes_of(&frame));
+            let view = canvas.create_view(&Default::default());
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, depth_slice: None, resolve_target: None,
                 ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })], ..Default::default() });
-            pass.set_pipeline(&self.tools.show);
-            pass.set_bind_group(0, &self.bind, &[]);
+            pass.set_pipeline(&tools.show);
+            pass.set_bind_group(0, &bind, &[]);
             pass.draw(0..3, 0..1);
-        }
+        };
         self.shown = *tiles;
-        self.post.ask(c, enc, &self.canvas[k], [0, 0, wide, high], (view, self.turn));
+        self.post.ask(c, draw, &self.canvas[k], [0, 0, wide, high], (view, self.turn));
     }
     /// L'image est déjà demandée, ou déjà là : bien des jeux gardent la même deux fois de suite.
     pub fn asked(&self, view: [u32; 4]) -> bool { self.post.asked(&(view, self.turn)) }

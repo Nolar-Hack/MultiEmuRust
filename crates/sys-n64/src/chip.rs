@@ -172,7 +172,8 @@ type Tag = (usize, u64, [u32; 4]);
 pub struct Fine {
     tools: Arc<Tools>,
     s: u32,
-    pens: HashMap<Pen, wgpu::RenderPipeline>,
+    /// Listes de points vides, à resservir.
+    bags: Arc<Mutex<Vec<Vec<Point>>>>,
     frame: wgpu::Buffer,
     /// Points, réglages, textures, puis valeurs écrites par le jeu.
     data: [wgpu::Buffer; 4],
@@ -212,7 +213,7 @@ impl Fine {
         c.queue.write_buffer(&frame, 0, bytemuck::cast_slice(&[s, 0, 0, 0]));
         let data = [make(1 << 20, B::VERTEX), make(1 << 16, B::STORAGE), make(1 << 16, B::STORAGE), make(1 << 20, B::STORAGE)];
         let board = c.layers(SIDE, SIDE, SHEETS, COLOR, U::TEXTURE_BINDING | U::COPY_DST);
-        Some(Self { s, pens: HashMap::new(), frame, data, bind: None, board, atlas: Atlas::default(), sheets: vec![], passes: vec![], list: vec![], kinds: vec![], tiles: vec![], last: None, turn: 0, seen: None, post: Post::new(&tools.chip), decals: None, value: 0, tools })
+        Some(Self { s, bags: Arc::default(), frame, data, bind: None, board, atlas: Atlas::default(), sheets: vec![], passes: vec![], list: vec![], kinds: vec![], tiles: vec![], last: None, turn: 0, seen: None, post: Post::new(&tools.chip), decals: None, value: 0, tools })
     }
     pub fn dead(&self) -> bool { self.tools.dead.load(Relaxed) }
     /// De quoi remplir un bon morceau d'image : autant l'envoyer.
@@ -417,7 +418,7 @@ impl Fine {
     // --- Envoi ---
 
     /// Les planches de textures repartent de zéro. À n'appeler qu'après un envoi.
-    pub fn empty(&mut self) { self.atlas = Atlas::default(); self.last = None }
+    pub fn empty(&mut self) { self.post.settle(); self.atlas = Atlas::default(); self.last = None }
 
     /// Envoie tout ce qui attend. L'équipe a fini l'image d'origine : les morceaux écrits par le jeu sont connus.
     pub fn flush(&mut self) {
@@ -446,13 +447,12 @@ impl Fine {
             }
         }
         let c = &self.tools.chip;
-        let bytes: [&[u8]; 4] = [bytemuck::cast_slice(&self.list), bytemuck::cast_slice(&self.kinds), bytemuck::cast_slice(&self.tiles), bytemuck::cast_slice(&extra)];
-        for (b, d) in self.data.iter_mut().zip(bytes) {
-            if b.size() < d.len() as u64 {
-                *b = c.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (d.len() as u64).next_power_of_two(), usage: b.usage(), mapped_at_creation: false });
+        let sizes = [size_of_val(&self.list[..]), size_of_val(&self.kinds[..]), size_of_val(&self.tiles[..]), size_of_val(&extra[..])];
+        for (b, n) in self.data.iter_mut().zip(sizes) {
+            if b.size() < n as u64 {
+                *b = c.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (n as u64).next_power_of_two(), usage: b.usage(), mapped_at_creation: false });
                 self.bind = None;
             }
-            if !d.is_empty() { c.queue.write_buffer(b, 0, d) }
         }
         let bind = self.bind.get_or_insert_with(|| c.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.tools.layout, entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: self.frame.as_entire_binding() },
@@ -460,32 +460,46 @@ impl Fine {
             wgpu::BindGroupEntry { binding: 2, resource: self.data[2].as_entire_binding() },
             wgpu::BindGroupEntry { binding: 3, resource: self.data[3].as_entire_binding() },
             wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.board.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })) },
-        ] }));
+        ] })).clone();
+        // Le reste se fait à côté du jeu.
+        let (tools, data) = (self.tools.clone(), self.data.clone());
+        let sheets: Vec<_> = self.sheets.iter().map(|s| (s.view.clone(), s.tex.width() as i32, s.tex.height() as i32)).collect();
+        let bags = self.bags.clone();
+        let empty = bags.lock().unwrap_or_else(|e| e.into_inner()).pop().unwrap_or_default();
+        let (list, kinds, tiles) = (std::mem::replace(&mut self.list, empty), std::mem::take(&mut self.kinds), std::mem::take(&mut self.tiles));
+        self.post.run(move || {
+        let c = &tools.chip;
+        let bytes: [&[u8]; 4] = [bytemuck::cast_slice(&list), bytemuck::cast_slice(&kinds), bytemuck::cast_slice(&tiles), bytemuck::cast_slice(&extra)];
+        for (b, d) in data.iter().zip(bytes) { if !d.is_empty() { c.queue.write_buffer(b, 0, d) } }
+        let mut pens: HashMap<Pen, wgpu::RenderPipeline> = HashMap::new();
         let mut enc = c.device.create_command_encoder(&Default::default());
         for p in &passes {
             let Some(any) = p.color.or(p.depth) else { continue };
-            let (wide, high) = (self.sheets[any].tex.width() as i32, self.sheets[any].tex.height() as i32);
-            let color = [p.color.map(|i| wgpu::RenderPassColorAttachment { view: &self.sheets[i].view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })];
+            let (wide, high) = (sheets[any].1, sheets[any].2);
+            let color = [p.color.map(|i| wgpu::RenderPassColorAttachment { view: &sheets[i].0, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })];
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None, color_attachments: if p.color.is_some() { &color } else { &[] },
-                depth_stencil_attachment: p.depth.map(|i| wgpu::RenderPassDepthStencilAttachment { view: &self.sheets[i].view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }), stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }) }),
+                depth_stencil_attachment: p.depth.map(|i| wgpu::RenderPassDepthStencilAttachment { view: &sheets[i].0, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }), stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }) }),
                 ..Default::default()
             });
-            pass.set_bind_group(0, &*bind, &[]);
-            pass.set_vertex_buffer(0, self.data[0].slice(..));
+            pass.set_bind_group(0, &bind, &[]);
+            pass.set_vertex_buffer(0, data[0].slice(..));
             let mut was = None;
             for step in &p.steps {
                 let Step::Draw { pen, value, clip, from, to } = step else { continue };
                 let (x0, y0, x1, y1) = (clip[0].clamp(0, wide), clip[1].clamp(0, high), clip[2].min(wide), clip[3].min(high));
                 if from == to || x1 <= x0 || y1 <= y0 { continue }
-                if was != Some(*pen) { pass.set_pipeline(self.pens.entry(*pen).or_insert_with(|| self.tools.pen(*pen))); was = Some(*pen) }
+                if was != Some(*pen) { pass.set_pipeline(pens.entry(*pen).or_insert_with(|| tools.pen(*pen))); was = Some(*pen) }
                 if pen.mark != 0 { pass.set_stencil_reference(*value) }
                 pass.set_scissor_rect(x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32);
                 pass.draw(*from..*to, 0..1);
             }
         }
         c.queue.submit([enc.finish()]);
-        (self.list.clear(), self.kinds.clear(), self.tiles.clear());
+        let mut list = list;
+        list.clear();
+        bags.lock().unwrap_or_else(|e| e.into_inner()).push(list);
+        });
         self.last = None;
         // Les images que plus personne n'utilise.
         self.sheets.retain(|s| Arc::strong_count(&s.t) > 1);
@@ -498,7 +512,7 @@ impl Fine {
         let Some(s) = self.sheets.iter().find(|s| Arc::ptr_eq(&s.t, t)) else { return false };
         self.seen = Some(view);
         let tag = (Arc::as_ptr(t) as usize, s.turn, view);
-        if !self.post.asked(&tag) { self.post.ask(&self.tools.chip, self.tools.chip.device.create_command_encoder(&Default::default()), &s.tex, view.map(|v| v * self.s), tag) }
+        if !self.post.asked(&tag) { self.post.ask(&self.tools.chip, |_| {}, &s.tex, view.map(|v| v * self.s), tag) }
         true
     }
     /// L'image vient d'être finie : elle sera sans doute montrée au même endroit que la précédente.

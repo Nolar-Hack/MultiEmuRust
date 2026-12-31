@@ -1,20 +1,22 @@
 //! Le retour des images : demandées d'avance à la puce, reprises quand elles sont prêtes.
-//! Un fil à part attend la puce et recopie l'image, pour que le jeu n'ait plus qu'à la prendre.
+//! Un fil prépare et envoie le travail de la puce, un autre attend ses images et les recopie : le jeu
+//! n'a plus qu'à confier et à prendre.
 
 use crate::{Chip, wgpu};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 type Pixels = Vec<[u8; 4]>;
+type Job = Box<dyn FnOnce(&Sender<Asked>) + Send>;
 struct Asked { size: [u32; 2], sent: wgpu::SubmissionIndex, back: wgpu::Buffer, spare: [Pixels; 2] }
 /// Deux exemplaires : l'un se donne, l'autre se garde pour les images montrées plusieurs fois.
 struct Done { size: [u32; 2], keep: Pixels, gift: Option<Pixels>, back: Option<wgpu::Buffer> }
 
 /// `K` : ce que montre l'image, pour savoir si elle vaut encore.
 pub struct Post<K> {
-    desk: Option<Sender<Asked>>,
+    desk: Option<Sender<Job>>,
     ready: Receiver<Done>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    threads: Vec<std::thread::JoinHandle<()>>,
     /// Les demandes en route, de la plus ancienne à la plus récente.
     asked: Vec<K>,
     held: Option<(K, Done)>,
@@ -46,26 +48,42 @@ fn work(device: wgpu::Device, desk: Receiver<Asked>, ready: Sender<Done>) {
 
 impl<K: PartialEq> Post<K> {
     pub fn new(c: &Chip) -> Self {
-        let ((desk, from), (to, ready)) = (channel(), channel());
+        let ((desk, jobs), (go, from), (to, ready)) = (channel::<Job>(), channel(), channel());
         let device = c.device.clone();
-        let thread = std::thread::Builder::new().name("retour".into()).spawn(move || work(device, from, to)).ok();
-        Self { desk: Some(desk), ready, thread, asked: vec![], held: None, free: vec![], spare: vec![] }
+        let one = std::thread::Builder::new().name("envoi".into()).spawn(move || for job in jobs { job(&go) });
+        let two = std::thread::Builder::new().name("retour".into()).spawn(move || work(device, from, to));
+        Self { desk: Some(desk), ready, threads: [one, two].into_iter().flatten().collect(), asked: vec![], held: None, free: vec![], spare: vec![] }
     }
 
     /// L'image est déjà demandée, ou déjà là : bien des jeux gardent la même plusieurs fois de suite.
     pub fn asked(&self, tag: &K) -> bool { self.asked.last().or(self.held.as_ref().map(|h| &h.0)).is_some_and(|k| k == tag) }
 
-    pub fn ask(&mut self, c: &Chip, mut enc: wgpu::CommandEncoder, from: &wgpu::Texture, [x, y, w, h]: [u32; 4], tag: K) {
+    /// À faire par le fil d'envoi, dans l'ordre des demandes.
+    pub fn run(&self, job: impl FnOnce() + Send + 'static) { if let Some(d) = &self.desk { let _ = d.send(Box::new(move |_| job())); } }
+    /// Attend que tout ce qui a été confié soit parti vers la puce.
+    pub fn settle(&self) {
+        let (to, from) = channel();
+        self.run(move || { let _ = to.send(()); });
+        let _ = from.recv();
+    }
+    /// Demande cette partie d'une image. `draw` : ce qu'il faut peindre juste avant.
+    pub fn ask(&mut self, c: &Chip, draw: impl FnOnce(&mut wgpu::CommandEncoder) + Send + 'static, from: &wgpu::Texture, [x, y, w, h]: [u32; 4], tag: K) {
         let row = (w * 4).next_multiple_of(256);
         let size = row as u64 * h as u64;
         self.free.retain(|b| b.size() == size);
         let back = self.free.pop().unwrap_or_else(|| c.device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false }));
-        enc.copy_texture_to_buffer(wgpu::TexelCopyTextureInfo { texture: from, mip_level: 0, origin: wgpu::Origin3d { x, y, z: 0 }, aspect: wgpu::TextureAspect::All },
+        let spare = [(); 2].map(|_| self.spare.pop().unwrap_or_default());
+        let (device, queue, from) = (c.device.clone(), c.queue.clone(), from.clone());
+        let job = move |go: &Sender<Asked>| {
+        let mut enc = device.create_command_encoder(&Default::default());
+        draw(&mut enc);
+        enc.copy_texture_to_buffer(wgpu::TexelCopyTextureInfo { texture: &from, mip_level: 0, origin: wgpu::Origin3d { x, y, z: 0 }, aspect: wgpu::TextureAspect::All },
             wgpu::TexelCopyBufferInfo { buffer: &back, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None } },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
-        let sent = c.queue.submit([enc.finish()]);
-        let spare = [(); 2].map(|_| self.spare.pop().unwrap_or_default());
-        if self.desk.as_ref().is_some_and(|d| d.send(Asked { size: [w, h], sent, back, spare }).is_ok()) { self.asked.push(tag) }
+        let sent = queue.submit([enc.finish()]);
+        let _ = go.send(Asked { size: [w, h], sent, back, spare });
+        };
+        if self.desk.as_ref().is_some_and(|d| d.send(Box::new(job)).is_ok()) { self.asked.push(tag) }
     }
 
     fn receive(&mut self, mut d: Done) {
@@ -96,7 +114,7 @@ impl<K: PartialEq> Post<K> {
 impl<K> Drop for Post<K> {
     fn drop(&mut self) {
         self.desk = None;
-        if let Some(t) = self.thread.take() { let _ = t.join(); }
+        for t in self.threads.drain(..) { let _ = t.join(); }
     }
 }
 

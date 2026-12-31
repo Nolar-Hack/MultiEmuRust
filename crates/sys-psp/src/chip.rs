@@ -65,6 +65,9 @@ fn usual() -> Vec<Pen> {
 
 static LOUD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("PUCE_DIT").is_ok());
 
+/// Ce que le fil d'envoi a besoin de savoir d'une planche.
+struct Shown { id: u32, tex: wgpu::Texture, view: wgpu::TextureView }
+
 struct Tools { chip: Chip, layout: wgpu::BindGroupLayout, whole: wgpu::PipelineLayout, module: wgpu::ShaderModule, dead: Arc<AtomicBool>, /** Les façons de peindre déjà prêtes. */ pens: Mutex<HashMap<Pen, wgpu::RenderPipeline>> }
 
 impl Tools {
@@ -170,7 +173,8 @@ pub struct Fine {
     pub scale: u32,
     /// Ce que le dessin a mis dans la mémoire, pour repérer ce que le jeu y change lui-même.
     pub echo: Arc<Echo>,
-    pens: HashMap<Pen, wgpu::RenderPipeline>,
+    /// Listes de points vides, à resservir.
+    bags: Arc<Mutex<Vec<Vec<Point>>>>,
     frame: wgpu::Buffer,
     /// Points, réglages, puis valeurs écrites par le jeu.
     data: [wgpu::Buffer; 3],
@@ -204,7 +208,7 @@ impl Fine {
         let board = boards.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let nothing = c.texture(1, 1, COLOR, U::TEXTURE_BINDING).create_view(&Default::default());
         Some(Self {
-            scale, echo: Arc::new(Echo::new(1, m)), pens: HashMap::new(), frame, data, board, boards, nothing, atlas: Atlas::default(), sheets: vec![], next: 1, snap: None, snapped: None,
+            scale, echo: Arc::new(Echo::new(1, m)), bags: Arc::default(), frame, data, board, boards, nothing, atlas: Atlas::default(), sheets: vec![], next: 1, snap: None, snapped: None,
             passes: vec![], list: vec![], styles: vec![], extra: vec![], epoch: 0, post: Post::new(&tools.chip), tools,
         })
     }
@@ -403,7 +407,7 @@ impl Fine {
                 }
             } else {
                 let mut at = self.texture(t);
-                if at.is_none() { self.flush(); self.atlas = Atlas::default(); at = self.texture(t) }
+                if at.is_none() { self.flush(); self.post.settle(); self.atlas = Atlas::default(); at = self.texture(t) }
                 let Some(at) = at else { return };
                 st.at = [at[0], at[1], at[2], 1];
             }
@@ -500,10 +504,9 @@ impl Fine {
         let passes = std::mem::take(&mut self.passes);
         if passes.is_empty() { return }
         let c = &self.tools.chip;
-        let bytes: [&[u8]; 3] = [bytemuck::cast_slice(&self.list), bytemuck::cast_slice(&self.styles), bytemuck::cast_slice(&self.extra)];
-        for (b, d) in self.data.iter_mut().zip(bytes) {
-            if b.size() < d.len() as u64 { *b = c.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (d.len() as u64).next_power_of_two(), usage: b.usage(), mapped_at_creation: false }) }
-            if !d.is_empty() { c.queue.write_buffer(b, 0, d) }
+        let sizes = [size_of_val(&self.list[..]), size_of_val(&self.styles[..]), size_of_val(&self.extra[..])];
+        for (b, n) in self.data.iter_mut().zip(sizes) {
+            if b.size() < n as u64 { *b = c.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (n as u64).next_power_of_two(), usage: b.usage(), mapped_at_creation: false }) }
         }
         let find = |id: u32| self.sheets.iter().find(|s| s.id == id);
         // La copie de travail a la taille de la plus grande planche recopiée.
@@ -516,20 +519,31 @@ impl Fine {
                 self.snap = Some((tex.create_view(&Default::default()), tex)).map(|(v, t)| (t, v));
             }
         }
-        let group = |view: &wgpu::TextureView| c.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.tools.layout, entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: self.frame.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: self.data[1].as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 2, resource: self.data[2].as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.board) },
+        // Le reste se fait à côté du jeu.
+        let (tools, data, frame, board, nothing, snap, k) = (self.tools.clone(), self.data.clone(), self.frame.clone(), self.board.clone(), self.nothing.clone(), self.snap.clone(), self.scale);
+        let sheets: Vec<_> = self.sheets.iter().map(|s| Shown { id: s.id, tex: s.tex.clone(), view: s.view.clone() }).collect();
+        let bags = self.bags.clone();
+        let empty = bags.lock().unwrap_or_else(|e| e.into_inner()).pop().unwrap_or_default();
+        let (list, styles, extra) = (std::mem::replace(&mut self.list, empty), std::mem::take(&mut self.styles), std::mem::take(&mut self.extra));
+        self.post.run(move || {
+        let c = &tools.chip;
+        let bytes: [&[u8]; 3] = [bytemuck::cast_slice(&list), bytemuck::cast_slice(&styles), bytemuck::cast_slice(&extra)];
+        for (b, d) in data.iter().zip(bytes) { if !d.is_empty() { c.queue.write_buffer(b, 0, d) } }
+        let mut pens: HashMap<Pen, wgpu::RenderPipeline> = HashMap::new();
+        let find = |id: u32| sheets.iter().find(|s| s.id == id);
+        let group = |view: &wgpu::TextureView| c.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &tools.layout, entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: data[1].as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 2, resource: data[2].as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&board) },
             wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(view) },
         ] });
-        let plain = group(&self.nothing);
+        let plain = group(&nothing);
         let mut enc = c.device.create_command_encoder(&Default::default());
-        let k = self.scale;
         for p in &passes {
             let (color, depth, steps) = match p {
                 Pass::Snap(id) => {
-                    if let (Some(s), Some(t)) = (find(*id), &self.snap) { enc.copy_texture_to_texture(s.tex.as_image_copy(), t.0.as_image_copy(), s.tex.size()) }
+                    if let (Some(s), Some(t)) = (find(*id), &snap) { enc.copy_texture_to_texture(s.tex.as_image_copy(), t.0.as_image_copy(), s.tex.size()) }
                     continue
                 }
                 Pass::Copy { from, to, at, into, size } => {
@@ -549,15 +563,15 @@ impl Fine {
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }), stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }) }),
                 ..Default::default()
             });
-            pass.set_vertex_buffer(0, self.data[0].slice(..));
+            pass.set_vertex_buffer(0, data[0].slice(..));
             let (mut was, mut seen) = (None, None);
             for s in steps {
                 let pen = Pen { deep: depth.is_some(), ..s.pen };
-                if was != Some(pen) { pass.set_pipeline(self.pens.entry(pen).or_insert_with(|| self.tools.pen(pen))); was = Some(pen) }
+                if was != Some(pen) { pass.set_pipeline(pens.entry(pen).or_insert_with(|| tools.pen(pen))); was = Some(pen) }
                 if seen != Some(s.source) {
                     match s.source {
                         Source::Sheet(id) if let Some(t) = find(id) => pass.set_bind_group(0, &group(&t.view), &[]),
-                        Source::Snap if let Some(t) = &self.snap => pass.set_bind_group(0, &group(&t.1), &[]),
+                        Source::Snap if let Some(t) = &snap => pass.set_bind_group(0, &group(&t.1), &[]),
                         _ => pass.set_bind_group(0, &plain, &[]),
                     }
                     seen = Some(s.source);
@@ -568,7 +582,10 @@ impl Fine {
             }
         }
         c.queue.submit([enc.finish()]);
-        (self.list.clear(), self.styles.clear(), self.extra.clear());
+        let mut list = list;
+        list.clear();
+        bags.lock().unwrap_or_else(|e| e.into_inner()).push(list);
+        });
         self.snapped = None;
         let now = self.epoch;
         self.sheets.retain(|s| now.wrapping_sub(s.used) < 240);
@@ -586,7 +603,7 @@ impl Fine {
         self.flush();
         let i = self.at(id);
         let tag = (id, self.sheets[i].turn, [x, y, 480, 272]);
-        if !self.post.asked(&tag) { let c = &self.tools.chip; self.post.ask(c, c.device.create_command_encoder(&Default::default()), &self.sheets[i].tex, tag.2.map(|v| v * self.scale), tag) }
+        if !self.post.asked(&tag) { let c = &self.tools.chip; self.post.ask(c, |_| {}, &self.sheets[i].tex, tag.2.map(|v| v * self.scale), tag) }
         true
     }
     /// L'image demandée, ou la précédente si la puce tarde.
