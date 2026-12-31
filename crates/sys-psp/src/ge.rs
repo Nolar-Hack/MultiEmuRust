@@ -73,6 +73,8 @@ pub struct Ge {
     /// Les zones de la mémoire vidéo où l'équipe dessine : début, fin, pas d'une ligne, et le dernier tracé qui les touche.
     marks: Vec<(u32, u32, u32, u64)>,
     pub fine: Option<Arc<Fine>>,
+    /// Laisser voir les pixels des textures, même quand le jeu demande à les adoucir.
+    pub blocky: bool,
     /// La puce graphique, si elle se charge de l'image fine ; `fine` ne garde alors que l'écho.
     chip: Option<Box<Chip>>, wish: bool,
 }
@@ -96,7 +98,7 @@ impl Ge {
         (reg[0x9D], reg[0x9F], reg[0xD5], reg[0x16]) = (512, 512, 479 | 271 << 10, 479 | 271 << 10);
         Self {
             reg, lists: vec![], calls: vec![], due: vec![], world: [0.0; 12], view: [0.0; 12], proj: [0.0; 16], tgen: [0.0; 12], bones: [0.0; 96], at: [0; 5],
-            clut: vec![0; 512], clut_sum: 0, vaddr: 0, iaddr: 0, cache: HashMap::new(), epoch: 0, turn: 0, crew: None, drawn: 0, open: None, changed: true, spare: vec![], mem: None, told: 0, marks: vec![], fine: None, chip: None, wish: false, loud: std::env::var("PSP_GE").is_ok(),
+            blocky: false, clut: vec![0; 512], clut_sum: 0, vaddr: 0, iaddr: 0, cache: HashMap::new(), epoch: 0, turn: 0, crew: None, drawn: 0, open: None, changed: true, spare: vec![], mem: None, told: 0, marks: vec![], fine: None, chip: None, wish: false, loud: std::env::var("PSP_GE").is_ok(),
         }
     }
     /// Attend que l'image montrée soit complète ; la suivante peut continuer pendant ce temps.
@@ -517,6 +519,8 @@ impl Ge {
         };
         let mut r = self.reg;
         if self.alone() { r[0xC9] &= !7 }
+        // Au choix du joueur, pour le décor seulement : textes et menus restent tels quels.
+        if self.blocky && !through { r[0xC6] &= !0x100 }
         let d = Draw { r, short, tex, texs, from, fine: self.fine.clone(), tris, rects, through };
         if self.loud { eprintln!("regs {:X?}", [0x20usize, 0x21, 0x22, 0x23, 0x24, 0x27, 0xDB, 0xDE, 0xDC, 0xE0, 0xE1, 0xE8, 0xE9, 0xC9, 0xC5, 0xD8, 0xD4, 0xD5, 0x15, 0x16].map(|i| (i, d.r[i]))); eprintln!("trace {kind} {} tri {} rect, sommets {:06X}, image {:?} {:X} {}x{} pas {} sorte {} mode {:X}, vers {:X} f{} z{:X}, mélange {:X} clair {:X}, {:?}", d.tris.len(), d.rects.len(), d.r[0x12], d.r[0xA0], d.r[0xA8], 1 << (d.r[0xB8] & 15), 1 << (d.r[0xB8] >> 8 & 15), d.r[0xA8] & 0x7FF, d.r[0xC3], d.r[0xC2], d.r[0x9C], d.r[0xD2], d.r[0x9E], d.r[0xDF], d.r[0xD3], d.rects.first().map(|r| r.map(|v| (v.p, v.uv, v.c))).or(d.tris.first().map(|r| [r[0], r[1]].map(|v| (v.p, v.uv, v.c))))) }
         // Une image prise dans l'écran peut changer d'un tracé à l'autre : on la relit chaque fois.

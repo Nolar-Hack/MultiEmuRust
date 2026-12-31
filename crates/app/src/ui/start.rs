@@ -29,8 +29,9 @@ pub struct Start {
     complete: Option<(u64, Vec<(usize, usize)>)>,
     /// Ce que montre l'accueil, du haut vers le bas, et la hauteur de chaque bloc.
     plan: Vec<(Block, f32)>,
-    /// Sur une étagère, les favoris passent devant.
-    front: bool,
+    /// Comment ranger une étagère, et combien de jeux y passent devant les lettres.
+    order: Order,
+    past: usize,
     /// Dernière étagère ouverte.
     seen: Option<Tab>,
     /// Bouton du haut, s'il a la main.
@@ -47,6 +48,10 @@ pub struct Start {
     /// Pour quoi cette liste a été faite : étagère, version de la bibliothèque, mots cherchés.
     listed: Option<(Tab, u64, String)>,
 }
+
+/// Comment le joueur veut ses listes.
+#[derive(Default, PartialEq)]
+struct Order { loved: bool, sort: String, single: bool }
 
 /// Un bloc de l'accueil.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -153,7 +158,8 @@ impl Start {
     /// Le jeu qu'on vient de quitter est le premier de la liste.
     pub fn top(&mut self) {
         self.at.insert(Tab::Home, 0);
-        self.fav = None;
+        // Il change peut-être de place dans « Mes jeux ».
+        (self.fav, self.listed) = (None, None);
         self.follow = true;
     }
     pub fn card(&self) -> usize {
@@ -289,11 +295,35 @@ impl Start {
         if self.tab == Tab::Home { self.loves.1.get(self.fav?).copied() } else { self.list.get(self.at.get(&self.tab).copied().unwrap_or(0)).copied() }
     }
 
-    fn games(&self, l: &Library) -> Vec<(usize, usize)> {
+    fn games(&mut self, l: &Library) -> Vec<(usize, usize)> {
         match self.tab {
             Tab::Shelf(i) => {
-                let mut all: Vec<_> = (0..l.shelves.get(i).map_or(0, |s| s.games.len())).map(|g| (i, g)).collect();
-                if self.front { all.sort_by_cached_key(|a| !l.loves(*a)) }
+                let Some(s) = l.shelves.get(i) else { return vec![] };
+                let mut all: Vec<_> = (0..s.games.len()).map(|g| (i, g)).collect();
+                let clocks = if self.order.sort == "name" && !self.order.single { Default::default() } else { l.clocks(s.system) };
+                let clock = |a: &(usize, usize)| clocks.get(&s.games[a.1].name);
+                if self.order.single {
+                    let mut best: HashMap<String, (i32, usize)> = HashMap::new();
+                    for (g, e) in s.games.iter().enumerate() {
+                        let new = (crate::library::merit(&e.name), g);
+                        best.entry(clean(&e.name).to_lowercase()).and_modify(|b| if new.0 > b.0 { *b = new }).or_insert(new);
+                    }
+                    // Un favori ou une partie commencée reste toujours visible.
+                    all.retain(|a| l.loves(*a) || clock(a).is_some() || best.get(&clean(&s.games[a.1].name).to_lowercase()).is_some_and(|b| b.1 == a.1));
+                }
+                match self.order.sort.as_str() {
+                    "recent" => all.sort_by_key(|a| std::cmp::Reverse(clock(a).map(|c| c.0))),
+                    "played" => all.sort_by_key(|a| std::cmp::Reverse(clock(a).map_or(0, |c| c.1))),
+                    _ => {}
+                }
+                if self.order.loved { all.sort_by_key(|a| !l.loves(*a)) }
+                // Au-delà, l'ordre est celui des lettres.
+                self.past = match self.order.sort.as_str() {
+                    "recent" => all.iter().filter(|a| self.order.loved && l.loves(**a) || clock(a).is_some()).count(),
+                    "played" => all.iter().filter(|a| self.order.loved && l.loves(**a) || clock(a).is_some_and(|c| c.1 > 0)).count(),
+                    _ if self.order.loved => all.iter().filter(|a| l.loves(**a)).count(),
+                    _ => 0,
+                };
                 all
             }
             Tab::Loved => l.favorites(),
@@ -324,8 +354,8 @@ impl Start {
     }
     pub fn jump(&mut self, l: &Library, c: char) {
         let is = |a: &(usize, usize)| l.shelves.get(a.0).and_then(|s| s.games.get(a.1)).is_some_and(|g| letter(&g.name) == c);
-        // Les favoris mis devant ont leur propre ordre : on les saute.
-        let past = if self.front && matches!(self.tab, Tab::Shelf(_)) { self.list.iter().take_while(|a| l.loves(**a)).count() } else { 0 };
+        // Les jeux mis devant ont leur propre ordre : on les saute.
+        let past = if matches!(self.tab, Tab::Shelf(_)) { self.past } else { 0 };
         if let Some(i) = self.list.iter().skip(past).position(is).map(|i| i + past).or(self.list.iter().position(is)) {
             self.at.insert(self.tab, i);
             (self.follow, self.head, self.pop, self.last) = (true, None, None, false);
@@ -359,8 +389,8 @@ impl Start {
         if self.tab == Tab::Add && !l.shelves.is_empty() {
             return Some(Go::Folders);
         }
-        let front = v.now.bool("home.loved");
-        if front != self.front { (self.front, self.listed) = (front, None) }
+        let order = Order { loved: v.now.bool("home.loved"), sort: v.now.text("home.sort").into(), single: v.now.bool("home.single") };
+        if order != self.order { (self.order, self.listed) = (order, None) }
         // Chercher et trier à chaque image coûterait cher avec des milliers de jeux.
         if self.listed.as_ref().is_none_or(|(t, n, f)| (*t, *n) != (self.tab, l.version) || self.tab == Tab::Found && *f != self.find) {
             self.list = self.games(l);
@@ -375,12 +405,13 @@ impl Start {
         if self.tab == Tab::Home { self.lay(v, all.height() - 44.0 - 52.0 - 14.0) }
         let mut at = self.at.get(&self.tab).copied().unwrap_or(0);
         let last = match self.tab {
-            Tab::Shelf(i) => v.lasts.get(i).and_then(|l| l.as_ref()).filter(|l| l.0 < count),
+            // Sa place dans la liste telle qu'elle est rangée.
+            Tab::Shelf(i) => v.lasts.get(i).and_then(|l| l.as_ref()).and_then(|(g, r)| Some((self.list.iter().position(|a| *a == (i, *g))?, r))),
             _ => None,
         };
         self.last &= last.is_some();
         if let Some((i, _)) = last.filter(|_| self.last) {
-            at = *i;
+            at = i;
         }
         let (mut play, mut love, mut pushed) = (false, false, None);
 
@@ -484,7 +515,7 @@ impl Start {
         };
         backdrop(&p, all, None, look, back.as_ref());
 
-        if let Some(i) = bar(ui, area, look, if self.tab == Tab::Home { HOME } else { GAMES }, self.head, v.battery) { pushed = Some(i) }
+        if let Some(i) = bar(ui, area, look, if self.tab == Tab::Home { HOME } else { GAMES }, self.head, v.battery.filter(|_| v.now.bool("home.clock"))) { pushed = Some(i) }
         let mut turned = None;
         let mut top = area.top() + 52.0;
         if self.tab != Tab::Home {
@@ -852,7 +883,7 @@ impl Start {
 
     /// Les jeux d'une étagère. Vrai si l'on touche celui qui est déjà choisi.
     #[allow(clippy::too_many_arguments)]
-    fn grid(&mut self, ui: &mut Ui, r: Rect, v: &View, at: usize, (cols, size, gap, slim): (usize, Vec2, f32, bool), last: Option<&(usize, crate::recents::Recent)>, images: &mut Images) -> bool {
+    fn grid(&mut self, ui: &mut Ui, r: Rect, v: &View, at: usize, (cols, size, gap, slim): (usize, Vec2, f32, bool), last: Option<(usize, &crate::recents::Recent)>, images: &mut Images) -> bool {
         let (look, l) = (&v.look, v.library);
         if self.list.is_empty() {
             let t = if self.tab == Tab::Found { "Aucun jeu ne porte ce nom." } else { "Aucun jeu ici." };
@@ -876,11 +907,11 @@ impl Start {
                     self.banner(ui, b.shrink2(vec2(0.0, 5.0)), v, game, images);
                     if resp.clicked() {
                         play = true;
-                        self.at.insert(self.tab, *i);
+                        self.at.insert(self.tab, i);
                         (self.last, self.head) = (true, None);
                     }
                     if resp.long_touched() {
-                        self.at.insert(self.tab, *i);
+                        self.at.insert(self.tab, i);
                         (self.last, self.head, self.pop) = (true, None, Some(0));
                     }
                 }

@@ -589,7 +589,7 @@ fn system(v: &mut Vec<(&'static str, Call)>) {
         "scePowerGetCpuClockFrequency" => |_| 222, "scePowerGetCpuClockFrequencyInt" => |_| 222, "scePowerGetBusClockFrequency" => |_| 111, "scePowerGetBusClockFrequencyInt" => |_| 111, "scePowerGetPllClockFrequencyInt" => |_| 222,
         "scePowerGetCpuClockFrequencyFloat" => |p| { p.cpu.f[0] = 222.0; 0 }, "scePowerGetBusClockFrequencyFloat" => |p| { p.cpu.f[0] = 111.0; 0 }, "scePowerGetPllClockFrequencyFloat" => |p| { p.cpu.f[0] = 222.0; 0 },
         "scePowerGetBatteryLifePercent" => |_| 100, "scePowerGetBatteryLifeTime" => |_| 300, "scePowerGetBatteryTemp" => |_| 28, "scePowerGetBatteryVolt" => |_| 4000,
-        "sceImposeGetLanguageMode" => |p| { p.mem.w32(p.a(0), p.lang); p.mem.w32(p.a(1), 1); 0 },
+        "sceImposeGetLanguageMode" => |p| { p.mem.w32(p.a(0), p.lang); p.mem.w32(p.a(1), !p.circle as u32); 0 },
         "sceImposeGetBatteryIconStatus" => |p| { p.mem.w32(p.a(0), 0); p.mem.w32(p.a(1), 3); 0 },
         "sceWlanGetEtherAddr" => |p| { p.mem.put(p.a(0), &[2, 0, 0, 0, 0, 1, 0, 0]); 0 },
         "sceOpenPSIDGetOpenPSID" => |p| { p.mem.fill(p.a(0), 7, 16); 0 },

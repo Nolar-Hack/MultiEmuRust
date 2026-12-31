@@ -141,7 +141,7 @@ pub fn table(v: &mut Vec<(&'static str, Call)>) {
         "sceUtilityGameSharingInitStart" => |p| begin(p, 3), "sceUtilityGameSharingGetStatus" => |p| status(p, 3), "sceUtilityGameSharingUpdate" => |p| update(p, 3), "sceUtilityGameSharingShutdownStart" => |p| end(p, 3),
         "sceUtilityHtmlViewerInitStart" => |p| begin(p, 3), "sceUtilityHtmlViewerGetStatus" => |p| status(p, 3), "sceUtilityHtmlViewerUpdate" => |p| update(p, 3), "sceUtilityHtmlViewerShutdownStart" => |p| end(p, 3),
         "sceUtilityLoadModule" => |_| 0, "sceUtilityUnloadModule" => |_| 0, "sceUtilityLoadAvModule" => |_| 0, "sceUtilityUnloadAvModule" => |_| 0, "sceUtilityLoadNetModule" => |_| 0, "sceUtilityUnloadNetModule" => |_| 0, "sceUtilityLoadUsbModule" => |_| 0,
-        "sceUtilityGetSystemParamInt" => |p| { let v = match p.a(0) { 4 => 0, 3 => 2, 8 => p.lang, 9 => 1, 5 => 60, 6 => 0, _ => 0 }; p.mem.w32(p.a(1), v); 0 },
+        "sceUtilityGetSystemParamInt" => |p| { let v = match p.a(0) { 4 => 0, 3 => 2, 8 => p.lang, 9 => !p.circle as u32, 5 => 60, 6 => 0, _ => 0 }; p.mem.w32(p.a(1), v); 0 },
         "sceUtilityGetSystemParamString" => |p| { p.mem.put_text(p.a(1), "MultiEmu", p.a(2) as usize); 0 },
         "sceUtilitySetSystemParamInt" => |_| 0,
         "sceMpegInit" => |_| 0, "sceMpegFinish" => |_| 0, "sceMpegQueryMemSize" => |_| 0x1_0000, "sceMpegDelete" => |_| 0,

@@ -839,7 +839,7 @@ impl Menu {
             label(&p, pos2(area.left() + 36.0, y + 9.0), Align2::LEFT_CENTER, &super::start::clean(g), title(19.0), look.text, b.left() - area.left() - 60.0);
         } else {
             let here = if shelves { super::start::GAMES } else { super::start::SETTINGS };
-            match super::start::bar(ui, area, &look, here, None, v.battery) {
+            match super::start::bar(ui, area, &look, here, None, v.battery.filter(|_| v.now.bool("home.clock"))) {
                 Some(super::start::HOME) => { self.start.go_home(); self.go(Page::Game) }
                 Some(super::start::GAMES) => { self.start.games_tab(v.library); self.go(Page::Game) }
                 Some(super::start::SETTINGS) => self.left = true,
@@ -1279,7 +1279,7 @@ impl Menu {
                 if r.button(icon::LIST, "Ordre de l'accueil", "", &hidden(v, List::Home), true).ok {
                     return self.open(Sub::Arrange(List::Home), 0);
                 }
-                self.front(r, v, out);
+                self.sheet(r, v, out);
             }
             Page::Help => for (i, (ico, ask, answer)) in help::list(v.now).into_iter().enumerate() {
                 let h = r.button(ico, ask, "", "", true);

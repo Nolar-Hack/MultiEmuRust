@@ -378,6 +378,15 @@ impl Library {
         }).collect()
     }
 
+    /// Quand chaque jeu d'une console a servi pour la dernière fois, et combien de secondes en tout.
+    pub fn clocks(&self, system: &str) -> BTreeMap<String, (std::time::SystemTime, u64)> {
+        std::fs::read_dir(self.place.join("temps").join(system)).into_iter().flatten().flatten().filter_map(|f| {
+            let p = f.path();
+            if p.extension()? != "txt" { return None }
+            Some((p.file_stem()?.to_string_lossy().into_owned(), (f.metadata().ok()?.modified().ok()?, std::fs::read_to_string(&p).ok()?.trim().parse().unwrap_or(0))))
+        }).collect()
+    }
+
     /// Où trouver un jeu déjà joué : Android efface parfois la copie, l'original reste.
     pub fn source(&self, path: &Path) -> Option<String> {
         if let Some(s) = crate::game::origin(path) {
@@ -457,6 +466,16 @@ fn sort_key(name: &str) -> String {
     out
 }
 
+/// À quel point une version convient à un joueur français : la plus haute se garde.
+pub fn merit(name: &str) -> i32 {
+    let tags = name.split('(').skip(1).map(|t| t.split(')').next().unwrap_or("").to_lowercase());
+    tags.map(|t| {
+        let has = |w: &str| t.split(',').any(|x| x.trim() == w);
+        if has("france") { 50 } else if has("fr") { 30 } else if has("europe") { 20 } else if has("world") { 18 } else if has("usa") || has("australia") { 15 } else if has("japan") { 5 }
+            else if ["beta", "proto", "demo", "sample", "pirate", "unl"].iter().any(|w| t.starts_with(w)) { -60 } else if t.starts_with("rev") { 1 } else { 0 }
+    }).sum()
+}
+
 /// Première lettre pour sauter dans la liste ; `#` pour les chiffres.
 pub fn letter(name: &str) -> char {
     let n = name.strip_prefix("The ").unwrap_or(name);
@@ -521,6 +540,14 @@ mod tests {
         l.unsort().unwrap();
         assert_eq!((names(&l), Library::load(&dir).arranged()), (vec!["gb", "snes", "gba"], false));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_french_version_wins() {
+        let best = |l: &[&str]| l.iter().max_by_key(|n| merit(n)).unwrap().to_string();
+        assert_eq!(best(&["Zelda (USA)", "Zelda (France)", "Zelda (Europe)"]), "Zelda (France)");
+        assert_eq!(best(&["Mario (Japan)", "Mario (Europe) (En,Fr,De)", "Mario (USA)"]), "Mario (Europe) (En,Fr,De)");
+        assert_eq!(best(&["Kirby (USA)", "Kirby (Europe) (Beta)", "Kirby (Japan)"]), "Kirby (USA)");
     }
 
     #[test]

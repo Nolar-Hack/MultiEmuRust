@@ -102,7 +102,7 @@ pub struct Psp {
     pub screen: [u32; 4], pub keys: u32, pub stick: [u8; 2], pub latch: [u32; 2], pub read_at: u32,
     pub umd: bool, pub id: String, pub title: String,
     pub names: Vec<(&'static str, Call)>, pub nids: std::collections::HashMap<u32, u32>,
-    pub strange: Vec<String>, pub loud: bool, pub ended: bool, pub lang: u32,
+    pub strange: Vec<String>, pub loud: bool, pub ended: bool, pub lang: u32, /** Le rond valide, au lieu de la croix. */ pub circle: bool,
 }
 pub type Call = fn(&mut Psp) -> u32;
 

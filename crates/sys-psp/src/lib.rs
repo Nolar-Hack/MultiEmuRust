@@ -24,10 +24,17 @@ mod vfpu;
 use emu_core::{Button, Core, Frame, Input, Kind, Media, Region, SettingDef, Settings, StateIo, System, SystemInfo, cheat::Patch, pace::Pace};
 use kernel::Psp;
 
-static SETTINGS: [SettingDef; 3] = [
+static SETTINGS: [SettingDef; 7] = [
     SettingDef { key: "psp.scale", group: "Finesse", label: "Résolution de l'image", help: "Si le jeu ralentit, baissez.",
         kind: Kind::Choice(&[("auto", "Automatique"), ("1", "×1, comme la vraie console"), ("2", "×2"), ("3", "×3"), ("4", "×4")]), restart: false },
     SettingDef { key: "psp.chip", group: "Finesse", label: "Dessiner avec la puce graphique", help: "Soulage le processeur en ×2 et plus. À désactiver si l'image saccade ou a un défaut.", kind: Kind::Bool(true), restart: false },
+    SettingDef { key: "psp.surface", group: "Finesse", label: "Textures vues de près", help: "",
+        kind: Kind::Choice(&[("origin", "D'origine"), ("blocky", "Gros pixels nets")]), restart: false },
+    SettingDef { key: "psp.cross", group: "Console", label: "Rôle de la croix", help: "",
+        kind: Kind::Choice(&[("cross", "Croix"), ("stick", "Remplace le stick")]), restart: false },
+    SettingDef { key: "psp.stick", group: "Console", label: "Sensibilité du stick (%)", help: "À baisser si le personnage part trop vite.", kind: Kind::Int { default: 100, min: 60, max: 140 }, restart: false },
+    SettingDef { key: "psp.confirm", group: "Console", label: "Bouton pour valider", help: "",
+        kind: Kind::Choice(&[("cross", "Croix"), ("circle", "Rond")]), restart: true },
     SettingDef { key: "psp.lang", group: "Console", label: "Langue des jeux", help: "Seulement si le jeu contient cette langue.",
         kind: Kind::Choice(&[("fr", "Français"), ("en", "Anglais"), ("ja", "Japonais"), ("es", "Espagnol"), ("de", "Allemand"), ("it", "Italien")]), restart: true },
 ];
@@ -47,7 +54,7 @@ static INFO: SystemInfo = SystemInfo {
 };
 pub static SYSTEMS: [System; 1] = [System { info: &INFO, load: |m, s| Ok(Box::new(Portable::new(m, s)?)) }];
 
-pub struct Portable { psp: Psp, codes: Vec<Patch>, /** La résolution se règle toute seule. */ pace: Option<Pace> }
+pub struct Portable { psp: Psp, codes: Vec<Patch>, /** La résolution se règle toute seule. */ pace: Option<Pace>, /** La croix remplace le stick. */ cross: bool, range: f32 }
 
 fn build(mut iso: iso::Iso, lang: u32) -> Result<Psp, String> {
     let sfo = iso.file("PSP_GAME/PARAM.SFO").ok_or("ce n'est pas un jeu PSP")?;
@@ -62,7 +69,7 @@ fn build(mut iso: iso::Iso, lang: u32) -> Result<Psp, String> {
         threads: vec![], cur: kernel::NONE, turns: 0, next_uid: 0x100, objs: vec![], blocks: vec![], exports: vec![], wanted: vec![], gp: 0, stack: 0x4_0000, intr: vec![],
         nested: 0, returned: false, ge: ge::Ge::new(), io: Default::default(), snd: Default::default(), ui: Default::default(), film: Default::default(), tunes: vec![],
         screen: [0x0400_0000, 512, 3, 0], keys: 0, stick: [128; 2], latch: [0; 2], read_at: 0, umd: false, id, title, names, nids, strange: vec![],
-        loud: std::env::var("PSP_LOG").is_ok(), ended: false, lang,
+        loud: std::env::var("PSP_LOG").is_ok(), ended: false, lang, circle: false,
     };
     p.io.cwd = "disc0:/PSP_GAME/USRDIR".into();
     p.io.born = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1_700_000_000_000_000, |d| d.as_micros() as u64);
@@ -74,7 +81,8 @@ impl Portable {
     fn new(mut m: Media, s: &Settings) -> Result<Self, String> {
         let from: Box<dyn emu_core::Source> = if !m.disc.is_empty() { m.disc.remove(0).1 } else { Box::new(m.rom) };
         let lang = match s.text("psp.lang") { "ja" => 0, "en" => 1, "es" => 3, "de" => 4, "it" => 5, _ => 2 };
-        let mut c = Self { psp: build(iso::Iso::open(from)?, lang)?, codes: vec![], pace: None };
+        let mut c = Self { psp: build(iso::Iso::open(from)?, lang)?, codes: vec![], pace: None, cross: false, range: 1.0 };
+        c.psp.circle = s.text("psp.confirm") == "circle";
         c.configure(s);
         Ok(c)
     }
@@ -102,7 +110,13 @@ impl Core for Portable {
         let since = std::time::Instant::now();
         let p = &mut self.psp;
         p.keys = KEYS.iter().fold(0, |k, (b, x)| k | if input.pads[0].pressed(*x) { *b } else { 0 });
-        p.stick = input.stick.map(|v| (128.0 + v * 127.0).clamp(0.0, 255.0) as u8);
+        let mut stick = input.stick;
+        if self.cross {
+            let way = |a: u32, b: u32| (p.keys & b != 0) as i32 as f32 - (p.keys & a != 0) as i32 as f32;
+            stick = [stick[0] + way(0x80, 0x20), stick[1] + way(0x10, 0x40)];
+            p.keys &= !0xF0;
+        }
+        p.stick = stick.map(|v| (128.0 + v.clamp(-1.0, 1.0) * self.range * 127.0).clamp(0.0, 255.0) as u8);
         p.run_frame();
         for c in &self.codes {
             let a = 0x0800_0000 + c.addr;
@@ -152,10 +166,13 @@ impl Core for Portable {
         let p = &mut self.psp;
         let empty = iso::Iso::open(Box::new(vec![0u8; 32])).unwrap();
         let (iso, card) = (std::mem::replace(&mut p.iso, empty), std::mem::take(&mut p.io.card));
-        let (scale, chip) = (p.ge.scale(), p.ge.chip());
-        if let Ok(mut n) = build(iso, p.lang) { n.io.card = card; n.ge.refine(scale, chip, &n.mem); *p = n }
+        let (scale, chip, circle, blocky) = (p.ge.scale(), p.ge.chip(), p.circle, p.ge.blocky);
+        if let Ok(mut n) = build(iso, p.lang) { n.io.card = card; n.circle = circle; n.ge.blocky = blocky; n.ge.refine(scale, chip, &n.mem); *p = n }
     }
     fn configure(&mut self, s: &Settings) {
+        (self.cross, self.range) = (s.text("psp.cross") == "stick", s.int("psp.stick") as f32 / 100.0);
+        self.psp.ge.finish();
+        self.psp.ge.blocky = s.text("psp.surface") == "blocky";
         let scale = match s.text("psp.scale").parse::<u32>() {
             Ok(n) => { self.pace = None; n.clamp(1, 4) }
             _ => self.pace.get_or_insert_with(|| Pace::rising(4)).level,
