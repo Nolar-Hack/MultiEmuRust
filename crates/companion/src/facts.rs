@@ -780,7 +780,7 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
     if list.is_empty() && gear.is_empty() && bag.is_empty() && dazes.is_empty() && rpg.is_none() && beasts.is_none() {
         return inner;
     }
-    let hoard = crate::treasure::Hoard::new(id, core.memory(Region::Rom));
+    let hoard = if name.contains(" + ") { None } else { crate::treasure::Hoard::new(id, core.memory(Region::Rom), &|n| core.file(n)) };
     Box::new(Known { beasts, hoard, rpg, dazes, dazed: 0, sore: 0, bag, sure, clock, gear, tick: 0, stock: Arc::default(), zones: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], coded: list.iter().map(|w| (Coded::default(), w.how)).collect(), last: vec![None; list.len()], purse: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
         arsenal: ARSENALS.iter().find(|a| a.system == id && a.title.contains(&title.as_str())) })
 }

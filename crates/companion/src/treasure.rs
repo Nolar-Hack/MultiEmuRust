@@ -11,6 +11,11 @@ const ELSEWHERE: &str = "Autres lieux";
 enum What { Item(usize), Gold(u32), Foe, Spell, Named(&'static str) }
 const FF4_ROOM: u32 = 0x7E1702;
 const ZELDA_SAVE: u32 = 0x7EF000;
+/// Final Fantasy VII : le décor où l'on est, dans la partie en cours ; juste avant, 1 quand c'est bien un décor.
+const FF7_ROOM: u32 = 0x9D27A;
+/// Final Fantasy IX : le décor où l'on est, et les cases que cochent les programmes des décors.
+const FF9_ROOM: u32 = 0x8B25C;
+const FF9_FLAGS: u32 = 0x7AEF0;
 /// Ajouté au drapeau de ce qui est caché dans un pot, un tonneau ou un tiroir.
 const HIDDEN: u32 = 1 << 31;
 struct Chest { place: usize, what: What, flag: u32 }
@@ -169,23 +174,30 @@ fn unpack(rom: &[u8], at: usize) -> Option<Vec<u8>> {
     }
 }
 
-/// Golden Sun : chaque lieu est un petit programme, et ses trésors y sont en fiches de trois mots.
-/// `files` est la liste des fichiers, `maps` le fichier de chaque salle, `names` le nom de chaque salle, `title` le premier de ces noms dans les textes.
-fn golden(rom: &[u8], files: usize, maps: usize, names: usize, title: usize) -> Option<(Vec<String>, Found, Vec<(u16, usize)>)> {
-    const MAPS: usize = 190;
-    let word = |b: &[u8], a: usize| Some(u32::from_le_bytes(b.get(a..a + 4)?.try_into().ok()?));
+fn word(b: &[u8], a: usize) -> Option<u32> { Some(u32::from_le_bytes(b.get(a..a + 4)?.try_into().ok()?)) }
+
+/// Les lieux des Golden Sun et celui de chaque salle.
+/// `maps` donne le fichier et la région de chaque salle, `names` leurs noms, `title` le premier de ces noms dans les textes.
+fn halls(rom: &[u8], count: usize, maps: usize, names: usize, title: usize) -> Option<(Vec<String>, Vec<(u16, usize)>)> {
     let texts = crate::rpg::branches(rom, title, 128)?;
     let mut places: Vec<String> = vec![];
     let mut rooms = vec![];
-    for m in 0..MAPS {
+    for m in 0..count {
         let area = *rom.get(maps + m * 8 + 2)? as u32;
         // Un nom vaut pour toute la région, ou pour une seule salle ; le dernier qui convient est celui de tout le lieu.
         let fits = |a: &usize| word(rom, *a).is_some_and(|w| w >> 16 & 0x7FFF == 0x7FFF && w & 0xFFFF == if w >> 31 != 0 { m as u32 } else { area });
-        let list = || (names..names + 1024).step_by(8).take_while(|a| two(rom, *a).is_some_and(|k| k != 0xFFFF));
-        let name = list().filter(fits).last().and_then(|a| texts.get(word(rom, a + 4)? as usize)).filter(|n| !n.is_empty())?;
+        let list = (names..names + 1024).step_by(8).take_while(|a| two(rom, *a).is_some_and(|k| k != 0xFFFF));
+        let name = list.filter(fits).last().and_then(|a| texts.get(word(rom, a + 4)? as usize)).filter(|n| !n.is_empty())?;
         let place = places.iter().position(|p| p == name).unwrap_or_else(|| { places.push(name.clone()); places.len() - 1 });
         rooms.push((m as u16, place));
     }
+    Some((places, rooms))
+}
+
+/// Golden Sun : chaque lieu est un petit programme, et ses trésors y sont en fiches de trois mots. `files` est la liste des fichiers.
+fn golden(rom: &[u8], files: usize, maps: usize, names: usize, title: usize) -> Option<(Vec<String>, Found, Vec<(u16, usize)>)> {
+    const MAPS: usize = 190;
+    let (places, rooms) = halls(rom, MAPS, maps, names, title)?;
     let mut out = vec![];
     let mut m = 0;
     while m < MAPS {
@@ -208,16 +220,61 @@ fn golden(rom: &[u8], files: usize, maps: usize, names: usize, title: usize) -> 
 }
 type Found = Vec<(u16, What, u32)>;
 
+/// L'Âge Perdu : une seule table, à `list`. Un mot annonce la salle, puis viennent ses trésors : genre, rang, drapeau, contenu.
+fn lost_age(rom: &[u8], list: usize, maps: usize, names: usize, title: usize) -> Option<(Vec<String>, Found, Vec<(u16, usize)>)> {
+    let (places, rooms) = halls(rom, 320, maps, names, title)?;
+    let (mut out, mut at, mut room) = (vec![], list, 0);
+    while let (Some(kind), Some(rank)) = (two(rom, at), two(rom, at + 2)) {
+        if rank == 0xFFFF {
+            if kind >> 12 != 4 { break }
+            (room, at) = ((kind & 0x1FF) as u16, at + 4);
+            continue;
+        }
+        let (flag, what) = (two(rom, at + 4)? as u32, two(rom, at + 6)?);
+        at += 8;
+        if kind == 0 { break }
+        // Le reste : pièges, Djinns et tablettes, qui ne se ramassent pas.
+        let hidden = match kind { 0x80 | 0x83 | 0x85 => 0, 2 | 3 | 8 | 13 => HIDDEN, _ => continue };
+        if what == 0 { continue }
+        out.push((room, if what & 0x8000 != 0 { What::Gold(what as u32 & 0xFFF) } else { What::Item(what) }, flag | hidden));
+    }
+    Some((places, out, rooms))
+}
+
+/// Final Fantasy VII : chaque décor a son petit programme, qui donne l'objet puis coche une case de la partie.
+/// La liste vient de là : décor, case, objet ; `m` devant une matéria. Final Fantasy IX fait pareil :
+/// `g` devant des gils, `c` devant une carte à jouer.
+fn listed(book: &str) -> Option<Found> {
+    let all = PLACES.split("= ").find(|b| b.lines().next() == Some(book))?;
+    all.lines().skip(1).flat_map(|l| l.split(' ')).map(|t| {
+        let mut p = t.split(':');
+        let (room, flag, what) = (p.next()?.parse().ok()?, u32::from_str_radix(p.next()?, 16).ok()?, p.next()?);
+        let n = |t: &str| t.parse::<usize>().ok();
+        Some((room, match what.split_at(1) {
+            ("m", m) => What::Item(320 + n(m)?),
+            ("g", g) => What::Gold(n(g)? as u32),
+            ("c", _) => What::Named("carte à jouer"),
+            _ => What::Item(n(what)?),
+        }, flag))
+    }).collect()
+}
+
 impl Hoard {
-    pub fn new(system: &str, rom: &[u8]) -> Option<Self> {
+    pub fn new(system: &str, rom: &[u8], file: crate::shelf_disc::File) -> Option<Self> {
         let named = |at: usize, name: &[u8]| rom.get(at..).is_some_and(|r| r.starts_with(name));
         let sun = match system {
             "gba" if named(0xA0, b"GOLDEN_SUN_AAGSF") => golden(rom, 0x321800, 0xA4300, 0xA2F30, 3039),
             "gba" if named(0xA0, b"Golden_Sun_AAGSE") => golden(rom, 0x320000, 0x9F1A8, 0x9DDD8, 2459),
+            "gba" if named(0xA0, b"GOLDEN_SUN_BAGFF") => lost_age(rom, 0xF71F8, 0xF679C, 0xF4498, 4133),
+            "gba" if named(0xA0, b"GOLDEN_SUN_BAGFE") => lost_age(rom, 0xF2204, 0xF17A8, 0xEF4A4, 3672),
             _ => None,
         };
-        if let Some((places, list, rooms)) = sun { return Self::build(places, rooms, list, 0x2000400, 0x2000040) }
+        if let Some((places, list, rooms)) = sun {
+            return Self::build(places, rooms, list, if named(0xA0, b"GOLDEN_SUN_B") { 0x2000420 } else { 0x2000400 }, 0x2000040);
+        }
         let (book, list, room, opened) = match system {
+            "psx" if crate::shelf_disc::serial(file).starts_with(b"SCUS_941.6") => ("ff7", listed("ff7 objets")?, FF7_ROOM, 0x9C6E4),
+            "psx" if [&b"SLUS_012.51"[..], b"SLUS_012.95", b"SLUS_012.96", b"SLUS_012.97"].contains(&&crate::shelf_disc::serial(file)[..]) => ("ff9", listed("ff9 objets")?, FF9_ROOM, FF9_FLAGS),
             "snes" if named(0xFFC0, b"FINAL FANTASY 3") => ("ff6", ff6(rom, 0x2D82F4, 0x2D8634)?, 0x7E1F64, 0x7E1E40),
             "gba" if named(0xA0, b"FF6ADVANCE") => ("ff6", ff6(rom, 0x62B2BC, 0x62B61C)?, 0x2001F64, 0x2001E40),
             "snes" if named(0x7FC0, b"FINAL FANTASY 2 ") || named(0x7FC0, b"FINAL FANTASY II ") => ("ff4", ff4(rom)?, FF4_ROOM, 0x7E12A0),
@@ -252,10 +309,12 @@ impl Hoard {
         let room = if self.room == FF4_ROOM {
             // D'abord où l'on est : 3, dans un lieu ; puis le monde, puis la salle.
             if read(FF4_ROOM - 2) != 3 { u16::MAX } else { read(FF4_ROOM) as u16 | ((read(FF4_ROOM - 1) != 0) as u16) << 8 }
+        } else if self.room == FF7_ROOM && read(FF7_ROOM - 2) != 1 {
+            u16::MAX
         } else if self.opened == ZELDA_SAVE && read(0x7E001B) == 0 {
             // Dehors, le jeu garde le numéro de la dernière salle.
             u16::MAX
-        } else { (read(self.room) as u16 | (read(self.room + 1) as u16) << 8) & if self.rooms.iter().any(|r| r.0 > 0x1FF) { 0x3FF } else { 0x1FF } };
+        } else { (read(self.room) as u16 | (read(self.room + 1) as u16) << 8) & match self.rooms.iter().map(|r| r.0).max() { Some(0x400..) => 0xFFFF, Some(0x200..) => 0x3FF, _ => 0x1FF } };
         let here = self.rooms.iter().find(|r| r.0 == room).map(|r| r.1);
         let mut out: Vec<(usize, Zone)> = self.places.iter().enumerate().map(|(i, n)| (i, Zone { name: n.to_string(), here: here == Some(i), things: vec![] })).collect();
         for c in &self.chests {
@@ -263,7 +322,7 @@ impl Hoard {
             let open = read(self.opened + flag / 8) >> (flag % 8) & 1 != 0;
             let name = match c.what { What::Item(i) => rpg.map_or(String::new(), |r| r.name(i, read).to_string()), What::Gold(1) => "1 pièce".into(), What::Gold(n) => format!("{n} pièces"), What::Foe => "Monstre".into(), What::Spell => "Magie".into(), What::Named(n) => n.into() };
             if name.is_empty() { continue }
-            out[c.place].1.things.push(Thing { note: if hidden { "objet caché" } else { "coffre" }.into(), quoted: matches!(c.what, What::Item(_)), ..Thing::found(&name, open) });
+            out[c.place].1.things.push(Thing { note: if hidden { "objet caché" } else if [FF7_ROOM, FF9_ROOM].contains(&self.room) { "à ramasser" } else { "coffre" }.into(), quoted: matches!(c.what, What::Item(_)), ..Thing::found(&name, open) });
         }
         out.retain(|z| !z.1.things.is_empty());
         out.sort_by_key(|(i, z)| (!z.here, z.things.iter().all(|t| t.have), *i));
@@ -275,15 +334,28 @@ impl Hoard {
 mod tests {
     use super::*;
 
+    /// Chaque objet de Final Fantasy VII et IX est dans un décor qui a un nom, et n'a qu'une case.
+    #[test]
+    fn every_listed_pickup_has_a_place() {
+        for (serial, count, start, there, room) in [("SCUS_941.63", 297, 2, 116, FF7_ROOM), ("SLUS_012.51", 357, 0, 50, FF9_ROOM)] {
+            let cnf = format!("BOOT = cdrom:\\{serial};1").into_bytes();
+            let h = Hoard::new("psx", &[], &|n| (n == "SYSTEM.CNF").then(|| cnf.clone())).unwrap();
+            assert_eq!((h.chests.len(), h.room), (count, room));
+            assert!(h.chests.iter().all(|c| c.place < h.places.len() - 1 && c.flag / 8 < 0x10F4));
+            let place = h.rooms.iter().find(|r| r.0 == there).unwrap().1;
+            assert!(h.chests.iter().filter(|c| c.place == place).count() >= start.max(2));
+        }
+    }
+
     /// Vraies cartouches : `BEASTS` dit où elles sont.
     #[test]
     #[ignore]
     fn finds_every_chest() {
         let dir = std::env::var("BEASTS").unwrap();
-        for (file, n) in [("snes.ff6", 240), ("gba.ff6a", 240), ("gba.ff6e", 240), ("gba.ff5", 330), ("gba.gs", 139), ("gba.gsf", 139), ("snes.z3", 168), ("snes.ct", 230), ("snes.ff4", 390), ("snes.ff4m", 390)] {
+        for (file, n) in [("snes.ff6", 240), ("gba.ff6a", 240), ("gba.ff6e", 240), ("gba.ff5", 330), ("gba.gs", 139), ("gba.gsf", 139), ("gba.gs2", 260), ("gba.gs2f", 260), ("snes.z3", 168), ("snes.ct", 230), ("snes.ff4", 390), ("snes.ff4m", 390)] {
             let rom = std::fs::read(format!("{dir}/{file}")).unwrap();
             let system = file.split('.').next().unwrap();
-            let h = Hoard::new(system, &rom).unwrap();
+            let h = Hoard::new(system, &rom, &|_| None).unwrap();
             let rpg = Rpg::new(system, &rom, &|_| None);
             // Rien d'ouvert, puis tout.
             let zones = h.zones(rpg.as_ref(), &|_| 0);

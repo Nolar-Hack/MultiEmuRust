@@ -109,6 +109,8 @@ fn main() {
                 let t = guide.status();
                 println!("fiche : {}", t.facts.iter().map(|f| format!("{} {}", f.label, f.value)).collect::<Vec<_>>().join(" · "));
                 for m in &t.team { println!("  {} niv {} vie {}/{} {:?}", m.name, m.level, m.hp, m.hp_max, m.hero.as_ref().map(|h| (h.mp, h.worn.clone()))) }
+                println!("  coffres : {} sur {}", t.zones.iter().flat_map(|z| &z.things).filter(|t| t.have).count(), t.zones.iter().map(|z| z.things.len()).sum::<usize>());
+                for z in t.zones.iter().filter(|z| z.here) { println!("  ici {} : {}", z.name, z.things.iter().map(|t| format!("{}{}", if t.have { "+" } else { "-" }, t.name)).collect::<Vec<_>>().join(", ")) }
                 for s in t.stock.iter() { println!("  {} : {}", s.title, s.things.iter().map(|t| format!("{} x{}", t.name, t.count)).collect::<Vec<_>>().join(", ")) }
                 0
             }

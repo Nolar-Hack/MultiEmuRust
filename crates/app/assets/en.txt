@@ -2159,6 +2159,70 @@ Combat  ·  {} %|Fighting  ·  {} %
 CARTOUCHE|CARTRIDGE
 CARTE|CARD
 coffre|chest
+Gare du secteur 1|Sector 1 Station
+Réacteurs n° 1 et 5|Reactors No. 1 and 5
+Retour à Midgar|Return to Midgar
+Secteur 8|Sector 8
+Cimetière des trains|Train Graveyard
+Passages sous le plateau|Passages under the Plate
+Secteur 7|Sector 7
+Secteur 5|Sector 5
+Manoir de Don Cornéo|Don Corneo's Mansion
+Secteur 6|Sector 6
+Ascension du plateau|Climbing the Plate
+Tour Shinra|Shinra Building
+Manoir Shinra|Shinra Mansion
+Mont Nibel|Mt. Nibel
+Ferme des chocobos|Chocobo Farm
+Mine de mythril|Mythril Mine
+Réacteur sous-marin|Underwater Reactor
+Cargo|Cargo Ship
+Mont Corel|Mt. Corel
+Corel Nord et prison|North Corel and Prison
+Grotte des Gi|Cave of the Gi
+Utaï|Wutai
+Temple des Anciens|Temple of the Ancients
+Village des Os|Bone Village
+Forêt ancienne|Ancient Forest
+Cité oubliée|Forgotten City
+Village des Glaces|Icicle Inn
+Grand Glacier|Great Glacier
+Falaise de Gaïa|Gaea's Cliff
+Cratère|Northern Crater
+Grotte Nord|Northern Cave
+Avion englouti|Sunken Gelnika
+Lieux cachés|Hidden Places
+à ramasser|to pick up
+Théâtre volant Prima Vista|Prima Vista Theater Ship
+Château d'Alexandrie|Alexandria Castle
+Alexandrie|Alexandria
+Caverne des Glaces|Ice Cavern
+Mont Observatoire|Observatory Mountain
+Château de Lindblum|Lindblum Castle
+Grotte de Gizamaluke|Gizamaluke's Grotto
+Bloumécia|Burmecia
+Porte Sud|South Gate
+Porte Nord|North Gate
+Tréno|Treno
+Clayra|Cleyra
+Les Pinacles|Pinnacle Rocks
+Village des Mages noirs|Black Mage Village
+Condéa Petie|Conde Petie
+Sentier de montagne|Mountain Path
+Madahine-Salée|Madain Sari
+Ifa, l'arbre|Iifa Tree
+Demeure de Kwane|Quan's Dwelling
+Palais du désert|Desert Palace
+Œil-Vert|Oeilvert
+Mont Gulug|Mount Gulug
+Château d'Ipsen|Ipsen's Castle
+Pandémonium|Pandemonium
+Daguerréo|Daguerreo
+Vaisseaux volants|Airships
+Mémoria|Memoria
+Lieux des chocobos|Chocobo Places
+Centre Mognet|Mognet Central
+carte à jouer|playing card
 objet caché|hidden item
 Où j'en étais|Where I was
 Rappel « Où j'en étais »|"Where I was" reminder
