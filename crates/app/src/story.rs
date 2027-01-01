@@ -28,6 +28,13 @@ pub struct Event {
     pub detail: String,
 }
 
+/// Le lieu et l'équipe, avec leur niveau.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Here {
+    pub place: String,
+    pub team: Vec<(String, u8)>,
+}
+
 #[derive(Default)]
 pub struct Story {
     path: PathBuf,
@@ -41,6 +48,9 @@ pub struct Story {
     settling: bool,
     /// Ce jeu montre une équipe : sans elle, la partie n'est pas commencée.
     party: bool,
+    /// Où l'on en est, et où l'on en était à l'ouverture.
+    here: Here,
+    pub then: Here,
     last: u32,
     /// Ouverture du jeu.
     opened: u64,
@@ -59,6 +69,8 @@ impl Story {
             match p[..] {
                 ["connu", k] => { s.known.insert(k.into()); }
                 ["niveau", n, l] => if let Ok(l) = l.parse() { s.levels.insert(n.into(), l); },
+                ["ici", p] => s.then.place = p.into(),
+                ["equipe", n, l] => s.then.team.push((n.into(), l.parse().unwrap_or(0))),
                 ["fait", at, what, quoted, name, detail] => if let (Ok(at), Some(k)) = (at.parse(), KINDS.iter().find(|k| k.1 == what)) {
                     s.events.push(Event { at, what: k.0, name: name.into(), quoted: quoted == "1", detail: detail.into() });
                 },
@@ -66,6 +78,7 @@ impl Story {
             }
         }
         s.party = !s.levels.is_empty();
+        s.here = s.then.clone();
         s
     }
 
@@ -102,10 +115,15 @@ impl Story {
         for e in s.dex.iter().filter(|e| e.caught) {
             seen.push((format!("c:{}", e.number), event(What::Catch, &e.name, true, "")));
         }
+        let mut here = Here { place: String::new(), team: s.team.iter().map(|m| (clean(&m.name), m.level)).collect() };
         // « Lieu 3 » est un nom de secours : il ne dirait rien.
         if let Some(m) = s.map.as_ref().filter(|m| !m.title.is_empty() && !m.title.starts_with("Lieu ")) {
+            here.place = clean(&m.title);
             seen.push((format!("l:{}", clean(&m.title)), event(What::Place, &m.title, false, "")));
         }
+        // Une lecture sans lieu, le temps d'un combat, ne fait pas oublier le dernier.
+        if here.place.is_empty() { here.place.clone_from(&self.here.place) }
+        if here != self.here { (self.here, self.dirty) = (here, true) }
         seen.retain(|(k, e)| !e.name.is_empty() && !self.known.contains(k));
         for m in &s.team {
             if m.level > 0 && self.levels.get(&clean(&m.name)).is_none_or(|l| m.level > *l) {
@@ -174,6 +192,8 @@ impl Story {
         let mut known: Vec<_> = self.known.iter().map(|k| format!("connu\t{k}\n")).collect();
         known.extend(self.levels.iter().map(|(n, l)| format!("niveau\t{n}\t{l}\n")));
         known.sort();
+        if !self.here.place.is_empty() { known.push(format!("ici\t{}\n", self.here.place)) }
+        known.extend(self.here.team.iter().map(|(n, l)| format!("equipe\t{n}\t{l}\n")));
         let facts = self.events.iter().map(|e| {
             let kind = KINDS.iter().find(|k| k.0 == e.what).unwrap().1;
             format!("fait\t{}\t{kind}\t{}\t{}\t{}\n", e.at, e.quoted as u8, e.name, e.detail)
@@ -227,6 +247,8 @@ mod tests {
         assert!(s.before().is_none());
         s.opened += BREAK + 60;
         assert_eq!(s.before().unwrap()[0].name, "Zidane");
+        // L'équipe du dernier relevé attend au retour.
+        assert_eq!(s.then.team, [("Zidane".to_string(), 30)]);
         s.restart();
         s.save();
         assert_eq!((Story::load(dir.join("a")).events.len(), s.known.len()), (0, 0));

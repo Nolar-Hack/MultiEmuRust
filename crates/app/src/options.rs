@@ -133,6 +133,7 @@ pub static OPTIONS: &[SettingDef] = &[
     yes("tab.image", "Onglets", "Image", "Effets, bordures et couleurs.", true),
     yes("second.ambient", "Allure", "Fond animé aux couleurs du jeu", "", true),
     yes("second.tips", "Aides", "Suggestions pendant le jeu", "Par exemple : sauvegarder quand il reste peu de vie.", true),
+    yes("second.recall", "Aides", "Rappel « Où j'en étais »", "Après plus d'une semaine sans jouer : le lieu, l'équipe, vos derniers progrès.", true),
     yes("second.boosts", "Aides", "Boutons « Illimité »", "Vies ou énergie sans fin, si le jeu a un code de triche pour ça.", true),
     yes("second.clock", "Allure", "Afficher l'heure", "", true),
     pct("second.width", "Écran", "Largeur du compagnon (%)", "", 30, 20, 50),

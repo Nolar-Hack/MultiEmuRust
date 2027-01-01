@@ -508,6 +508,29 @@ pub(crate) fn suikoden(file: crate::shelf_disc::File) -> Option<Vec<Beast>> {
     (all.len() > 50).then_some(all)
 }
 
+/// Chocobo's Dungeon 2 : chaque donjon a sa liste, et les mêmes monstres reviennent de l'une à l'autre. Celles-ci les contiennent tous.
+const DUNGEONS: [u32; 29] = [
+    0xC66804, 0xE7B9E8, 0x10CA28C, 0x133A978, 0x13B54E4, 0x145835C, 0x14CDDFC, 0x154CC58, 0x16D7474, 0x174D470, 0x20338D4, 0x278D418, 0x2886FB8, 0x3086144, 0x317D2BC,
+    0x34604E0, 0x34E1ABC, 0x39C2A54, 0x3C752DC, 0x42BADD4, 0x520CBBC, 0x57195A8, 0x592D2A8, 0x59A7520, 0x6060E1C, 0x66890BC, 0x6887D7C, 0x690A4AC, 0x6994B10,
+];
+pub(crate) fn chocobo(file: crate::shelf_disc::File) -> Option<Vec<Beast>> {
+    let mut all: Vec<Beast> = vec![];
+    for at in DUNGEONS {
+        let b = file(&format!("ALLBIN.BIN@{}+4096", at / 2048))?;
+        for r in b.get(at as usize % 2048..)?.chunks_exact(72).take(13) {
+            // Dix-neuf octets de nom, puis la fiche : vie, expérience, attaque, défense.
+            let end = r[..19].iter().position(|c| *c == 0).unwrap_or(19);
+            let hp = u16::from_le_bytes([r[24], r[25]]) as u32;
+            if end < 3 || !r[0].is_ascii_uppercase() || !r[..end].iter().all(|c| matches!(c, 32..=126)) || r[end..19].iter().any(|c| *c != 0) || hp == 0 { break }
+            let name = String::from_utf8_lossy(&r[..end]).into_owned();
+            if name != "Skull-hammer" && !all.iter().any(|b| b.name == name) { all.push(blank(all.len(), name, hp, 0)) }
+        }
+        if all.first()?.name != "Goblin" { return None }
+    }
+    rank(&mut all, &["Skull Hammer", "Imp Robo Boss", "Ultros", "Imp Robo Boss #99", "Glass Goth", "Glass Goth X", "Glass Goth Z", "Omega", "Leviathan"]);
+    (all.len() > 150).then_some(all)
+}
+
 /// Symphony of the Night : une fiche tous les 40 octets, qui commence par l'adresse de son nom.
 pub(crate) fn symphony(file: crate::shelf_disc::File) -> Option<Vec<Beast>> {
     let b = file("DRA.BIN")?;

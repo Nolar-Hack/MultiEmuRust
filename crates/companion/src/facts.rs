@@ -780,7 +780,7 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
     if list.is_empty() && gear.is_empty() && bag.is_empty() && dazes.is_empty() && rpg.is_none() && beasts.is_none() {
         return inner;
     }
-    let hoard = rpg.as_ref().and_then(|_| crate::treasure::Hoard::new(id, core.memory(Region::Rom)));
+    let hoard = crate::treasure::Hoard::new(id, core.memory(Region::Rom));
     Box::new(Known { beasts, hoard, rpg, dazes, dazed: 0, sore: 0, bag, sure, clock, gear, tick: 0, stock: Arc::default(), zones: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], coded: list.iter().map(|w| (Coded::default(), w.how)).collect(), last: vec![None; list.len()], purse: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
         arsenal: ARSENALS.iter().find(|a| a.system == id && a.title.contains(&title.as_str())) })
 }
@@ -958,15 +958,18 @@ impl Guide for Known {
         }
         // La liste est là dès le démarrage ; les ennemis présents, seulement quand une partie est ouverte.
         let open = self.rpg.is_none() || !self.status.team.is_empty();
-        if let Some(b) = &self.beasts {
+        if let Some(b) = &mut self.beasts {
+            let levels: Vec<u32> = self.status.team.iter().map(|m| m.level as u32).filter(|l| *l > 0).collect();
+            if !levels.is_empty() { b.follow((levels.iter().sum::<u32>() / levels.len() as u32) as u8) }
             self.status.foes = if open { b.foes(&read) } else { vec![] };
             self.status.live = b.live();
             self.status.beasts = b.list(&read).clone();
         }
         // Deux fois par seconde suffisent.
         if self.tick % 8 == 0 {
-            if let (Some(h), Some(r)) = (&self.hoard, &self.rpg) {
-                self.zones = if self.status.team.is_empty() { Arc::default() } else { Arc::new(h.zones(r, &read)) };
+            if let Some(h) = &self.hoard {
+                let closed = if self.rpg.is_some() { self.status.team.is_empty() } else { self.status.facts.is_empty() };
+                self.zones = if closed { Arc::default() } else { Arc::new(h.zones(self.rpg.as_ref(), &read)) };
             }
             // Tant que la partie n'est pas ouverte, il n'y a rien à lire.
             let closed = core.info().id == "n64" && [OCARINA, MAJORA, PAPER].iter().all(|a| byte(core, *a).is_none());

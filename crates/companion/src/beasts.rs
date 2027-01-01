@@ -47,6 +47,8 @@ pub struct Beasts {
     books: Vec<Arc<Vec<Beast>>>,
     speech: u32,
     foes: Option<Foes>,
+    /// La vie dépend du niveau de l'équipe : quatre nombres par ennemi, dans l'ordre de la liste.
+    grows: Vec<[u8; 4]>,
 }
 
 type Foes = fn(Read, &[Beast]) -> Vec<Foe>;
@@ -57,6 +59,7 @@ impl Beasts {
         let at = |a: usize, t: &[u8]| rom.get(a..).is_some_and(|r| r.starts_with(t));
         let one = |l: Option<Vec<Beast>>| l.map(|l| (vec![l], 0));
         // Une cartouche retouchée a pu déplacer ses fiches : la vie du premier ennemi sert de repère.
+        let mut grows = vec![];
         let ((mut books, speech), foes, first): ((Vec<Vec<Beast>>, u32), Option<Foes>, _) = match system {
             "snes" if at(0xFFC0, b"FINAL FANTASY 3") => (one(ff6(rom))?, Some(ff6_foes), 40),
             "snes" if at(0xFFC0, b"CHRONO TRIGGER") => (one(chrono(rom))?, Some(chrono_foes), 1234),
@@ -84,13 +87,19 @@ impl Beasts {
             _ if let Some(all) = crate::sheets::read(system, rom) => (one(Some(all))?, None, 0),
             "nes" => (one(ff1(rom).or_else(|| dragon(rom)).or_else(|| dragon2(rom)).or_else(|| dragon3(rom)).or_else(|| crate::sheets::tables("nes", rom)))?, None, 0),
             // Le fichier des combats n'a ce nom que sur les disques de Final Fantasy VII.
-            "psx" => (one(ff7(file).or_else(|| ff9(file)).or_else(|| legaia(file)).or_else(|| breath4(file)).or_else(|| breath3(file)).or_else(|| grandia(file)).or_else(|| crate::sheets::suikoden(file)).or_else(|| crate::sheets::symphony(file)).or_else(|| crate::sheets::vagrant(file)).or_else(|| crate::sheets::destiny(file)).or_else(|| crate::sheets::places(file)))?, None, 0),
+            "psx" => (one(ff7(file).or_else(|| ff8(file, &mut grows)).or_else(|| ff9(file)).or_else(|| legaia(file)).or_else(|| breath4(file)).or_else(|| breath3(file)).or_else(|| grandia(file)).or_else(|| crate::sheets::suikoden(file)).or_else(|| crate::sheets::symphony(file)).or_else(|| crate::sheets::vagrant(file)).or_else(|| crate::sheets::chocobo(file)).or_else(|| crate::sheets::destiny(file)).or_else(|| crate::sheets::places(file)))?, None, 0),
             "sms" => (one(phantasy(rom))?, None, 8),
             _ => return None,
         };
         books.iter_mut().for_each(|b| crate::sheets::loot(system, rom, b));
         let b = books.first()?.first()?;
-        (first == 0 || b.number <= 1 && b.hp == first).then(|| Self { books: books.into_iter().map(Arc::new).collect(), speech, foes })
+        (first == 0 || b.number <= 1 && b.hp == first).then(|| Self { books: books.into_iter().map(Arc::new).collect(), speech, foes, grows })
+    }
+    /// Le niveau de l'équipe a changé : ses ennemis suivent.
+    pub fn follow(&mut self, level: u8) {
+        if level == 0 || self.grows.is_empty() || self.books[0].first().is_some_and(|b| b.level == level) { return }
+        let list = Arc::make_mut(&mut self.books[0]);
+        for (b, g) in list.iter_mut().zip(&self.grows) { (b.hp, b.level) = (ff8_life(*g, level), level) }
     }
     /// Les fiches, dans la langue choisie dans le jeu.
     pub fn list(&self, read: Read) -> &Arc<Vec<Beast>> {
@@ -101,6 +110,56 @@ impl Beasts {
     pub fn live(&self) -> bool { self.foes.is_some() }
     #[cfg(test)]
     fn first(&self) -> &[Beast] { &self.books[0] }
+}
+
+const FF8_ELEMENTS: [&str; 8] = ["Feu", "Glace", "Foudre", "Terre", "Poison", "Vent", "Eau", "Sacré"];
+/// Boss de Final Fantasy VIII, par numéro, dans l'ordre de l'histoire ; ceux qu'on peut aller chercher soi-même à la fin.
+const FF8_BOSSES: &[u16] = &[
+    61, 74, 73, 91, 92, 95, 66, 75, 34, 63, 62, 93, 85, 88, 135, 134, 101, 99, 77, 119, 120, 102, 65, 86, 100, 104, 105, 137, 136, 87, 112, 115, 116, 117,
+    11, 12, 38, 30, 109, 94, 130, 133, 132, 121, 113, 122, 124, 126, 70, 83, 84, 67, 90, 114,
+];
+fn ff8_life([a, b, c, d]: [u8; 4], level: u8) -> u32 {
+    let [a, b, c, d, l] = [a, b, c, d, level].map(u32::from);
+    a * l * l / 20 + (a + 100 * c) * l + 10 * b + 1000 * d
+}
+/// Final Fantasy VIII : le premier secteur de l'archive range les programmes ; celui des combats sait où est chaque fiche.
+fn ff8(file: crate::shelf_disc::File, grows: &mut Vec<[u8; 4]>) -> Option<Vec<Beast>> {
+    let disk = (1..=4).find(|n| file(&format!("FF8DISC{n}.IMG@0+16")).is_some())?;
+    let head = file(&format!("FF8DISC{disk}.IMG@0+2048"))?;
+    let (at, size) = (long(&head, 25 * 8)?, long(&head, 25 * 8 + 4)?);
+    let code = file(&format!("@{at}+{}", size.min(1 << 20)))?;
+    // Une longue suite « secteur, taille » où chaque fichier commence là où finit le précédent.
+    let pair = |a: usize| Some((long(&code, a)?, long(&code, a + 4)?));
+    let follows = |a: usize| pair(a).zip(pair(a + 8)).is_some_and(|((l, n), (m, _))| l > at && n < 1 << 21 && m == l + n.div_ceil(2048));
+    let table = (0..code.len()).step_by(4).find(|a| (0..60).all(|k| follows(a + 8 * k)))?;
+    let piece = |lba: usize, from: usize, size: usize| Some(file(&format!("@{}+{}", lba + from / 2048, from % 2048 + size))?.split_off(from % 2048));
+    let card = |k: usize| {
+        let (lba, _) = pair(table + 8 * k)?;
+        let h = piece(lba, 0, 64)?;
+        (long(&h, 0)? == 11 && long(&h, 4)? == 52).then_some(())?;
+        piece(lba, long(&h, 28)?, 380)
+    };
+    // Les monstres sont les seuls fichiers de onze chapitres. Le premier est un brouillon.
+    let first = (0..400).find(|k| card(*k).is_some())?;
+    let kernel = (827..860).find_map(|l| file(&format!("@{l}+{}", 1 << 16)).filter(|k| k.starts_with(&[56, 0, 0, 0])));
+    let items = kernel.and_then(|k| crate::shelf_disc::ff8(&|a| k.get((a as usize).wrapping_sub(crate::shelf_disc::KERNEL as usize)).copied().unwrap_or(0))).unwrap_or_default();
+    let mut all: Vec<Beast> = vec![];
+    for n in 1..144 {
+        let Some(s) = card(first + n) else { continue };
+        let grow = [s[24], s[25], s[26], s[27]];
+        // Le joueur choisit ce nom-là ; le jeu l'écrit avec un code.
+        let name = if s[0] == 3 { "Griever".into() } else { crate::shelf_disc::eight(&|a| s.get(a as usize).copied().filter(|_| a < 24).unwrap_or(0), 0) };
+        // Des décors et des acteurs, avec dix points de vie.
+        if name.len() < 2 || grow == [0, 1, 0, 0] && name != "PuPu" { continue }
+        if all.iter().zip(&*grows).any(|(b, g)| b.name == name && *g == grow) { continue }
+        let kind = |keep: fn(u8) -> bool| FF8_ELEMENTS.iter().zip(&s[0x160..0x168]).filter(|(_, v)| keep(**v)).map(|(n, _)| *n).collect::<Vec<_>>();
+        let loot = |at: usize| { let mut l: Vec<String> = s[at..at + 8].chunks(2).filter(|c| c[0] != 0).filter_map(|c| items.get(c[0] as usize).cloned()).filter(|n| !n.is_empty()).collect(); l.dedup(); l };
+        let some = |l: Vec<String>, rate: u8| if rate == 0 { vec![] } else { l };
+        all.push(Beast { weak: kind(|v| v < 80), absorbs: kind(|v| v > 90), steal: some(loot(0x11C), s[0x14C]), drop: some(loot(0x134), s[0x14D]), ..blank(n, name, ff8_life(grow, 10), 10) });
+        grows.push(grow);
+    }
+    number(&mut all, FF8_BOSSES);
+    (all.len() > 100).then_some(all)
 }
 
 const FF9_ELEMENTS: [&str; 8] = ["Feu", "Glace", "Foudre", "Terre", "Eau", "Vent", "Sacré", "Ombre"];
@@ -792,6 +851,17 @@ mod tests {
         // Des fiches qui ne sont pas à leur place : on ne montre rien plutôt que des chiffres faux.
         rom[0xF0008] = 41;
         assert!(Beasts::new("snes", &rom, &|_| None).is_none());
+    }
+
+    #[test]
+    fn beasts_grow_with_the_party() {
+        // Ifrit au niveau 6, comme dans le jeu.
+        assert_eq!(ff8_life([60, 60, 0, 0], 6), 1068);
+        let mut b = Beasts { books: vec![Arc::new(vec![blank(61, "Ifrit".into(), 1500, 10)])], speech: 0, foes: None, grows: vec![[60, 60, 0, 0]] };
+        b.follow(0);
+        assert_eq!(b.first()[0].hp, 1500);
+        b.follow(6);
+        assert_eq!((b.first()[0].hp, b.first()[0].level), (1068, 6));
     }
 
     /// Avec de vraies cartouches : `BEASTS` donne un dossier de fichiers nommés « système.nom ».

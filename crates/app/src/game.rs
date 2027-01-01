@@ -277,6 +277,8 @@ pub struct Game {
     pub shake: [bool; 2],
     /// Temps passé sur ce jeu, en secondes, et le fichier qui le retient.
     pub played: f64,
+    /// Secondes depuis la dernière fois qu'on y a joué, à l'ouverture.
+    pub away: Option<u64>,
     played_path: PathBuf,
     /// Partie telle qu'elle était avant le dernier chargement d'état.
     before_load: Option<Vec<u8>>,
@@ -371,10 +373,11 @@ impl Game {
         let disc_name = name.clone();
         let played_path = dirs.sub("temps").join(id).join(format!("{name}.txt"));
         let played = std::fs::read_to_string(&played_path).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0) as f64;
+        let away = std::fs::metadata(&played_path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map(|d| d.as_secs());
         let mut game = Self {
             keys: crate::keys::Keys::load(dirs.sub("maps").join(id).join(format!("{name}.touches.txt"))),
             pins: crate::pins::Pins::load(dirs.sub("maps").join(id).join(format!("{name}.reperes.txt"))),
-            played, played_path,
+            played, away, played_path,
             shake: [false; 2], before_load: None, before_save: None, backups: [None, None, None], backed: false, guess: s.bool("map.guess"), cheats, patched, title, guide, map_path, slots: vec![],
             system, core, frame: Frame::default(), raw: Frame::default(), spent: Default::default(), ahead: Frame::default(),
             picture: Picture::new(&s), slot: 0, save_path, save_dirty: false,

@@ -61,13 +61,13 @@ pub fn ff7(file: File) -> [Vec<String>; 2] {
 }
 
 /// Final Fantasy VIII garde tous ses textes au même endroit de la mémoire.
-const KERNEL: u32 = 0x78E00;
+pub(crate) const KERNEL: u32 = 0x78E00;
 
 fn word(look: Look, a: u32) -> u32 {
     look(a) as u32 | (look(a + 1) as u32) << 8
 }
 
-fn eight(look: Look, mut at: u32) -> String {
+pub(crate) fn eight(look: Look, mut at: u32) -> String {
     const PAIRS: [&str; 24] = ["in", "e ", "ne", "to", "re", "HP", "l ", "ll", "GF", "nt", "il", "o ", "ef", "on", " w", " r", "wi", "fi", "EC", "s ", "ar", "FE", " S", "ag"];
     let mut t = String::new();
     while t.len() < 60 {
@@ -79,6 +79,7 @@ fn eight(look: Look, mut at: u32) -> String {
             0x21..=0x2A => t.push((c - 0x21 + b'0') as char),
             0x31 => t.push('+'),
             0x32 => t.push('-'),
+            0x2F => t.push('?'),
             0x3B => t.push('.'),
             0x43 => t.push('\''),
             0x45..=0x5E => t.push((c - 0x45 + b'A') as char),

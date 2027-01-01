@@ -53,8 +53,11 @@ pub const PINS: [(&str, &str, Color32); 6] = [
     (icon::CHECK, "Fait", GOOD),
 ];
 
+/// Une semaine : avant, on s'en souvient encore.
+const FORGOTTEN: u64 = 7 * 86400;
+
 pub struct Dash {
-    /// « La dernière fois » a été lu ; le journal est ouvert.
+    /// « Où j'en étais » a été lu ; le journal est ouvert.
     told: bool,
     tale: bool,
     pub tab: Tab,
@@ -173,6 +176,8 @@ pub struct View<'a> {
     pub frame: Option<(&'a emu_core::Frame, u32, f64)>,
     /// Secondes jouées depuis l'ouverture.
     pub session: u64,
+    /// Secondes depuis la dernière fois, à l'ouverture.
+    pub away: Option<u64>,
     pub muted: bool,
     /// Temps passé sur ce jeu, en secondes.
     pub played: u64,
@@ -895,31 +900,46 @@ impl Dash {
         });
     }
 
-    /// Au retour dans un jeu : ce qui s'est passé la dernière fois.
+    /// Au retour dans un jeu laissé plus d'une semaine : où l'on en était.
     fn recap(&mut self, ui: &mut Ui, v: &View, look: &Look) {
-        if self.told || v.session > 180 || !v.now.bool("second.tips") { return }
-        let Some(part) = v.journal.and_then(|j| j.story.before()) else { return };
-        // Le lieu d'abord, puis une nouvelle de chaque sorte, les plus récentes.
-        let mut list: Vec<&Event> = part.iter().find(|e| e.what == What::Place).into_iter().copied().collect();
-        for e in &part { if list.len() < 4 && !list.iter().any(|l| l.what == e.what && (e.what != What::Level || l.name == e.name)) { list.push(e) } }
-        for e in &part { if list.len() < 4 && e.what != What::Place && !list.iter().any(|l| l.name == e.name) { list.push(e) } }
+        if self.told || v.session > 300 || !v.now.bool("second.recall") { return }
+        let Some(away) = v.away.filter(|a| *a >= FORGOTTEN) else { return };
+        let Some(story) = v.journal.map(|j| &j.story) else { return };
+        let part = story.before().unwrap_or_default();
+        let mut list: Vec<(&str, String, String)> = vec![];
+        let place = part.iter().find(|e| e.what == What::Place);
+        if !story.then.place.is_empty() { list.push((icon::PLACE, nice(&story.then.place), String::new())) }
+        else if let Some(e) = place { list.push((icon::PLACE, event_name(e), String::new())) }
+        if !story.then.team.is_empty() {
+            let team: Vec<String> = story.then.team.iter().take(6).map(|(n, l)| if *l > 0 { format!("{} {l}", nice(n)) } else { nice(n) }).collect();
+            list.push((icon::TEAM, crate::lang::quote(&team.join(" · ")), String::new()));
+        }
+        // Puis les dernières nouvelles, une de chaque sorte d'abord. Le niveau de l'équipe est déjà dit.
+        let told = |e: &Event| e.what == What::Place || matches!(e.what, What::Level | What::Friend) && !story.then.team.is_empty();
+        let mut news: Vec<&Event> = vec![];
+        for twice in [false, true] {
+            for e in part.iter().filter(|e| !told(e)) {
+                if news.len() < 3 && !news.iter().any(|l| l.name == e.name || !twice && l.what == e.what) { news.push(e) }
+            }
+        }
+        list.extend(news.into_iter().map(|e| (event_icon(e.what), event_name(e), event_text(e))));
+        list.push((icon::CLOCK, format!("{} de jeu", super::span(v.played)), String::new()));
         let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0 + list.len() as f32 * 24.0 + 10.0), Sense::hover());
         let b = Rect::from_min_size(q.min, q.size() - vec2(0.0, 8.0));
-        let open = ui.interact(b, ui.scope_id().with("dernière fois"), Sense::click());
+        let open = ui.interact(b, ui.scope_id().with("où j'en étais"), Sense::click());
         let close = Rect::from_center_size(pos2(b.right() - 20.0, b.top() + 20.0), vec2(40.0, 40.0));
-        let shut = ui.interact(close, ui.scope_id().with("fermer dernière fois"), Sense::click());
+        let shut = ui.interact(close, ui.scope_id().with("fermer où j'en étais"), Sense::click());
         let p = ui.painter();
         p.rect_filled(b, 16.0, mix(look.card, look.accent, 0.20));
         p.text(pos2(b.left() + 20.0, b.top() + 20.0), Align2::CENTER_CENTER, icon::BOOK, icons(19.0), look.accent);
         p.text(close.center(), Align2::CENTER_CENTER, icon::CROSS, icons(16.0), look.dim);
-        let w = label(p, pos2(b.left() + 36.0, b.top() + 20.0), Align2::LEFT_CENTER, "La dernière fois", bold(14.5), look.text, b.width() - 80.0);
-        label(p, pos2(b.left() + 44.0 + w, b.top() + 20.0), Align2::LEFT_CENTER, &ago(crate::story::since(part[0].at)), body(12.0), look.dim, (b.width() - w - 88.0).max(1.0));
-        for (i, e) in list.iter().enumerate() {
+        let w = label(p, pos2(b.left() + 36.0, b.top() + 20.0), Align2::LEFT_CENTER, "Où j'en étais", bold(14.5), look.text, b.width() - 80.0);
+        label(p, pos2(b.left() + 44.0 + w, b.top() + 20.0), Align2::LEFT_CENTER, &ago(away), body(12.0), look.dim, (b.width() - w - 88.0).max(1.0));
+        for (i, (sign, name, side)) in list.iter().enumerate() {
             let y = b.top() + 48.0 + i as f32 * 24.0;
-            p.text(pos2(b.left() + 20.0, y), Align2::CENTER_CENTER, event_icon(e.what), icons(16.0), look.dim);
-            let side = event_text(e);
-            let s = if e.what == What::Level { label(p, pos2(b.right() - 12.0, y), Align2::RIGHT_CENTER, &side, body(12.5), look.accent, 90.0) + 8.0 } else { 0.0 };
-            label(p, pos2(b.left() + 36.0, y), Align2::LEFT_CENTER, &event_name(e), bold(13.5), look.text, b.width() - 48.0 - s);
+            p.text(pos2(b.left() + 20.0, y), Align2::CENTER_CENTER, *sign, icons(16.0), look.dim);
+            let s = if side.is_empty() { 0.0 } else { label(p, pos2(b.right() - 12.0, y), Align2::RIGHT_CENTER, side, body(12.5), look.accent, 90.0) + 8.0 };
+            label(p, pos2(b.left() + 36.0, y), Align2::LEFT_CENTER, name, bold(13.5), look.text, b.width() - 48.0 - s);
         }
         if shut.clicked() { self.told = true } else if open.clicked() { (self.told, self.tale, self.tab) = (true, true, Tab::Moments) }
     }

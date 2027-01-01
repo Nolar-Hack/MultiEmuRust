@@ -114,6 +114,9 @@ impl Bot {
         if let Some(m) = &s.map { println!("carte : {:?}", m.marks.iter().map(|k| (k.kind, k.x as i32, k.y as i32)).collect::<Vec<_>>()) }
         s.stock.iter().filter(|s| s.title != "Équipement").for_each(|r| println!("  {} : {}", r.title, r.things.iter().map(|t| format!("{} x{}", t.name, t.count)).collect::<Vec<_>>().join(", ")));
         s.stock.iter().filter(|s| s.title == "Équipement").flat_map(|s| &s.things).for_each(|t| println!("  {} {} [{}]", if t.have { "+" } else { "-" }, t.name, t.note));
+        for z in s.zones.iter().filter(|z| z.here || z.things.iter().any(|t| t.have)) {
+            println!("  coffres {}{} : {}", if z.here { "(ici) " } else { "" }, z.name, z.things.iter().map(|t| format!("{}{}", if t.have { "+" } else { "-" }, t.name)).collect::<Vec<_>>().join(", "));
+        }
         if let Some(b) = &s.battle {
             println!("  combat (prêt : {}, dresseur : {}) contre {} N.{} {}/{}, faible : {:?}", b.ready, b.trainer, b.enemy.name, b.enemy.level, b.enemy.hp, b.enemy.hp_max, b.enemy.weak.iter().map(|w| (w.0.name, w.1)).collect::<Vec<_>>());
             b.mine.moves.iter().for_each(|a| println!("     {} effet {:?}", a.name, a.effect));

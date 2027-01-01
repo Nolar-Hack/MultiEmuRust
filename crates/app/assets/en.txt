@@ -2159,7 +2159,10 @@ Combat  ·  {} %|Fighting  ·  {} %
 CARTOUCHE|CARTRIDGE
 CARTE|CARD
 coffre|chest
-La dernière fois|Last time
+objet caché|hidden item
+Où j'en étais|Where I was
+Rappel « Où j'en étais »|"Where I was" reminder
+Après plus d'une semaine sans jouer : le lieu, l'équipe, vos derniers progrès.|After more than a week away: the place, the party, your latest progress.
 Journal d'aventure|Adventure log
 Nouveau compagnon|New companion
 Vider le journal|Clear the log
@@ -2359,6 +2362,7 @@ Repaire du Tyran|Tyrano Lair
 Mont du Malheur|Mt. Woe
 Palais de l'Océan|Ocean Palace
 Monstre|Monster
+1 pièce|1 gold
 {} pièces|{} gold
 Ville de Baron|Town of Baron
 Ville de Troia|Town of Toroia
@@ -2456,3 +2460,83 @@ Créature|Creature
 Fermier|Farmer
 Piété|Piety
 Forme|Stamina
+Temple du vent|Wind Shrine
+Club des novices|Greenhorn's Club
+Grotte des pirates|Pirate Cave
+Refuge des pirates|Pirates' Hideout
+Tule|Tule
+Cimetière d'épaves|Ship Graveyard
+Carwen|Carwen
+Mont du nord|North Mountain
+Wolse|Walse
+Château Tycoon|Castle Tycoon
+Château Karnak|Karnak Castle
+Château Wolse|Castle Walse
+Tour de Wolse|Tower of Walse
+Aérolithe de Tycoon|Tycoon Meteorite
+Fissure|The Rift
+Karnak|Karnak
+Navire thermique|Fire-Powered Ship
+Bibliothèque des anciens|Library of the Ancients
+Grotte de Jacole|Jachol Cave
+Hangar|Catapult
+Ruines de Ronka|Ronka Ruins
+Château Exdeath|Castle Exdeath
+Rivière souterraine|Underground Waterway
+Village des mogs|Moogle Village
+Citadelle de Bal|Castle of Bal
+Fosse sous-marine|Great Sea Trench
+Chutes d'Istorie|Istory Falls
+Val des dragons|Drakenvale
+Tour protectrice|Barrier Tower
+Château Surgate|Surgate Castle
+Temple insulaire|Island Shrine
+Mua|Moore
+Grande forêt de Mua|Great Forest of Moore
+Pyramide|Pyramid
+Tour noire|Black Tower
+Tour blanche|White Tower
+Tour du Phénix|Phoenix Tower
+Fantasmagor|Phantom Village
+Temple oublié|Sealed Temple
+Fleuve des âmes|River of Souls
+Cave des géants|Titans' Grotto
+Temple en ruine|Ruined Shrine
+Cœur de Ronka|Heart of Ronka
+Chute abyssale|Abyssal Falls
+Tombe du souvenir|Tomb of Memory
+Antre de Shinryû|Shinryu's Lair
+Allées de l'oubli|Lethe Court
+Maison de Link|Link's House
+Passage secret|Secret Passage
+Château d'Hyrule|Hyrule Castle
+Sanctuaire|Sanctuary
+Cocorico|Kakariko Village
+Maison de Sahasrahla|Sahasrahla's Hut
+Palais de l'Est|Eastern Palace
+Palais du Désert|Desert Palace
+Grotte d'Aginah|Aginah's Cave
+Montagne de la Mort|Death Mountain
+Tour d'Héra|Tower of Hera
+Tour du Château|Castle Tower
+Cimetière|Graveyard
+Grotte du lac Hylia|Lake Hylia Cave
+Écluse du marais|Floodgate
+Grotte aux rochers|Bonk Rock Cave
+Palais des Ténèbres|Palace of Darkness
+Palais des Marais|Swamp Palace
+Bois des Squelettes|Skull Woods
+Hameau des Hors-la-loi|Thieves' Town
+Palais de Glace|Ice Palace
+Bourbier de la Souffrance|Misery Mire
+Rocher de la Tortue|Turtle Rock
+Tour de Ganon|Ganon's Tower
+Montagne de la Mort, monde des Ténèbres|Death Mountain, Dark World
+Cabane du bourbier|Mire Shed
+Grotte d'Hype|Hype Cave
+Arc et flèches|Bow and arrows
+1 flèche|1 arrow
+1 bombe|1 bomb
+{} bombes|{} bombs
+{} flèches|{} arrows
+Cœur|Heart
