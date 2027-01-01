@@ -8,3 +8,6 @@ impl Video {
     pub fn feed(&mut self, _: i64, _: bool, _: &mut dyn FnMut(&mut [u8], usize, usize), _: &mut Vec<Packet>) -> Result<bool, String> { Ok(false) }
 }
 pub fn aac(_: &[[i16; 2]], _: u32, _: u32) -> Result<Vec<Vec<u8>>, String> { Ok(vec![]) }
+
+/// Rien à régler ici.
+pub fn settle() {}

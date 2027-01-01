@@ -2223,6 +2223,529 @@ Mémoria|Memoria
 Lieux des chocobos|Chocobo Places
 Centre Mognet|Mognet Central
 carte à jouer|playing card
+Château de Cornélia|Coneria Castle
+Temple du Chaos|Temple of Fiends
+Château des elfes|Elfland Castle
+Château du nord-ouest|Northwest Castle
+Grotte des marais|Marsh Cave
+Mine des nains|Dwarf Cave
+Cabane de Matoya|Matoya's Cave
+Grotte de la terre|Earth Cave
+Tunnel du géant|Titan's Tunnel
+Mont Gulg|Gurgu Volcano
+Grotte de glace|Ice Cave
+Château des épreuves|Castle of Ordeals
+Temple englouti|Sea Shrine
+Grotte de la cascade|Waterfall Cavern
+Tour des mirages|Mirage Tower
+Forteresse volante|Sky Palace
+Temple du Chaos, dans le passé|Temple of Fiends, in the past
+objet important|key item
+Université de Balamb, bibliothèque|Balamb Garden, Library
+Université de Balamb, entrée|Balamb Garden, Front Gate
+Université de Balamb, cafétéria|Balamb Garden, Cafeteria
+Université de Balamb, sous-sol|Balamb Garden, MD Level
+Université de Balamb, serre de combat|Balamb Garden, Training Center
+Université de Balamb, salle du maître|Balamb Garden, Master Room
+Balamb, place de la ville|Balamb, Town Square
+Port de Balamb|Balamb Harbor
+Caverne de feu|Fire Cavern
+Dollet, place de la ville|Dollet, Town Square
+Dollet, tour de transmission|Dollet, Comm Tower
+Timber, place de la ville|Timber, City Square
+Timber, rédaction du journal|Timber, Editorial Department
+Forêt de Timber|Timber Forest
+Université de Galbadia, hall|Galbadia Garden, Hall
+Université de Galbadia, salle du club|Galbadia Garden, Clubroom
+Université de Galbadia, auditorium|Galbadia Garden, Auditorium
+Université de Galbadia, piste|Galbadia Garden, Athletic Track
+Université de Galbadia, entrée arrière|Galbadia Garden, Back Entrance
+Université de Galbadia, gymnase|Galbadia Garden, Gymnasium
+Deling City, place de la ville|Deling City, City Square
+Deling City, égouts|Deling City, Sewer
+Prison du désert|Galbadia D-District Prison
+Désert|Desert
+Base de missiles|Galbadia Missile Base
+Village de Winhill|Winhill Village
+Winhill, maison vide|Winhill, Vacant House
+Tombe du roi inconnu|Tomb of the Unknown King
+Horizon|Fishermans Horizon
+Horizon, quartier habité|Fishermans Horizon, Residential Area
+Horizon, maison du maire|Fishermans Horizon, Mayor's Residence
+Horizon, usine|Fishermans Horizon, Factory
+Horizon, gare|Fishermans Horizon, Station Yard
+Grand lac salé|Great Salt Lake
+Ville d'Esthar|Esthar City
+Esthar, laboratoire d'Odine|Esthar, Odine's Laboratory
+Laboratoire d'Odine, hall|Dr. Odine's Laboratory, Lobby
+Mémorial de la sorcière|Sorceress Memorial
+Pointe des larmes|Tears' Point
+Laboratoire de Lunatic Pandora|Lunatic Pandora Laboratory
+Centra, chantier de fouilles|Centra, Excavation Site
+Maison d'Edea, chambre|Edea's House, Bedroom
+Ruines de Centra|Centra Ruins
+Université de Trabia, entrée|Trabia Garden, Front Gate
+Université de Trabia, cimetière|Trabia Garden, Cemetery
+Université de Trabia, scène|Trabia Garden, Festival Stage
+Village shumi, surface|Shumi Village, Desert Village
+Village shumi|Shumi Village
+Village shumi, atelier|Shumi Village, Residence
+Navire des SeeDs blancs, cabine|White SeeD Ship, Cabin
+Hydre, couloir|Ragnarok, Aisle
+Hydre, hangar|Ragnarok, Hangar
+Centre de recherche sous-marin|Deep Sea Research Center
+Gisement sous-marin|Deep Sea Deposit
+Base lunaire, capsules|Lunar Base, Pod
+Base lunaire, quartier habité|Lunar Base, Residential Zone
+Terres sauvages|Wilderness
+Château d'Ultimecia, terrasse|Ultimecia Castle, Terrace
+Château d'Ultimecia, cave à vin|Ultimecia Castle, Wine Cellar
+Château d'Ultimecia, passages|Ultimecia Castle, Passageway
+Château d'Ultimecia, salle au trésor|Ultimecia Castle, Treasure Room
+Château d'Ultimecia, réserve|Ultimecia Castle, Storage Room
+Château d'Ultimecia, galerie d'art|Ultimecia Castle, Art Gallery
+Château d'Ultimecia, armurerie|Ultimecia Castle, Armory
+Château d'Ultimecia, cellule|Ultimecia Castle, Prison Cell
+Château d'Ultimecia, cour|Ultimecia Castle, Courtyard
+Château d'Ultimecia, chapelle|Ultimecia Castle, Chapel
+Château d'Ultimecia, tour de l'horloge|Ultimecia Castle, Clock Tower
+Château d'Ultimecia|Ultimecia Castle
+se recharge|refills
+une seule fois|one time only
+vide, se recharge|empty, refills
+vide|empty
+Vallée paisible|Peaceful Rest Valley
+Village Happy Happy|Happy Happy Village
+Threed, souterrain|Threed, Underground
+Vallée de Saturne|Saturn Valley
+Chutes Grapefruit|Grapefruit Falls
+Usine de Belch|Belch's Factory
+Désert Dusty Dunes|Dusty Dunes Desert
+Mine d'or|Gold Mine
+Grottes des singes|Monkey Caves
+Colline magnétique et égouts|Magnet Hill and sewers
+Winters, pensionnat|Winters, Boarding School
+Winters, grottes|Winters, caves
+Winters, donjon de Brick Road|Winters, Brick Road's dungeon
+Base de Stonehenge|Stonehenge Base
+Homme-donjon|Dungeon Man
+Ténèbres profondes|Deep Darkness
+Village Tenda|Tenda Village
+Hall Lumine|Lumine Hall
+Monde perdu|Lost Underworld
+Pas de géant|Giant Step
+Marches de Lilliput|Lilliput Steps
+Puits lacté|Milky Well
+Nuage rose|Pink Cloud
+Source de feu|Fire Spring
+Grotte du passé|Cave of the Past
+cadeau|present
+Coquillages Surprise|Mysterious Shells
+Carte du Donjon|Dungeon Map
+Grande Clé|Big Key
+Petite Clé|Small Key
+1 Rubis|1 Rupee
+5 Rubis|5 Rupees
+20 Rubis|20 Rupees
+50 Rubis|50 Rupees
+100 Rubis|100 Rupees
+200 Rubis|200 Rupees
+Fragment du Bonheur|Kinstone Piece
+Grande Bourse|Big Wallet
+Grand Sac de Bombes|Big Bomb Bag
+Grand Carquois|Large Quiver
+Boomerang Magique|Magical Boomerang
+Pot Magique|Gust Jar
+Bâton Sauteur|Cane of Pacci
+Griffes de Taupe|Mole Mitts
+Bracelets de Force|Power Bracelets
+Réceptacle de Cœur|Heart Container
+Quart de Cœur|Piece of Heart
+Forêt de Tyloria|Minish Woods
+Village des Minish|Minish Village
+Cité d'Hyrule|Hyrule Town
+Plaine d'Hyrule|Hyrule Field
+Marais de Tabanta|Castor Wilds
+Ruines du Vent|Wind Ruins
+Mont Gonggle|Mount Crenel
+Jardin du Château d'Hyrule|Hyrule Castle Garden
+Au-dessus des nuages|Cloud Tops
+Vallée des Rois|Royal Valley
+Cascade de Sera|Veil Falls
+Lac Hylia|Lake Hylia
+Mine de Melta|Melari's Mines
+Forteresse du Vent|Fortress of Winds
+Temple de la Forêt|Deepwood Shrine
+Grotte de Feu|Cave of Flames
+Temple de l'Eau|Temple of Droplets
+Tombeau des Rois|Royal Crypt
+Palais du Vent|Palace of Winds
+Château des Ténèbres|Dark Hyrule Castle
+Mysidia|Mysidia
+Caverne du supplice|Cave of Trials
+Ruines lunaires|Lunar Ruins
+coffre piégé|trapped chest
+Réservoir d'énergie|Energy Tank
+Missiles|Missiles
+Super missiles|Super Missiles
+Rayon de charge|Charge Beam
+Spazer|Spazer
+Combinaison Varia|Varia Suit
+Combinaison Gravity|Gravity Suit
+Vision à rayons X|X-Ray Scope
+Réservoir de secours|Reserve Tank
+dans cette salle|in this room
+caché dans cette salle|hidden in this room
+Rayon grappin|Grappling Beam
+Entrée, château A|Entrance, Castle A
+Entrée, château B|Entrance, Castle B
+Couloir de marbre, château A|Marble Corridor, Castle A
+Couloir de marbre, château B|Marble Corridor, Castle B
+Sanctuaire des apostats, château A|Shrine of the Apostates, Castle A
+Sanctuaire des apostats, château B|Shrine of the Apostates, Castle B
+Sommet du château, château A|Castle Top Floor, Castle A
+Sommet du château, château B|Castle Top Floor, Castle B
+Grotte aux squelettes, château A|Skeleton Cave, Castle A
+Grotte aux squelettes, château B|Skeleton Cave, Castle B
+Grotte lumineuse, château A|Luminous Cavern, Castle A
+Grotte lumineuse, château B|Luminous Cavern, Castle B
+Aqueduc des dragons, château A|Aqueduct of Dragons, Castle A
+Aqueduc des dragons, château B|Aqueduct of Dragons, Castle B
+Chapelle de la dissonance, château A|Chapel of Dissonance, Castle A
+Chapelle de la dissonance, château B|Chapel of Dissonance, Castle B
+Tour de l'horloge, château A|Clock Tower, Castle A
+Tour de l'horloge, château B|Clock Tower, Castle B
+Trésorerie du château, château A|Castle Treasury, Castle A
+Trésorerie du château, château B|Castle Treasury, Castle B
+Couloir du château|Castle Corridor
+Chapelle|Chapel
+Bureau|Study
+Salle de bal|Dance Hall
+Quartiers intérieurs|Inner Quarters
+Jardin flottant|Floating Garden
+Tour de l'horloge|Clock Tower
+Réservoir souterrain|Underground Reservoir
+L'Arène|The Arena
+Étage supérieur|Top Floor
+Zone interdite|Forbidden Area
+Royaume chaotique|Chaotic Realm
+Vie max +5|Max HP +5
+Cœurs max +5|Max Hearts +5
+Salle scellée|Sealed Room
+Catacombes|Catacomb
+Escalier des abysses|Abyss Staircase
+Salle d'audience|Audience Room
+Couloir du triomphe|Triumph Hallway
+Tour des machines|Machine Tower
+Couloir éternel|Eternal Corridor
+Tour de la chapelle|Chapel Tower
+Entrepôt souterrain|Underground Warehouse
+Galerie souterraine|Underground Gallery
+Canal souterrain|Underground Waterway
+Muraille extérieure|Outer Wall
+Tour d'observation|Observation Tower
+Salle de cérémonie|Ceremonial Room
+Arène de combat|Battle Arena
+Cœurs max +6|Max Hearts +6
+Vie max +10|Max HP +10
+Magie max +10|Max MP +10
+Bottes de course|Dash Boots
+Double saut|Double
+Charge brise-roche|Tackle
+Bottes de rebond|Kick Boots
+Anneau lourd|Heavy Ring
+Purification|Cleansing
+Aile de Roc|Roc Wing
+Dernière clé|Last Key
+Galerie de marbre|Marble Gallery
+Longue bibliothèque|Long Library
+Quartiers d'Olrox|Olrox's Quarters
+Mine abandonnée|Abandoned Mine
+Chapelle royale|Royal Chapel
+Cavernes souterraines|Underground Caverns
+Colisée|Colosseum
+Donjon du château|Castle Keep
+Laboratoire d'alchimie|Alchemy Laboratory
+Galerie de marbre noir|Black Marble Gallery
+Muraille extérieure inversée|Reverse Outer Wall
+Bibliothèque interdite|Forbidden Library
+Catacombes flottantes|Floating Catacombs
+Repaire de l'Aile de la mort|Death Wing's Lair
+Grotte|Cave
+Anti-chapelle|Anti-Chapel
+Entrée inversée|Reverse Entrance
+Cavernes inversées|Reverse Caverns
+Colisée inversé|Reverse Colosseum
+Donjon inversé|Reverse Castle Keep
+Laboratoire de nécromancie|Necromancy Laboratory
+Tour de l'horloge inversée|Reverse Clock Tower
+Pays des Goombas|Goomba Region
+Toad Ville|Toad Town
+Tunnels de Toad Ville|Toad Town Tunnels
+Pays des Koopas|Koopa Region
+Forteresse des frères Koopa|Koopa Bros. Fortress
+Mont Rugueux|Mt. Rugged
+Oasis de Dry Dry|Dry Dry Outpost
+Désert de Dry Dry|Dry Dry Desert
+Ruines de Dry Dry|Dry Dry Ruins
+Forêt sans fin|Forever Forest
+Manoir de Boo|Boo's Mansion
+Ravin des Bourrasques|Gusty Gulch
+Château de Tubba Blubba|Tubba Blubba's Castle
+Coffre à jouets de Maskass|Shy Guy's Toy Box
+Jungle de Jade|Jade Jungle
+Mont Lavalava|Mt. Lavalava
+Champs fleuris|Flower Fields
+Colline des étoiles|Shooting Star Summit
+Région des neiges|Shiver Region
+Palais de cristal|Crystal Palace
+Château de Bowser|Bowser's Castle
+Jardins du château|Castle Grounds
+Château de Peach|Peach's Castle
+Morceau d'étoile|Star Piece
+Super bloc|Super Block
+Forêt Kokiri|Kokiri Forest
+Arbre Mojo|Inside the Deku Tree
+Bois perdus|Lost Woods
+Plaine et grottes secrètes|Hyrule Field and Grottos
+Bourg et château d'Hyrule|Market and Castle
+Ranch Lon Lon|Lon Lon Ranch
+Village Cocorico|Kakariko
+Mont du Péril|Death Mountain Trail
+Village Goron|Goron City
+Caverne Dodongo|Dodongo's Cavern
+Rivière Zora|Zora's River
+Domaine Zora|Zora's Domain
+Fontaine Zora|Zora's Fountain
+Ventre de Jabu-Jabu|Inside Jabu-Jabu's Belly
+Bosquet sacré|Sacred Forest Meadow
+Temple de la forêt|Forest Temple
+Cratère du Péril|Death Mountain Crater
+Temple du feu|Fire Temple
+Caverne polaire|Ice Cavern
+Lac Hylia, labo|Lake Hylia, lab
+Temple de l'eau|Water Temple
+Fond du puits|Bottom of the Well
+Temple de l'ombre|Shadow Temple
+Vallée Gerudo|Gerudo Valley
+Forteresse Gerudo|Gerudo's Fortress
+Gymnase Gerudo|Gerudo Training Ground
+Désert hanté|Haunted Wasteland
+Colosse du désert|Desert Colossus
+Temple de l'esprit|Spirit Temple
+Château de Ganon|Ganon's Castle
+5 bombes|5 Bombs
+5 noix Mojo|5 Deku Nuts
+10 Missiles Teigneux|10 Bombchus
+Monocle de vérité|Lens of Truth
+Bottes des airs|Hover Boots
+Sac de bombes|Bomb Bag
+Gants d'argent|Silver Gauntlets
+Gants d'or|Golden Gauntlets
+Grande jarre de magie|Large Magic Jar
+5 flèches|5 Arrows
+10 flèches|10 Arrows
+30 flèches|30 Arrows
+1 rubis|1 Rupee
+5 rubis|5 Rupees
+20 rubis|20 Rupees
+50 rubis|50 Rupees
+200 rubis|200 Rupees
+Flèche de glace|Ice Arrow
+10 noix Mojo|10 Deku Nuts
+10 bombes|10 Bombs
+20 bombes|20 Bombs
+5 Missiles Teigneux|5 Bombchus
+20 Missiles Teigneux|20 Bombchus
+Piège de glace|Ice Trap
+Skulltula d'or|Gold Skulltula
+Bourg-Clocher|Clock Town
+Plaine Termina|Termina Field
+Grottes secrètes|Secret Grottos
+Route du marais|Road to Southern Swamp
+Marais du Sud|Southern Swamp
+Bois des Mystères|Woods of Mystery
+Maison des Araignées du marais|Swamp Spider House
+Palais Mojo|Deku Palace
+Bois-Cascade|Woodfall
+Temple de Bois-Cascade|Woodfall Temple
+Route de la montagne|Path to Mountain Village
+Village dans la montagne|Mountain Village
+Îles jumelles|Twin Islands
+Village Goron et cimetière|Goron Village and Graveyard
+Route du Pic des Neiges|Path to Snowhead
+Pic des Neiges|Snowhead
+Temple du Pic des Neiges|Snowhead Temple
+Route du Lait et Ranch Romani|Milk Road and Romani Ranch
+Plage de la Grande Baie|Great Bay Coast
+Maison des Araignées de la plage|Oceanside Spider House
+Théâtre des Zoras|Zora Hall
+Forteresse des Pirates|Pirates' Fortress
+Puits de Pierre|Pinnacle Rock
+Temple de la Grande Baie|Great Bay Temple
+Route d'Ikana|Road to Ikana
+Cimetière d'Ikana|Ikana Graveyard
+Vallée Ikana|Ikana Canyon
+Autel Secret|Secret Shrine
+Au fond du puits|Beneath the Well
+Château Ikana|Ancient Castle of Ikana
+Forteresse de Pierre|Stone Tower
+Temple de la Forteresse de Pierre|Stone Tower Temple
+Lune|The Moon
+100 rubis|100 Rupees
+Fée égarée|Stray Fairy
+Flèche de feu|Fire Arrow
+Flèche de lumière|Light Arrow
+Ville natale|Hometown
+Ruines|Ruins
+Cap de la baleine|Whale Cape
+Refuge du chasseur|Hunter's lodge
+Mont Fubi|Mt. Fubi
+Bois Tag|Tag Woods
+Mont Rocko|Mt. Rocko
+Grotte d'Upa|Upa Cave
+Mont Maori|Mt. Maori
+Tour de la sorcière|Witch's Tower
+Souvenirs|Memory
+La baleine|The whale
+Puits à sec|Dry Well
+Grotte du ciel|Sky Cave
+Tour du ciel|Sky Tower
+Tombe des voleurs|Thieves' Tomb
+Grande église d'Evrai|St. Eva Church
+Guilde|Guild
+Salle d'union|Unity Room
+Maison de repos|Rest Home
+Salle bleue|Blue Room
+Cabane|Hut
+Château de Camlon|Camlon Castle
+Château de Winlan|Winlan Castle
+Sous-sol de Nanai|Nanai Basement
+Grotte d'Aura|Aura Cave
+Bois de Ramui|Ramui Woods
+Tour de Karma|Karma Tower
+Forêt du désespoir|Forest of Despair
+Fort sombre|Dark Dragon Fort
+Grotte d'Ease|Ease Cave
+Tour d'Agua|Agua Tower
+Robot de pierre|Stone Robot
+Grotte du lac|Lake Cave
+Sanctuaire du lac|Lake Shrine
+Grotte du cap et épave|Cape Cave and Wreck
+Grotte L&D|L&D Cave
+Tour L&D|L&D Tower
+Fort caché|Hidden Fort
+Château de Nabal|Nabal Castle
+Volcan sous-marin|Sea Volcano
+Rêve de Mogu|Mogu's Dream
+Tour de Spyre|Spyre Tower
+Tour de Mare|Mare Tower
+Tour de Tock|Tower of Tock
+Tour de Scande|Scande Tower
+Pagode|Pagoda
+Fouilles de Mogu|Mogu's Digsites
+Grottes de Puka|Puka's Caves
+Temples du dragon|Dragon Shrines
+Maison de la collectionneuse|Collector's House
+Maison du vieux chevalier|Old Knight's House
+Château d'Anjou|Loire Castle
+Tour 1|Tower 1
+Tour 2|Tower 2
+Tour 3|Tower 3
+Tour 4|Tower 4
+Tour 5|Tower 5
+Grottes de Ra|Ra Caves
+Grécliff|Grecliff
+Grottes de Grécliff|Grecliff Caves
+Eklémata|Eklemata
+Louran en ruine|Louran Ruins
+Château Sylvain|Sylvain Castle
+Château Sylvain, sous-sol|Sylvain Castle, Basement
+Cap Sud|South Cape
+Château d'Edmond|Edward's Castle
+Cachot d'Edmond|Edward's Prison
+Tunnel souterrain|Underground Tunnel
+Itoryville|Itory Village
+Camp Tribu Séléna|Moon Tribe Camp
+Ruines Maya|Inca Ruins
+Navire d'or|Gold Ship
+Falaise|Diamond Coast
+Freesia|Freejia
+Mine Diamantée|Diamond Mine
+Villa de Nico|Neil's Cottage
+Plaine Nazca|Nazca Plain
+Célesto|Sky Garden
+Palais Zombi|Seaside Palace
+Séraphine|Angel Village
+Tunnel Venteux|Angel Village Dungeon
+Aquaville|Watermia
+Muraille|Great Wall
+Prospéra|Euro
+Mt Chiendent|Mt. Kress
+Autochtoville|Native's Village
+Angkor|Ankor Wat
+Pandémone|Tower of Babel
+Manoir|Mansion
+Vie max +1 (battre tous les monstres)|Max HP +1 (beat every monster)
+Force +1 (battre tous les monstres)|Strength +1 (beat every monster)
+Défense +1 (battre tous les monstres)|Defence +1 (beat every monster)
+Village de Fire Eyes|Fire Eyes' Village
+Hutte de Strong Heart|Strong Heart's Hut
+Cimetière des mammouths|Mammoth Graveyard
+Sables mouvants|Quicksand Field
+Grotte aux calebasses|Gourd Cave
+Falaises de Crustacia|Crustacia Cliffs
+Grotte de Blimp|Blimp's Cave
+Palais de Nobilia|Nobilia Palace
+Cachots|Dungeon
+Abords de Nobilia|Outside Nobilia
+Camp d'Horace|Horace's Camp
+Ruines de Collosia|Halls of Collosia
+Grotte obscure|Dark Cave
+Forêt sombre|Dark Forest
+Grotte verte|Green Cave
+Jardins de Gothica|Gothica Gardens
+Tour de Gomi|Gomi's Tower
+Château noir|Black Castle
+Château blanc|White Castle
+Cellier|Cellar
+Maisons de Gothica|Gothica Houses
+argent|money
+tenue|outfit
+Château de Pandore|Pandora Castle
+Nombril de Gaïa|Gaia's Navel
+Château d'Elinee|Elinee's Castle
+Village des Mogs|Moogle Village
+Navire des voleurs|Thieves' Ship
+Maison du Père Noël|Santa's House
+Palais du Feu|Fire Palace
+Ruines de l'Est|East Ruins
+Château de l'Empereur|Emperor's Castle
+Tour d'Or|Gold Tower
+Grand Palais|Grand Palace
+Sphère du Gant|Glove's Orb
+Sphère de l'Épée|Sword's Orb
+Sphère de la Hache|Axe's Orb
+Sphère de la Lance|Spear's Orb
+Sphère du Fouet|Whip's Orb
+Sphère de l'Arc|Bow's Orb
+Sphère du Boomerang|Boomerang's Orb
+Sphère du Javelot|Javelin's Orb
+Corde magique|Magic Rope
+Récompense de l'épreuve|Course reward
+Étoile|Star
+Fleur|Flower
+Pièce Grenouille|Frog Coin
+Contenu variable|Contents vary
+Objet important|Key item
+Pierres MAGI|MAGI stones
+Vue élargie de Pokémon|Pokémon wide view
+De Rouge à Cristal : on voit le décor tout autour de vous.|From Red to Crystal: see the scenery all around you.
+En relief|3D relief
+Large|Wide
+Très large|Very wide
+Immense|Huge
+De Rubis à Vert Feuille : on voit le décor tout autour de vous.|From Ruby to LeafGreen: see the scenery all around you.
 objet caché|hidden item
 Où j'en étais|Where I was
 Rappel « Où j'en étais »|"Where I was" reminder

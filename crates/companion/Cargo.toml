@@ -9,3 +9,7 @@ flate2 = "1"
 
 [dev-dependencies]
 disc.workspace = true
+
+[features]
+# Pour les outils d'essai seulement.
+essai = []

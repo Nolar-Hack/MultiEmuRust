@@ -761,7 +761,7 @@ fn dawn(read: Read, at: u32) -> Vec<(usize, u32)> {
 }
 fn dawn_us(read: Read) -> Vec<(usize, u32)> { dawn(read, 0x20027EC) }
 fn dawn_eu(read: Read) -> Vec<(usize, u32)> { dawn(read, 0x2003B40) }
-/// Final Fantasy Legend II : huit objets chacun, avec ce qu'il leur reste d'usages.
+/// Final Fantasy Legend I et II : huit objets chacun, avec ce qu'il leur reste d'usages.
 fn saga2(read: Read, at: u32) -> Vec<(&'static str, usize, String)> {
     (0..8).map(|k| at + 0xF + k * 2).map(|a| (read(a), read(a + 1))).filter(|(i, _)| *i != 0xFF)
         .map(|(i, n)| ("Objet", i as usize, if n < 100 { format!("  ·  {n}") } else { " ".into() })).collect()
@@ -1227,7 +1227,7 @@ const fn battle(mark: &'static [(usize, &'static [u8])], hp: u32, names: fn(&[u8
 }
 /// Castlevania, Aria of Sorrow : deux octets, le nom, puis 6. Chaque langue a 964 phrases.
 fn sorrow(rom: &[u8], at: usize) -> Vec<String> {
-    (0..136).map(|i| far(rom, at + i * 4).and_then(|to| rom.get(to + 2..to + 40)).map_or(String::new(), |b| b.iter().take_while(|c| **c >= 32).map(|c| *c as char).collect())).collect()
+    (0..257).map(|i| far(rom, at + i * 4).and_then(|to| rom.get(to + 2..to + 40)).map_or(String::new(), |b| b.iter().take_while(|c| **c >= 32).map(|c| *c as char).collect())).collect()
 }
 /// Castlevania, Harmony of Dissonance : deux octets par lettre, et 0xF006 finit le nom.
 fn dissonance(rom: &[u8], _: usize) -> Vec<String> {
@@ -1235,7 +1235,7 @@ fn dissonance(rom: &[u8], _: usize) -> Vec<String> {
         0x8260..=0x8279 => Some((b'A' + (c - 0x8260) as u8) as char), 0x8548..=0x8561 => Some((b'a' + (c - 0x8548) as u8) as char), 0x824F..=0x8258 => Some((b'0' + (c - 0x824F) as u8) as char),
         0x8540 => Some(' '), 0x8547 => Some('I'), 0x8562 => Some('\''), 0x817C => Some('-'), _ => None,
     }).collect());
-    (0..165).map(|i| far(rom, 0x495588 + i * 4).map_or(String::new(), name)).collect()
+    (0..213).map(|i| far(rom, 0x495588 + i * 4).map_or(String::new(), name)).collect()
 }
 const SOMA: Team = Team {
     at: 0x2013268, called: Called::Fixed(None, &["Soma"]), level: 0x11, hp: (0x12, 0x16), mp: Some((0x14, 0x18)),
@@ -1329,6 +1329,41 @@ fn loto(read: Read, at: u32) -> Vec<(&'static str, usize, String)> { worn_loto(r
 fn loto_bag(read: Read) -> Vec<(usize, u32)> { (0..3).map(|i| 0xC9E0 + i * 0x2A).filter(|at| read(at + 0xD) != 0).flat_map(|at| kept_loto(read, at + 0x15)).collect() }
 fn roto(read: Read, at: u32) -> Vec<(&'static str, usize, String)> { worn_loto(read, 0x7E0CBE + (at - 0x7E0C01) * 10) }
 fn roto_bag(read: Read) -> Vec<(usize, u32)> { (0..3).filter(|i| read(0x7E0C2D + i) != 0).flat_map(|i| kept_loto(read, 0x7E0CBE + i * 10)).collect() }
+/// Les trois premiers Dragon Warrior : huit places chacun, et un bit dit ce qui est porté.
+const ERDRICK: Letters = Letters { runs: &[(0, '0', 10), (0x0A, 'a', 26), (0x24, 'A', 26)], odd: &[(0x5F, " "), (0x40, "'"), (0x67, "'")] };
+const ERDRICK3: Letters = Letters { runs: &[(1, '0', 10), (0x0B, 'a', 26), (0x25, 'A', 26)], odd: &[(0, " "), (0x50, " "), (0x68, "'"), (0x6B, "-")] };
+fn carried(read: Read, from: u32, on: u8, sort: fn(usize) -> &'static str) -> Vec<(&'static str, usize, String)> {
+    (0..8).map(|k| read(from + k)).filter(|v| v & on != 0 && *v != 0xFF).map(|v| (v & !on) as usize).map(|i| (sort(i), i, String::new())).collect()
+}
+/// Ce que chacun a sans le porter, tout le monde ensemble.
+fn loose(read: Read, packs: impl Iterator<Item = u32>, on: u8, none: u8) -> Vec<(usize, u32)> {
+    let mut all: Vec<(usize, u32)> = vec![];
+    for v in packs.flat_map(|p| (0..8).map(move |k| p + k)).map(|a| read(a)).filter(|v| v & on == 0 && *v != none) {
+        match all.iter_mut().find(|t| t.0 == v as usize) { Some(t) => t.1 += 1, None => all.push((v as usize, 1)) }
+    }
+    all
+}
+fn pair(read: Read, list: u32, at: u32) -> u16 { let a = list + (at - 0x700) * 2; u16::from_le_bytes([read(a), read(a + 1)]) }
+/// Le premier : arme, armure et bouclier dans un octet, et deux objets par octet.
+fn erdrick(read: Read, _: u32) -> Vec<(&'static str, usize, String)> {
+    let g = read(0xBE) as usize;
+    [("Arme", g >> 5, 0), ("Corps", g >> 2 & 7, 7), ("Bouclier", g & 3, 14)].into_iter().filter(|v| v.1 != 0).map(|(w, n, first)| (w, first + n - 1, String::new())).collect()
+}
+fn erdrick_bag(read: Read) -> Vec<(usize, u32)> {
+    const NTH: [usize; 15] = [0, 18, 22, 20, 19, 25, 33, 34, 29, 31, 26, 32, 28, 27, 30];
+    let mut all = vec![(17, read(0xC0) as u32), (21, read(0xBF) as u32)];
+    for i in (0xC1..0xC5).flat_map(|a| [read(a) & 15, read(a) >> 4]).filter(|i| (1..15).contains(i)).map(|i| NTH[i as usize]) {
+        match all.iter_mut().find(|t| t.0 == i) { Some(t) => t.1 += 1, None => all.push((i, 1)) }
+    }
+    all.retain(|t| t.1 != 0);
+    all
+}
+
+/// Les objets de Dragon Warrior IV, dans l'ordre de leurs numéros ; la cartouche les garde comprimés.
+/// Final Fantasy Legend II : les pierres MAGI, dans l'ordre du jeu.
+const MAGI: &[&str] = &["MAGI Power", "MAGI Speed", "MAGI Mana", "MAGI Defense", "MAGI Fire", "MAGI Ice", "MAGI Thunder", "MAGI Poison", "MAGI Masmune", "MAGI Aegis", "MAGI TrueEye", "MAGI Heart", "MAGI Pegasus", "MAGI Prism"];
+const ZENITHIA: &str = "Cypress Stick|Club|Copper Sword|Iron Claw|Chain Sickle|Iron Spear|Broad Sword|Battle Axe|Silver Tarot Cards|Thorn Whip|Morning Star|Boomerang|Abacus of Virtue|Iron Fan|Metal Babble Sword|Poison Needle|Staff of Force|Staff of Thunder|Demon Hammer|Multi-edge Sword|Zenithian Sword|Dragon Killer|Stiletto Earrings|Staff of Punishment|Sword of Lethargy|Venomous Dagger|Fire Claw|Ice Blade|Sword of Miracles|Staff of Antimagic|Magma Staff|Sword of Decimation|Staff of Healing|Zenithian Sword|Staff of Jubilation|Sword of Malice|Basic Clothes|Wayfarer's Clothes|Leather Armor|Chain Mail|Half Plate Armor|Iron Apron|Full Plate Armor|Silk Robe|Dancer's Costume|Bronze Armor|Metal Babble Armor|Fur Coat|Leather Dress|Pink Leotard|Dragon Mail|Cloak of Evasion|Sacred Robe|Water Flying Clothes|Mysterious Bolero|Zenithian Armor|Swordedge Armor|Robe of Serenity|Zombie Mail|Dress of Radiance|Demon Armor|Leather Shield|Scale Shield|Iron Shield|Shield of Strength|Mirror Shield|Aeolus' Shield|Dragon Shield|Zenithian Shield|Metal Babble Shield|Leather Hat|Wooden Hat|Iron Helm|Iron Mask|Feather Hat|Zenithian Helm|Mask of Corruption|Golden Barrette|Hat of Happiness|Metal Babble Helm|Meteorite Armband||Baron's Horn|Medical Herb|Antidote Herb|Fairy Water|Wing of Wyvern|Leaf of World Tree|Full Moon Herb|Wizard's Ring|Magic Potion|Dew of World Tree|Flute of Uncovering|Sphere of Silence|Scent Pouch|Sandglass of Regression|Sage's Stone|Strength Seed|Agility Seed|Luck Seed|Lifeforce Nuts|Mystic Acorns|Mirror of Ra|Lamp of Darkness|Staff of Transform|Small Medal|Stone of Drought|Iron Safe|Flying Shoes|Silver Statuette|Treasure Map|Symbol of Faith|Gunpowder Jar|Thief's Key|Magic Key|Final Key|Lunch|Birdsong Nectar|Golden Bracelet|Prince's Letter|Royal Scroll|Gum Pod|Boarding Pass|Padequia Root|Fire of Serenity|Gas Canister|Padequia Seed";
+
 /// Dragon Quest III : douze cases chacun, sans dire ici ce qui est porté.
 fn ortega(read: Read, at: u32) -> Vec<(&'static str, usize, String)> {
     (0..12).map(|k| read(at + 0x30 + k) as usize).filter(|i| *i != 0)
@@ -1419,20 +1454,28 @@ fn caravan(read: Read) -> Vec<(usize, u32)> {
 
 pub static SHEETS: &[Sheet] = &[
     Sheet {
+        system: "gb", mark: &[(0x14748, b"\xEC\x95\x98\x97\x90")],
+        letters: Letters { runs: &[(0x80, '0', 10), (0x8A, 'A', 26), (0xA4, 'a', 26)], odd: &[(0xFF, " "), (0xF0, "."), (0xF2, "-"), (0x40, "H"), (0x41, "P"), (0xE8, "\u{1}Armor "), (0xE9, "\u{1}Shield "), (0xEA, "\u{1}Glove "), (0xEB, "\u{1}Shoes "), (0xEC, "\u{1}Sword "), (0xED, "\u{1}Helm "), (0xEF, "\u{1}Book ")] },
+        names: Names::Even(0x14640, 8, 7), tales: None, own: &[], money: None,
+        team: Some(Team { at: 0xCC00, step: 0x20, seats: 4, called: Called::Inside(1, 4), level: NO_LEVEL, hp: (6, 8), kit: Some(saga2), ..TEAM }),
+        bags: &[Bag::Pairs(0xCC7C, 8)],
+        shelves: &[(0, "Objets", Flask), (0x20, "Armes", Sword), (0x4B, "Protections", Shield), (0x67, "Objets", Flask), (0xFF, "", Flask)],
+    },
+    Sheet {
         system: "gb", mark: &[(0x3E648, b"\xA7\xC5\xE2\xE1\xDA")],
         letters: Letters { runs: &[(0xB0, '0', 10), (0xBA, 'A', 26), (0xD4, 'a', 26)], odd: &[(0xFF, " "), (0xF0, "."), (0xF2, "-"), (0xA1, "\u{1}Gun "), (0xA3, "\u{1}Shield "), (0xA4, "\u{1}Glove "), (0xA5, "\u{1}Staff "), (0xA6, "\u{1}Spear "), (0xA7, "\u{1}Sword "), (0xA8, "\u{1}Axe "), (0xA9, "\u{1}Bow "), (0xAA, "\u{1}Helm "), (0xAB, "\u{1}Glove "), (0xAC, "\u{1}Armor "), (0xAD, "\u{1}Shoes "), (0xAE, "\u{1}Book ")] },
-        names: Names::Even(0x3E640, 8, 8), tales: None, own: &[], money: None,
+        names: Names::Even(0x3E640, 8, 8), tales: None, own: MAGI, money: None,
         team: Some(Team { at: 0xC200, step: 0x20, seats: 4, called: Called::Inside(0, 4), level: NO_LEVEL, hp: (7, 9), kit: Some(saga2), ..TEAM }),
-        bags: &[Bag::Pairs(0xC2BA, 16)],
-        shelves: &[(0, "Objets", Flask), (0xFF, "", Flask)],
+        bags: &[Bag::Pairs(0xC2B9, 16), Bag::Found(|read| (0..14).map(|i| (OWN + i as usize, read(0xC2DA + 2 * i) as u32)).collect())],
+        shelves: &[(0, "Objets", Flask), (0xFF, "", Flask), (OWN, "Pierres MAGI", Star)],
     },
     Sheet {
         system: "gb", mark: &[(0x3B0FB, b"\xA1\xBB\xE5\xE2\xE1\xED\xD8")],
-        letters: Letters { runs: &[(0xB0, '0', 10), (0xBA, 'A', 26), (0xD4, 'a', 26)], odd: &[(0xFF, " "), (0xF0, "."), (0xF2, "-"), (0x90, "\u{1}Sword "), (0x91, "\u{1}Sword "), (0xA1, "\u{1}Shield "), (0xA2, "\u{1}Helm "), (0xA3, "\u{1}Armor "), (0xA4, "\u{1}Glove "), (0xA5, "\u{1}Shoes "), (0x9D, "\u{1}Bow ")] },
-        names: Names::Even(0x3AD3B, 8, 8), tales: None, own: &[], money: None,
+        letters: Letters { runs: &[(0xB0, '0', 10), (0xBA, 'A', 26), (0xD4, 'a', 26)], odd: &[(0xFF, " "), (0xF0, "."), (0xF2, "-"), (0x90, "\u{1}Sword "), (0x91, "\u{1}Sword "), (0xA1, "\u{1}Shield "), (0xA2, "\u{1}Helm "), (0xA3, "\u{1}Armor "), (0xA4, "\u{1}Glove "), (0xA5, "\u{1}Shoes "), (0x9D, "\u{1}Bow "), (0x8A, "\u{1}Stone "), (0x8C, "\u{1}Key "), (0x8F, "\u{1}Unit "), (0xA7, "\u{1}Magic "), (0xA8, "\u{1}Magic "), (0xA9, "\u{1}Magic ")] },
+        names: Names::Both(&Names::Even(0x3AD9B, 6, 6), 0x30, &Names::Even(0x3AEBB, 8, 8)), tales: None, own: &[], money: None,
         team: Some(Team { at: 0xC500, step: 0x60, seats: 4, called: Called::Inside(7, 6), level: NO_LEVEL, hp: (0x10, 0x12), mp: Some((0x14, 0x16)), kit: Some(saga3), ..TEAM }),
-        bags: &[Bag::Pairs(0xC700, 48)],
-        shelves: &[(0, "Armes", Sword), (0x78, "Équipements", Shield), (0xC0, "Objets", Flask), (0xFF, "", Flask)],
+        bags: &[Bag::Pairs(0xC701, 47)],
+        shelves: &[(0, "Magie", Book), (0x30, "Armes", Sword), (0x78, "Équipements", Shield), (0xC0, "Objets", Flask), (0xFF, "", Flask)],
     },
     Sheet {
         system: "gba", mark: &[(0xA0, b"FF1&2DAWNOFSBFFE")],
@@ -1467,13 +1510,53 @@ pub static SHEETS: &[Sheet] = &[
         shelves: LOTO,
     },
     Sheet {
+        system: "nes", mark: &[(0x7AB7, b"\x25\x0A\x16\x0B\x18\x18\xFF")],
+        letters: ERDRICK, names: Names::Told(|rom, _| crate::beasts::halves(rom, 0x7AB7, 36, 0, &ERDRICK).unwrap_or_default(), 0, &[0]), tales: None, own: &[], money: Some((0xBC, 2)),
+        team: Some(Team {
+            at: 0xC5, step: 1, seats: 1, called: Called::Fixed(None, &["Hero"]), level: 2, tiny: true, low: true, hp: (0, 5), mp: Some((1, 6)), kit: Some(erdrick), ..TEAM
+        }),
+        bags: &[Bag::Found(erdrick_bag)],
+        shelves: &[(0, "Objets", Flask)],
+    },
+    Sheet {
+        system: "nes", mark: &[(0x1B2CA, b"\x25\x0A\x16\x0B\x18\x18\xFF")],
+        letters: ERDRICK, names: Names::Told(|rom, _| std::iter::once(String::new()).chain(crate::beasts::halves(rom, 0x1B2CA, 64, 0, &ERDRICK).unwrap_or_default()).collect(), 0, &[0]),
+        tales: None, own: &[], money: Some((0x624, 2)),
+        team: Some(Team {
+            at: 0x62D, step: 0x12, seats: 3, who: Who::Seen(|r, at| r(at) & 4 != 0), called: Called::Fixed(None, &["Prince of Midenhall", "Prince of Cannock", "Princess of Moonbrooke"]),
+            level: 0x11, hp: (0xE, 3), mp: Some((0x10, 5)), kit: Some(|r, at| carried(r, 0x600 + (at - 0x62D) / 0x12 * 8, 0x40, |i| match i { ..0x11 => "Arme", ..0x1C => "Corps", ..0x21 => "Bouclier", ..0x24 => "Tête", _ => "Accessoire" })), ..TEAM
+        }),
+        bags: &[Bag::Found(|r| loose(r, (0..3).filter(|k| r(0x62D + k * 0x12) & 4 != 0).map(|k| 0x600 + k * 8), 0x40, 0))],
+        shelves: &[(1, "Armes", Sword), (0x11, "Tenues", Shield), (0x1C, "Boucliers", Shield), (0x21, "Casques", Shield), (0x24, "Objets", Flask)],
+    },
+    Sheet {
+        system: "nes", mark: &[(0xAD01, b"\x27\x23\x1A\x1C\x0F\x1D\x1D\xFF")],
+        letters: ERDRICK3, names: Names::Told(|rom, _| crate::beasts::halves(rom, 0xAD01, 125, 0, &ERDRICK3).unwrap_or_default(), 0, &[0]), tales: None, own: &[], money: Some((0x7BC, 3)),
+        // Chaque valeur a sa liste : un octet par héros pour le niveau, deux pour la vie et la magie.
+        team: Some(Team {
+            at: 0x700, step: 1, seats: 4, called: Called::Beside(0x75C, 8, 8), level: 0,
+            grown: Some(|r, at| (r(at), pair(r, 0x71C, at), pair(r, 0x724, at))), mana: Some(|r, at| (pair(r, 0x72C, at), pair(r, 0x734, at))),
+            kit: Some(|r, at| carried(r, 0x77C + (at - 0x700) * 8, 0x80, |i| match i { ..0x20 => "Arme", ..0x38 => "Corps", ..0x3F => "Bouclier", ..0x47 => "Tête", _ => "Accessoire" })), ..TEAM
+        }),
+        bags: &[Bag::Found(|r| loose(r, (0..4).filter(|k| r(0x700 + k) != 0).map(|k| 0x77C + k * 8), 0x80, 0xFF))],
+        shelves: &[(0, "Armes", Sword), (0x20, "Tenues", Shield), (0x38, "Boucliers", Shield), (0x3F, "Coiffes", Shield), (0x47, "Objets", Flask)],
+    },
+    Sheet {
         system: "nes", mark: &[(0x7FFE0, b"DRAGON QUEST IV")],
-        letters: ASCII, names: Names::Even(0, 0, 0), tales: None, own: &[], money: Some((0x6157, 3)),
+        letters: ASCII, names: Names::Told(|_, _| ZENITHIA.split('|').map(str::to_string).collect(), 0, &[0]), tales: None, own: &[], money: Some((0x6157, 3)),
         team: Some(Team {
             at: 0x6001, step: 0x1E, seats: 8, who: Who::Listed(0x616A, 8, 0x80), called: Called::Fixed(None, &["Hero", "Cristo", "Nara", "Mara", "Brey", "Taloon", "Ragnar", "Alena"]),
             level: 5, hp: (1, 0xC), mp: Some((3, 0xE)), ..TEAM
         }),
-        bags: &[], shelves: &[],
+        // Huit places chacun ; le bit haut dit ce qui est porté.
+        bags: &[Bag::Found(|r| {
+            let mut all: Vec<(usize, u32)> = vec![];
+            for v in (0..8).map(|k| r(0x616A + k)).filter(|v| (0x80..0x88).contains(v)).map(|v| v & 7).flat_map(|who| (0..8).map(move |k| 0x6014 + who as u32 * 0x1E + k)).map(|a| (r(a) & 0x7F) as usize).filter(|v| *v < 0x7F && *v != 0x51) {
+                match all.iter_mut().find(|t| t.0 == v) { Some(t) => t.1 += 1, None => all.push((v, 1)) }
+            }
+            all
+        })],
+        shelves: &[(0, "Armes", Sword), (0x24, "Tenues", Shield), (0x3D, "Boucliers", Shield), (0x46, "Casques", Shield), (0x50, "Objets", Flask)],
     },
     Sheet {
         system: "gbc", mark: &[(0x181E43, b"\x1C\x37\x2C\x26\x2E\x51\xF0")],
@@ -1785,7 +1868,7 @@ pub static SHEETS: &[Sheet] = &[
     },
     Sheet {
         system: "snes", mark: &[(0xFFC0, b"BREATH OF FIRE 2"), (0x70010, b"Herb\0")],
-        letters: ASCII, names: Names::Even(0x70000, 16, 8), tales: None, own: &[], money: None,
+        letters: Letters { runs: &[(0x20, ' ', 28), (0x3D, '=', 66)], odd: &[(0x3C, "'")] }, names: Names::Even(0x70000, 16, 8), tales: None, own: &[], money: None,
         team: Some(Team {
             at: 0x7E51E0, step: 0x40, seats: 9, who: Who::Listed(0x7E5050, 4, 9), called: Called::Inside(0, 4),
             level: 7, hp: (8, 0xA), mp: Some((0xC, 0xE)), worn: &[("Arme", 0x16), ("Bouclier", 0x18), ("Corps", 0x1A), ("Tête", 0x1C), ("Accessoire", 0x1E), ("Accessoire", 0x20)], ..TEAM
@@ -1799,7 +1882,9 @@ pub static SHEETS: &[Sheet] = &[
             Names::Both(&Names::Row(0x213468, 0), 0x60, &Names::Both(&Names::Row(0x213888, 0), 0x90, &Names::Row(0x212F7E, 0))),
             Names::Both(&Names::Row(0x20E0A5, 0), 0xF0, &Names::Row(0x20DD93, 0)),
             Names::Both(&Names::Row(0x2100CC, 0), 0xF0, &Names::Row(0x20FDC0, 0)),
-        ], 0x3000860, &[1, 2, 3]), ..BOF1 },
+        ], 0x3000860, &[1, 2, 3]),
+        team: Some(Team { at: 0x30038C8, step: 0x124, seats: 4, called: Called::Inside(0, 4), level: 0xA, hp: (0xE, 0xC), mp: Some((0x12, 0x10)), kit: Some(|r, at| drogen(r, at + 0x2A)), ..TEAM }),
+        ..BOF1 },
     Sheet {
         system: "snes", mark: &[(0x13E200, b"\xC4\x89\x92\x8B\0")],
         letters: Letters { runs: &[(0x30, '0', 10), (0x81, 'a', 26), (0xC1, 'A', 26)], odd: &[(0x2E, "."), (0x2D, "-"), (0x7F, " ")] },
@@ -2793,6 +2878,8 @@ impl Rpg {
     fn twin(&self, read: Read) -> Option<&Self> { self.twin.as_deref().filter(|t| if t.sheet.system == "psx" { shelf_disc::origins2_runs(read) } else if t.sheet.system == TURNED { read(0x3001124) >= if t.twin.is_some() { 1 } else { 2 } } else { !t.team(read).is_empty() }) }
     /// La bourse du jeu qui tourne, s'il y en a plusieurs sur le disque.
     pub fn purse(&self, read: Read) -> Option<u32> { self.twin.as_ref()?; Some(self.running(read).sheet.money.map_or(u32::MAX, |m| m.0)) }
+    /// Vrai si c'est le deuxième jeu de la cartouche qui tourne.
+    pub(crate) fn second_runs(&self, read: Read) -> bool { self.twin(read).is_some() }
     fn running(&self, read: Read) -> &Self { self.twin(read).map_or(self, |t| t.running(read)) }
     /// `file` : un fichier du disque. Sur une console à disques, le numéro du disque tient lieu de cartouche.
     pub fn new(system: &str, rom: &[u8], file: File) -> Option<Self> {

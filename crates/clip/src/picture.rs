@@ -18,23 +18,75 @@ fn table(from: usize, to: usize) -> Vec<(usize, u32)> {
     }).collect()
 }
 
-pub struct Scaler { pub size: (usize, usize), from: (usize, usize), columns: Vec<(usize, u32)>, rows: Vec<(usize, u32)>, lines: [Vec<[i32; 3]>; 2] }
+pub struct Scaler { pub size: (usize, usize), from: (usize, usize), columns: Vec<(usize, u32)>, rows: Vec<(usize, u32)>, lines: [Vec<[u8; 4]>; 4],
+    /// Les points d'arrivée qui se suivent comme ceux de départ : où, depuis quel point, combien.
+    runs: Vec<(usize, usize, usize)> }
+
+/// `p` sur 256 de `b`, le reste de `a` : deux couleurs à la fois dans un même nombre.
+#[inline(always)]
+fn mix(a: [u8; 4], b: [u8; 4], p: u32) -> [u8; 4] {
+    const HALF: u32 = 0x00FF_00FF;
+    let (a, b, q) = (u32::from_le_bytes(a), u32::from_le_bytes(b), 256 - p);
+    let even = (((a & HALF) * q + (b & HALF) * p) >> 8) & HALF;
+    let odd = (((a >> 8) & HALF) * q + ((b >> 8) & HALF) * p) & !HALF;
+    (even | odd).to_le_bytes()
+}
+
+fn blend<'a>(a: &[[u8; 4]], b: &[[u8; 4]], p: u32, out: &'a mut Vec<[u8; 4]>) -> &'a [[u8; 4]] {
+    out.clear();
+    out.extend(a.iter().zip(b).map(|(a, b)| mix(*a, *b, p)));
+    out
+}
+
+/// La lumière d'une ligne. Tout tient sur seize bits : le processeur en fait huit à la fois.
+fn light(px: &[[u8; 4]], to: &mut [u8]) {
+    for (o, c) in to.iter_mut().zip(px) {
+        *o = 16 + ((66 * c[0] as u16 + 129 * c[1] as u16 + 25 * c[2] as u16 + 128) >> 8) as u8;
+    }
+}
+
+/// Les couleurs de deux lignes, une pour quatre points.
+fn tint(a: &[[u8; 4]], b: &[[u8; 4]], to: &mut [u8]) {
+    for ((o, a), b) in to.as_chunks_mut::<2>().0.iter_mut().zip(a.as_chunks::<2>().0).zip(b.as_chunks::<2>().0) {
+        let [r, g, b]: [i16; 3] = std::array::from_fn(|c| ((a[0][c] as u16 + a[1][c] as u16 + b[0][c] as u16 + b[1][c] as u16 + 2) >> 2) as i16);
+        // Au pire 112 x 255 + 128 : pas de débordement.
+        o[0] = (128 + ((-38 * r - 74 * g + 112 * b + 128) >> 8)) as u8;
+        o[1] = (128 + ((112 * r - 94 * g - 18 * b + 128) >> 8)) as u8;
+    }
+}
 
 impl Scaler {
-    pub fn new(size: (usize, usize)) -> Self { Self { size, from: (0, 0), columns: vec![], rows: vec![], lines: Default::default() } }
+    pub fn new(size: (usize, usize)) -> Self { Self { size, from: (0, 0), columns: vec![], rows: vec![], lines: Default::default(), runs: vec![] } }
 
-    fn line(&self, px: &[[u8; 4]], y: usize, out: &mut Vec<[i32; 3]>) {
+    /// Une ligne d'arrivée : celle du jeu si elle a déjà la bonne taille, sinon calculée dans `out`.
+    fn line<'a>(&self, px: &'a [[u8; 4]], y: usize, (tall, side, out): (&mut Vec<[u8; 4]>, &mut Vec<[u8; 4]>, &'a mut Vec<[u8; 4]>)) -> &'a [[u8; 4]] {
         let w = self.from.0;
         let (n, part) = self.rows[y];
         let a = &px[n * w..][..w];
+        if w == self.size.0 && part == 0 { return a }
         let b = &px[(n + 1).min(self.from.1 - 1) * w..][..w];
-        let mix = |a: [u8; 4], b: [u8; 4], p: u32| -> [u8; 4] { std::array::from_fn(|c| ((a[c] as u32 * (256 - p) + b[c] as u32 * p) >> 8) as u8) };
-        let at = |x: usize| if part == 0 { a[x] } else { mix(a[x], b[x], part) };
+        if w == self.size.0 { return blend(a, b, part, out) }
+        // En hauteur d'abord, toute la ligne d'un coup, puis en largeur.
+        let a = if part == 0 { a } else { blend(a, b, part, tall) };
+        // Une petite image très agrandie n'a que des morceaux d'un point ou deux : autant aller droit au but.
+        if self.runs.len() * 8 > self.size.0 {
+            out.clear();
+            out.extend(self.columns.iter().map(|&(x, p)| mix(a[x], a[(x + 1).min(w - 1)], p)));
+            return out
+        }
+        // Les voisins de gauche et de droite sont rangés par morceaux, puis mélangés plusieurs à la fois.
+        let to = self.size.0;
+        side.resize(2 * to, [0; 4]);
+        let (left, right) = side.split_at_mut(to);
+        for &(at, x, n) in &self.runs {
+            left[at..at + n].copy_from_slice(&a[x..x + n]);
+            let most = n.min(w - 1 - x);
+            right[at..at + most].copy_from_slice(&a[x + 1..x + 1 + most]);
+            if most < n { right[at + most] = a[w - 1] }
+        }
         out.clear();
-        out.extend(self.columns.iter().map(|&(x, p)| {
-            let c = if p == 0 { at(x) } else { mix(at(x), at((x + 1).min(w - 1)), p) };
-            [c[0] as i32, c[1] as i32, c[2] as i32]
-        }));
+        out.extend(left.iter().zip(right).zip(&self.columns).map(|((a, b), c)| mix(*a, *b, c.1)));
+        out
     }
 
     /// Remplit une image NV12 : la lumière, puis à la ligne `rows` les couleurs, une pour quatre points.
@@ -43,9 +95,16 @@ impl Scaler {
         if stride < w || to.len() < stride * rows + stride * (h / 2 - 1) + w { return }
         if self.from != from {
             (self.from, self.columns, self.rows) = (from, table(from.0, w), table(from.1, h));
+            self.runs.clear();
+            for (i, &(x, _)) in self.columns.iter().enumerate() {
+                match self.runs.last_mut() {
+                    Some((at, start, n)) if *start + i - *at == x => *n += 1,
+                    _ => self.runs.push((i, x, 1)),
+                }
+            }
         }
         let (luma, chroma) = to.split_at_mut(stride * rows);
-        let mut lines = std::mem::take(&mut self.lines);
+        let [mut one, mut two, mut tall, mut side] = std::mem::take(&mut self.lines);
         for y in (0..h).step_by(2) {
             // Une ligne répétée ne se recalcule pas.
             let same = |a: usize, b: usize| self.rows[a] == self.rows[b] && self.rows[a].1 == 0;
@@ -55,20 +114,12 @@ impl Scaler {
                 chroma.copy_within((y / 2 - 1) * stride..(y / 2 - 1) * stride + w, y / 2 * stride);
                 continue;
             }
-            for k in 0..2 {
-                self.line(px, y + k, &mut lines[k]);
-                for (o, c) in luma[(y + k) * stride..][..w].iter_mut().zip(&lines[k]) {
-                    *o = (16 + ((66 * c[0] + 129 * c[1] + 25 * c[2] + 128) >> 8)) as u8;
-                }
-            }
-            let (a, b) = (lines[0].chunks_exact(2), lines[1].chunks_exact(2));
-            for (o, (a, b)) in chroma[y / 2 * stride..][..w].chunks_exact_mut(2).zip(a.zip(b)) {
-                let [r, g, b]: [i32; 3] = std::array::from_fn(|c| (a[0][c] + a[1][c] + b[0][c] + b[1][c] + 2) >> 2);
-                o[0] = (128 + ((-38 * r - 74 * g + 112 * b + 128) >> 8)) as u8;
-                o[1] = (128 + ((112 * r - 94 * g - 18 * b + 128) >> 8)) as u8;
-            }
+            let (a, b) = (self.line(px, y, (&mut tall, &mut side, &mut one)), self.line(px, y + 1, (&mut tall, &mut side, &mut two)));
+            light(a, &mut luma[y * stride..][..w]);
+            light(b, &mut luma[(y + 1) * stride..][..w]);
+            tint(a, b, &mut chroma[y / 2 * stride..][..w]);
         }
-        self.lines = lines;
+        self.lines = [one, two, tall, side];
     }
 }
 
@@ -95,7 +146,25 @@ mod tests {
         assert_eq!([to[31], to[32]], [16, 235]);
         let c = &to[80 * 70..];
         assert_eq!([c[0], c[1], c[31 * 80], c[31 * 80 + 1], c[31 * 80 + 62], c[31 * 80 + 63]], [128, 128, 90, 240, 240, 110]);
+        // Une image déjà à la bonne taille passe telle quelle, avec les mêmes couleurs.
+        let mut s = Scaler::new((16, 16));
+        let px: Vec<[u8; 4]> = (0..256).map(|i| [[255; 4], [255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]][i / 2 % 4]).collect();
+        let mut to = vec![0; 16 * 16 * 3 / 2];
+        s.fill(&px, (16, 16), &mut to, 16, 16);
+        assert_eq!(to[..8], [235, 235, 82, 82, 144, 144, 41, 41]);
+        assert_eq!(to[256..264], [128, 128, 90, 240, 54, 34, 240, 110]);
         // Une largeur qui ne tombe pas juste mélange les deux voisins à la frontière.
         assert_eq!(table(2, 3), [(0, 0), (0, 128), (1, 0)]);
+    }
+    /// `cargo test --release -p clip speed -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn speed() {
+        for (from, size) in [((960, 720), (960, 720)), ((960, 672), (896, 672)), ((1280, 896), (960, 720)), ((640, 480), (640, 480)), ((320, 240), (640, 480)), ((256, 224), (592, 448))] {
+            let px: Vec<[u8; 4]> = (0..from.0 * from.1).map(|i| [i as u8, (i >> 3) as u8, (i >> 7) as u8, 255]).collect();
+            let (mut s, mut to, t) = (Scaler::new(size), vec![0; size.0 * size.1 * 3 / 2], std::time::Instant::now());
+            (0..200).for_each(|_| s.fill(std::hint::black_box(&px), from, std::hint::black_box(&mut to), size.0, size.1));
+            println!("{from:?} -> {size:?} : {:.2} ms", t.elapsed().as_secs_f64() * 5.0);
+        }
     }
 }

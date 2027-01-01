@@ -349,6 +349,8 @@ pub struct Status {
     pub flat: bool,
     /// La position du joueur avance point par point, avec le jeu, et non case par case.
     pub smooth: bool,
+    /// Le décor peut se dessiner au-delà de l'écran du jeu.
+    pub wide: bool,
 }
 
 pub trait Guide: Send {
@@ -357,6 +359,11 @@ pub trait Guide: Send {
     /// Place les personnages sur la carte. Appelé à chaque image : à garder léger.
     fn pace(&mut self, _core: &dyn Core) {}
     fn status(&self) -> &Status;
+    /// L'image du jeu avec la suite du décor autour, à cette taille, à plat ou en relief ; rien si le jeu ne s'y prête pas en ce moment.
+    /// De taille nulle : celle d'avant vaut encore.
+    fn widen(&mut self, _core: &dyn Core, _screen: &Frame, _size: (usize, usize), _relief: bool) -> Option<Picture> {
+        None
+    }
     /// Vrai si une vie ou de l'énergie vient d'être perdue. Appelé toutes les quatre images.
     fn hit(&mut self, _core: &dyn Core) -> bool {
         false

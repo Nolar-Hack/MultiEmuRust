@@ -13,6 +13,8 @@ use std::sync::Arc;
 
 #[path = "pokemon_atlas.rs"]
 mod relief;
+#[path = "pokemon_wide.rs"]
+mod large;
 #[path = "pokemon_trade.rs"]
 pub(crate) mod trade;
 
@@ -184,7 +186,7 @@ fn open(core: &dyn Core) -> Option<Pokemon> {
     }
     let game = [RED, YELLOW, CRYSTAL, GOLD, RED_FR, YELLOW_FR, CRYSTAL_FR, GOLD_FR].into_iter()
         .find(|g| g.proof.1.iter().enumerate().all(|(i, b)| gb.rom(g.proof.0.0, g.proof.0.1 + i as u16) == *b))?;
-    Some(Pokemon { game, status: Status::default(), corner: (0, 0), map_key: 0, map_base: 0, moved: (0, 0), settled: 0, calm: (0, 0), place: (0, 0), since: 0, pictures: HashMap::new(), pilot: None, go: None, walk: None, flags: vec![], wild_at: (0, 0), regions: [None, None], seen: None, ticks: 0, atlas: None, groves: vec![], marked: 0, won: [0; 2] })
+    Some(Pokemon { game, status: Status::default(), corner: (0, 0), map_key: 0, map_base: 0, moved: (0, 0), settled: 0, calm: (0, 0), place: (0, 0), since: 0, pictures: HashMap::new(), pilot: None, go: None, walk: None, flags: vec![], wild_at: (0, 0), regions: [None, None], seen: None, ticks: 0, atlas: None, groves: vec![], marked: 0, won: [0; 2], wide: Default::default() })
 }
 
 struct Pilot {
@@ -234,6 +236,7 @@ pub struct Pokemon {
     groves: Vec<(i32, i32)>,
     /// Dernière carte garnie.
     marked: u64,
+    wide: large::Wide,
 }
 
 pub(crate) fn kind(id: u8) -> Type {
@@ -1189,6 +1192,40 @@ impl Guide for Pokemon {
         }
         self.ticks = self.ticks.wrapping_add(1);
         self.status.walks = true;
+        self.status.wide = true;
+    }
+
+    fn widen(&mut self, core: &dyn Core, screen: &Frame, size: (usize, usize), relief: bool) -> Option<Picture> {
+        let gb = Gb::new(core)?;
+        // Porte, fondu : l'écran n'a plus qu'une couleur, toute la vue la prend.
+        let plain = screen.pixels.first().filter(|c| gb.ram(self.game.size) > 0 && screen.pixels.iter().step_by(37).all(|p| p == *c));
+        if let Some(c) = plain {
+            self.wide.rest();
+            return Some(Picture { width: size.0, height: size.1, rgba: c.repeat(size.0 * size.1) });
+        }
+        let mut wide = std::mem::take(&mut self.wide);
+        let fight = gb.ram(self.game.battle) != 0;
+        let mut picture = if fight { None } else { self.dusk(gb, &wide.arena, size) };
+        let mut keep = false;
+        if !fight && picture.is_none() {
+            picture = if relief { self.tilt(gb, &mut wide, screen, size, core.colors()) } else { self.wide(gb, &mut wide, screen, size, core.colors()) };
+            // Une image vide : garder la précédente.
+            keep = std::mem::take(&mut wide.keep);
+            if let Some(p) = &picture {
+                wide.arena.full.clone_from(&p.rgba);
+                wide.arena.leave();
+            }
+        }
+        // Partie reprise en plein combat, ou taille changée : le lieu n'a pas encore été dessiné ainsi.
+        if picture.is_none() && !keep && fight && wide.arena.back.len() != size.0 * size.1 * 4 {
+            wide.blind = true;
+            if relief { self.tilt(gb, &mut wide, screen, size, core.colors()) } else { self.wide(gb, &mut wide, screen, size, core.colors()) };
+            (wide.blind, wide.keep) = (false, false);
+            wide.arena.leave();
+        }
+        if picture.is_none() && !keep { picture = self.stage(gb, &mut wide.arena, screen, size) }
+        self.wide = wide;
+        if keep { Some(Picture { width: 0, height: 0, rgba: vec![] }) } else { picture }
     }
 
     fn pace(&mut self, core: &dyn Core) {

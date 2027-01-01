@@ -383,17 +383,33 @@ fn spare(preset: &mut ShaderPreset) {
     }
 }
 
-/// Grille des points de la famille « Game Boy » : quand un trait tombe pile entre deux pixels,
-/// l'arrondi en allume deux, et une ligne claire coupe l'écran en son milieu. Un décalage d'un
-/// tiers de pixel, qui ne tombe jamais juste, donne à chaque trait un seul pixel.
-fn even_grid(preset: &mut ShaderPreset) {
-    const FROM: &str = "mod(vTexCoord.x, dot_size.x) > one_texel.x && mod(vTexCoord.y, dot_size.y * 1.0001) > one_texel.y";
-    const TO: &str = "mod(vTexCoord.x + one_texel.x * 0.3703, dot_size.x) > one_texel.x && mod(vTexCoord.y + one_texel.y * 0.3703, dot_size.y) > one_texel.y";
+/// Corrections de la famille « Game Boy » : texte d'origine, et le nôtre.
+/// - Grille des points : quand un trait tombe pile entre deux pixels, l'arrondi en allume deux, et une ligne
+///   claire coupe l'écran en son milieu. Un décalage d'un tiers de pixel, qui ne tombe jamais juste, donne à
+///   chaque trait un seul pixel.
+/// - Coque : son dessin pose sur l'écran un faux reflet de vitre, plus clair en haut à droite, et une ombre en
+///   bas. Ce voile presque transparent disparaît ; la coque et l'ombre de ses bords restent.
+const MENDED: [(&str, &str); 2] = [
+    (
+        "mod(vTexCoord.x, dot_size.x) > one_texel.x && mod(vTexCoord.y, dot_size.y * 1.0001) > one_texel.y",
+        "mod(vTexCoord.x + one_texel.x * 0.3703, dot_size.x) > one_texel.x && mod(vTexCoord.y + one_texel.y * 0.3703, dot_size.y) > one_texel.y",
+    ),
+    (
+        "mix(frame, border * params.border_brightness, border.a)",
+        "mix(frame, border * params.border_brightness, border.a * smoothstep(0.17, 0.4, border.a))",
+    ),
+];
+
+fn mend(preset: &mut ShaderPreset, path: &Path) {
+    if !path.to_string_lossy().replace('\\', "/").contains(SHELLS) { return }
     for pass in &mut preset.passes {
-        let Some(text) = pass.path.ends_with("gb-pass0.slang").then(|| std::fs::read_to_string(&pass.path).ok()).flatten() else { continue };
-        let (text, ours) = (text.replace(FROM, TO), pass.path.with_file_name("gb-pass0-multiemurust.slang"));
-        // Dossier protégé : le shader d'origine reste, avec sa ligne.
-        if std::fs::read_to_string(&ours).is_ok_and(|t| t == text) || std::fs::write(&ours, &text).is_ok() {
+        let Ok(text) = std::fs::read_to_string(&pass.path) else { continue };
+        let better = MENDED.iter().fold(text.clone(), |t, (from, to)| t.replace(from, to));
+        if better == text { continue }
+        let name = pass.path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let ours = pass.path.with_file_name(format!("{name}-multiemurust.slang"));
+        // Dossier protégé : le shader d'origine reste, avec ses défauts.
+        if std::fs::read_to_string(&ours).is_ok_and(|t| t == better) || std::fs::write(&ours, &better).is_ok() {
             pass.path = ours;
         }
     }
@@ -413,7 +429,7 @@ fn load_shader(path: &Path, device: &wgpu::Device, queue: &wgpu::Queue) -> Resul
     let features = ShaderFeatures::ORIGINAL_ASPECT_UNIFORMS | ShaderFeatures::FRAMETIME_UNIFORMS;
     let mut preset = ShaderPreset::try_parse(path, features).map_err(|e| err(&e))?;
     stretch_last(&mut preset, path);
-    even_grid(&mut preset);
+    mend(&mut preset, path);
     if cfg!(target_os = "android") {
         spare(&mut preset);
     }
@@ -474,6 +490,8 @@ pub struct Renderer {
     applied: BTreeMap<String, Value>,
     /// Agrandissement donné aux shaders à coque ; zéro s'il est à redonner.
     grown: f32,
+    /// Elle a été poussée hors de l'écran, pour la vue élargie.
+    broad: bool,
     /// Le shader ou ses réglages ont changé : l'image est à refaire même en pause.
     stale: bool,
     small: Option<wgpu::Texture>,
@@ -491,7 +509,7 @@ impl Renderer {
         Self {
             format, quad: Quad::new(gpu, format), source: None, output: None, shader: None, shader_path: None,
             shader_since: None,
-            pending: None, applied: BTreeMap::new(), grown: 0.0, stale: true, small: None, glow: None, mirrored: None, bezel: None, bezel_key: None, frame_count: 0,
+            pending: None, applied: BTreeMap::new(), grown: 0.0, broad: false, stale: true, small: None, glow: None, mirrored: None, bezel: None, bezel_key: None, frame_count: 0,
         }
     }
 
@@ -534,7 +552,7 @@ impl Renderer {
                     self.pending = None;
                     self.shader = None;
                     self.shader = Some(r.map_err(|_| "le compilateur de shader s'est arrêté".to_string())??);
-                    (self.shader_since, self.grown, self.stale) = (Some(Instant::now()), 0.0, true);
+                    (self.shader_since, self.grown, self.broad, self.stale) = (Some(Instant::now()), 0.0, false, true);
                 }
             }
         }
@@ -549,7 +567,7 @@ impl Renderer {
                         m.insert(p.id.clone(), v);
                     }
                 });
-                (self.applied, self.grown, self.stale) = (want, 0.0, true);
+                (self.applied, self.grown, self.broad, self.stale) = (want, 0.0, false, true);
             }
         }
         Ok(())
@@ -714,6 +732,13 @@ impl Renderer {
                 let out = self.output.as_ref().expect("créée juste avant");
                 // La coque suit la taille de l'écran, sauf si le joueur a choisi la sienne.
                 let grow = shell_scale(s.text("shader.area") == "screen", (gw, gh), (fw as usize, fh as usize));
+                // Vue élargie, la seule image en 16:9 exact : la coque cacherait le décor. Quatre fois plus grande, elle sort de l'écran.
+                let broad = fw as usize * 9 == fh as usize * 16;
+                if broad != self.broad && s.text("shader.preset").replace('\\', "/").contains(SHELLS) && let Some(p) = sh.params.iter().find(|p| p.id.as_str() == "border_texture_scale") {
+                    let usual = if s.0.contains_key("shader.param.border_texture_scale") { s.float("shader.param.border_texture_scale") as f32 } else { p.initial };
+                    sh.chain.parameters().update_parameters(|m| { m.insert("border_texture_scale".into(), if broad { 1.0 } else { usual }); });
+                    (self.broad, self.stale) = (broad, true);
+                }
                 if grow != self.grown && s.text("shader.preset").replace('\\', "/").contains(SHELLS) && !s.0.contains_key("shader.param.video_scale")
                     && sh.params.iter().any(|p| p.id.as_str() == "video_scale")
                 {

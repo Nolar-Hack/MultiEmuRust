@@ -50,6 +50,9 @@ static SETTINGS: &[SettingDef] = &[
     def("gb.tilt", "Commandes", "Pencher la console avec", "Pour les jeux qu'on jouait en inclinant la console.",
         Kind::Choice(&[("auto", "Stick, sinon souris"), ("stick", "Stick"), ("mouse", "Souris"), ("off", "À plat")])),
     def("gb.tilt_force", "Commandes", "Sensibilité (%)", "", Kind::Int { default: 100, min: 25, max: 300 }),
+    // Lu par l'application : elle dessine la suite du décor autour de l'image.
+    def("gb.wide", "Affichage", "Vue élargie de Pokémon", "De Rouge à Cristal : on voit le décor tout autour de vous.",
+        Kind::Choice(&[("off", "Non"), ("relief", "En relief"), ("320x180", "Large"), ("384x216", "Très large"), ("480x270", "Immense")])),
     def("gb.sprite_limit", "Affichage", "Clignotement d'origine", "Désactivé : les personnages ne clignotent plus quand il y en a beaucoup.", Kind::Bool(true)),
     def("gb.show_bg", "Calques", "Décor", "", Kind::Bool(true)),
     def("gb.show_window", "Calques", "Score et menus", "", Kind::Bool(true)),

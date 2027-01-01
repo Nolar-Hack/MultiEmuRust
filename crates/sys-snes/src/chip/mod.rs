@@ -39,6 +39,9 @@ pub enum Chip {
     Spc7110(Box<spc7110::Spc7110>),
     Obc1,
 }
+impl Chip {
+    pub fn quick(&self) -> &[u8] { if let Chip::Sa1(c) = self { c.quick() } else { &[] } }
+}
 impl Persist for Chip {
     fn persist(&mut self, s: &mut StateIo) {
         match self {

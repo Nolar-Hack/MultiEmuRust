@@ -83,6 +83,10 @@ pub struct Sa1 {
 }
 persist!(Sa1 { cpu, r, time });
 
+impl Sa1 {
+    pub fn quick(&self) -> &[u8] { &self.r.iram }
+}
+
 struct View<'a, 'b> {
     r: &'a mut Regs,
     m: &'a mut Mem<'b>,

@@ -394,10 +394,10 @@ pub fn symphony(look: Look) -> Option<Vec<String>> {
     if all[19] != "Short sword" { return None }
     all[0].clear();
     all.resize(300, String::new());
-    all.extend((0..28).map(|i| text(far(look, 0xA8720 + i * 0x10), 0, 0)));
+    all.extend((0..30).map(|i| text(far(look, 0xA8720 + i * 0x10), 0, 0)));
     Some(all)
 }
-pub fn symphony_relics(look: Look) -> Vec<(usize, u32)> { (0..28).filter(|i| look(0x97964 + i) & 1 != 0).map(|i| (300 + i as usize, 1)).collect() }
+pub fn symphony_relics(look: Look) -> Vec<(usize, u32)> { (0..30).filter(|i| look(0x97964 + i) & 1 != 0).map(|i| (300 + i as usize, 1)).collect() }
 
 /// Chocobo's Dungeon 2 : les noms se suivent, un zéro entre deux.
 pub fn dungeon2(look: Look) -> Option<Vec<String>> {

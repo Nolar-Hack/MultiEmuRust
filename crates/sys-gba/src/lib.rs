@@ -33,6 +33,9 @@ static SETTINGS: &[SettingDef] = &[
     def("gba.lean_force", "Commandes", "Sensibilité (%)", "", Kind::Int { default: 100, min: 25, max: 300 }),
     def("gba.sun", "Commandes", "Lumière du soleil", "Pour les jeux Boktai. 0 = nuit, 10 = plein soleil.", Kind::Int { default: 5, min: 0, max: 10 }),
     def("gba.sprite_limit", "Affichage", "Clignotement d'origine", "Désactivé : les personnages ne clignotent plus quand il y en a beaucoup.", Kind::Bool(true)),
+    // Lu par l'application : elle dessine la suite du décor autour de l'image.
+    def("gba.wide", "Affichage", "Vue élargie de Pokémon", "De Rubis à Vert Feuille : on voit le décor tout autour de vous.",
+        Kind::Choice(&[("off", "Non"), ("320x180", "Large"), ("384x216", "Très large"), ("480x270", "Immense")])),
     def("gba.map", "Carte automatique", "Décor montré sur la carte", "Si la carte montre le ciel ou du texte, essayez un autre décor.",
         Kind::Choice(&[("auto", "Automatique"), ("1", "Premier"), ("2", "Deuxième"), ("3", "Troisième"), ("4", "Quatrième")])),
     def("gba.show_bg0", "Calques", "Décor 1", "Souvent les textes et les menus.", Kind::Bool(true)),

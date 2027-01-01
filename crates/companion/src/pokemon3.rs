@@ -15,6 +15,10 @@ use std::sync::Arc;
 
 #[path = "pokemon3_atlas.rs"]
 mod relief;
+#[path = "pokemon3_dress.rs"]
+pub mod dress;
+#[path = "pokemon3_wide.rs"]
+mod large;
 #[path = "pokemon3_trade.rs"]
 pub(crate) mod trade;
 
@@ -332,7 +336,7 @@ fn open(core: &dyn Core) -> Option<Pokemon> {
     }
     let tables = Tables::new(m.rom, game.hoenn)?;
     Some(Pokemon {
-        texts: relief::Texts::new(m.rom), atlas: None, groves: vec![], far: vec![], won: 0, game, tables, status: Status::default(), auto: Automap::default(), tiles: HashMap::new(), pictures: HashMap::new(), key: 0, calm: 0, corner: (0, 0), waits: HashMap::new(), chooses: false, pilot: None, go: None, walk: None, flags: vec![], groups: None, wild_at: None, world: None, seen: None, icons: HashMap::new(), ticks: 0,
+        texts: relief::Texts::new(m.rom), atlas: None, groves: vec![], far: vec![], won: 0, game, tables, status: Status::default(), auto: Automap::default(), tiles: HashMap::new(), pictures: HashMap::new(), key: 0, calm: 0, corner: (0, 0), waits: HashMap::new(), chooses: false, pilot: None, go: None, walk: None, flags: vec![], groups: None, wild_at: None, world: None, seen: None, icons: HashMap::new(), ticks: 0, wide: Default::default(),
     })
 }
 
@@ -374,6 +378,7 @@ struct Pokemon {
     atlas: Option<Arc<(Vec<crate::atlas::Find>, Vec<String>)>>,
     groves: Vec<(i32, i32)>,
     far: Vec<(i32, i32)>,
+    wide: large::Wide,
 }
 
 struct Raw { species: u16, level: u8, hp: u16, hp_max: u16, status: u32, types: [u8; 2], moves: [u16; 4], pp: [u8; 4], bonus: u8 }
@@ -995,6 +1000,13 @@ impl Guide for Pokemon {
             self.ticks = self.ticks.wrapping_add(1);
         }
         self.status.walks = self.key != 0;
+        self.status.wide = true;
+    }
+    fn widen(&mut self, core: &dyn Core, screen: &Frame, size: (usize, usize), _relief: bool) -> Option<Picture> {
+        let mut wide = std::mem::take(&mut self.wide);
+        let picture = self.wide(core, &mut wide, screen, size);
+        self.wide = wide;
+        picture
     }
     fn portrait(&self, core: &dyn Core, number: u16) -> Option<Picture> {
         let m = Mem::new(core);

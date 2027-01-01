@@ -8,6 +8,6 @@ emu-core.workspace = true
 systems.workspace = true
 disc.workspace = true
 flate2 = "1"
-companion.workspace = true
+companion = { workspace = true, features = ["essai"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }

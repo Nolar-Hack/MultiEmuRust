@@ -173,7 +173,8 @@ fn render(a: &Args, dirs: &Dirs, mut cfg: Config, out: &std::path::Path) -> Resu
         // Les shaders à mémoire ont besoin de quelques images pour se stabiliser.
         if i + 8 >= a.frames {
             let aspect = video::aspect(&s, &game.frame);
-            let src = bezel::choose(&s, &dirs.sub("bezels"), game.system.info.id, &game.name);
+            // La vue élargie remplit l'écran : pas de bordure, même pendant les combats.
+                let src = if game.large { bezel::Source::None } else { bezel::choose(&s, &dirs.sub("bezels"), game.system.info.id, &game.name) };
             off.renderer.sync_bezel(&off.gpu, src, w, h, aspect)?;
             off.draw(&game.frame, aspect, &s)?;
         }

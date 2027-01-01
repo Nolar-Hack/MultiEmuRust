@@ -111,7 +111,7 @@ impl Bot {
             if let Some(h) = &m.hero { println!("     magie {:?}  porte {:?}", h.mp, h.worn) }
             m.moves.iter().for_each(|a| println!("     {} {} p{} {}% {}/{}", a.name, a.kind.name, a.power, a.accuracy, a.pp, a.pp_max));
         }
-        if let Some(m) = &s.map { println!("carte : {:?}", m.marks.iter().map(|k| (k.kind, k.x as i32, k.y as i32)).collect::<Vec<_>>()) }
+        if let Some(m) = &s.map { println!("carte {} : {:?}", m.title, m.marks.iter().map(|k| (k.kind, k.x as i32, k.y as i32)).collect::<Vec<_>>()) }
         s.stock.iter().filter(|s| s.title != "Équipement").for_each(|r| println!("  {} : {}", r.title, r.things.iter().map(|t| format!("{} x{}", t.name, t.count)).collect::<Vec<_>>().join(", ")));
         s.stock.iter().filter(|s| s.title == "Équipement").flat_map(|s| &s.things).for_each(|t| println!("  {} {} [{}]", if t.have { "+" } else { "-" }, t.name, t.note));
         for z in s.zones.iter().filter(|z| z.here || z.things.iter().any(|t| t.have)) {
@@ -164,8 +164,49 @@ fn main() {
             "hold" => b.run(Some(button(two().0)), two().1.parse().unwrap()),
             "go" => b.go((two().0.parse().unwrap(), two().1.parse().unwrap())),
             "shot" => b.shot(v),
+            // Marche au hasard, et compte les points où la vue dessinée diffère de celle du jeu : images, graine.
+            "raccord" => {
+                let (n, mut r) = (two().0.parse::<usize>().unwrap(), two().1.parse::<u32>().unwrap());
+                let (mut kept, mut seen, mut none, mut bad, mut worst) = (0, 0, 0, 0, (0, 0));
+                let mut way = Button::Up;
+                for i in 0..n {
+                    if i % 24 == 0 { r = r.wrapping_mul(1103515245).wrapping_add(12345); way = WAYS[(r >> 16) as usize % 4].0 }
+                    b.run(Some(way), 1);
+                    let Some(s) = b.guide.widen(b.core.as_ref(), &b.frame, (b.frame.width, b.frame.height), false) else { none += 1; if none % 12 == 1 { b.shot(&format!("sans{}", none / 12)) } continue };
+                    if s.width == 0 { kept += 1; continue }
+                    let wrong = s.rgba.chunks_exact(4).zip(&b.frame.pixels).filter(|(a, b)| a != &&b[..]).count();
+                    seen += 1;
+                    if i % 8 == 0 { b.guide.widen(b.core.as_ref(), &b.frame, (640, 360), true); }
+                    if wrong * 19 > b.frame.pixels.len() { bad += 1 }
+                    if wrong > worst.0 { worst = (wrong, b.tick); b.shot("pire"); b.png("pire-large.png", s.width, s.height, &s.rgba) }
+                }
+                println!("raccord : {seen} vues, {kept} gardées, {none} sans vue, {bad} mal placées, pire {} points à {} ; {:?}", worst.0, worst.1, b.at());
+            }
+            // Vue élargie : nom, largeur, hauteur.
+            "wide" => {
+                let p: Vec<&str> = v.split(',').collect();
+                let start = std::time::Instant::now();
+                let seen = b.guide.widen(b.core.as_ref(), &b.frame, (p[1].parse().unwrap(), p[2].parse().unwrap()), p.len() > 3);
+                println!("vue {} : {:?}, {:?}", p[0], seen.as_ref().map(|s| (s.width, s.height)), start.elapsed());
+                if let Some(s) = seen { b.png(&format!("{}-large.png", p[0]), s.width, s.height, &s.rgba) }
+            }
+            // Comme l'application, une vue par image, en passant les textes avec B, ou A, ou sans rien presser, ou en marchant : nom, images, pas entre deux photos.
+            "film" => {
+                let p: Vec<&str> = v.split(',').collect();
+                let (n, step) = (p[1].parse::<usize>().unwrap(), p[2].parse::<usize>().unwrap());
+                let (mut last, mut none, mut slow, mut sum) = (None, 0, std::time::Duration::ZERO, std::time::Duration::ZERO);
+                for i in 0..n {
+                    b.run(match p.get(3) { Some(&"m") => Some(if i / 20 % 2 == 0 { Button::Left } else { Button::Right }), _ if i % 20 > 3 => None, None => Some(Button::B), Some(&"a") => Some(Button::A), _ => None }, 1);
+                    let start = std::time::Instant::now();
+                    match b.guide.widen(b.core.as_ref(), &b.frame, (640, 360), true) { Some(s) if s.width == 0 => {} s => { none += s.is_none() as u32; last = s } }
+                    slow = slow.max(start.elapsed());
+                    sum += start.elapsed();
+                    if i % step == 0 && let Some(s) = &last { b.png(&format!("{}{:02}-large.png", p[0], i / step), s.width, s.height, &s.rgba) }
+                }
+                println!("film {} : {none} images sans vue sur {n}, en moyenne {:?}, la plus lente {slow:?}", p[0], sum / n as u32);
+            }
             // Toute la mémoire vive, puis la sauvegarde.
-            "dump" => { std::fs::write(b.out.join(v), [Region::Ram, Region::SaveRam, Region::High].map(|r| b.core.memory(r).to_vec()).concat()).unwrap() }
+            "dump" => { std::fs::write(b.out.join(v), [Region::Ram, Region::SaveRam, Region::High, Region::Vram].map(|r| b.core.memory(r).to_vec()).concat()).unwrap() }
             "print" => b.print(),
             "attack" => { b.guide.order(Order::Attack(v.parse().unwrap())); b.run(None, 90) }
             "run" => { b.guide.order(Order::Run); b.run(None, 90) }

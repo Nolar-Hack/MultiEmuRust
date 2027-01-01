@@ -43,6 +43,13 @@ pub fn now() -> String {
     format!("{:02}:{:02}", t.div_euclid(3600) % 24, t.div_euclid(60) % 60)
 }
 
+/// Un fichier à ranger sous le nom du jeu et le moment : « Zelda 2026-12-31 14h05m09.png ». Jamais deux fois le même.
+pub fn dated(dir: &std::path::Path, name: &str, kind: &str) -> std::path::PathBuf {
+    let (d, t) = (today(), local());
+    let when = format!("{}-{:02}-{:02} {:02}h{:02}m{:02}", d / 10000, d / 100 % 100, d % 100, t.div_euclid(3600) % 24, t.div_euclid(60) % 60, t.rem_euclid(60));
+    (1..).map(|n| dir.join(if n == 1 { format!("{name} {when}.{kind}") } else { format!("{name} {when} ({n}).{kind}") })).find(|p| !p.exists()).unwrap_or_default()
+}
+
 /// Le jour d'ici, écrit 20261231.
 pub fn today() -> u32 { day(local().div_euclid(86400)) }
 /// `n` : jours depuis le 1er janvier 1970. L'année commence en mars : le jour en plus de février vient à la fin.

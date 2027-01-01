@@ -43,6 +43,11 @@ pub const YELLOW_FR: Extra = Extra {
 };
 pub const GOLD_FR: Extra = Extra { classes: (0x6C, 0x4995), ..GOLD };
 
+impl Extra {
+    pub(super) fn headers(&self) -> [Rom; 2] { self.headers }
+    pub(super) fn toggled(&self) -> u16 { self.flags[0] }
+}
+
 /// Famille du drapeau, dans l'octet de tête : un des trois tableaux, ou l'adresse d'un événement et son bit.
 const EVENT: u32 = 3 << 24;
 

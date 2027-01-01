@@ -39,6 +39,24 @@ unsafe extern "C" {
     fn AMediaFormat_getInt32(f: *mut c_void, name: *const c_char, v: *mut i32) -> bool;
 }
 
+/// Ce fil peut attendre : il passe après le jeu, et sur les petits cœurs, qui consomment le moins.
+pub fn settle() {
+    unsafe extern "C" {
+        fn setpriority(which: i32, who: u32, nice: i32) -> i32;
+        fn sched_setaffinity(who: i32, size: usize, set: *const u64) -> i32;
+    }
+    let speed = |n: usize| std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{n}/cpufreq/cpuinfo_max_freq")).ok()?.trim().parse::<u64>().ok();
+    let all: Vec<(usize, u64)> = (0..64).map_while(|n| Some((n, speed(n)?))).collect();
+    let least = all.iter().map(|c| c.1).min().unwrap_or(0);
+    let small = all.iter().filter(|c| c.1 == least).fold(0u64, |m, c| m | 1 << c.0);
+    // SAFETY : zéro désigne ce fil ; l'ensemble est lu avant le retour. Un refus ne change rien.
+    unsafe {
+        setpriority(0, 0, 5);
+        // Un seul petit cœur ne suffirait pas.
+        if small.count_ones() >= 2 { sched_setaffinity(0, 8, &small); }
+    }
+}
+
 struct Format(*mut c_void);
 impl Format {
     fn new(list: &[(&CStr, i32)]) -> Self {

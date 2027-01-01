@@ -235,9 +235,14 @@ impl Dash {
             }
             let cols = if ui.available_width() > 460.0 { 3 } else { 2 };
             let w = (ui.available_width() + 7.0) / cols as f32 - 7.0;
-            for row in z.things.chunks(cols) {
+            // Les objets pareils tiennent sur une seule tuile, avec leur nombre.
+            let mut piles: Vec<(&companion::Thing, usize)> = vec![];
+            for t in &z.things {
+                match piles.iter_mut().find(|(o, _)| (&o.name, &o.note, o.have) == (&t.name, &t.note, t.have)) { Some(o) => o.1 += 1, None => piles.push((t, 1)) }
+            }
+            for row in piles.chunks(cols) {
                 let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 43.0), Sense::hover());
-                for (i, t) in row.iter().enumerate() {
+                for (i, (t, many)) in row.iter().enumerate() {
                     let b = Rect::from_min_size(q.min + vec2(i as f32 * (w + 7.0), 0.0), vec2(w, 39.0));
                     let p = ui.painter().clone();
                     p.rect_filled(b, 12.0, look.card.gamma_multiply(if t.have { 0.95 } else { 0.55 }));
@@ -247,12 +252,16 @@ impl Dash {
                         None => { p.text(c, Align2::CENTER_CENTER, if t.note == "caché" { icon::SEARCH } else { icon::BAG }, icons(16.0), if t.note == "caché" { HIDE } else { LOOT }); }
                     }
                     let ink = if t.have { look.dim } else { look.text };
-                    let room = w - 40.0 - if t.have { 26.0 } else { 6.0 };
+                    let count = if *many > 1 { 30.0 } else { 0.0 };
+                    let room = w - 40.0 - count - if t.have { 26.0 } else { 6.0 };
                     if t.note.is_empty() {
                         fit(&p, pos2(b.left() + 38.0, b.center().y), Align2::LEFT_CENTER, &nice(&t.name), bold(13.0), ink, room);
                     } else {
                         fit(&p, pos2(b.left() + 38.0, b.center().y - 7.0), Align2::LEFT_CENTER, &nice(&t.name), bold(13.0), ink, room);
                         fit(&p, pos2(b.left() + 38.0, b.center().y + 9.0), Align2::LEFT_CENTER, &t.note, body(11.0), look.dim, room);
+                    }
+                    if *many > 1 {
+                        label(&p, pos2(b.right() - if t.have { 28.0 } else { 10.0 }, b.center().y), Align2::RIGHT_CENTER, &format!("×{many}"), bold(13.0), look.accent, count);
                     }
                     if t.have {
                         p.text(pos2(b.right() - 15.0, b.center().y), Align2::CENTER_CENTER, icon::CHECK, icons(14.0), GOOD);

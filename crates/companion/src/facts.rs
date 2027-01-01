@@ -3,7 +3,7 @@
 //! déduite des codes de triche connus : « Infinite Lives » dit où sont les vies.
 
 use crate::{learn, Fact, Guide, Icon, Order, Pick, Shelf, Status, Thing, loot::Bag, rpg::Rpg, stock};
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 use emu_core::cheat::Patch;
 use emu_core::{Button, Core, Frame, Pad, Region};
 
@@ -367,6 +367,8 @@ fn byte(core: &dyn Core, a: u32) -> Option<u8> {
         "n64" => (Region::Ram, a & 0x7F_FFFF ^ 3),
         // Mémoire de la cartouche, où les jeux à puce SA-1 rangent tout.
         "snes" if a >> 20 == 4 => (Region::SaveRam, a & 0xF_FFFF),
+        // La petite mémoire rapide de cette même puce.
+        "snes" if (0x3000..0x3800).contains(&a) => (Region::Vram, a & 0x7FF),
         "snes" => (Region::Ram, if a >> 17 == 0x3F { a & 0x1_FFFF } else { a & 0x1FFF }),
         "gba" if a >> 24 == 2 => (Region::Ram, a & 0x3_FFFF),
         "gba" if a >> 24 == 3 => (Region::High, a & 0x7FFF),
@@ -397,7 +399,8 @@ fn legend(ram: &[u8], a: u32) -> Option<u32> {
     };
     let at = if a >> 24 == 1 { 0x1C } else { 0x24 };
     let base = places.iter().find(|p| (0..6).all(|i| ram.get((*p + at + i ^ 3) as usize) == Some(&word[i as usize])))?;
-    Some(base + (a & 0xFFFF))
+    // Ce qui est juste après la partie, comme la salle en cours, se lit du même point de départ.
+    Some(base + (a & 0xFF_FFFF))
 }
 
 /// Consoles qui rangent l'octet fort d'abord.
@@ -732,6 +735,9 @@ pub struct Known {
     beasts: Option<crate::beasts::Beasts>,
     /// Coffres d'un jeu de rôle connu.
     hoard: Option<crate::treasure::Hoard>,
+    land: Option<String>,
+    lands: HashMap<u64, String>,
+    stay: ((u64, Option<String>), u32),
     /// Intitulés vérifiés en jeu : montrés tels quels.
     sure: Vec<&'static str>,
     /// Chrono deviné, à vérifier avant de le montrer.
@@ -781,11 +787,20 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
         return inner;
     }
     let hoard = if name.contains(" + ") { None } else { crate::treasure::Hoard::new(id, core.memory(Region::Rom), &|n| core.file(n)) };
-    Box::new(Known { beasts, hoard, rpg, dazes, dazed: 0, sore: 0, bag, sure, clock, gear, tick: 0, stock: Arc::default(), zones: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], coded: list.iter().map(|w| (Coded::default(), w.how)).collect(), last: vec![None; list.len()], purse: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
+    Box::new(Known { beasts, hoard, land: None, lands: HashMap::new(), stay: Default::default(), rpg, dazes, dazed: 0, sore: 0, bag, sure, clock, gear, tick: 0, stock: Arc::default(), zones: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], coded: list.iter().map(|w| (Coded::default(), w.how)).collect(), last: vec![None; list.len()], purse: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
         arsenal: ARSENALS.iter().find(|a| a.system == id && a.title.contains(&title.as_str())) })
 }
 
 impl Known {
+    /// Le vrai nom du lieu plutôt que « Lieu 41 ». Une carte regardée de loin garde le nom appris en y passant.
+    fn christen(&mut self) {
+        let Some(m) = self.status.map.as_mut().filter(|m| m.title.starts_with("Lieu ")) else { return };
+        // Une porte passée, la carte d'avant reste un instant : attendre une seconde.
+        if m.view.is_none() || self.stay.0 != (m.place, self.land.clone()) { self.stay = ((m.place, self.land.clone()), self.tick) }
+        if let Some(n) = self.land.as_ref().filter(|_| self.tick.wrapping_sub(self.stay.1) >= 16) && self.lands.get(&m.place) != Some(n) { self.lands.insert(m.place, n.clone()); }
+        if let Some(n) = self.lands.get(&m.place) { m.title.clone_from(n) }
+    }
+
     fn read(&mut self, core: &dyn Core, i: usize) -> Option<String> {
         let x = self.list[i];
         let v = number(core, x.at, x.how)?;
@@ -970,6 +985,7 @@ impl Guide for Known {
             if let Some(h) = &self.hoard {
                 let closed = if self.rpg.is_some() { self.status.team.is_empty() } else { self.status.facts.is_empty() };
                 self.zones = if closed { Arc::default() } else { Arc::new(h.zones(self.rpg.as_ref(), &read)) };
+                self.land = if closed { None } else { h.place(&read).map(String::from) };
             }
             // Tant que la partie n'est pas ouverte, il n'y a rien à lire.
             let closed = core.info().id == "n64" && [OCARINA, MAJORA, PAPER].iter().all(|a| byte(core, *a).is_none());
@@ -995,6 +1011,7 @@ impl Guide for Known {
         self.tick = self.tick.wrapping_add(1);
         self.status.stock = self.stock.clone();
         if self.hoard.is_some() { self.status.zones = self.zones.clone() }
+        self.christen();
         if let Some(a) = self.arsenal {
             let read = |at| byte(core, at).unwrap_or(0);
             self.owned = if self.status.facts.is_empty() && !still { vec![] } else { (0..a.list.len()).filter(|i| a.list[*i].3 == 0 || read(a.list[*i].2) & a.list[*i].3 != 0).collect() };
@@ -1066,6 +1083,7 @@ impl Guide for Known {
     fn look(&mut self, place: Option<u64>) {
         self.inner.look(place);
         self.status.map = self.inner.status().map.clone();
+        self.christen();
     }
     fn save(&mut self) -> Option<Vec<u8>> {
         self.inner.save()

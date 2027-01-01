@@ -678,7 +678,7 @@ fn dragon(rom: &[u8]) -> Option<Vec<Beast>> {
 }
 
 /// Noms coupés en deux listes : le début du nom, puis sa fin.
-fn halves(rom: &[u8], at: usize, n: usize, skip: usize, letters: &Letters) -> Option<Vec<String>> {
+pub(crate) fn halves(rom: &[u8], at: usize, n: usize, skip: usize, letters: &Letters) -> Option<Vec<String>> {
     let words: Vec<String> = rom.get(at..at + 0x800)?.split(|b| *b == 0xFF).map(|w| letters.read(w)).collect();
     (0..n).map(|i| Some(format!("{} {}", words.get(i)?, words.get(n + skip + i)?).trim().to_string())).collect()
 }

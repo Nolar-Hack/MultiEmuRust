@@ -2374,6 +2374,12 @@ impl Dash {
                 self.pic = to;
             }
         }
+        if v.status.is_some_and(|s| s.wide) && let Some((d, list)) = crate::game::systems().flat_map(|s| s.info.settings).find(|d| d.key == if v.system == "gba" { "gba.wide" } else { "gb.wide" }).and_then(|d| match d.kind { emu_core::Kind::Choice(l) => Some((d, l)), _ => None }) {
+            head(ui, &look, super::words::name(d));
+            if let Some(i) = chips(ui, &look, d.key, &list.iter().map(|c| (c.1, v.now.text(d.key) == c.0)).collect::<Vec<_>>()) {
+                out.push(Action::Tune(d.key, Value::Text(list[i].0.into())));
+            }
+        }
         if let Some(s) = crate::game::systems().find(|s| s.info.id == v.system) {
             note(ui, &look, &format!("Vaut pour tous les jeux {}. Pour un seul jeu, ou pour plus de choix : Menu, puis Image.", s.info.name));
         }

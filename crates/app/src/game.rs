@@ -254,6 +254,11 @@ pub struct Game {
     pub spent: std::time::Duration,
     /// Images calculées d'avance, jetées une fois montrées.
     ahead: Frame,
+    /// La vue élargie, quand le jeu s'y prête ; et vrai dès qu'elle a servi, tant que le réglage reste.
+    broad: Frame,
+    pub large: bool,
+    /// Taille demandée pour cette vue, et vrai si elle est en relief.
+    view: Option<((usize, usize), bool)>,
     pub picture: Picture,
     pub slot: u32,
     screenshot_dir: PathBuf,
@@ -379,7 +384,7 @@ impl Game {
             pins: crate::pins::Pins::load(dirs.sub("maps").join(id).join(format!("{name}.reperes.txt"))),
             played, away, played_path,
             shake: [false; 2], before_load: None, before_save: None, backups: [None, None, None], backed: false, guess: s.bool("map.guess"), cheats, patched, title, guide, map_path, slots: vec![],
-            system, core, frame: Frame::default(), raw: Frame::default(), spent: Default::default(), ahead: Frame::default(),
+            system, core, frame: Frame::default(), raw: Frame::default(), spent: Default::default(), ahead: Frame::default(), broad: Frame::default(), large: false, view: None,
             picture: Picture::new(&s), slot: 0, save_path, save_dirty: false,
             clip: None, moments: crate::moments::Moments::load(place("dir.states", "states").join(id).join(format!("{name}.moments"))),
             journal: crate::journal::Journal::load(dirs.sub("temps").join(id).join(format!("{name}.journal"))), active: false, resumed: false,
@@ -445,6 +450,11 @@ impl Game {
         self.tick = self.tick.wrapping_add(1);
         self.moments.played |= input.pads[0].0 != 0;
         self.active |= input.pads[0].0 != 0;
+        self.view = match set.0.get(if self.system.info.id == "gba" { "gba.wide" } else { "gb.wide" }) {
+            Some(emu_core::Value::Text(t)) if t == "relief" => Some(((640, 360), true)),
+            Some(emu_core::Value::Text(t)) => t.split_once('x').and_then(|(w, h)| Some(((w.parse().ok()?, h.parse().ok()?), false))),
+            _ => None,
+        };
         let begun = std::time::Instant::now();
         self.core.run_frame(input, &mut self.raw);
         self.spent = begun.elapsed();
@@ -464,12 +474,13 @@ impl Game {
             self.save_dirty |= self.core.take_save_dirty();
             let state = self.core.save_state();
             (0..n).for_each(|_| self.core.run_frame(input, &mut self.ahead));
+            let wide = self.widen(true);
             // Cet état vient d'être écrit par ce même cœur : il se recharge toujours.
             let ok = self.core.load_state(&state).is_ok();
             self.core.take_save_dirty();
             self.core.take_shake();
             if ok {
-                self.picture.apply(&self.ahead, &mut self.frame);
+                self.picture.apply(if wide { &self.broad } else { &self.ahead }, &mut self.frame);
                 return self.film(set);
             }
         }
@@ -477,21 +488,35 @@ impl Game {
         self.film(set);
     }
 
+    /// Dessine la suite du décor autour de l'image. Faux si le jeu ne s'y prête pas en ce moment.
+    fn widen(&mut self, ahead: bool) -> bool {
+        let Some((size, relief)) = self.view else { self.large = false; return false };
+        let screen = if ahead { &self.ahead } else { &self.raw };
+        let Some(p) = self.guide.widen(self.core.as_ref(), screen, size, relief) else { self.large = false; return false };
+        if p.width == 0 { return self.large && self.broad.width > 0 }
+        self.large = true;
+        (self.broad.width, self.broad.height) = (p.width, p.height);
+        self.broad.pixels.clear();
+        self.broad.pixels.extend_from_slice(p.rgba.as_chunks::<4>().0);
+        true
+    }
+
     fn film(&mut self, set: &Settings) {
         if !set.bool("emu.clip") { self.clip = None; return }
-        let f = &self.frame;
+        // Une vidéo ne peut pas changer de taille en route : celle-ci garde l'image d'origine.
+        let f = if self.large { &self.raw } else { &self.frame };
         if f.width * f.height == 0 { return }
         let aspect = crate::video::aspect(set, f) as f64 * f.height as f64 / f.width as f64;
-        self.clip.get_or_insert_with(|| clip::Recorder::new(self.system.info.fps)).push((f.width, f.height), aspect, &f.pixels, &f.audio, self.core.audio_rate());
+        self.clip.get_or_insert_with(|| clip::Recorder::new(self.system.info.fps)).push((f.width, f.height), aspect, &f.pixels, &self.frame.audio, self.core.audio_rate());
     }
     /// Prépare la vidéo des dernières secondes ; la réponse arrive plus tard.
     pub fn clip(&self) -> Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>> {
-        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        Some(self.clip.as_ref()?.save(&self.screenshot_dir.join(format!("{} {t}.mp4", self.name))))
+        Some(self.clip.as_ref()?.save(&crate::clock::dated(&self.screenshot_dir, &self.name, "mp4")))
     }
 
     fn show(&mut self) {
-        self.picture.apply(&self.raw, &mut self.frame);
+        let wide = self.widen(false);
+        self.picture.apply(if wide { &self.broad } else { &self.raw }, &mut self.frame);
     }
 
     /// Reprend les réglages d'image, y compris pour l'image en cours.
@@ -554,8 +579,7 @@ impl Game {
     /// Range une image parmi les captures.
     pub fn photo(&self, kind: &str, w: u32, h: u32, rgba: &[u8]) -> Result<PathBuf, String> {
         std::fs::create_dir_all(&self.screenshot_dir).map_err(|e| e.to_string())?;
-        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-        let path = self.screenshot_dir.join(format!("{}{kind} {t}.png", self.name));
+        let path = crate::clock::dated(&self.screenshot_dir, &format!("{}{kind}", self.name), "png");
         image::save_buffer(&path, rgba, w, h, image::ColorType::Rgba8)
             .map_err(|e| e.to_string())?;
         Ok(path)

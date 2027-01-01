@@ -105,6 +105,9 @@ impl Machine {
 
 fn say(what: &str) -> impl Fn(windows::core::Error) -> String { move |e| format!("Windows n'a pas pu encoder {what} : {}", e.message()) }
 
+/// Rien à régler ici.
+pub fn settle() {}
+
 pub struct Video { m: Machine, api: ICodecAPI, size: (usize, usize), long: i64 }
 
 impl Video {

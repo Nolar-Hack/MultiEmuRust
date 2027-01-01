@@ -17,6 +17,7 @@ mod codec;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 
 /// Durée gardée, en secondes.
@@ -29,6 +30,10 @@ const SOUND: u32 = 48_000;
 const KEY_EVERY: i64 = 2_000_000;
 /// Une image qui ne bouge pas est redonnée de temps en temps.
 const STILL: f64 = 0.5;
+/// Sur batterie, une image sur deux : c'est la moitié du travail, tout au long du jeu.
+const SPARING: bool = cfg!(target_os = "android");
+/// Au-delà de cette taille, c'est un jeu en 3D : rien n'y clignote une image sur deux.
+const SMALL: usize = 480 * 272;
 /// Images en attente ; au-delà, l'encodeur ne suit pas et l'on en saute.
 const QUEUE: usize = 6;
 
@@ -36,7 +41,7 @@ const QUEUE: usize = 6;
 #[derive(Clone)]
 pub(crate) struct Packet { pub time: i64, pub key: bool, pub data: Vec<u8> }
 
-struct Image { width: usize, height: usize, pixels: Vec<[u8; 4]>, time: i64 }
+struct Image { width: usize, height: usize, pixels: Arc<Vec<[u8; 4]>>, time: i64 }
 enum Job {
     Image(Image, f64),
     Save { path: PathBuf, sound: Vec<[i16; 2]>, rate: f64, end: f64, done: Sender<Result<PathBuf, String>> },
@@ -44,22 +49,35 @@ enum Job {
 
 pub struct Recorder {
     jobs: SyncSender<Job>,
-    /// Images rendues par l'encodeur, pour ne pas redemander de la mémoire à chaque fois.
-    spare: Receiver<Vec<[u8; 4]>>,
+    /// L'avant-dernière image : l'encodeur n'en a plus besoin, sa place resservira.
+    spare: Arc<Vec<[u8; 4]>>,
     fps: f64,
     rate: f64,
     sound: VecDeque<[i16; 2]>,
     /// Temps de jeu écoulé : celui du son, qui ne dérive jamais.
     clock: f64,
-    last: (usize, usize, Vec<[u8; 4]>, f64),
+    /// La dernière image donnée, partagée avec l'encodeur : elle n'est copiée qu'une fois.
+    last: (usize, usize, Arc<Vec<[u8; 4]>>, f64),
+    /// L'image sautée juste avant celle-ci.
+    between: Vec<[u8; 4]>,
+}
+
+/// Un personnage dessiné une image sur deux disparaîtrait, ou ne clignoterait plus, quand on garde une image sur deux :
+/// là où l'image sautée diffère de ses deux voisines pareilles entre elles, on montre la moyenne, comme l'œil.
+fn blinking(before: &[[u8; 4]], between: &[[u8; 4]], now: &mut [[u8; 4]]) {
+    for ((n, b), a) in now.iter_mut().zip(between).zip(before) {
+        let (x, y) = (u32::from_ne_bytes(*n), u32::from_ne_bytes(*b));
+        let mean = (x & y) + (((x ^ y) & 0xFEFE_FEFE) >> 1);
+        *n = if x == u32::from_ne_bytes(*a) { mean } else { x }.to_ne_bytes();
+    }
 }
 
 impl Recorder {
     pub fn new(fps: f64) -> Self {
+        let drawn = if SPARING && fps > 40.0 { fps / 2.0 } else { fps };
         let (jobs, list) = sync_channel(QUEUE);
-        let (back, spare) = channel();
-        std::thread::Builder::new().name("clip".into()).spawn(move || work(fps, list, back)).ok();
-        Self { jobs, spare, fps, rate: 0.0, sound: VecDeque::new(), clock: 0.0, last: (0, 0, vec![], 0.0) }
+        std::thread::Builder::new().name("clip".into()).spawn(move || work(drawn, list)).ok();
+        Self { jobs, spare: Arc::default(), fps, rate: 0.0, sound: VecDeque::new(), clock: 0.0, last: (0, 0, Arc::default(), 0.0), between: vec![] }
     }
 
     /// Une image du jeu et son son. `aspect` : largeur d'un pixel affiché, relativement à sa hauteur.
@@ -81,14 +99,25 @@ impl Recorder {
 
         let pixels = &pixels[..width * height];
         let l = &mut self.last;
-        if (l.0, l.1) == (width, height) && now - l.3 < STILL && l.2 == pixels { return }
-        let mut copy = self.spare.try_recv().unwrap_or_default();
+        let same = (l.0, l.1) == (width, height);
+        if SPARING && same && self.fps > 40.0 && now - l.3 < 1.5 / self.fps {
+            self.between.clear();
+            if pixels.len() <= SMALL { self.between.extend_from_slice(pixels) }
+            return;
+        }
+        // L'image sautée compte aussi : une image qui clignote n'est pas une image qui ne bouge pas.
+        let blink = same && self.between.len() == pixels.len() && self.between != *l.2;
+        if same && !blink && now - l.3 < STILL && *l.2 == pixels { self.between.clear(); return }
+        let mut copy = Arc::try_unwrap(std::mem::take(&mut self.spare)).unwrap_or_default();
         copy.clear();
         copy.extend_from_slice(pixels);
-        if self.jobs.try_send(Job::Image(Image { width, height, pixels: copy, time: (now * 1e6) as i64 }, aspect)).is_ok() {
-            l.2.clear();
-            l.2.extend_from_slice(pixels);
-            (l.0, l.1, l.3) = (width, height, now);
+        let copy = Arc::new(copy);
+        let mut shown = copy.clone();
+        // La comparaison suivante se fera avec la vraie image, pas avec la moyenne.
+        if blink { blinking(&l.2, &self.between, Arc::make_mut(&mut shown).as_mut_slice()) }
+        self.between.clear();
+        if self.jobs.try_send(Job::Image(Image { width, height, pixels: shown, time: (now * 1e6) as i64 }, aspect)).is_ok() {
+            self.spare = std::mem::replace(l, (width, height, copy, now)).2;
         }
     }
 
@@ -101,7 +130,8 @@ impl Recorder {
     }
 }
 
-fn work(fps: f64, list: Receiver<Job>, back: Sender<Vec<[u8; 4]>>) {
+fn work(fps: f64, list: Receiver<Job>) {
+    codec::settle();
     let mut video: Option<(codec::Video, picture::Scaler)> = None;
     let mut trouble: Option<String> = None;
     let mut kept: VecDeque<Packet> = VecDeque::new();
@@ -133,7 +163,6 @@ fn work(fps: f64, list: Receiver<Job>, back: Sender<Vec<[u8; 4]>>) {
                     let from = i.time - (LENGTH * 1e6) as i64;
                     while let Some(n) = kept.iter().skip(1).position(|p| p.key) && kept[n + 1].time <= from { kept.drain(..=n); }
                 }
-                let _ = back.send(i.pixels);
             }
             Job::Save { path, sound, rate, end, done } => {
                 let r = match &trouble {
@@ -172,6 +201,15 @@ fn write(path: &Path, kept: &VecDeque<Packet>, head: &mp4::Head, sound: &[[i16; 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blinking_character_stays_visible() {
+        let (sky, hero, other) = ([0, 0, 200, 255], [200, 100, 0, 255], [9, 9, 9, 255]);
+        // Le premier clignote, le deuxième ne bouge pas, le troisième vient d'arriver.
+        let mut now = [sky, hero, other];
+        blinking(&[sky, hero, sky], &[hero, hero, sky], &mut now);
+        assert_eq!(now, [[100, 50, 100, 255], hero, other]);
+    }
 
     /// Trente-cinq secondes d'une boule qui traverse l'écran et d'un son qui bat.
     #[test]

@@ -1759,7 +1759,8 @@ impl App {
         if role.game {
             if let Some(g) = game {
                 aspect = video::aspect(s, &g.frame);
-                let src = bezel::choose(s, &self.dirs.sub("bezels"), g.system.info.id, &g.name);
+                // La vue élargie remplit l'écran : pas de bordure, même pendant les combats.
+                let src = if g.large { bezel::Source::None } else { bezel::choose(s, &self.dirs.sub("bezels"), g.system.info.id, &g.name) };
                 keep(renderer.sync_bezel(gpu, src, play.0 as u32, play.1 as u32, aspect));
             }
         }

@@ -341,7 +341,8 @@ impl Core for Snes {
         match region {
             Region::Rom => &self.hw.cart.rom,
             Region::Ram => &self.hw.wram,
-            Region::Vram => &[],
+            // La petite mémoire rapide de la puce SA-1, sur les cartouches qui en ont une.
+            Region::Vram => self.hw.cart.chip.quick(),
             Region::High => &self.hw.ppu.oam,
             Region::SaveRam => &self.hw.cart.ram,
         }
