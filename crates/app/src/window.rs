@@ -154,6 +154,8 @@ pub struct App {
     library: crate::library::Library,
     covers: crate::covers::Covers,
     updates: crate::update::Updates,
+    stats: crate::stats::Stats,
+    trades: crate::trade::Trades,
     cheevos: crate::cheevos::Cheevos,
     mine: crate::mine::Mine,
     /// Jeu qu'on règle sans le lancer : son titre et sa console.
@@ -198,6 +200,8 @@ pub struct App {
     unsaved: Option<Instant>,
     screenshot: bool,
     postcard: bool,
+    /// Vidéo en préparation.
+    clip: Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>>,
     /// Avance rapide restée active, en mode bascule.
     fast: bool,
     step_one: bool,
@@ -243,7 +247,7 @@ impl App {
         crate::lang::choose(cfg.effective().text("ui.lang"));
         if cfg.effective().text("home.start") == "games" && !library.shelves.is_empty() { menu.home().games_tab(&library) }
         Self {
-            lasts: vec![], looked: false, before: None, library, covers: crate::covers::Covers::load(&dirs.root), updates: crate::update::Updates::load(&dirs.root),
+            lasts: vec![], looked: false, before: None, library, covers: crate::covers::Covers::load(&dirs.root), updates: crate::update::Updates::load(&dirs.root), stats: crate::stats::Stats::load(dirs.sub("temps")), trades: crate::trade::Trades::new(dirs.sub("avant-echange")),
             // Un faux site, pour les essais seulement.
             cheevos: crate::cheevos::Cheevos::load(&dirs.root, args.rehearse.as_ref().and_then(|_| std::env::var("SUCCES_ESSAI").ok())), mine: crate::mine::Mine::load(dirs.root.join("a-ma-facon.txt")), target: None, picked: None, awake: now + AWAKE, drawn: now, battery: None, by_touch: false,
             #[cfg(target_os = "android")]
@@ -254,7 +258,7 @@ impl App {
             touch: Touch::default(), pressed: (0, 0, now), picking: None, writing: TextFor::Profile, audio: None, audio_retry: now, menu,
             menu_open: true, slide: 0.0, whole: (16, 9), repeat: None, dash: Dash::default(), favorites, images: Default::default(),
             rewinding: false, last_map: now, backup_at: 0, fingers: HashSet::new(), paused: false, focused: true, message: None, clock: now,
-            owed: 0.0, strain: 0.0, drawing: Duration::ZERO, beside: 0.0, hurry: (false, now), last_flush: now, unsaved: None, screenshot: false, postcard: false, fast: false, step_one: false, pointer: None,
+            owed: 0.0, strain: 0.0, drawing: Duration::ZERO, beside: 0.0, hurry: (false, now), last_flush: now, unsaved: None, screenshot: false, postcard: false, clip: None, fast: false, step_one: false, pointer: None,
             clicked: false, aiming: None, shot: None, fps: (0, now, 0.0), launch: Launch::default(), failed: None, quit: false, fatal: None,
         }
     }
@@ -287,7 +291,7 @@ impl App {
         (self.game.is_none() || self.menu_open || self.paused && !self.step_one)
             && Instant::now() > self.awake && self.drawn.elapsed() < RESTING
             && self.slide == if self.menu_open { 1.0 } else { 0.0 }
-            && self.repeat.is_none() && !self.screenshot && !self.postcard
+            && self.repeat.is_none() && !self.screenshot && !self.postcard && self.clip.is_none() && !self.trades.busy()
             && self.message.as_ref().is_none_or(|m| m.1.elapsed() > SHOWN)
             && self.picked.as_ref().is_none_or(|p| p.known)
             && !self.images.iter().any(Images::waiting)
@@ -314,14 +318,31 @@ impl App {
         let on = on || self.game.is_none();
         if on && !self.menu_open {
             self.menu.opened();
+            self.stats.refresh();
         }
         self.menu_open = on;
+    }
+
+    fn make_clip(&mut self) {
+        if self.clip.is_some() { return }
+        self.clip = self.game.as_ref().and_then(|g| g.clip());
+        match self.clip {
+            Some(_) => { self.show_menu(false); self.tell("Clip en préparation…") }
+            None => self.say("Allumez d'abord « Garder les 30 dernières secondes », dans l'onglet Aides de jeu."),
+        }
+    }
+
+    fn read_teams(&mut self) {
+        let s = self.cfg.effective();
+        let saves = match s.text("dir.saves") { "" => self.dirs.sub("saves"), p => p.into() };
+        self.trades.read(&self.library, &saves);
     }
 
     fn close_game(&mut self) {
         self.cheevos.close();
         if let Some(mut g) = self.game.take() {
             g.keep_time();
+            self.stats.save();
             if self.settings.bool("map.keep") {
                 g.keep_map(true);
             }
@@ -334,6 +355,7 @@ impl App {
             }
             self.check(r);
             self.shown = None;
+            self.stats.refresh();
         }
     }
 
@@ -466,6 +488,17 @@ impl App {
         if self.game.is_none() && self.args.rehearse.is_none() {
             if self.settings.bool("home.update") { self.updates.first() }
             if let Some(n) = self.updates.due() && let Some(t) = self.updates.propose(&n) { self.tell(t) }
+        }
+        self.trades.poll();
+        if let Some(r) = self.clip.as_ref().and_then(|c| c.try_recv().ok()) {
+            self.clip = None;
+            match r {
+                #[cfg(target_os = "android")]
+                Ok(p) => crate::android::ask("share", &p.to_string_lossy()),
+                #[cfg(not(target_os = "android"))]
+                Ok(p) => self.tell(format!("Clip : {}", p.display())),
+                Err(e) => self.say(e),
+            }
         }
         if let Some((text, good)) = self.updates.poll() {
             if good { self.tell(text) } else { self.say(text) }
@@ -829,7 +862,7 @@ impl App {
             Action::Slot(s) => {
                 if let Some(g) = &mut self.game {
                     g.slot = s;
-                    self.tell(format!("Emplacement {s}"));
+                    self.tell(format!("Emplacement {}", s + 1));
                 }
             }
             Action::Save(slot) | Action::Load(slot) => {
@@ -839,7 +872,7 @@ impl App {
                 let r = if saving { g.save_state(&slot.to_string()) } else { g.load_state(&slot.to_string()) };
                 match r {
                     Ok(()) => {
-                        self.tell(format!("{} (emplacement {slot})", if saving { "Partie sauvegardée" } else { "Partie retrouvée" }));
+                        self.tell(format!("{} (emplacement {})", if saving { "Partie sauvegardée" } else { "Partie retrouvée" }, slot + 1));
                         if self.settings.bool("emu.save_resume") { self.show_menu(false) }
                     }
                     Err(e) => self.say(e),
@@ -918,6 +951,19 @@ impl App {
             }
             Action::Rescan => self.library.scan(),
             Action::Update => self.updates.press(),
+            Action::Done(system, name) => match self.stats.flip(crate::clock::today(), &system, &name) {
+                Ok(on) => self.tell(format!("{} : {}", if on { "Jeu fini" } else { "Pas encore fini" }, ui::start::clean(&name))),
+                Err(e) => self.say(e),
+            },
+            Action::Teams => self.read_teams(),
+            Action::Trade(a, b) => {
+                let r = if self.game.is_some() { Err(String::new()) } else { self.trades.swap(a, b) };
+                match r { Ok(t) => { self.message = Some((t, Instant::now(), false)); self.read_teams() } Err(e) => self.say(e) }
+            }
+            Action::Untrade => {
+                match self.trades.undo() { Ok(()) => self.tell("Échange annulé : les deux parties sont comme avant."), Err(e) => self.say(e) }
+                self.read_teams();
+            }
             Action::Covers => match self.covers.progress() {
                 Some(_) => self.covers.stop(),
                 None => self.covers.start(self.covers.missing(&self.library)),
@@ -1047,6 +1093,7 @@ impl App {
                 }
             }
             Action::Postcard => self.postcard = true,
+            Action::Clip => self.make_clip(),
             Action::Beaten(n) => if let Some(g) = &mut self.game { g.journal.beaten(n) },
             Action::NewStory => if let Some(g) = &mut self.game { g.journal.story.restart() },
             Action::ForgetMap => {
@@ -1192,6 +1239,8 @@ impl App {
                 self.fast = !self.fast;
             } else if is("hot.screenshot") || is("hot.screenshot_pad") {
                 self.screenshot = true;
+            } else if is("hot.clip") || is("hot.clip_pad") {
+                self.make_clip();
             } else if is("hot.shader") || is("hot.shader_pad") {
                 let on = !self.settings.bool("shader.enabled");
                 self.cfg.forced.insert("shader.enabled".into(), Value::Bool(on));
@@ -1363,6 +1412,7 @@ impl App {
         let mut record = None;
         if fresh {
             g.played += dt;
+            self.stats.add(crate::clock::today(), g.system.info.id, &g.name, dt);
             record = g.note();
         }
         if self.last_flush.elapsed() > Duration::from_secs(3) {
@@ -1371,6 +1421,7 @@ impl App {
             if self.last_map.elapsed() > Duration::from_secs(60) {
                 self.last_map = Instant::now();
                 g.keep_time();
+                self.stats.save();
                 if self.settings.bool("map.keep") {
                     g.keep_map(false);
                 }
@@ -1786,7 +1837,7 @@ impl App {
             let g = game.map(|g| (g.name.as_str(), g.system.info.name, g.system.info.id)).or(target.map(|t| (t.0.as_str(), t.1.info.name, t.1.info.id)));
             let view = menu::View {
                 cfg: &self.cfg, now: s, look, game: g, core_defs: game.map(|g| g.system).or(target.map(|t| t.1)).map_or(&[], |s| s.info.settings), aim: ui::aim(game.map(|g| g.system).or(target.map(|t| t.1)).map(|s| s.info), game.map(|g| g.guide.status())),
-                library: &self.library, covers: &self.covers, updates: &self.updates.state, mine: &self.mine, lasts: &self.lasts, live: game.is_some(), disc: game.and_then(crate::ui::disc),
+                library: &self.library, covers: &self.covers, updates: &self.updates.state, stats: &self.stats, trades: &self.trades, mine: &self.mine, lasts: &self.lasts, live: game.is_some(), disc: game.and_then(crate::ui::disc),
                 slots: game.map_or(&[], |g| &g.slots), slot: game.map_or(0, |g| g.slot), shader: renderer.shader.as_ref(),
                 shader_loading: renderer.loading(), shader_dir: &shader_dir, favorites: &self.favorites, cheats: game.map(|g| &g.cheats), played: game.map(|g| g.played as u64), recents: self.shown.as_deref().unwrap_or(&[]), undo: game.map_or((false, None), |g| g.can_undo()), backups: game.map(|g| &g.backups), launch: &self.launch, fast: self.fast,
                 frame: game.map(|g| (&g.frame, g.tick)), hole, battery: self.battery, by_touch: self.by_touch, helped: role.helped, sheet: role.detail && role.dash.is_some(),
@@ -2094,6 +2145,10 @@ impl Rehearsal {
             "menu" => self.app.show_menu(!self.app.menu_open),
             "home" => self.app.act(Action::Home),
             // Relit les dossiers et attend la fin.
+            "clip" => {
+                self.app.make_clip();
+                while self.app.clip.is_some() { std::thread::sleep(Duration::from_millis(20)); self.app.follow_library() }
+            }
             "scan" => {
                 self.app.library.scan();
                 while self.app.library.busy() {
@@ -2258,6 +2313,7 @@ impl ApplicationHandler for App {
     fn suspended(&mut self, events: &ActiveEventLoop) {
         if let Some(g) = &mut self.game {
             g.keep_time();
+            self.stats.save();
             let mut r = g.flush_save();
             if self.settings.bool("emu.auto_state") {
                 r = r.and(g.save_state("auto"));
@@ -2306,6 +2362,7 @@ impl ApplicationHandler for App {
                 // programme sans passer par `suspended` : la partie est déjà rangée.
                 if before && !self.focused && let Some(g) = &mut self.game {
                     g.keep_time();
+                    self.stats.save();
                     let mut r = g.flush_save();
                     if self.settings.bool("emu.auto_state") {
                         r = r.and(g.save_state("auto"));

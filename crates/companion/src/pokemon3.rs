@@ -15,6 +15,8 @@ use std::sync::Arc;
 
 #[path = "pokemon3_atlas.rs"]
 mod relief;
+#[path = "pokemon3_trade.rs"]
+pub(crate) mod trade;
 
 /// Mémoires vues par adresse.
 #[derive(Clone, Copy)]
@@ -53,11 +55,11 @@ impl<'a> Mem<'a> {
                 0xFF => break,
                 0 | 0xFE => s.push(' '),
                 1..=0x29 => s.push(ACCENTS[*c as usize - 1]),
-                0xA1..=0xAA => s.push((b'0' + c - 0xA1) as char),
+                0xA1..=0xAA => s.push((b'0' + (c - 0xA1)) as char),
                 0xAB => s.push('!'), 0xAC => s.push('?'), 0xAD => s.push('.'), 0xAE => s.push('-'),
                 0xB3 | 0xB4 => s.push('\''), 0xB5 => s.push('♂'), 0xB6 => s.push('♀'), 0xB8 => s.push(','), 0xBA => s.push('/'),
-                0xBB..=0xD4 => s.push((b'A' + c - 0xBB) as char),
-                0xD5..=0xEE => s.push((b'a' + c - 0xD5) as char),
+                0xBB..=0xD4 => s.push((b'A' + (c - 0xBB)) as char),
+                0xD5..=0xEE => s.push((b'a' + (c - 0xD5)) as char),
                 0xF0 => s.push(':'),
                 _ => {}
             }

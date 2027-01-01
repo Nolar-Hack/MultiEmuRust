@@ -19,6 +19,7 @@ egui-wgpu = { version = "=0.38.0", default-features = false }
 flate2 = "1"
 companion.workspace = true
 cheevos.workspace = true
+clip.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 librashader = { version = "0.12", default-features = false, features = ["runtime-wgpu", "presets", "preprocess"] }
 pollster = "0.4"

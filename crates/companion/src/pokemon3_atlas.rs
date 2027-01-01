@@ -12,7 +12,7 @@ pub struct Texts { abilities: u32, talents: u32, about: u32, learns: u32 }
 fn texts(rom: &[u8], least: usize, span: std::ops::Range<u32>, first: &[&str]) -> u32 {
     let word = |i: usize| rom.get(i..i + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     for f in first {
-        let code: Vec<u8> = f.bytes().map(|c| match c { b' ' => 0, b'a'..=b'z' => 0xD5 + c - b'a', b'A'..=b'Z' => 0xBB + c - b'A', b'.' => 0xAD, _ => 0xFF }).collect();
+        let code: Vec<u8> = f.bytes().map(|c| match c { b' ' => 0, b'a'..=b'z' => 0xD5 + (c - b'a'), b'A'..=b'Z' => 0xBB + (c - b'A'), b'.' => 0xAD, _ => 0xFF }).collect();
         let mut from = 0;
         while let Some(a) = find(&rom[from..], &code).map(|a| a + from) {
             from = a + 1;

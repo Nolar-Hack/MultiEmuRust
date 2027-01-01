@@ -17,7 +17,7 @@ enum Read {
 #[derive(Clone, Debug)]
 struct Loot { shelf: usize, name: String, at: u32, how: Read }
 
-const SHELVES: [(&str, Icon); 6] = [("Armes", Icon::Ammo), ("Équipement", Icon::Star), ("Magie", Icon::Energy), ("Clés", Icon::Key), ("Objets", Icon::Bag), ("Débloqué", Icon::Badge)];
+const SHELVES: [(&str, Icon); 6] = [("Armes", Icon::Sword), ("Équipement", Icon::Star), ("Magie", Icon::Energy), ("Clés", Icon::Key), ("Objets", Icon::Bag), ("Débloqué", Icon::Badge)];
 
 /// Ce qui n'est ni un objet, ni compréhensible sans le code.
 const NOT: &[&str] = &[

@@ -34,7 +34,7 @@ Une modification ne s'applique pas à un jeu sur disque|A patch cannot be applie
 il manque le bios {} ({} octets) : ouvrez-le avec « Ouvrir un jeu… », ou placez-le dans {}|the BIOS {} ({} bytes) is missing: open it with "Open a game…", or put it in {}
 sauvegarde illisible, {} : {}|unreadable save, {}: {}
 La sauvegarde du jeu n'a pas pu être écrite, nouvel essai dans un instant : {}|The game save could not be written, trying again shortly: {}
-aucun état dans cet emplacement|nothing saved in this slot
+aucune sauvegarde dans cet emplacement|nothing saved in this slot
 Gardé par vous|Kept by you
 Partie précédente|Previous game
 aucune partie à reprendre pour ce jeu|nothing to resume for this game
@@ -285,7 +285,6 @@ Chercher les nouveaux jeux au lancement|Look for new games at start
 Afficher l'heure et la batterie|Show the time and battery
 Image du jeu en fond|Game picture as background
 Apparence|Appearance
-Couleur des boutons|Button colour
 Bleu|Blue
 Violet|Purple
 Orange|Orange
@@ -375,9 +374,9 @@ la touche Retour|the Back key
 {} (ou {} au clavier)|{} (or {} on the keyboard)
 le bouton choisi dans Boutons, « Raccourcis »|the button chosen in Buttons, "Shortcuts"
 La partie est gardée toute seule, et reprendra exactement au même endroit.|Your game is kept automatically and will resume at exactly the same spot.
-Attention : « Reprendre la partie où elle était » est coupé. Rallumez-le dans l'onglet Partie pour que la partie soit gardée toute seule.|Careful: "Resume where you left off" is off. Turn it back on in the Session tab so your game is kept automatically.
+Attention : « Reprendre la partie où elle était » est coupé. Rallumez-le dans l'onglet Aides de jeu pour que la partie soit gardée toute seule.|Careful: "Resume where you left off" is off. Turn it back on in the Play aids tab so your game is kept automatically.
 Gardez {} appuyé : le jeu recule, comme un film à l'envers. Relâchez au bon moment.|Hold {}: the game runs backwards, like a film in reverse. Let go at the right moment.
-Le retour en arrière est coupé : rallumez-le dans l'onglet Partie.|Rewinding is off: turn it back on in the Session tab.
+Le retour en arrière est coupé : rallumez-le dans l'onglet Aides de jeu.|Rewinding is off: turn it back on in the Play aids tab.
 Lancer un jeu|Start a game
 Sur l'accueil, choisissez-le et appuyez sur A, ou touchez-le. La grande carte reprend votre dernière partie.|On the home screen, choose it and press A, or tap it. The large card resumes your last game.
 Arrêter de jouer sans rien perdre|Stop playing without losing anything
@@ -867,9 +866,10 @@ Choisir un jeu|Choose a game
 Régler|Set up
 Onglet|Tab
 Revenir à la liste|Back to the list
-Pour qui|For what
 Consoles|Consoles
-Changer pour qui|Change for what
+Menu de gauche|Left menu
+Aides de jeu|Play aids
+Comme tous les jeux|Same as all games
 {} niveau{}|{} level{}
 Rien n'a été changé : tout est comme à l'origine.|Nothing was changed: everything is at its default.
 Appuyer encore pour remettre à zéro|Press again to reset
@@ -2210,3 +2210,249 @@ Mettre à jour|Update
 Plus tard|Later
 Téléchargement…|Downloading…
 Annuler|Cancel
+Bilan de jeu|Play stats
+Votre temps de jeu, et les jeux finis.|Your play time and finished games.
+Temps joué, jeux finis|Play time, finished games
+Combien de temps vous avez joué, à quels jeux, et ceux que vous avez finis.|How long you played, which games, and the ones you finished.
+Voir mon temps de jeu|See my play time
+« Réglages », puis « Bilan de jeu » dans la colonne de gauche : votre temps par mois, par console et par jeu. On y marque aussi les jeux finis.|"Settings", then "Play stats" in the left column: your time by month, by console and by game. You can also mark finished games there.
+Période|Period
+Changer de mois|Change month
+Un mois à la fois, ou tout depuis le début.|One month at a time, or everything since the start.
+Jeux joués|Games played
+Jeux finis|Finished games
+Jours joués|Days played
+Rien pour l'instant : jouez, le bilan se remplit tout seul.|Nothing yet: play, and this page fills itself.
+Vos jeux|Your games
+Fini|Finished
+Pas fini|Not finished
+Marquer comme fini|Mark as finished
+A, ou un toucher, marque le jeu comme fini.|A, or a tap, marks the game as finished.
+Jour par jour|Day by day
+Le {} : {}|Day {}: {}
+Jeu fini|Game finished
+Jeu fini : {}|Game finished: {}
+Pas encore fini : {}|Not finished yet: {}
+Le compte dans votre bilan de jeu.|Counts it in your play stats.
+Jeu pas encore fini|Not finished yet
+Janvier {}|January {}
+Février {}|February {}
+Mars {}|March {}
+Avril {}|April {}
+Mai {}|May {}
+Juin {}|June {}
+Juillet {}|July {}
+Août {}|August {}
+Septembre {}|September {}
+Octobre {}|October {}
+Novembre {}|November {}
+Décembre {}|December {}
+Lumière|Light
+Anti-mal|Anti-evil
+Parole sacrée|Holy word
+Anti-machine|Mechanical
+Noir|Black
+Blanc|White
+Échanges Pokémon|Pokémon trades
+D'un jeu à l'autre|From one game to another
+D'une de vos parties à l'autre, sans second appareil.|From one of your games to another, with no second device.
+Donner un Pokémon d'une de vos parties à une autre, et faire évoluer ceux qui en ont besoin.|Give a Pokémon from one of your games to another, and evolve those that need a trade.
+Une partie est en cours : revenez à l'accueil pour échanger.|A game is running: go back to the home screen to trade.
+Lecture de vos parties…|Reading your games…
+Aucun jeu Pokémon avec une partie. Jouez, sauvegardez avec le menu du jeu, puis revenez ici.|No Pokémon game with a save yet. Play, save with the game's own menu, then come back here.
+Vous donnez|You give
+Vous recevez|You receive
+Il faut un second jeu de la même génération, avec une partie sauvegardée.|You need a second game of the same generation, with a save.
+Changer de jeu|Change game
+Seuls les jeux de la même génération s'échangent des Pokémon : Rouge, Bleu et Jaune ; Or, Argent et Cristal ; Rubis, Saphir, Émeraude, Rouge Feu et Vert Feuille.|Only games of the same generation can trade: Red, Blue and Yellow; Gold, Silver and Crystal; Ruby, Sapphire, Emerald, FireRed and LeafGreen.
+Échanger|Trade
+Appuyez encore pour confirmer|Press again to confirm
+Une copie des deux sauvegardes est gardée avant.|A copy of both saves is kept first.
+L'échange part de la dernière sauvegarde faite avec le menu de chaque jeu, et la remplace. Une sauvegarde rapide d'avant ramènerait l'ancienne équipe.|The trade starts from the last save made with each game's own menu, and replaces it. Loading an older quick save would bring the old team back.
+Annuler le dernier échange|Undo the last trade
+Échange annulé : les deux parties sont comme avant.|Trade undone: both games are as before.
+Une des deux parties a été jouée depuis : rien n'est changé.|One of the two games has been played since: nothing was changed.
+Choisissez deux jeux différents.|Choose two different games.
+Évolution :|Evolved:
+{} échangé contre {}|{} traded for {}
+Pas encore de sauvegarde faite dans le jeu, avec son menu Sauver.|No save made in the game yet, with its Save menu.
+Un œuf ne s'échange pas ici.|Eggs can't be traded here.
+Il porte une lettre : retirez-la d'abord dans le jeu.|It holds mail: take it off in the game first.
+L'autre jeu ne connaît pas ce Pokémon, ou l'a modifié.|The other game doesn't know this Pokémon, or changed it.
+L'autre jeu refuse ce Pokémon tant qu'il n'a pas le Pokédex national.|The other game refuses this Pokémon until it has the National Pokédex.
+Échanger des Pokémon|Trade Pokémon
+« Réglages », puis « Échanges Pokémon » dans la colonne de gauche. Il faut deux jeux de la même génération, chacun avec une partie sauvegardée. Les Pokémon qui évoluent par échange évoluent.|“Settings”, then “Pokémon trades” in the left column. You need two games of the same generation, each with a save. Pokémon that evolve by trading do evolve.
+Clip vidéo|Video clip
+30 dernières secondes|Last 30 seconds
+Garder les 30 dernières secondes|Keep the last 30 seconds
+Pour en faire une vidéo à partager, depuis le menu du jeu.|To turn them into a video to share, from the game menu.
+Une vidéo de ce que vous venez de jouer, à garder ou à partager.|A video of what you just played, to keep or share.
+Clip en préparation…|Making the clip…
+Clip : {}|Clip: {}
+Allumez d'abord « Garder les 30 dernières secondes », dans l'onglet Aides de jeu.|First turn on “Keep the last 30 seconds”, in the Play aids tab.
+Jouez quelques secondes d'abord.|Play for a few seconds first.
+L'enregistrement s'est arrêté.|Recording has stopped.
+Windows n'a pas pu encoder {} : {}|Windows couldn't encode {}: {}
+L'appareil n'a pas pu encoder {} ({})|The device couldn't encode {} ({})
+l'image|the picture
+le son|the sound
+Les clips ne marchent que sous Android et Windows.|Clips only work on Android and Windows.
+Vidéo créée : {}|Video created: {}
+Vidéo gardée dans {} : {}|Video kept in {}: {}
+Vidéo ajoutée à la galerie|Video added to the gallery
+Partager ce que je viens de jouer|Share what I just played
+Ouvrez le menu avec {}, « Autres actions », puis « Clip vidéo » : les 30 dernières secondes deviennent une vidéo. Le réglage est dans l'onglet Aides de jeu.|Open the menu with {}, “More actions”, then “Video clip”: the last 30 seconds become a video. The setting is in the Play aids tab.
+Château de Figaro|Figaro Castle
+Figaro Sud|South Figaro
+Grotte de Figaro Sud|South Figaro Cave
+Mont Kolts|Mt. Kolts
+Repaire des Rebelles|Returners' Hideout
+Camp impérial|Imperial Camp
+Château de Doma|Doma Castle
+Rêve de Cyan|Cyan's Dream
+Train fantôme|Phantom Train
+Tranchée du Serpent|Serpent Trench
+Mont Zozo|Mt. Zozo
+Autres lieux|Other places
+Maison d'Owzer|Owzer's House
+Château impérial|Imperial Castle
+Usine Magitek|Magitek Factory
+Laboratoire Magitek|Magitek Research Facility
+Gouffre du Dévoreur|Zone Eater's Belly
+Grotte d'Umaro|Umaro's Cave
+Tour de Kefka|Kefka's Tower
+Tombe de Daryl|Daryl's Tomb
+Grotte du Phénix|Phoenix Cave
+Grotte de la Plaine|Cave in the Veldt
+Tour des Fanatiques|Fanatics' Tower
+Mont des Chimères|Esper Mountain
+Base impériale|Imperial Base
+Grotte de la Porte scellée|Cave to the Sealed Gate
+Continent flottant|Floating Continent
+Château antique|Ancient Castle
+Château de Guardia, an 1000|Guardia Castle, 1000 AD
+Grotte d'Heckran|Heckran Cave
+Omen noir|Black Omen
+Pic de la Mort|Death Peak
+Griffe du Géant|Giant's Claw
+Canyon de Truce|Truce Canyon
+Château de Guardia, an 600|Guardia Castle, 600 AD
+Château de Magus|Magus's Castle
+Dôme Géno|Geno Dome
+Cathédrale|Cathedral
+Bois maudits|Cursed Woods
+Monts Denadoro|Denadoro Mts.
+Désert englouti|Sunken Desert
+Fort d'Ozzie|Ozzie's Fort
+Dôme Bangor|Bangor Dome
+Dôme Trann|Trann Dome
+Labo 16|Lab 16
+Dôme Arris|Arris Dome
+Labo 32|Lab 32
+Usine|Factory
+Égouts|Sewers
+Monts mystiques|Mystic Mts.
+Labyrinthe de la forêt|Forest Maze
+Repaire des Reptites|Reptite Lair
+Nid de Dactyles|Dactyl Nest
+Repaire du Tyran|Tyrano Lair
+Mont du Malheur|Mt. Woe
+Palais de l'Océan|Ocean Palace
+Monstre|Monster
+{} pièces|{} gold
+Ville de Baron|Town of Baron
+Ville de Troia|Town of Toroia
+Village des Chocobos|Chocobo's Village
+Forêts des Chocobos|Chocobo Forests
+Château de Baron|Baron Castle
+Ancien aqueduc|Old Waterway
+Château de Damcyan|Damcyan Castle
+Château de Fabul|Fabul Castle
+Château de Troia|Toroia Castle
+Château d'Eblan|Eblan Castle
+Grotte de Mist|Misty Cave
+Passage souterrain|Watery Pass
+Antre du Fourmilion|Antlion's Den
+Mont Hobs|Mt. Hobs
+Mont des Épreuves|Mt. Ordeals
+Grotte magnétique|Cave Magnes
+Tour de Zot|Tower of Zot
+Tour de Babil|Tower of Bab-il
+Géant de Babil|Giant of Bab-il
+Grotte d'Eblan|Cave Eblana
+Forge de Kokkol|Kokkol's Forge
+Château des Nains|Castle of Dwarves
+Pays des Chimères|Land of Monsters
+Grotte sylvestre|Sylvan Cave
+Grotte scellée|Sealed Cave
+Grotte de Bahamut|Cave Bahamut
+Passage lunaire|Lunar Path
+Sous-sols lunaires|Lunar Subterrane
+Porté|Equipped
+Pièce|Coin
+Pendentif|Pendant
+Équipements|Equipment
+Jades|Jades
+Médailles|Medals
+Bracelets|Bracelets
+Badge|Badge
+Pantalon|Trousers
+Fouet|Whip
+Puces du dossier|Folder chips
+Puissance|Power
+Intelligence|Intelligence
+Précision|Accuracy
+Logiciels|Software
+Casque|Helmet
+Dans le sac|In the bag
+Or|Gold
+Bâtons|Staffs
+Magies|Spells
+Résistance|Resistance
+Charisme|Charisma
+Alignement|Alignment
+Casques|Helmets
+Jet|Thrown
+Dextérité|Dexterity
+Bijou|Jewel
+Bracelet|Bracelet
+Cape|Cape
+Capes|Capes
+Constitution|Constitution
+Défense magique|Magic Defense
+Déplacement|Movement
+Endurance|Stamina
+Force magique|Magic Power
+Grimoires|Spellbooks
+Karma|Karma
+Magazines|Magazines
+Maniement|Weapon Skill
+Personnalité|Personality
+Réactifs|Reagents
+Rêve|Dream
+Sagesse|Wisdom
+Technique|Skill
+Vitalité|Vitality
+Volonté|Willpower
+Épées|Swords
+Outil|Tool
+Adresse|Dexterity
+Poings|Fists
+Prince|Prince
+Princesse|Princess
+Compagnon {}|Companion {}
+N° {}|No. {}
+Pouvoir|Power
+Points d'évolution|Evolution points
+Morsure|Bite
+Coup de pied|Kick
+Charge|Strike
+Corne|Horn
+Bois|Wood
+Foin|Hay
+Vaches|Cows
+Poules|Chickens
+Créature|Creature
+Fermier|Farmer
+Piété|Piety
+Forme|Stamina

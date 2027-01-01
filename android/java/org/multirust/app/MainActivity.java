@@ -560,18 +560,20 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
 
     /** Range une image dans la galerie, et propose de l'envoyer. */
     private void gallery(File f, boolean share) {
+        boolean film = f.getName().endsWith(".mp4");
+        String mime = film ? "video/mp4" : "image/png";
         if (Build.VERSION.SDK_INT < 29) {
-            send("note", "Image créée : " + f.getPath());
+            send("note", (film ? "Vidéo créée : " : "Image créée : ") + f.getPath());
             return;
         }
         Uri to = null;
         try {
             android.content.ContentValues v = new android.content.ContentValues();
             v.put("_display_name", f.getName());
-            v.put("mime_type", "image/png");
-            v.put("relative_path", "Pictures/MultiEmuRust/");
+            v.put("mime_type", mime);
+            v.put("relative_path", film ? "Movies/MultiEmuRust/" : "Pictures/MultiEmuRust/");
             v.put("is_pending", 1);
-            to = getContentResolver().insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+            to = getContentResolver().insert(film ? android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI : android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
             if (to == null) throw new java.io.IOException(f.getName());
             try (InputStream in = new FileInputStream(f); OutputStream o = getContentResolver().openOutputStream(to, "wt")) {
                 byte[] b = new byte[1 << 16];
@@ -586,15 +588,15 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
         } catch (Exception e) {
             // Une entrée vide ne doit pas rester dans la galerie ; l'image, elle, est toujours dans le dossier.
             if (to != null) try { getContentResolver().delete(to, null, null); } catch (Exception ignored) { }
-            send("error", "Image gardée dans " + f.getPath() + " : " + e.getMessage());
+            send("error", (film ? "Vidéo gardée dans " : "Image gardée dans ") + f.getPath() + " : " + e.getMessage());
             return;
         }
-        send("note", "Image ajoutée à la galerie");
+        send("note", film ? "Vidéo ajoutée à la galerie" : "Image ajoutée à la galerie");
         if (!share) return;
         Uri image = to;
         runOnUiThread(() -> {
             if (gone) return;
-            Intent i = new Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, image).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent i = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, image).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             i.setClipData(android.content.ClipData.newRawUri("", image));
             try { startActivity(Intent.createChooser(i, null)); } catch (android.content.ActivityNotFoundException e) { send("error", "Aucune application pour partager"); }
         });
@@ -710,6 +712,23 @@ public class MainActivity extends NativeActivity implements InputManager.InputDe
             if (what.equals("disc")) send("disc", path);
         } catch (Exception e) {
             if (what.equals("disc")) send("error", "Disque illisible : " + e.getMessage());
+        }
+    }
+
+    /** Appelée par Rust hors du fil principal : copie un jeu, que Rust effacera après l'avoir lu. Ou « ! » et la raison. */
+    public String borrow(String source) {
+        try {
+            Uri uri = Uri.parse(source);
+            String name = new File(Uri.decode(uri.getLastPathSegment())).getName();
+            File out = new File(getCacheDir(), "emprunt-" + name);
+            try (InputStream in = getContentResolver().openInputStream(uri); OutputStream o = new FileOutputStream(out)) {
+                if (in == null) throw new java.io.IOException("fichier vide");
+                byte[] b = new byte[1 << 16];
+                for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
+            }
+            return out.getPath();
+        } catch (Exception e) {
+            return "!" + e.getMessage();
         }
     }
 

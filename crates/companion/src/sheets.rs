@@ -108,20 +108,114 @@ fn crown(all: &mut [Beast], bosses: &[(u32, usize)]) {
     order.sort();
     for (i, (_, n)) in order.iter().enumerate() { all[*n].boss = Some(i.min(255) as u8) }
 }
+/// Le titre écrit dans la cartouche commence par `m`.
+fn marked(system: &str, rom: &[u8], m: &str) -> bool {
+    let places: &[usize] = match system { "gba" => &[0xAC], "n64" => &[0x20], "gb" | "gbc" => &[0x134], "md" => &[0x120, 0x150], _ => &[0xFFC0, 0x7FC0] };
+    places.iter().any(|a| rom.get(*a..).is_some_and(|r| r.starts_with(m.as_bytes())))
+}
+/// La vie de la première fiche, reconnue à celle des suivantes.
+fn place(rom: &[u8], shape: &str, step: usize, lives: &[u32]) -> Option<usize> {
+    (0..rom.len()).find(|a| lives.iter().enumerate().all(|(i, v)| life(rom, a + step * i, shape) == Some(*v)))
+}
+
+/// Ce que laissent les ennemis et ce qu'ils craignent, quand la fiche le dit à côté de la vie. Par jeu :
+/// `= console forme pas vies titre`, puis `laisse places octets numéro=objet|…` et `craint élément:place:règle …`.
+/// Un pas `28@195-999` ne vaut que pour ces ennemis-là, le premier ayant la première fiche.
+/// Les places se comptent depuis la vie. Règle : `20-29`, ces valeurs-là ; `48/16`, ces bits-là valent seize.
+const LOOT: &str = include_str!("../assets/butins.txt");
+pub(crate) fn loot(system: &str, rom: &[u8], all: &mut [Beast]) { loot_of(LOOT, system, rom, all) }
+fn loot_of(sheets: &'static str, system: &str, rom: &[u8], all: &mut [Beast]) {
+    let rom = if rom.starts_with(b"NES\x1A") { &rom[16..] } else { rom };
+    // La vie de la première fiche, l'écart entre deux, et les ennemis dont elles parlent.
+    let mut now: Option<(usize, usize, std::ops::RangeInclusive<u16>)> = None;
+    for line in sheets.lines() {
+        if let Some(head) = line.strip_prefix("= ") {
+            let h: Vec<&str> = head.splitn(5, ' ').collect();
+            now = (h.len() == 5 && h[0] == system && (h[4] == "-" || marked(system, rom, h[4]))).then(|| {
+                let (step, only) = h[2].split_once('@').unwrap_or((h[2], "0-9999"));
+                let (step, (from, to)) = (step.parse().ok()?, only.split_once('-')?);
+                Some((place(rom, h[1], step, &h[3].split(',').filter_map(|v| v.parse().ok()).collect::<Vec<_>>())?, step, from.parse().ok()?..=to.parse().ok()?))
+            }).flatten();
+            continue;
+        }
+        let Some((table, step, only)) = &now else { continue };
+        for b in all.iter_mut().filter(|b| only.contains(&b.number)) {
+            let life = table + step * (b.number - only.start()) as usize;
+            tell(line, b, |off| rom.get(life.checked_add_signed(off)?).copied());
+        }
+    }
+}
+/// Ce qu'une ligne `laisse`, `vole` ou `craint` dit d'un ennemi. `byte` lit sa fiche, en comptant depuis la vie.
+fn tell(line: &'static str, b: &mut Beast, byte: impl Fn(isize) -> Option<u8>) {
+    let mut w = line.splitn(4, ' ');
+    match w.next() {
+        Some(what @ ("laisse" | "vole")) => {
+            let (Some(slots), Some(wide), Some(items)) = (w.next(), w.next(), w.next()) else { return };
+            let mut got: Vec<String> = vec![];
+            for at in slots.split(',').filter_map(|s| s.parse::<isize>().ok()) {
+                let Some(mut v) = byte(at).map(u32::from) else { continue };
+                if wide == "2" { v |= (byte(at + 1).unwrap_or(0) as u32) << 8 }
+                let Some(names) = items.split('|').filter_map(|i| i.split_once('=')).find(|(n, _)| n.parse() == Ok(v)) else { continue };
+                for i in names.1.split(", ") { if !got.iter().any(|g| g == i) { got.push(i.into()) } }
+            }
+            if what == "vole" { b.steal = got } else { b.drop = got }
+        }
+        Some("craint") => b.weak = w.next().map_or(vec![], |_| line.split(' ').skip(1).filter_map(|r| {
+            let mut r = r.split(':');
+            let (name, off, rule) = (r.next()?, r.next()?, r.next()?);
+            let v = byte(off.parse().ok()?)? as u32;
+            let fits = match rule.split_once('/') {
+                Some((mask, is)) => v & mask.parse::<u32>().ok()? == is.parse().ok()?,
+                None => { let (low, high) = rule.split_once('-')?; (low.parse::<u32>().ok()?..=high.parse().ok()?).contains(&v) }
+            };
+            fits.then_some(name)
+        }).collect()),
+        _ => {}
+    }
+}
+
+/// Tales of Phantasia, cartouche européenne : les noms des ennemis et des objets y sont en cinq langues.
+/// Un ennemi, un objet : son numéro est son rang dans chaque liste.
+pub(crate) fn phantasia(rom: &[u8]) -> Option<(Vec<Vec<Beast>>, u32)> {
+    if rom.get(0xAC..0xB0)? != b"AN8P" { return None }
+    let all = tables("gba", rom).or_else(|| read("gba", rom))?;
+    let first = place(rom, "<", 56, &[9200, 3450, 20000, 50, 860])?;
+    let list = |at: usize, n: usize| Some(rom.get(at..at + 0x2000)?.split(|b| *b == 0).take(n).map(|w| w.iter().map(|c| *c as char).collect::<String>().trim().to_string()).collect::<Vec<_>>());
+    // Le jeu compte ses langues à partir de un : anglais, allemand, français, italien, espagnol.
+    let lists = [(0x33E6E9, 0x347409), (0x33E6E9, 0x347409), (0x33EEA1, 0x34EECF), (0x33F5B3, 0x34FEA9), (0x33FCF7, 0x350ED9), (0x34042F, 0x351EEF)];
+    let books = lists.iter().map(|(foes, items)| {
+        let (foes, items) = (list(*foes, 187)?, list(*items, 403)?);
+        Some(all.iter().map(|b| {
+            let (mut b, i) = (b.clone(), b.number as usize);
+            if let Some(n) = foes.get(i) { b.name = n.clone() }
+            let got = |slots: &[usize]| {
+                let mut out: Vec<String> = vec![];
+                for at in slots {
+                    let id = life(rom, first + 56 * i + at, "<").unwrap_or(0) as usize;
+                    if let Some(n) = items.get(id) && !n.is_empty() && !out.contains(n) { out.push(n.clone()) }
+                }
+                out
+            };
+            (b.drop, b.steal) = (got(&[22, 24]), got(&[26]));
+            b
+        }).collect())
+    }).collect::<Option<Vec<_>>>()?;
+    Some((books, 0x200_32E0))
+}
+
 pub(crate) fn tables(system: &str, rom: &[u8]) -> Option<Vec<Beast>> { tables_of(PLACES, system, rom) }
 fn tables_of(places: &str, system: &str, rom: &[u8]) -> Option<Vec<Beast>> {
     let rom = if rom.starts_with(b"NES\x1A") { &rom[16..] } else { rom };
-    let at = |a: usize, t: &str| rom.get(a..).is_some_and(|r| r.starts_with(t.as_bytes()));
     let (mut all, mut bosses, mut lines): (Vec<Beast>, Vec<(u32, usize)>, _) = (vec![], vec![], places.lines());
     while let (Some(head), Some(names)) = (lines.next(), lines.next()) {
         let h: Vec<&str> = head.split(' ').collect();
         let [own, mark, shape, step, lives] = h[..] else { continue };
-        if own != system || mark != "-" && !mark.split(',').any(|m| match system { "gba" => at(0xAC, m), "n64" => at(0x20, m), "gb" | "gbc" => at(0x134, m), _ => at(0xFFC0, m) || at(0x7FC0, m) }) { continue }
+        if own != system || mark != "-" && !mark.split(',').any(|m| marked(system, rom, m)) { continue }
         // Les fiches de Star Ocean sont compressées : toujours au même endroit de la cartouche.
         let open = if shape == "s" { unpack(rom, 0x1EEE09, 0x3000) } else { vec![] };
         let rom = if shape == "s" { &open[..] } else { rom };
         let (Ok(step), lives) = (step.parse::<usize>(), lives.split(',').filter_map(|v| v.parse::<u32>().ok()).collect::<Vec<_>>()) else { continue };
-        let Some(table) = (0..rom.len()).find(|a| lives.iter().enumerate().all(|(i, v)| life(rom, a + step * i, shape) == Some(*v))) else { continue };
+        let Some(table) = place(rom, shape, step, &lives) else { continue };
         let (before, first) = (all.len(), bosses.len());
         for (i, name) in names.split('|').enumerate() {
             let Some(hp) = life(rom, table + step * i, shape) else { continue };
@@ -258,7 +352,16 @@ pub(crate) fn places(file: crate::shelf_disc::File) -> Option<Vec<Beast>> {
             };
             if !list.iter().step_by(list.len() / 4).all(|(at, hp, _)| holds(*at, *hp)) { continue }
             let (mut all, mut bosses) = (vec![], vec![]);
-            for (i, (at, hp, name)) in list.iter().enumerate() { if holds(*at, *hp) { add(&mut all, &mut bosses, i, name, *hp) } }
+            // Sur un disque, chaque fiche est à sa place : la ligne d'en-tête ne donne que leur nombre.
+            let head = format!("= psx @ 0 {} -", list.len());
+            let loot: Vec<&str> = LOOT.lines().skip_while(|l| *l != head).skip(1).take_while(|l| !l.starts_with("= ")).collect();
+            for (i, (at, hp, name)) in list.iter().enumerate() {
+                if !holds(*at, *hp) { continue }
+                add(&mut all, &mut bosses, i, name, *hp);
+                if loot.is_empty() { continue }
+                let Some(b) = file(&format!("@{}+6144", (at / 2048) as i64 + shift - 1)) else { continue };
+                for l in &loot { tell(l, all.last_mut()?, |off| b.get((2048 + at % 2048).checked_add_signed(off)?).copied()) }
+            }
             crown(&mut all, &bosses);
             return Some(all);
         }
@@ -411,14 +514,30 @@ pub(crate) fn symphony(file: crate::shelf_disc::File) -> Option<Vec<Beast>> {
     let word = |a: usize| b.get(a..a + 4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]).wrapping_sub(0x800A0000) as usize);
     let named = |a: usize| word(a).filter(|p| (0x3C000..0x43000).contains(p));
     let start = (0..b.len() - 1700).step_by(4).find(|a| (0..40).all(|k| named(a + 40 * k).is_some()) && !(0..5).all(|k| named(a + 4 + 40 * k).is_some()))?;
+    let text = |p: usize| Some(b.get(p..)?.iter().take(40).take_while(|c| **c != 0xFF).filter(|c| **c < 0x5F).map(|c| (c + 0x20) as char).collect::<String>().trim().to_string());
+    // Les objets : armes et choses à manger, puis ce qui se porte. Chaque liste se retrouve par l'un de ses noms.
+    let list = |name: &str, before: usize| {
+        let word: Vec<u8> = name.bytes().map(|c| c - 0x20).collect();
+        let at = b.windows(word.len()).position(|w| w == word)?;
+        (0..b.len() - 4).step_by(4).find(|a| named(*a) == Some(at))?.checked_sub(before)
+    };
+    let (arms, worn) = (list("Shield rod", 4 * 52), list("Cloth tunic", 32));
     let mut all: Vec<Beast> = vec![];
     for a in (start..).step_by(40).take(500) {
         let Some(p) = named(a) else { break };
-        let name: String = b.get(p..)?.iter().take_while(|c| **c != 0xFF).filter(|c| **c < 0x5F).map(|c| (c + 0x20) as char).collect();
-        let (name, hp) = (name.trim().to_string(), value(&b, a + 4, false)? as u32);
+        let (name, hp) = (text(p)?, value(&b, a + 4, false)? as u32);
         // Les morceaux d'un ennemi portent son nom avec une vie infinie ou d'un seul point.
         if name.len() < 3 || matches!(hp, 0 | 1) || hp >= 32767 || all.iter().any(|b| b.name == name && b.hp == hp) { continue }
-        all.push(blank(all.len(), name, hp, 0));
+        let mut one = blank(all.len(), name, hp, value(&b, a + 22, false)?.min(99) as u8);
+        let kinds = |at: usize| value(&b, a + at, false).map(|v| [("Feu", 15), ("Glace", 13), ("Foudre", 14), ("Sacré", 12)].into_iter().filter(|(_, bit)| v >> bit & 1 != 0).map(|(n, _)| n).collect::<Vec<_>>());
+        (one.weak, one.absorbs) = (kinds(14)?, kinds(20)?);
+        if let (Some(arms), Some(worn)) = (arms, worn) {
+            for id in [26, 28].into_iter().filter_map(|at| (value(&b, a + at, false)? as usize).checked_sub(128)) {
+                let Some(item) = named(if id < 169 { arms + 52 * id } else { worn + 32 * (id - 169) }).and_then(text) else { continue };
+                if !item.is_empty() && !one.drop.contains(&item) { one.drop.push(item) }
+            }
+        }
+        all.push(one);
     }
     rank(&mut all, &["Slogra", "Gaibon", "Doppleganger10", "Hippogryph", "Lesser Demon", "Karasuman", "Olrox", "Minotaurus", "Werewolf", "Scylla", "Granfaloon", "Cerberos", "Richter Belmont", "Medusa", "The Creature", "Trevor", "Sypha", "Akmodan II", "Doppleganger40", "Beezelbub", "Death", "Galamoth", "Shaft", "Dracula"]);
     (all.len() > 50).then_some(all)
@@ -513,6 +632,19 @@ const STAR4: Sheet = Sheet {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_sheet_tells_what_it_drops_and_fears() {
+        const SHEET: &str = "= gba < 8 40,300 XYZ\nlaisse 2,3 1 1=Herb|2=Ring, Cape\ncraint Feu:-1:20-29 Eau:4:12/4\n= gba < 8 40,300 AUTRE\nlaisse 2 1 1=Rien\n= gba < 8@1-9 300 XYZ\nlaisse 3 1 9=Stick";
+        let mut rom = vec![0u8; 0x200];
+        rom[0xAC..0xAF].copy_from_slice(b"XYZ");
+        // Vie, deux objets, faiblesse par bits ; l'autre faiblesse est juste avant la vie.
+        rom[0xFF..0x105].copy_from_slice(&[22, 40, 0, 1, 2, 12]);
+        rom[0x107..0x10D].copy_from_slice(&[30, 44, 1, 2, 9, 4]);
+        let mut all = vec![blank(0, "A".into(), 40, 0), blank(1, "B".into(), 300, 0)];
+        loot_of(SHEET, "gba", &rom, &mut all);
+        assert_eq!((all[0].drop.join("/"), all[0].weak.clone()), ("Herb/Ring/Cape".into(), vec!["Feu"]));
+        assert_eq!((all[1].drop.join("/"), all[1].weak.clone()), ("Stick".into(), vec!["Eau"]));
+    }
     #[test]
     fn opens_the_blocks_of_namco() {
         // Trois lettres, quatre fois le même octet, puis les trois lettres recopiées.

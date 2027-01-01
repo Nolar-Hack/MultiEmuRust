@@ -33,6 +33,7 @@ sys-sms = { path = "crates/sys-sms" }
 systems = { path = "crates/systems" }
 companion = { path = "crates/companion" }
 cheevos = { path = "crates/cheevos" }
+clip = { path = "crates/clip" }
 
 [profile.dev]
 opt-level = 2

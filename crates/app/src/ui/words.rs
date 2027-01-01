@@ -101,6 +101,7 @@ pub fn also(key: &str) -> &'static str {
         "emu.fast_speed" => "accélérer turbo",
         "emu.rewind" | "emu.rewind_step" | "emu.rewind_mb" => "rembobinage rembobiner reculer rewind",
         "emu.auto_state" | "emu.backup" | "emu.moments" | "emu.slot_auto" => "état sauvegarde automatique save state",
+        "emu.clip" => "film enregistrer vidéo replay capture partager",
         "bezel.mode" | "bezel.file" => "bezel cadre overlay",
         "bezel.opacity" => "opacité transparence",
         "input.deadzone" => "zone morte deadzone",

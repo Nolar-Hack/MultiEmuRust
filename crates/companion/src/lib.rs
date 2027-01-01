@@ -21,6 +21,8 @@ mod sheets;
 mod shelf_disc;
 mod stock;
 pub mod loot;
+pub mod trade;
+mod treasure;
 mod walk;
 mod zelda;
 
@@ -252,7 +254,7 @@ pub struct Pick {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Fact { pub icon: Icon, pub label: &'static str, pub value: String }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Icon { Heart, Money, Time, Badge, Book, Key, Star, Place, Life, Energy, Ammo, Bomb, Coin, Ring, Bag, Ball, Disc, Leaf, Shield, Flask, Pc }
+pub enum Icon { Heart, Money, Time, Badge, Book, Key, Star, Place, Life, Energy, Ammo, Bomb, Coin, Ring, Bag, Ball, Disc, Leaf, Shield, Flask, Pc, Sword }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Order {

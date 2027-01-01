@@ -13,6 +13,8 @@ use std::sync::Arc;
 
 #[path = "pokemon_atlas.rs"]
 mod relief;
+#[path = "pokemon_trade.rs"]
+pub(crate) mod trade;
 
 /// Banque et adresse dans la cartouche.
 type Rom = (u8, u16);
@@ -174,14 +176,15 @@ const GOLD_FR: Game = Game {
     ..GOLD
 };
 
-pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> {
+pub fn detect(core: &dyn Core) -> Option<Box<dyn Guide>> { Some(Box::new(open(core)?)) }
+fn open(core: &dyn Core) -> Option<Pokemon> {
     let gb = Gb::new(core)?;
     if !gb.title().starts_with(b"POKEMON") && !gb.title().starts_with(b"PM_CRYSTAL") {
         return None;
     }
     let game = [RED, YELLOW, CRYSTAL, GOLD, RED_FR, YELLOW_FR, CRYSTAL_FR, GOLD_FR].into_iter()
         .find(|g| g.proof.1.iter().enumerate().all(|(i, b)| gb.rom(g.proof.0.0, g.proof.0.1 + i as u16) == *b))?;
-    Some(Box::new(Pokemon { game, status: Status::default(), corner: (0, 0), map_key: 0, map_base: 0, moved: (0, 0), settled: 0, calm: (0, 0), place: (0, 0), since: 0, pictures: HashMap::new(), pilot: None, go: None, walk: None, flags: vec![], wild_at: (0, 0), regions: [None, None], seen: None, ticks: 0, atlas: None, groves: vec![], marked: 0, won: [0; 2] }))
+    Some(Pokemon { game, status: Status::default(), corner: (0, 0), map_key: 0, map_base: 0, moved: (0, 0), settled: 0, calm: (0, 0), place: (0, 0), since: 0, pictures: HashMap::new(), pilot: None, go: None, walk: None, flags: vec![], wild_at: (0, 0), regions: [None, None], seen: None, ticks: 0, atlas: None, groves: vec![], marked: 0, won: [0; 2] })
 }
 
 struct Pilot {
@@ -270,9 +273,9 @@ fn text(french: bool, read: impl Fn(u16) -> u8, max: u16) -> String {
         match c {
             0xBA..=0xDF if french => s.push_str(FRENCH[c as usize - 0xBA]),
             0x50 => break,
-            0x80..=0x99 => s.push((b'A' + c - 0x80) as char),
-            0xA0..=0xB9 => s.push((b'a' + c - 0xA0) as char),
-            0xF6..=0xFF => s.push((b'0' + c - 0xF6) as char),
+            0x80..=0x99 => s.push((b'A' + (c - 0x80)) as char),
+            0xA0..=0xB9 => s.push((b'a' + (c - 0xA0)) as char),
+            0xF6..=0xFF => s.push((b'0' + (c - 0xF6)) as char),
             0x7F | 0x1F | 0x4E | 0x22 => s.push(' '),
             0x54 | 0x24 => s.push_str("POKé"),
             0x9A => s.push('('), 0x9B => s.push(')'), 0x9C => s.push(':'),

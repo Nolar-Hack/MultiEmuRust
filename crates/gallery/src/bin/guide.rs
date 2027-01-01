@@ -3,10 +3,10 @@
 //!
 //! Étapes : `mash=N` (A répété), `b=N` (B répété), `wait=N`, `press=up`, `hold=up,N`,
 //! `go=x,y` (Pokémon : marche en apprenant les obstacles), `shot=nom`, `attack=0`, `run`,
-//! `wild=N` (va-et-vient jusqu'à un combat), `load=fichier`, `save=fichier`, `print`.
+//! `explore=N,graine` (se promène au hasard), `wild=N` (va-et-vient jusqu'à un combat), `load=fichier`, `save=fichier`, `dump=fichier`, `print`.
 
 use companion::{Guide, MarkKind, Order};
-use emu_core::{Button, Core, Frame, Input, Media, Settings};
+use emu_core::{Button, Core, Frame, Input, Media, Region, Settings};
 use std::collections::{HashSet, VecDeque};
 use std::io::Read;
 use std::path::PathBuf;
@@ -108,9 +108,11 @@ impl Bot {
         println!("\nsac : {:?}", s.bag);
         for m in &s.team {
             println!("  {} ({}) N.{} {}/{} {:?} {:?}", m.name, m.species, m.level, m.hp, m.hp_max, m.status, m.types.iter().map(|t| t.name).collect::<Vec<_>>());
+            if let Some(h) = &m.hero { println!("     magie {:?}  porte {:?}", h.mp, h.worn) }
             m.moves.iter().for_each(|a| println!("     {} {} p{} {}% {}/{}", a.name, a.kind.name, a.power, a.accuracy, a.pp, a.pp_max));
         }
         if let Some(m) = &s.map { println!("carte : {:?}", m.marks.iter().map(|k| (k.kind, k.x as i32, k.y as i32)).collect::<Vec<_>>()) }
+        s.stock.iter().filter(|s| s.title != "Équipement").for_each(|r| println!("  {} : {}", r.title, r.things.iter().map(|t| format!("{} x{}", t.name, t.count)).collect::<Vec<_>>().join(", ")));
         s.stock.iter().filter(|s| s.title == "Équipement").flat_map(|s| &s.things).for_each(|t| println!("  {} {} [{}]", if t.have { "+" } else { "-" }, t.name, t.note));
         if let Some(b) = &s.battle {
             println!("  combat (prêt : {}, dresseur : {}) contre {} N.{} {}/{}, faible : {:?}", b.ready, b.trainer, b.enemy.name, b.enemy.level, b.enemy.hp, b.enemy.hp_max, b.enemy.weak.iter().map(|w| (w.0.name, w.1)).collect::<Vec<_>>());
@@ -159,6 +161,8 @@ fn main() {
             "hold" => b.run(Some(button(two().0)), two().1.parse().unwrap()),
             "go" => b.go((two().0.parse().unwrap(), two().1.parse().unwrap())),
             "shot" => b.shot(v),
+            // Toute la mémoire vive, puis la sauvegarde.
+            "dump" => { std::fs::write(b.out.join(v), [Region::Ram, Region::SaveRam, Region::High].map(|r| b.core.memory(r).to_vec()).concat()).unwrap() }
             "print" => b.print(),
             "attack" => { b.guide.order(Order::Attack(v.parse().unwrap())); b.run(None, 90) }
             "run" => { b.guide.order(Order::Run); b.run(None, 90) }
@@ -190,7 +194,8 @@ fn main() {
                 println!("{:?}", b.guide.status().picks);
             }
             // `poke=adresse:octets` : écrit en mémoire pendant une image.
-            "poke" => {
+            // `force` garde la valeur au lieu de l'écrire une seule fois.
+            "poke" | "force" => {
                 let (at, bytes) = v.split_once(':').unwrap();
                 let at = u32::from_str_radix(at, 16).unwrap();
                 let list: Vec<_> = (0..bytes.len() / 2).map(|i| emu_core::cheat::Patch {
@@ -198,7 +203,7 @@ fn main() {
                 }).collect();
                 b.core.set_cheats(&list);
                 b.run(None, 1);
-                b.core.set_cheats(&[]);
+                if k != "force" { b.core.set_cheats(&[]) }
                 b.run(None, 8);
             }
             // `peek=adresse,octets` : montre la mémoire. `give=objet,nombre,poche` : garnit un sac de GBA, poche en décalage.
@@ -252,6 +257,17 @@ fn main() {
                 if b.guide.status().battle.is_some() { break }
                 b.run(Some([Button::Left, Button::Right][i / 2 % 2]), 20);
                 b.run(None, 6);
+            }
+            // Se promène au hasard et parle à tout le monde : `explore=images,graine`.
+            "explore" => {
+                let (end, mut seed) = (b.tick + two().0.parse::<usize>().unwrap(), two().1.parse::<u32>().unwrap() | 1);
+                while b.tick < end {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let r = seed >> 16;
+                    // Garde le même cap la moitié du temps : un couloir se traverse.
+                    b.run(Some(WAYS[(if r & 1 == 0 { b.tick / 900 } else { r as usize >> 1 }) % 4].0), 20 + (r as usize >> 4) % 70);
+                    b.mash(if r & 0x700 == 0 { Button::B } else { Button::A }, 60);
+                }
             }
             // Course vers la droite avec des sauts.
             "play" => for i in 0..v.parse::<usize>().unwrap() {

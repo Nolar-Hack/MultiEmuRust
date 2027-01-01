@@ -99,6 +99,7 @@ pub static OPTIONS: &[SettingDef] = &[
     yes("emu.rewind", "Retour en arrière", "Pouvoir revenir en arrière", "Pour rejouer les dernières secondes après une erreur.", true),
     pct("emu.rewind_step", "Retour en arrière", "Un point de retour toutes les (images)", "Plus bas = plus précis, mais on remonte moins loin.", 3, 1, 30),
     pct("emu.rewind_mb", "Retour en arrière", "Mémoire pour revenir en arrière (Mo)", "Plus haut = on remonte plus loin.", 128, 16, 2048),
+    yes("emu.clip", "Clip vidéo", "Garder les 30 dernières secondes", "Pour en faire une vidéo à partager, depuis le menu du jeu.", true),
     yes("emu.auto_state", "Reprise", "Reprendre la partie où elle était", "Désactivé : le jeu repart de l'écran titre.", true),
     yes("emu.save_resume", "Reprise", "Fermer le menu après une sauvegarde", "", true),
     yes("emu.slot_auto", "Emplacements", "Ne pas écraser la sauvegarde précédente", "Les 10 emplacements servent à tour de rôle.", false),
@@ -163,7 +164,7 @@ pub static OPTIONS: &[SettingDef] = &[
     yes("home.update", "Accueil", "Prévenir des nouvelles versions", "Au lancement, regarde sur GitHub si une version plus récente est parue.", true),
     yes("home.clock", "Accueil", "Afficher l'heure et la batterie", "", true),
     yes("home.glow", "Accueil", "Image du jeu en fond", "", true),
-    def("ui.color", "Apparence", "Couleur des boutons", "",
+    def("ui.color", "Apparence", "Couleur", "",
         Kind::Choice(&[("auto", "Automatique"), ("blue", "Bleu"), ("violet", "Violet"), ("pink", "Rose"), ("red", "Rouge"), ("orange", "Orange"), ("yellow", "Jaune"), ("green", "Vert"), ("teal", "Turquoise")])),
     def("ui.lang", "Apparence", "Langue", "",
         Kind::Choice(&[("en", "English"), ("fr", "Français (French)")])),
@@ -269,6 +270,7 @@ pub static OPTIONS: &[SettingDef] = &[
     bind("hot.slot_pad", "Raccourcis, manette", "Emplacement suivant", ""),
     bind("hot.pause_pad", "Raccourcis, manette", "Pause", ""),
     bind("hot.screenshot_pad", "Raccourcis, manette", "Capture d'écran", ""),
+    bind("hot.clip_pad", "Raccourcis, manette", "Clip vidéo", ""),
     bind("hot.shader_pad", "Raccourcis, manette", "Montrer ou cacher l'effet d'écran", ""),
     bind("hot.swap_pad", "Raccourcis, manette", "Échanger les deux écrans", ""),
     bind("hot.shader", "Raccourcis, clavier", "Montrer ou cacher l'effet d'écran", "key:F3"),
@@ -276,6 +278,7 @@ pub static OPTIONS: &[SettingDef] = &[
     bind("hot.companion", "Raccourcis, clavier", "Compagnon à côté du jeu", "key:F2"),
     bind("hot.fullscreen", "Raccourcis, clavier", "Plein écran", "key:F11"),
     bind("hot.screenshot", "Raccourcis, clavier", "Capture d'écran", "key:F12"),
+    bind("hot.clip", "Raccourcis, clavier", "Clip vidéo", "key:F10"),
 ];
 
 /// Nom de chaque bouton dans les clés `key.*` et `pad.*`.

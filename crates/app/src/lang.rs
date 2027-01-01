@@ -38,8 +38,57 @@ thread_local!(static SEEN: RefCell<HashMap<String, Rc<str>>> = RefCell::default(
 const QUOTE: char = '\u{2060}';
 pub fn quote(text: &str) -> String { format!("{QUOTE}{text}") }
 
+/// Un nom écrit en japonais, en lettres latines : « ナイフ » devient « Naifu ». Nos polices n'ont pas ces signes, et peu de joueurs les lisent.
+fn latin(text: &str) -> String {
+    const ROWS: [(&str, &str); 15] = [
+        ("アイウエオ", ""), ("カキクケコ", "k"), ("サシスセソ", "s"), ("タチツテト", "t"), ("ナニヌネノ", "n"), ("ハヒフヘホ", "h"), ("マミムメモ", "m"), ("ラリルレロ", "r"),
+        ("ガギグゲゴ", "g"), ("ザジズゼゾ", "z"), ("ダヂヅデド", "d"), ("バビブベボ", "b"), ("パピプペポ", "p"), ("ヤ ユ ヨ", "y"), ("ワヰ ヱヲ", "w"),
+    ];
+    let mut out = String::new();
+    let (mut twice, mut start, mut ours) = (false, true, false);
+    for c in text.chars() {
+        // Les deux écritures japonaises se suivent à distance fixe.
+        let k = if ('ぁ'..='ゖ').contains(&c) { char::from_u32(c as u32 + 0x60).unwrap_or(c) } else { c };
+        let last = out.chars().last();
+        let small = "ァィゥェォャュョ".chars().position(|s| s == k);
+        let sound = match k {
+            'ッ' => { twice = true; continue }
+            'ー' => {
+                if let Some(v) = last.and_then(|l| "aiueoAIUEO".chars().position(|v| v == l)) { out.pop(); out.extend("āīūēōĀĪŪĒŌ".chars().nth(v)) }
+                continue
+            }
+            'シ' => "shi".into(), 'チ' => "chi".into(), 'ツ' => "tsu".into(), 'フ' => "fu".into(), 'ジ' | 'ヂ' => "ji".into(), 'ヅ' => "zu".into(), 'ン' => "n".into(), 'ヴ' => "vu".into(),
+            _ if small.is_some() => {
+                let (n, glide) = small.map_or((0, false), |n| (n, n > 4));
+                // « キャ » se dit « kya », « ファ » se dit « fa ».
+                if last.is_some_and(|l| "iueo".contains(l)) { out.pop(); }
+                let soft = ["sh", "ch", "Sh", "Ch", "j", "J"].iter().any(|s| out.ends_with(s));
+                format!("{}{}", if glide && !soft { "y" } else { "" }, if glide { ["a", "u", "o"][n - 5] } else { ["a", "i", "u", "e", "o"][n] })
+            }
+            _ => match ROWS.iter().find_map(|(row, first)| Some(format!("{first}{}", ["a", "i", "u", "e", "o"][row.chars().position(|r| r == k && r != ' ')?]))) {
+                Some(s) => s,
+                None => {
+                    let plain = match c { '　' => ' ', '・' => ' ', '、' => ',', '。' => '.', '「' | '」' => '"', '！'..='～' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c), _ => c };
+                    out.push(plain);
+                    (start, ours) = (!plain.is_alphanumeric(), plain.is_alphanumeric());
+                    continue
+                }
+            },
+        };
+        if std::mem::take(&mut twice) { out.extend(sound.chars().next().map(|f| if f == 'c' { 't' } else { f })) }
+        // « Sナイト » : une lettre de chez nous, puis un mot japonais.
+        if std::mem::take(&mut ours) { out.push(' '); start = true }
+        let mut letters = sound.chars();
+        if start { out.extend(letters.next().map(|f| f.to_ascii_uppercase())) }
+        start = false;
+        out.extend(letters);
+    }
+    out
+}
+
 /// Le texte dans la langue choisie. Un texte inconnu, comme un nom de jeu, reste tel quel.
 pub fn tr(text: &str) -> Cow<'_, str> {
+    if text.chars().any(|c| ('ぁ'..='ヿ').contains(&c)) { return tr(&latin(text)).into_owned().into() }
     if let Some(t) = text.strip_prefix(QUOTE) { return t.into() }
     if !english() || !text.chars().any(char::is_alphabetic) { return text.into() }
     if let Some(t) = SEEN.with_borrow(|s| s.get(text).cloned()) { return t.to_string().into() }
@@ -148,6 +197,14 @@ mod tests {
         ] { assert_eq!(en(f), e, "{f}") }
         // Le même mot, chez nous puis dans le texte d'un jeu.
         assert_eq!((&*en("Excalibur"), &*tr(&quote("Excalibur"))), ("Master Sword", "Excalibur"));
+    }
+
+    #[test]
+    fn japanese_names_become_readable() {
+        for (j, l) in [
+            ("ナイフ", "Naifu"), ("ポーション", "Pōshon"), ("かわのたて", "Kawanotate"), ("エクスカリバー", "Ekusukaribā"), ("ブラッドソード", "Buraddosōdo"), ("フェニックスのお", "Fenikkusunoo"),
+            ("ティルヴィング", "Tiruvingu"), ("ミスリル x3", "Misuriru x3"), ("しゅりけん", "Shuriken"), ("キャップ", "Kyappu"), ("マッチ", "Matchi"), ("Sナイト", "S Naito"), ("マサムネ  ·  アルス", "Masamune  ·  Arusu"),
+        ] { assert_eq!(tr(j), l, "{j}") }
     }
 
     /// Autant de trous des deux côtés, et rien d'écrit deux fois.

@@ -356,6 +356,8 @@ fn byte(core: &dyn Core, a: u32) -> Option<u8> {
         "gb" | "gbc" if a >= 0xFF80 && a < 0x1_0000 => (Region::High, a & 0x7F),
         "gb" | "gbc" if a >= 0xC000 => (Region::Ram, match a & 0x1FFF { o if o < 0x1000 => o, o => (a >> 16).max(1) << 12 | o & 0xFFF }),
         "gb" | "gbc" => (Region::SaveRam, a.checked_sub(0xA000)?),
+        // Mémoire de la cartouche, où Shining Force range son armée.
+        "sms" | "gg" if (0x8000..0xC000).contains(&a) => (Region::SaveRam, a - 0x8000),
         "sms" | "gg" => (Region::Ram, a.checked_sub(0xC000)? & 0x1FFF),
         "md" => (Region::Ram, a & 0xFFFF),
         "psx" => (Region::Ram, a & 0x1F_FFFF),
@@ -454,6 +456,8 @@ const WORDS: &[(&[&str], Icon, &str, u32)] = &[
     (&["armor", "armour", "shield", "shields", "shield energy"], Shield, "Protection", 9999),
     (&["potions", "potion", "herbs", "herb", "medicine", "elixirs", "first aid kits", "medkits"], Flask, "Soins", 999),
     (&["food", "meat"], Leaf, "Nourriture", 9999),
+    (&["thirst"], Flask, "Eau", 9999),
+    (&["fatigue"], Energy, "Forme", 9999),
     (&["fruit", "fruits", "apples", "bananas", "cookies", "nuts", "pies", "acorns"], Leaf, "Fruits", 9999),
     (&["eggs"], Leaf, "Œufs", 999),
     (&["seeds"], Leaf, "Graines", 999),
@@ -706,6 +710,7 @@ pub struct Known {
     bag: Bag,
     tick: u32,
     stock: Arc<Vec<Shelf>>,
+    zones: Arc<Vec<crate::Zone>>,
     /// Plus haute valeur vue de chaque jauge.
     top: Vec<u32>,
     /// Tenue de chaque valeur devinée.
@@ -725,6 +730,8 @@ pub struct Known {
     /// Équipe et sac d'un jeu de rôle connu.
     rpg: Option<Rpg>,
     beasts: Option<crate::beasts::Beasts>,
+    /// Coffres d'un jeu de rôle connu.
+    hoard: Option<crate::treasure::Hoard>,
     /// Intitulés vérifiés en jeu : montrés tels quels.
     sure: Vec<&'static str>,
     /// Chrono deviné, à vérifier avant de le montrer.
@@ -773,7 +780,8 @@ pub fn wrap(inner: Box<dyn Guide>, core: &dyn Core, name: &str, hints: &[Hint]) 
     if list.is_empty() && gear.is_empty() && bag.is_empty() && dazes.is_empty() && rpg.is_none() && beasts.is_none() {
         return inner;
     }
-    Box::new(Known { beasts, rpg, dazes, dazed: 0, sore: 0, bag, sure, clock, gear, tick: 0, stock: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], coded: list.iter().map(|w| (Coded::default(), w.how)).collect(), last: vec![None; list.len()], purse: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
+    let hoard = rpg.as_ref().and_then(|_| crate::treasure::Hoard::new(id, core.memory(Region::Rom)));
+    Box::new(Known { beasts, hoard, rpg, dazes, dazed: 0, sore: 0, bag, sure, clock, gear, tick: 0, stock: Arc::default(), zones: Arc::default(), inner, top: vec![0; list.len()], calm: vec![Calm::default(); list.len()], coded: list.iter().map(|w| (Coded::default(), w.how)).collect(), last: vec![None; list.len()], purse: vec![None; list.len()], list, items, status: Status::default(), owned: vec![], fetch: None,
         arsenal: ARSENALS.iter().find(|a| a.system == id && a.title.contains(&title.as_str())) })
 }
 
@@ -957,6 +965,9 @@ impl Guide for Known {
         }
         // Deux fois par seconde suffisent.
         if self.tick % 8 == 0 {
+            if let (Some(h), Some(r)) = (&self.hoard, &self.rpg) {
+                self.zones = if self.status.team.is_empty() { Arc::default() } else { Arc::new(h.zones(r, &read)) };
+            }
             // Tant que la partie n'est pas ouverte, il n'y a rien à lire.
             let closed = core.info().id == "n64" && [OCARINA, MAJORA, PAPER].iter().all(|a| byte(core, *a).is_none());
             let mut all = stock::fill(if closed { &[] } else { self.gear }, read);
@@ -980,6 +991,7 @@ impl Guide for Known {
         }
         self.tick = self.tick.wrapping_add(1);
         self.status.stock = self.stock.clone();
+        if self.hoard.is_some() { self.status.zones = self.zones.clone() }
         if let Some(a) = self.arsenal {
             let read = |at| byte(core, at).unwrap_or(0);
             self.owned = if self.status.facts.is_empty() && !still { vec![] } else { (0..a.list.len()).filter(|i| a.list[*i].3 == 0 || read(a.list[*i].2) & a.list[*i].3 != 0).collect() };

@@ -582,6 +582,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "clip"
+version = "0.1.0"
+dependencies = [
+ "windows",
+]
+
+[[package]]
 name = "clipboard-win"
 version = "5.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2214,6 +2221,7 @@ dependencies = [
  "arboard",
  "bytemuck",
  "cheevos",
+ "clip",
  "companion",
  "cpal",
  "disc",

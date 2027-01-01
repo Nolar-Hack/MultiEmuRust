@@ -19,6 +19,10 @@ pub(super) enum Who {
     Pick,
     /// Les couleurs des menus.
     Theme,
+    /// Le temps de jeu et les jeux finis.
+    Diary,
+    /// Les échanges de Pokémon.
+    Trade,
     /// Ce qui ne dépend d'aucun jeu.
     App,
 }
@@ -30,7 +34,7 @@ pub(super) const WIDE: f32 = 214.0;
 pub(super) const STRIP: f32 = 46.0;
 
 fn apart(n: usize) -> String {
-    match n { 0 => "Réglages communs".into(), 1 => "1 réglage différent".into(), n => format!("{n} réglages différents") }
+    match n { 0 => "Comme tous les jeux".into(), 1 => "1 réglage différent".into(), n => format!("{n} réglages différents") }
 }
 
 impl Menu {
@@ -46,6 +50,8 @@ impl Menu {
         match self.page {
             Page::Game | Page::States => Who::Play,
             Page::Look => Who::Theme,
+            Page::Diary => Who::Diary,
+            Page::Trade => Who::Trade,
             Page::Help | Page::Front | Page::Tools => Who::App,
             _ => match self.scope {
                 Scope::Global => Who::All,
@@ -99,11 +105,15 @@ impl Menu {
                 let n = if on { v.cfg.count(v.cfg.console()) } else { self.told(v, i).0 };
                 list.push(Door { tint: Some(crate::ui::tint(s.system)), ..door(Who::Shelf(i), icon::CHIP, &s.name, apart(n),
                     format!("S'applique seulement à vos {} jeux {}.", s.games.len(), s.name)) });
-                if on && !matches!(self.who(v), Who::App | Who::Theme) {
+                if on && !matches!(self.who(v), Who::App | Who::Theme | Who::Diary | Who::Trade) {
                     if own { list.push(game(v)) }
                     list.push(Door { inner: true, ..door(Who::Pick, icon::SEARCH, if own { "Un autre jeu…" } else { "Un seul jeu…" }, String::new(), format!("Choisissez un jeu {} qui doit faire autrement que les autres.", s.name)) });
                 }
             }
+        }
+        list.push(door(Who::Diary, icon::CLOCK, "Bilan de jeu", "Temps joué, jeux finis".into(), "Combien de temps vous avez joué, à quels jeux, et ceux que vous avez finis.".into()));
+        if !v.live && v.library.shelves.iter().any(|s| s.games.iter().any(|g| crate::trade::maybe(s.system, &g.name))) {
+            list.push(door(Who::Trade, icon::RESET, "Échanges Pokémon", "D'un jeu à l'autre".into(), "Donner un Pokémon d'une de vos parties à une autre, et faire évoluer ceux qui en ont besoin.".into()));
         }
         list.push(door(Who::Theme, icon::BRUSH, "Thème", "Couleurs et texte".into(), "Les couleurs des menus et la taille du texte.".into()));
         list.push(door(Who::App, icon::SLIDERS, "Aide et application", "Aide, accueil, outils".into(), "Des réponses simples, puis MultiEmuRust lui-même : son accueil, vos profils, la remise à zéro.".into()));
@@ -114,11 +124,13 @@ impl Menu {
     pub(super) fn turn(&mut self, w: Who, v: &View, out: &mut Vec<Action>) {
         self.on_pick = w == Who::Pick;
         if w == self.who(v) || w == Who::Pick { return }
-        let set = |p: Page| !matches!(p, Page::Game | Page::States | Page::Help | Page::Look | Page::Front | Page::Tools | Page::Library);
+        let set = |p: Page| !matches!(p, Page::Game | Page::States | Page::Help | Page::Look | Page::Front | Page::Tools | Page::Diary | Page::Trade | Page::Library);
         let was = self.page;
         let page = match w {
             Who::Play => Page::Game,
             Who::Theme => Page::Look,
+            Who::Diary => Page::Diary,
+            Who::Trade => { out.push(Action::Teams); Page::Trade }
             Who::App => Page::Help,
             _ if set(was) => was,
             _ => self.tab,

@@ -174,7 +174,8 @@ impl Cart {
         let mut battery = battery;
         match mapper {
             // Sauvegardes dans une petite puce série.
-            16 | 157 if battery || !v2 => (ram, battery) = (256, true),
+            157 => (ram, battery) = (256, true),
+            16 if battery || !v2 => (ram, battery) = (256, true),
             159 => (ram, battery) = (128, true),
             4 if sub == 1 => ram = 0x400,
             80 | 207 => ram = 0x80,

@@ -80,7 +80,7 @@ pub fn sheet(p: Page) -> Sheet {
         Page::Image => Sheet { front: &["video.scale", "video.aspect", "video.filter"], links: &IMAGE },
         Page::Sound => Sheet { front: &["audio.volume", "audio.mute", "audio.mono", "audio.balance", "audio.lowpass", "audio.latency", "audio.fast_mute"], ..Default::default() },
         Page::Controls => Sheet { links: &CONTROLS, ..Default::default() },
-        Page::Party => Sheet { front: &["emu.auto_state", "emu.power"], links: &PARTY },
+        Page::Party => Sheet { front: &["emu.auto_state", "emu.clip", "emu.power"], links: &PARTY },
         Page::Second => Sheet { front: &["second.where", "second.mode"], links: &COMPANION },
         Page::Look => Sheet { front: &["ui.lang", "ui.theme", "ui.color", "ui.scale", "ui.motion"], links: &LOOK },
         Page::Front => Sheet { front: &["home.start", "home.view", "home.cards", "home.glow", "home.clock", "home.update"], links: &FRONT },

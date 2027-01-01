@@ -1,0 +1,102 @@
+# Où sont les coffres : salles de chaque lieu. Produit en suivant les portes de chaque jeu.
+= ff6
+Narshe|20,30,38,44,50,52,105,106,107
+Château de Figaro|59,63,65,66
+Figaro Sud|74,75,84,86,87,89
+Grotte de Figaro Sud|68,69,70,72,73,90
+Mont Kolts|94,96,97,100
+Repaire des Rebelles|109,110
+Camp impérial|117
+Château de Doma|123,124
+Rêve de Cyan|126,144,321
+Train fantôme|146,147,153
+Mobliz|150,158,163
+Nikeah|171
+Tranchée du Serpent|175
+Mont Zozo|177,179,180
+Kohlingen|195,197
+Maison d'Owzer|207,209
+Zozo|225,226
+Château impérial|250,252
+Usine Magitek|262,263
+Laboratoire Magitek|271
+Gouffre du Dévoreur|276,280
+Grotte d'Umaro|281,282
+Maranda|284
+Tour de Kefka|292,296,304,334,338,410
+Tombe de Daryl|299,300
+Tzen|311
+Grotte du Phénix|313,315
+Albrook|323,324,326,327,330,332
+Thamasa|343,349,351
+Grotte de la Plaine|353
+Tour des Fanatiques|365,366,367,368,369,370
+Mont des Chimères|372,373,374,375
+Base impériale|378
+Grotte de la Porte scellée|382,383,384,385,386
+Continent flottant|394
+Château antique|401,406,408
+= ff4
+Ville de Baron|0,11,12,14
+Mist|1,15
+Kaipo|2
+Silvera|4
+Ville de Troia|5
+Agart|6
+Village des Chocobos|33
+Forêts des Chocobos|207,209,210,211,212
+Château de Baron|42,46,53,54,55,56
+Ancien aqueduc|58,59,61,62,68
+Château de Damcyan|64,66,67
+Château de Fabul|73,78,79,80
+Château de Troia|91,92,93
+Château d'Eblan|94,95,97,98,99,100,101
+Grotte de Mist|108
+Passage souterrain|111,112,113,114,115,117,118,131
+Antre du Fourmilion|119,120,122,123
+Mont Hobs|127,129
+Mont des Épreuves|132,134
+Grotte magnétique|140,141,142,144,145,147
+Tour de Zot|152,153,157
+Tour de Babil|167,168,169,170,172,277,278,279,280,285,287,289,290,291,292,293,294,295,296
+Géant de Babil|183,185,186
+Grotte d'Eblan|199,201,202,205,206
+Forge de Kokkol|258,259
+Tomra|262
+Château des Nains|266,267,272,273,281,282,283
+Pays des Chimères|310,311,312,314,315,317
+Grotte sylvestre|325,326,327,328,329
+Grotte scellée|330,331,332,333,334,335,336,337,338,339,340
+Grotte de Bahamut|346,347
+Passage lunaire|355
+Sous-sols lunaires|359,360,361,362,363,364,366,367,368,371,372,373,374,375,377,380
+= chrono
+Truce|13,14
+Château de Guardia, an 1000|22,23,26,30,71,72,440,486,487,488,489
+Grotte d'Heckran|47,48,49
+Omen noir|313,314,315,316,317,318,319,322,325
+Pic de la Mort|245,246,260,264
+Griffe du Géant|109,110,195,196,297,490
+Canyon de Truce|112
+Château de Guardia, an 600|121,122,123,468,480
+Château de Magus|125,167,169,170,171,174,175,469,470
+Dôme Géno|256,257,258,268
+Cathédrale|130,131,198,200,201,203
+Bois maudits|140,141
+Monts Denadoro|142,143,144,145,146,147,149
+Désert englouti|160,161
+Fort d'Ozzie|179,180
+Dôme Bangor|209
+Dôme Trann|211
+Labo 16|212,213
+Dôme Arris|215,220,344
+Labo 32|223,224
+Usine|229,230,235,231,233,234,259
+Égouts|236
+Monts mystiques|274
+Labyrinthe de la forêt|282
+Repaire des Reptites|285,286,287,222
+Nid de Dactyles|293,294
+Repaire du Tyran|300,302,303,305
+Mont du Malheur|392,393,394,395
+Palais de l'Océan|405,406,407,413

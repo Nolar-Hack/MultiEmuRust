@@ -32,11 +32,33 @@ fn offset() -> i64 {
     tm.offset as i64
 }
 
+fn local() -> i64 {
+    static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64) + OFFSET.get_or_init(offset)
+}
+
 /// Heure locale, « 14:05 ».
 pub fn now() -> String {
-    static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
-    let t = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64) + OFFSET.get_or_init(offset);
+    let t = local();
     format!("{:02}:{:02}", t.div_euclid(3600) % 24, t.div_euclid(60) % 60)
+}
+
+/// Le jour d'ici, écrit 20261231.
+pub fn today() -> u32 { day(local().div_euclid(86400)) }
+/// `n` : jours depuis le 1er janvier 1970. L'année commence en mars : le jour en plus de février vient à la fin.
+fn day(n: i64) -> u32 {
+    let n = n + 719468;
+    let era = n.div_euclid(146097);
+    let doe = n.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    ((yoe + era * 400 + (m <= 2) as i64) * 10000 + m * 100 + d) as u32
+}
+#[test]
+fn days_have_their_date() {
+    assert_eq!([0, 59, 11016, 20818, 20819].map(day), [19700101, 19700301, 20000229, 20261231, 20270101]);
 }
 
 /// Met à l'heure les horloges des cartouches.

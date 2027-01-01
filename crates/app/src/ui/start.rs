@@ -916,7 +916,7 @@ impl Start {
             p.rect_filled(b, 14.0, if on { look.accent } else { mix(look.card, ink, if resp.hovered() { 0.30 } else { 0.16 }) });
             let text = if on { look.over(look.accent) } else { look.text };
             p.text(pos2(b.left() + 23.0, b.center().y), Align2::CENTER_CENTER, ico, icons(20.0), if on { text } else { ink });
-            label(p, pos2(b.left() + 42.0, b.center().y - 9.0), Align2::LEFT_CENTER, &name, bold(13.5), text, w - 50.0);
+            super::fit(p, pos2(b.left() + 42.0, b.center().y - 9.0), Align2::LEFT_CENTER, &name, bold(13.5), text, w - 50.0);
             label(p, pos2(b.left() + 42.0, b.center().y + 10.0), Align2::LEFT_CENTER, &n, body(12.0), if on { text } else { look.dim }, w - 50.0);
             if resp.clicked() { *to = Some(*t) }
         }
@@ -1133,6 +1133,8 @@ impl Start {
         let console = if c.shelf.is_empty() { "Régler toute la console".into() } else { format!("Régler tous les jeux {}", c.shelf) };
         let mut rows: Vec<(&str, &str, u8)> = vec![(icon::PLAY, "Jouer", 0), (icon::RESET, "Jouer depuis le début", 1)];
         if c.rank.is_none() { rows.push((icon::STAR, if loved { "Retirer des favoris" } else { "Ajouter aux favoris" }, 2)) }
+        let over = v.stats.is_done(c.system, c.name);
+        if !c.system.is_empty() { rows.push((icon::CHECK, if over { "Jeu pas encore fini" } else { "Marquer comme fini" }, 7)) }
         rows.push((icon::SLIDERS, "Régler ce jeu", 3));
         rows.push((icon::CHIP, &console, 4));
         if c.rank.is_some() { rows.push((icon::TRASH, "Retirer de la liste", 6)) }
@@ -1166,6 +1168,7 @@ impl Start {
             picture_rounded(&p, t, Rect::from_center_size(pos2(r.left() + 14.0 + left / 2.0, r.center().y), t.resolution_vec2() * k), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), 12);
         }
         label(&p, r.left_top() + vec2(20.0 + left, 28.0), Align2::LEFT_CENTER, &clean(c.name), title(19.0), look.text, r.width() - left - 40.0);
+        let facts = if over { format!("Fini  ·  {facts}") } else { facts };
         let line = if c.shelf.is_empty() { facts } else { format!("{}  ·  {facts}", c.shelf) };
         label(&p, r.left_top() + vec2(20.0 + left, 54.0), Align2::LEFT_CENTER, &line, body(13.5), look.dim, r.width() - left - 40.0);
         for (i, (ico, text, act)) in rows.iter().enumerate() {
@@ -1187,6 +1190,7 @@ impl Start {
                 2 => match place { Some(a) => Action::Love(a), None => return self.pop = None },
                 3 => set("configure", "game"),
                 4 => set("configure", "folder"),
+                7 => Action::Done(c.system.into(), c.name.into()),
                 _ => Action::Recent(at, false),
             });
             close = true;

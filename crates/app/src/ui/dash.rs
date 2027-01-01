@@ -207,8 +207,8 @@ fn rgb(c: [u8; 3]) -> Color32 {
 /// Un combat est en cours, lu d'une façon ou d'une autre.
 fn fighting(s: &Status) -> bool { s.battle.is_some() || s.foes.iter().any(|f| f.hp > 0) }
 
-/// Hauteur d'une fiche d'ennemi : une seule ligne quand le jeu ne dit rien d'autre que la vie.
-fn tall(all: &[companion::Beast]) -> f32 { if detailed(all) { 96.0 } else { 52.0 } }
+/// Hauteur d'une fiche d'ennemi : une ligne pour la vie, une pour ses points faibles, une pour ses objets, si on les connaît.
+fn tall(all: &[companion::Beast]) -> f32 { if all.iter().any(|b| !b.weak.is_empty()) { 96.0 } else if detailed(all) { 74.0 } else { 52.0 } }
 /// On sait ce que craignent les ennemis de ce jeu, ou ce qu'ils laissent.
 fn detailed(all: &[companion::Beast]) -> bool { all.iter().any(|b| !b.weak.is_empty() || !b.drop.is_empty()) }
 
@@ -231,7 +231,7 @@ fn beast(ui: &mut Ui, look: &Look, b: &companion::Beast, foe: Option<&companion:
         bar(p, Rect::from_min_size(pos2(left, r.top() + 29.0), vec2(w, 5.0)), k, mix(look.card, Color32::BLACK, 0.35), life(k));
         y += 5.0;
     }
-    if high < 90.0 {
+    if high < 60.0 {
         label(p, pos2(right, r.bottom() - 13.0), Align2::RIGHT_CENTER, state, bold(12.5), if first { look.accent } else { GOOD }, 105.0);
         return resp;
     }
@@ -249,7 +249,8 @@ fn beast(ui: &mut Ui, look: &Look, b: &companion::Beast, foe: Option<&companion:
         }
         x += 9.0;
     }
-    if x == left { label(p, pos2(left, y + 6.0), Align2::LEFT_CENTER, "Aucun point faible", body(12.5), look.dim, w); }
+    // Sur une fiche plus courte, on ne sait rien des points faibles de ce jeu : ne pas dire qu'il n'y en a aucun.
+    if x == left && high > 90.0 { label(p, pos2(left, y + 6.0), Align2::LEFT_CENTER, "Aucun point faible", body(12.5), look.dim, w); }
     let room = if state.is_empty() { w } else { w - 110.0 };
     let mut x = left;
     for (what, list) in [("À voler", &b.steal), ("Laisse", &b.drop)] {
@@ -2046,6 +2047,7 @@ impl Dash {
         let known: usize = v.cheats.map_or(0, |c| c.known.iter().map(|k| k.list.len()).sum());
         let cheats = match (active, known) { (0, 0) => String::new(), (0, n) => format!("{n} connus"), (1, _) => "1 actif".into(), (n, _) => format!("{n} actifs") };
         let back = if v.now.bool("emu.rewind") { reach(v.now).1.to_string() } else { "Coupé".into() };
+        if v.now.bool("emu.clip") && entry(ui, &look, icon::PLAY, "Clip vidéo", "30 dernières secondes") { out.push(Action::Clip) }
         if entry(ui, &look, icon::STAR, "Carte souvenir", "À partager") { out.push(Action::Postcard) }
         if entry(ui, &look, icon::WAND, "Codes de triche", &cheats) { self.act = Act::Cheats }
         if entry(ui, &look, icon::BACK, "Retour en arrière", &back) { self.act = Act::Time }
@@ -2214,7 +2216,7 @@ impl Dash {
                         p.rect_filled(foot, CornerRadius { sw: 13, se: 13, ..Default::default() }, look.panel.gamma_multiply(0.84));
                         label(p, foot.center(), Align2::CENTER_CENTER, &ago(s.age()), bold(11.0), look.text, w - 8.0);
                     } else {
-                        p.text(b.center(), Align2::CENTER_CENTER, n, bold(20.0), if on { look.text } else { look.dim });
+                        p.text(b.center(), Align2::CENTER_CENTER, n + 1, bold(20.0), if on { look.text } else { look.dim });
                     }
                     if on {
                         p.rect_stroke(b, 13.0, Stroke::new(3.0, look.accent), StrokeKind::Inside);
@@ -2651,12 +2653,12 @@ pub fn fact_icon(i: Icon) -> &'static str {
         Icon::Heart => icon::HEART, Icon::Money => icon::MONEY, Icon::Time => icon::CLOCK, Icon::Badge => icon::BADGE,
         Icon::Book => icon::BOOK, Icon::Key => icon::KEY, Icon::Star => icon::STAR, Icon::Place => icon::PLACE,
         Icon::Life => icon::LIFE, Icon::Energy => icon::ENERGY, Icon::Ammo => icon::AMMO, Icon::Bomb => icon::BOMB, Icon::Coin => icon::COIN, Icon::Ring => icon::RING,
-        Icon::Bag => icon::BAG, Icon::Ball => icon::RING, Icon::Disc => icon::DISC, Icon::Leaf => icon::LEAF, Icon::Shield => icon::SHIELD, Icon::Flask => icon::FLASK, Icon::Pc => icon::PC,
+        Icon::Bag => icon::BAG, Icon::Ball => icon::RING, Icon::Disc => icon::DISC, Icon::Leaf => icon::LEAF, Icon::Shield => icon::SHIELD, Icon::Flask => icon::FLASK, Icon::Pc => icon::PC, Icon::Sword => icon::SWORD,
     }
 }
 /// Ce qui se dépense ou se ramasse, par opposition à la vie ou au lieu.
 fn carried(i: Icon) -> bool {
-    matches!(i, Icon::Money | Icon::Ammo | Icon::Bomb | Icon::Key | Icon::Coin | Icon::Ring | Icon::Bag | Icon::Flask | Icon::Shield | Icon::Leaf)
+    matches!(i, Icon::Money | Icon::Ammo | Icon::Bomb | Icon::Key | Icon::Coin | Icon::Ring | Icon::Bag | Icon::Flask | Icon::Shield | Icon::Leaf | Icon::Sword)
 }
 
 /// Les vieux jeux écrivent tout en capitales : « PALLET TOWN » devient « Pallet Town ».
@@ -2673,28 +2675,55 @@ fn nice(t: &str) -> String {
     }).collect()
 }
 
-/// L'équipe d'un jeu de rôle : une rangée chacun, avec ce qu'il porte.
+/// Une suite de chiffres est une caractéristique ; le reste, ce que le héros porte.
+fn stat(value: &str) -> bool { value.chars().all(|c| c.is_ascii_digit() || matches!(c, '/' | '%' | ' ' | '+' | '-')) }
+
+/// Les caractéristiques, en colonnes : le nom à gauche, la valeur à droite.
+fn stats(p: &egui::Painter, r: Rect, look: &Look, list: &[&(&'static str, String)], cols: usize) {
+    p.rect_filled(r, 16.0, look.card);
+    let rows = list.len().div_ceil(cols);
+    let (w, h) = ((r.width() - 12.0) / cols as f32, (r.height() - 12.0) / rows as f32);
+    for (k, (name, value)) in list.iter().enumerate() {
+        let c = Rect::from_min_size(r.min + vec2(12.0 + (k / rows) as f32 * w, 6.0 + (k % rows) as f32 * h), vec2(w - 12.0, h));
+        let taken = label(p, c.right_center(), Align2::RIGHT_CENTER, value, bold(13.0), look.text, w * 0.5);
+        label(p, c.left_center(), Align2::LEFT_CENTER, name, body(11.5), look.dim, c.width() - taken - 5.0);
+    }
+}
+
+/// L'équipe d'un jeu de rôle : une rangée chacun, avec ce qu'il porte et ses caractéristiques.
 fn heroes(ui: &mut Ui, r: Rect, look: &Look, team: &[Monster], images: &mut Images) {
+    const STAT: f32 = 19.0;
+    const GEAR: f32 = 34.0;
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).id_salt("héros"));
     child.spacing_mut().item_spacing.y = 0.0;
-    let high = ((r.height() + 8.0) / team.len().clamp(1, 4) as f32 - 8.0).clamp(96.0, 132.0);
+    let base = ((r.height() + 8.0) / team.len().clamp(1, 4) as f32 - 8.0).clamp(96.0, 132.0);
     scroll().id_salt("héros").show(&mut child, |ui| for (i, m) in team.iter().enumerate() {
+        let worn = m.hero.as_ref().map_or(&[][..], |h| &h.worn);
+        let (figures, gear): (Vec<_>, Vec<_>) = worn.iter().partition(|w| stat(&w.1));
+        // Avec les deux, les chiffres vont sous le portrait ; seuls, à sa droite.
+        let under = !figures.is_empty() && !gear.is_empty();
+        let cols = if under && figures.iter().all(|f| f.0.chars().count() < 12) { 3 } else if figures.len() > 3 { 2 } else { 1 };
+        let tall = figures.len().div_ceil(cols) as f32 * STAT + 12.0;
+        let pair = if gear.len() > 4 { 2 } else { 1 };
+        let lines = gear.len().div_ceil(pair);
+        let card_high = if under { 96.0 } else { base };
+        let high = if under { card_high + 6.0 + tall } else { base.max(tall) }.max(lines as f32 * GEAR + 10.0);
         let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), high + 8.0), Sense::hover());
         let q = Rect::from_min_size(q.min, vec2(q.width(), high));
-        let worn = m.hero.as_ref().map_or(&[][..], |h| &h.worn);
         let left = if worn.is_empty() { q } else { Rect::from_min_size(q.min, vec2(q.width() * 0.52, high)) };
-        card(ui, left, look, m, images, &format!("équipe {i}"), true);
-        if worn.is_empty() {
-            continue;
-        }
+        let face = if under { left.with_max_y(left.bottom() - 6.0 - tall) } else { left };
+        card(ui, face, look, m, images, &format!("équipe {i}"), true);
         let right = Rect::from_min_max(pos2(left.right() + 8.0, q.top()), q.max);
+        if !figures.is_empty() {
+            let b = if under { left.with_min_y(left.bottom() - tall) } else { right };
+            stats(&ui.painter_at(b), b, look, &figures, cols);
+        }
+        if gear.is_empty() { continue }
         let p = ui.painter_at(right);
         p.rect_filled(right, 16.0, look.card);
-        let cols = if worn.len() > 3 { 2 } else { 1 };
-        let rows = worn.len().div_ceil(cols);
-        let (w, h) = ((right.width() - 24.0) / cols as f32, (high - 12.0) / rows as f32);
-        for (k, (place, name)) in worn.iter().enumerate() {
-            let at = pos2(right.left() + 12.0 + (k / rows) as f32 * w, right.top() + 6.0 + ((k % rows) as f32 + 0.5) * h);
+        let (w, h) = ((right.width() - 24.0) / pair as f32, (high - 12.0) / lines as f32);
+        for (k, (place, name)) in gear.iter().enumerate() {
+            let at = pos2(right.left() + 12.0 + (k / lines) as f32 * w, right.top() + 6.0 + ((k % lines) as f32 + 0.5) * h);
             label(&p, at - vec2(0.0, 8.0), Align2::LEFT_CENTER, place, body(11.5), look.dim, w - 8.0);
             label(&p, at + vec2(0.0, 7.0), Align2::LEFT_CENTER, &crate::lang::quote(&nice(name)), bold(13.5), look.text, w - 8.0);
         }
@@ -2720,7 +2749,7 @@ pub fn card(ui: &Ui, r: Rect, look: &Look, m: &Monster, images: &mut Images, nam
     let level = if m.level == 0 { String::new() } else { format!("N. {}", m.level) };
     let hero = m.hero.as_ref();
     if hero.is_some() && m.picture.is_none() {
-        let first = m.name.chars().next().map_or(String::new(), |c| c.to_uppercase().collect());
+        let first = crate::lang::tr(&m.name).chars().next().map_or(String::new(), |c| c.to_uppercase().collect());
         p.write(pic.center(), Align2::CENTER_CENTER, first, title(side * 0.5), look.accent);
     }
     let hp = format!("{} / {}", m.hp, m.hp_max);

@@ -15,6 +15,8 @@ use emu_core::{Kind, SettingDef, Settings, Value, settings::parse_color};
 use std::path::Path;
 use std::rc::Rc;
 
+mod diary;
+mod trade;
 mod help;
 mod who;
 use who::{STRIP, WIDE, Who};
@@ -27,23 +29,25 @@ pub enum Key { Up, Down, Left, Right, Ok, Back, Prev, Next, Reset, Alt, /// Lett
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum Page { /// Réglages choisis par le joueur.
     Mine, Party, Game, States, Image, Sound, Core, Controls, Second, /// Ce qui ne dépend d'aucun jeu.
-    Look, Front, Tools, Help, /// Dossiers de jeux : fait partie de « Mes jeux », pas des réglages.
+    Look, Front, Tools, Help, Diary, Trade, /// Dossiers de jeux : fait partie de « Mes jeux », pas des réglages.
     Library }
 
-pub const PAGES: [(Page, &str, &str); 13] = [
+pub const PAGES: [(Page, &str, &str); 15] = [
     (Page::Game, icon::PAD, "Partie"),
     (Page::States, icon::STATES, "Sauvegardes"),
     (Page::Mine, icon::CHECK, "Changés"),
     (Page::Image, icon::SCREEN, "Image"),
     (Page::Sound, icon::SOUND, "Son"),
     (Page::Controls, icon::KEYS, "Boutons"),
-    (Page::Party, icon::FAST, "Partie"),
+    (Page::Party, icon::FAST, "Aides de jeu"),
     (Page::Second, icon::TABLET, "Compagnon"),
     (Page::Core, icon::CHIP, "Console"),
     (Page::Look, icon::BRUSH, "Thème"),
     (Page::Front, icon::HOME, "Accueil"),
     (Page::Tools, icon::SLIDERS, "Outils"),
     (Page::Help, icon::INFO, "Aide"),
+    (Page::Diary, icon::CLOCK, "Bilan de jeu"),
+    (Page::Trade, icon::RESET, "Échanges Pokémon"),
 ];
 
 /// Sous-page ouverte par-dessus une page.
@@ -142,6 +146,10 @@ pub struct Menu {
     owned: Option<Vec<Owned>>,
     pub presets: presets::Presets,
     pub search: String,
+    /// Mois du bilan ; rien : depuis le début.
+    month: Option<u32>,
+    /// L'échange qu'on prépare.
+    deal: trade::Deal,
     /// Réglage cherché.
     pub wanted: String,
     /// Code de triche en train d'être écrit.
@@ -190,6 +198,8 @@ pub struct View<'a> {
     pub covers: &'a crate::covers::Covers,
     pub updates: &'a crate::update::State,
     pub mine: &'a crate::mine::Mine,
+    pub stats: &'a crate::stats::Stats,
+    pub trades: &'a crate::trade::Trades,
     /// Dernier jeu joué de chaque étagère : son rang et ce qu'on en sait.
     pub lasts: &'a [Option<(usize, crate::recents::Recent)>],
     /// Quel disque est dans la console, si le jeu en a plusieurs.
@@ -281,6 +291,8 @@ struct Rows<'a> {
     cols: Option<Cols>,
     /// Hauteur de chaque bloc, et s'il s'agit d'un titre.
     items: Vec<(f32, bool)>,
+    /// Où la page veut commencer sa deuxième colonne ; sinon, à la moitié.
+    split: Option<usize>,
     /// Place de chaque ligne et sa colonne.
     spots: Vec<(f32, usize)>,
     /// Changer de colonne.
@@ -327,6 +339,7 @@ fn tell(row: &str, p: Page) -> &'static str {
         "Sauvegarder ici" => "Garde la partie à cet instant.",
         "Reprendre la sauvegarde" => "Revient à la dernière sauvegarde. On peut annuler ensuite.",
         "Autres actions" => "Avance rapide, capture d'écran, redémarrage, traduction, autre jeu.",
+        "Jeu fini" => "Le compte dans votre bilan de jeu.",
         "Codes de triche" => "Des codes connus pour ce jeu, ou les vôtres.",
         "Changer de disque" => "Quand le jeu demande le disque suivant.",
         "Redémarrer la console" => "Attention : ce qui n'est pas sauvegardé est perdu.",
@@ -380,6 +393,8 @@ fn about(p: Page) -> &'static str {
         Page::Front => "Ce que montre l'écran d'accueil.",
         Page::Help => "Que cherchez-vous à faire ?",
         Page::Tools => "Chercher un réglage, profils, remise à zéro.",
+        Page::Diary => "Votre temps de jeu, et les jeux finis.",
+        Page::Trade => "D'une de vos parties à l'autre, sans second appareil.",
         Page::Library => "Ajouter des jeux, compléter les jaquettes.",
     }
 }
@@ -539,7 +554,7 @@ fn code_row(r: &mut Rows, v: &View, (i, j): (usize, usize), (name, code): &(Stri
 impl Menu {
     pub fn new() -> Self {
         Self {
-            page: Page::Game, scope: Scope::Global, picked: None, left: false, on_pick: false, tab: Page::Image, kept: vec![], pick: String::new(), over: None, subs: vec![], cursor: 0, low: vec![], low_cursor: 0, low_follow: false, values: None, low_key: None, low_hints: vec![], inside: false, lead: None, keys: vec![], boost: 1, follow: false, armed: None,
+            page: Page::Game, month: None, deal: Default::default(), scope: Scope::Global, picked: None, left: false, on_pick: false, tab: Page::Image, kept: vec![], pick: String::new(), over: None, subs: vec![], cursor: 0, low: vec![], low_cursor: 0, low_follow: false, values: None, low_key: None, low_hints: vec![], inside: false, lead: None, keys: vec![], boost: 1, follow: false, armed: None,
             presets: Default::default(), search: String::new(), wanted: String::new(), code: String::new(), wanted_code: String::new(), profile_name: String::new(), account: Default::default(), capture: None, last_capture: None, doomed: None, owned: None, start: Default::default(), focus: None,
         }
     }
@@ -600,7 +615,7 @@ impl Menu {
         match self.subs.last().map(|s| &s.0) {
             Some(Sub::Pick) => true,
             Some(Sub::Cheats | Sub::Known(_) | Sub::Codes | Sub::More | Sub::Profiles | Sub::Arrange(_) | Sub::Frontend | Sub::Text(_) | Sub::Wipe | Sub::Kind(_) | Sub::Answer(_)) => false,
-            _ => !matches!(self.page, Page::Game | Page::States | Page::Look | Page::Front | Page::Tools | Page::Help | Page::Library),
+            _ => !matches!(self.page, Page::Game | Page::States | Page::Look | Page::Front | Page::Tools | Page::Help | Page::Diary | Page::Trade | Page::Library),
         }
     }
     fn layer(&self) -> bool {
@@ -674,7 +689,7 @@ impl Menu {
         let follow = std::mem::take(&mut self.follow) || key.is_some();
         ui.spacing_mut().item_spacing.y = 0.0;
         let mut rows = Rows { ui, look: v.look, n: 0, cursor: &mut cursor, key: key.filter(|k| !matches!(k, Key::Back)), follow, help: None, hints: vec![], hot: false, named: Default::default(), def: None, slot: None,
-            cols: None, items: vec![], spots: vec![], hop: false, touched: false, low: true, away: false };
+            cols: None, items: vec![], split: None, spots: vec![], hop: false, touched: false, low: true, away: false };
         self.content(&mut rows, v, images, &mut out);
         let (n, hints) = (rows.n, std::mem::take(&mut rows.hints));
         rows.ui.allocate_space(vec2(1.0, 10.0));
@@ -715,6 +730,8 @@ impl Menu {
         match self.who(v) {
             Who::Play => [Page::Game, Page::States].into_iter().filter_map(named).collect(),
             Who::Theme => [Page::Look].into_iter().filter_map(named).collect(),
+            Who::Diary => [Page::Diary].into_iter().filter_map(named).collect(),
+            Who::Trade => [Page::Trade].into_iter().filter_map(named).collect(),
             Who::App => [Page::Help, Page::Front, Page::Tools].into_iter().filter_map(named).collect(),
             // Un onglet caché se montre quand même si l'on y est.
             w => v.mine.list(List::Tabs).iter().map(|i| (plan::tab(&i.id), i.on)).filter(|(p, on)| (*on || *p == self.page) && (*p != Page::Core || w != Who::All)).filter_map(|(p, _)| named(p)).collect(),
@@ -948,7 +965,7 @@ impl Menu {
                 (1, Scope::Global) => "1 changé".into(),
                 (n, Scope::Global) => format!("{n} changés"),
                 (0, Scope::Game) => "Comme sa console".into(),
-                (0, _) => "Réglages communs".into(),
+                (0, _) => "Comme tous les jeux".into(),
                 (1, _) => "1 réglage différent".into(),
                 (n, _) => format!("{n} réglages différents"),
             };
@@ -1021,11 +1038,11 @@ impl Menu {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let ui_min = ui.cursor().min;
                 let mut rows = Rows { ui, look, n: 0, cursor: &mut cursor, key: key.filter(|_| hand), follow, help: None, hints: vec![], hot: false, named: Default::default(), def: None, slot: None,
-                    cols: two.then(|| Cols { at: ui_min, w: (list.width() - GAP) / 2.0, y: [0.0; 2], cut: known.map_or(usize::MAX, |k| k.0) }), items: vec![], spots: vec![], hop: false, touched: false, low: false, away: self.inside || !hand };
+                    cols: two.then(|| Cols { at: ui_min, w: (list.width() - GAP) / 2.0, y: [0.0; 2], cut: known.map_or(usize::MAX, |k| k.0) }), items: vec![], split: None, spots: vec![], hop: false, touched: false, low: false, away: self.inside || !hand };
                 self.content(&mut rows, v, images, &mut out);
                 rows.ui.allocate_space(vec2(1.0, 10.0));
                 if wide {
-                    let k = (cut(&rows.items), rows.items.iter().map(|i| i.0).sum::<f32>());
+                    let k = (rows.split.unwrap_or_else(|| cut(&rows.items)), rows.items.iter().map(|i| i.0).sum::<f32>());
                     rows.ui.data_mut(|d| d.insert_temp(key_cut, k));
                 }
                 if two {
@@ -1111,9 +1128,9 @@ impl Menu {
             hint("L1 R1", "Onglet");
             return out;
         }
-        hint("B", match (self.subs.is_empty(), v.live) { (false, _) => "Retour", (_, true) if strip || self.who(v) == Who::Play => "Reprendre", _ if !strip && !shelves => "Pour qui", _ => "Accueil" });
+        hint("B", match (self.subs.is_empty(), v.live) { (false, _) => "Retour", (_, true) if strip || self.who(v) == Who::Play => "Reprendre", _ if !strip && !shelves => "Retour", _ => "Accueil" });
         hint("L1 R1", if shelves { "Consoles" } else { "Onglet" });
-        if !shelves { hint("L2 R2", "Changer pour qui") }
+        if !shelves { hint("L2 R2", "Menu de gauche") }
         out
     }
 
@@ -1269,6 +1286,8 @@ impl Menu {
             }
             Page::Sound | Page::Party | Page::Controls => self.sheet(r, v, out),
             Page::Core => self.console(r, v, out),
+            Page::Diary => self.diary(r, v, out),
+            Page::Trade => self.trades(r, v, images, out),
             Page::Look => {
                 self.settings(r, v, &plan::find("ui.lang").map(|x| x.0).into_iter().collect::<Vec<_>>(), out);
                 self.themes(r, v, out);
@@ -1758,7 +1777,7 @@ impl Menu {
             out.push(Action::Resume);
         }
         let used = v.slots.get(v.slot as usize).and_then(|s| s.as_ref());
-        if r.button(icon::SAVE, "Sauvegarder ici", "", &if v.now.bool("emu.slot_auto") { "Nouvel emplacement".into() } else { format!("Emplacement {}", v.slot) }, true).ok {
+        if r.button(icon::SAVE, "Sauvegarder ici", "", &if v.now.bool("emu.slot_auto") { "Nouvel emplacement".into() } else { format!("Emplacement {}", v.slot + 1) }, true).ok {
             out.push(Action::Quick);
         }
         if r.button(icon::LOAD, "Reprendre la sauvegarde", "", &used.map_or("Vide".into(), |s| ago(s.age())), used.is_some()).ok {
@@ -1792,8 +1811,18 @@ impl Menu {
         if h.ok {
             out.push(Action::Fast);
         }
+        if let Some((name, _, sys)) = v.game {
+            let h = r.button(icon::CHECK, "Jeu fini", "", "", true);
+            if let Some(b) = h.rect { r.switch(b, v.stats.is_done(sys, name), egui::Id::unique("fini")) }
+            if h.ok { out.push(Action::Done(sys.into(), name.into())) }
+        }
         if r.button(icon::CAMERA, "Capture d'écran", "", "", true).ok {
             out.push(Action::Capture);
+        }
+        if v.now.bool("emu.clip") {
+            let h = r.button(icon::PLAY, "Clip vidéo", "", "30 dernières secondes", true);
+            if h.focused { r.help = Some("Une vidéo de ce que vous venez de jouer, à garder ou à partager.".into()) }
+            if h.ok { out.push(Action::Clip) }
         }
         if self.confirm(r, icon::RESET, "Redémarrer la console", true) {
             out.push(Action::Reset);
@@ -1904,7 +1933,7 @@ impl Menu {
             if h.focused {
                 r.slot = Some(i);
                 r.hop |= h.step != 0;
-                *r.named.borrow_mut() = format!("Emplacement {i}");
+                *r.named.borrow_mut() = format!("Emplacement {}", i + 1);
                 r.hints.extend(if s.is_some() { &[("A", "Charger"), ("Y", "Sauvegarder"), ("X", "Effacer")][..] } else { &[("A", "Sauvegarder ici")] }.iter().copied());
                 r.help = Some(if s.is_some() { "Choisissez-le pour revenir à ce moment de la partie. Y le remplace par la partie en cours." } else { "Choisissez-le pour garder la partie telle qu'elle est maintenant." }.into());
             }
@@ -1929,7 +1958,7 @@ impl Menu {
                 }
                 let x = thumb.right() + 14.0;
                 let p = r.ui.painter();
-                label(p, pos2(x, b.center().y - 10.0), Align2::LEFT_CENTER, &format!("Emplacement {i}"), bold(15.5), look.text, 150.0);
+                label(p, pos2(x, b.center().y - 10.0), Align2::LEFT_CENTER, &format!("Emplacement {}", i + 1), bold(15.5), look.text, 150.0);
                 let armed = self.armed == Some(ERASE[i]);
                 let under = match s { _ if armed => "Effacer : appuyer encore".into(), Some(s) => ago(s.age()), None => "Vide".into() };
                 label(p, pos2(x, b.center().y + 11.0), Align2::LEFT_CENTER, &under, body(13.0), if armed { WARN } else { look.dim }, 160.0);

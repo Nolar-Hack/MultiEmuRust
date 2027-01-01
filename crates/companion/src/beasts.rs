@@ -57,7 +57,7 @@ impl Beasts {
         let at = |a: usize, t: &[u8]| rom.get(a..).is_some_and(|r| r.starts_with(t));
         let one = |l: Option<Vec<Beast>>| l.map(|l| (vec![l], 0));
         // Une cartouche retouchée a pu déplacer ses fiches : la vie du premier ennemi sert de repère.
-        let ((books, speech), foes, first): (_, Option<Foes>, _) = match system {
+        let ((mut books, speech), foes, first): ((Vec<Vec<Beast>>, u32), Option<Foes>, _) = match system {
             "snes" if at(0xFFC0, b"FINAL FANTASY 3") => (one(ff6(rom))?, Some(ff6_foes), 40),
             "snes" if at(0xFFC0, b"CHRONO TRIGGER") => (one(chrono(rom))?, Some(chrono_foes), 1234),
             "snes" if at(0x7FC0, b"FINAL FANTASY 2 ") || at(0x7FC0, b"FINAL FANTASY II ") => (one(ff4(rom))?, Some(ff4_foes), 6),
@@ -72,13 +72,14 @@ impl Beasts {
             "gba" if at(0xA0, b"FF5ADVANCE\0\0BZ5E") => (ff5_gba(rom, 0x14D228, 0x14B2A8, 4859)?, None, 16),
             "gba" if at(0xA0, b"FF4ADVANCE\0\0BZ4P") => (ff4_gba(rom, 0xFC41C, 0xFF140, 3278)?, Some(|r, l| ff4_gba_foes(r, l, 0x202309C, 0x2024490)), 6),
             "gba" if at(0xA0, b"FF4ADVANCE\0\0BZ4E") => (ff4_gba(rom, 0xF9114, 0xFBE38, 4395)?, Some(|r, l| ff4_gba_foes(r, l, 0x2023A18, 0x2024E0C)), 6),
-            "gba" if at(0xAC, b"AGSE") => (one(golden(rom, 0x80EC8, 0x54, 655, 150))?, None, 0),
-            "gba" if at(0xAC, b"AGSF") => (one(golden(rom, 0x85EC8, 0x54, 902, 150))?, None, 0),
-            "gba" if at(0xAC, b"AGFE") => (one(golden(rom, 0xB9EC8, 0x4C, 1069, 377))?, None, 0),
-            "gba" if at(0xAC, b"AGFF") => (one(golden(rom, 0xBEEC8, 0x4C, 1530, 377))?, None, 0),
+            "gba" if at(0xAC, b"AGSE") => (one(golden(rom, 0x80EC8, 0x88E3C, 655, 386, 150))?, None, 0),
+            "gba" if at(0xAC, b"AGSF") => (one(golden(rom, 0x85EC8, 0x8DE3C, 902, 364, 150))?, None, 0),
+            "gba" if at(0xAC, b"AGFE") => (one(golden(rom, 0xB9EC8, 0xC6688, 1069, 607, 377))?, None, 0),
+            "gba" if at(0xAC, b"AGFF") => (one(golden(rom, 0xBEEC8, 0xCB688, 1530, 607, 377))?, None, 0),
             "snes" if at(0xFFC0, b"SECRET OF EVERMORE") => (one(evermore(rom))?, None, 2000),
             "gba" if at(0xAC, b"A88") => (superstar(rom)?, None, 0),
             "md" if at(0x150, b"SHINING FORCE 2 ") || at(0x120, b"SHINING FORCE 2 ") => (one(shining2(rom))?, None, 10),
+            "gba" if let Some(books) = crate::sheets::phantasia(rom) => (books, None, 0),
             "snes" | "gba" | "n64" | "gb" | "gbc" if let Some(all) = crate::sheets::tables(system, rom) => (one(Some(all))?, None, 0),
             _ if let Some(all) = crate::sheets::read(system, rom) => (one(Some(all))?, None, 0),
             "nes" => (one(ff1(rom).or_else(|| dragon(rom)).or_else(|| dragon2(rom)).or_else(|| dragon3(rom)).or_else(|| crate::sheets::tables("nes", rom)))?, None, 0),
@@ -87,6 +88,7 @@ impl Beasts {
             "sms" => (one(phantasy(rom))?, None, 8),
             _ => return None,
         };
+        books.iter_mut().for_each(|b| crate::sheets::loot(system, rom, b));
         let b = books.first()?.first()?;
         (first == 0 || b.number <= 1 && b.hp == first).then(|| Self { books: books.into_iter().map(Arc::new).collect(), speech, foes })
     }
@@ -643,8 +645,12 @@ fn dragon3(rom: &[u8]) -> Option<Vec<Beast>> {
     Some(all)
 }
 
-/// `names` : numéro du texte qui nomme la première fiche.
-fn golden(rom: &[u8], at: usize, step: usize, names: usize, n: usize) -> Option<Vec<Beast>> {
+const GOLDEN_ELEMENTS: [&str; 4] = ["Terre", "Eau", "Feu", "Vent"];
+/// `soft` : ce que valent les quatre éléments, par profil. `names` et `items` : numéros des textes de la première fiche et du premier objet.
+fn golden(rom: &[u8], at: usize, soft: usize, names: usize, items: usize, n: usize) -> Option<Vec<Beast>> {
+    // Les fiches du second épisode sont plus courtes, et rangées autrement.
+    let (step, kind, loot) = if n == 150 { (0x54, 52, 78) } else { (0x4C, 42, 68) };
+    let items = crate::rpg::branches(rom, items, 480)?;
     let names = crate::rpg::branches(rom, names, n)?;
     let mut all = vec![];
     for (i, name) in names.into_iter().enumerate() {
@@ -654,7 +660,12 @@ fn golden(rom: &[u8], at: usize, step: usize, names: usize, n: usize) -> Option<
         if name.is_empty() || s[15] == 0 || hp == 0 { continue }
         // « Serpent 6 » : un nom de travail resté dans la cartouche.
         if name.ends_with(|c: char| c.is_ascii_digit()) { continue }
-        all.push(blank(i, name, hp, s[15]));
+        let guard: Vec<u16> = (0..4).filter_map(|k| two(rom, soft + 24 * s[kind] as usize + 6 + 4 * k)).map(|v| v as u16).collect();
+        let (low, high) = (guard.iter().min().copied().unwrap_or(0), guard.iter().max().copied().unwrap_or(0));
+        let weak = if low == high || s[kind] > 47 { vec![] } else { (0..guard.len()).filter(|k| guard[*k] == low).map(|k| GOLDEN_ELEMENTS[k]).collect() };
+        // Un objet, et une chance sur deux, quatre, huit… de l'avoir ; zéro : jamais.
+        let drop = items.get(u16::from_le_bytes([s[loot], s[loot + 1]]) as usize).filter(|n| s[loot] | s[loot + 1] != 0 && s[loot + 2] != 0 && !n.is_empty()).cloned().into_iter().collect();
+        all.push(Beast { weak, drop, ..blank(i, name, hp, s[15]) });
     }
     if all.len() < 80 { return None }
     number(&mut all, if step == 0x54 { &[139, 115, 70, 123, 81, 113, 124, 126, 128, 133, 137, 138, 116, 118, 140, 141] } else { &[65, 68, 71, 79, 82, 89, 92, 95, 104, 101, 185, 200, 155, 212, 209, 360] });
@@ -796,14 +807,14 @@ mod tests {
             });
             let Some(b) = Beasts::new(name.split('.').next().unwrap(), &rom, &|n| disk.as_ref()?.borrow_mut().file(n)) else { println!("== {name} : RIEN"); continue };
             if std::env::var("SEUL").is_ok_and(|s| !name.contains(&s)) { continue }
-            println!("== {name} : {} langues, {} ennemis", b.books.len(), b.first().len());
+            println!("== {name} : {} langues, {} ennemis, {} faibles, {} objets, {} vols", b.books.len(), b.first().len(), b.first().iter().filter(|b| !b.weak.is_empty()).count(), b.first().iter().filter(|b| !b.drop.is_empty()).count(), b.first().iter().filter(|b| !b.steal.is_empty()).count());
             for l in &b.books {
                 println!("  {:?}", l.iter().step_by(l.len() / 7).map(|b| format!("{} {}", b.name, b.hp)).collect::<Vec<_>>());
             }
             let mut boss: Vec<_> = b.first().iter().filter(|b| b.boss.is_some()).collect();
             boss.sort_by_key(|b| b.boss);
             if std::env::var("TOUT").is_ok() { println!("{}", b.first().iter().map(|b| format!("{}:{} {}", b.number, b.name, b.hp)).collect::<Vec<_>>().join(", ")) }
-            println!("  BOSS {}", boss.iter().map(|b| format!("{} {} N{} {:?}{:?}{:?}", b.name, b.hp, b.level, b.weak, b.absorbs, b.steal)).collect::<Vec<_>>().join(" | "));
+            println!("  BOSS {}", boss.iter().map(|b| format!("{} {} N{} {:?}{:?}{:?}{:?}", b.name, b.hp, b.level, b.weak, b.absorbs, b.steal, b.drop)).collect::<Vec<_>>().join(" | "));
         }
     }
 }

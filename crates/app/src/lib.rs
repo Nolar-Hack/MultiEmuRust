@@ -30,6 +30,8 @@ mod pins;
 mod picture;
 mod recents;
 mod touch;
+mod stats;
+mod trade;
 mod update;
 mod ui;
 mod video;

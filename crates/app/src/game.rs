@@ -163,6 +163,13 @@ pub fn identify(path: &Path, forced: Option<&str>) -> Result<(&'static System, S
     Ok((open_rom(path, forced)?.system, title_of(path)))
 }
 
+/// La cartouche telle qu'elle serait jouée, sans la lancer.
+pub fn cartridge(path: &Path, system: &str) -> Result<(&'static emu_core::SystemInfo, Vec<u8>), String> {
+    let o = open_rom(path, Some(system))?;
+    let rom = match find_patch(path, None)? { Some((p, d)) => crate::patch::apply(&o.rom, &d).map_err(|e| format!("{} : {e}", p.display()))?, None => o.rom };
+    Ok((o.system.info, rom))
+}
+
 /// Fichier de modification : celui du lancement, sinon celui qui porte le nom du jeu à côté de lui.
 fn find_patch(rom: &Path, asked: Option<&Path>) -> Result<Option<(PathBuf, Vec<u8>)>, String> {
     if let Some(p) = asked {
@@ -280,6 +287,8 @@ pub struct Game {
     /// Celle de cette partie est faite : les autres ont déjà été décalées.
     backed: bool,
     pub moments: crate::moments::Moments,
+    /// Les dernières secondes, prêtes à devenir une vidéo.
+    clip: Option<clip::Recorder>,
     pub journal: crate::journal::Journal,
     /// La partie a repris là où elle en était.
     pub resumed: bool,
@@ -369,7 +378,7 @@ impl Game {
             shake: [false; 2], before_load: None, before_save: None, backups: [None, None, None], backed: false, guess: s.bool("map.guess"), cheats, patched, title, guide, map_path, slots: vec![],
             system, core, frame: Frame::default(), raw: Frame::default(), spent: Default::default(), ahead: Frame::default(),
             picture: Picture::new(&s), slot: 0, save_path, save_dirty: false,
-            moments: crate::moments::Moments::load(place("dir.states", "states").join(id).join(format!("{name}.moments"))),
+            clip: None, moments: crate::moments::Moments::load(place("dir.states", "states").join(id).join(format!("{name}.moments"))),
             journal: crate::journal::Journal::load(dirs.sub("temps").join(id).join(format!("{name}.journal"))), active: false, resumed: false,
             state_dir: place("dir.states", "states").join(id), screenshot_dir: place("dir.screenshots", "screenshots"), name,
             past: Default::default(), leaps: 0, tick: 0, ignored, disc: None, discs: vec![], disc_path: dirs.sub("temps").join(id).join(format!("{disc_name}.disque")),
@@ -458,10 +467,24 @@ impl Game {
             self.core.take_shake();
             if ok {
                 self.picture.apply(&self.ahead, &mut self.frame);
-                return;
+                return self.film(set);
             }
         }
         self.show();
+        self.film(set);
+    }
+
+    fn film(&mut self, set: &Settings) {
+        if !set.bool("emu.clip") { self.clip = None; return }
+        let f = &self.frame;
+        if f.width * f.height == 0 { return }
+        let aspect = crate::video::aspect(set, f) as f64 * f.height as f64 / f.width as f64;
+        self.clip.get_or_insert_with(|| clip::Recorder::new(self.system.info.fps)).push((f.width, f.height), aspect, &f.pixels, &f.audio, self.core.audio_rate());
+    }
+    /// Prépare la vidéo des dernières secondes ; la réponse arrive plus tard.
+    pub fn clip(&self) -> Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>> {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        Some(self.clip.as_ref()?.save(&self.screenshot_dir.join(format!("{} {t}.mp4", self.name))))
     }
 
     fn show(&mut self) {
@@ -596,7 +619,7 @@ impl Game {
         let _ = std::fs::remove_file(&self.map_path);
     }
     pub fn load_state(&mut self, slot: &str) -> Result<(), String> {
-        let d = std::fs::read(self.state_path(slot)).map_err(|_| "aucun état dans cet emplacement".to_string())?;
+        let d = std::fs::read(self.state_path(slot)).map_err(|_| "aucune sauvegarde dans cet emplacement".to_string())?;
         let now = self.core.save_state();
         self.core.load_state(&d)?;
         self.before_load = Some(now);

@@ -51,6 +51,8 @@ pub enum Action {
     LoadBackup(usize),
     /// Fabrique une image à partager.
     Postcard,
+    /// La vidéo des dernières secondes.
+    Clip,
     /// Coche ou décoche un boss battu.
     Beaten(u16),
     /// Vide le journal d'aventure.
@@ -80,6 +82,12 @@ pub enum Action {
     /// Rend aux consoles leur ordre de départ.
     Unsort,
     Rescan,
+    /// Marque un jeu comme fini, ou l'inverse : sa console et son nom.
+    Done(String, String),
+    /// Relire les équipes ; échanger deux Pokémon (jeu, rang) ; revenir sur le dernier échange.
+    Teams,
+    Trade((usize, usize), (usize, usize)),
+    Untrade,
     /// Cherche une nouvelle version, ou propose celle qui est parue.
     Update,
     /// Télécharge les jaquettes, ou arrête.

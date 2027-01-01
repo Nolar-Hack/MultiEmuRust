@@ -97,7 +97,7 @@ impl I2c {
                     self.page[at & 3] = self.input;
                     self.pending |= 1 << (at & 3);
                     self.address = self.address & !6 | self.address.wrapping_add(2) & 6;
-                } else {
+                } else if !mem.is_empty() {
                     mem[at & (mem.len() - 1)] = self.input;
                     dirty = true;
                     self.next(1);
@@ -115,7 +115,8 @@ impl I2c {
         }
     }
     fn fetch(&mut self, mem: &[u8]) {
-        self.output = mem[self.offset() & (mem.len() - 1)];
+        // Cartouche sans puce : rien ne répond.
+        self.output = mem.get(self.offset() & mem.len().wrapping_sub(1)).copied().unwrap_or(0xFF);
         (self.mode, self.response) = (READ, false);
     }
     fn offset(&self) -> usize {

@@ -401,3 +401,8 @@ sms|Castle of Illusion Starring Mickey Mouse|Temps|DC00 b2
 gbc|Spirou Robbedoes - The Robot Invasion|Vies|C8B5 n1
 gbc|Spirou Robbedoes - The Robot Invasion|Cœurs|C8B3 n1
 gbc|Spirou Robbedoes - The Robot Invasion|Objets|C8B8 n1
+snes|Harvest Moon|Argent|7F1F04 n3x10
+gbc|Survival Kids 2 - Dasshutsu!! Futago-Jima!|Énergie|D4E1 n1
+gbc|Survival Kids 2 - Dasshutsu!! Futago-Jima!|Eau|D4E3 n1
+gbc|Survival Kids 2 - Dasshutsu!! Futago-Jima!|Nourriture|D4E5 n1
+gbc|Survival Kids 2 - Dasshutsu!! Futago-Jima!|Forme|D4E7 n1
